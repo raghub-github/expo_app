@@ -100,28 +100,36 @@ async function resolveStateNameFromCoords(
   const sql = getSql()
   if (!sql) return null
   try {
-    // pincodes has no state_id — walk post_office → division → district → region → state
-    // (same chain as backend geoRefFromPincode).
+    // Coordinates live on post_offices (pincodes has NO latitude/longitude —
+    // the old query failed on every call with "column p.latitude does not
+    // exist"). Walk post_office → division → district → region → state.
+    //
+    // Majority vote over the 15 nearest offices, not the single nearest: India
+    // Post coordinates are noisy, and nearest-one put Mumbai in MADHYA PRADESH.
+    // Verified on prod data: Panipat, Kolkata, Mumbai, Thane, Pune, Bengaluru,
+    // Delhi, Gurugram, Noida, Hyderabad, Chennai all resolve correctly. The
+    // ±0.5° box keeps the scan cheap (no coordinate index on post_offices).
     const rows = await sql<{ state_name: string }[]>`
-      SELECT s.name AS state_name
-      FROM pincodes p
-      LEFT JOIN LATERAL (
-        SELECT ppo.post_office_id
-        FROM pincode_post_offices ppo
-        WHERE ppo.pincode_id = p.id
-        ORDER BY ppo.post_office_id
-        LIMIT 1
-      ) pick ON true
-      LEFT JOIN post_offices po ON po.id = pick.post_office_id
-      LEFT JOIN divisions dv ON dv.id = po.division_id
-      LEFT JOIN districts d ON d.id = dv.district_id
-      LEFT JOIN regions r ON r.id = d.region_id
-      INNER JOIN states s ON s.id = r.state_id
-      WHERE p.latitude IS NOT NULL
-        AND p.longitude IS NOT NULL
-      ORDER BY
-        ((p.latitude::float8 - ${lat}) * (p.latitude::float8 - ${lat})
-         + (p.longitude::float8 - ${lng}) * (p.longitude::float8 - ${lng}))
+      SELECT state_name
+      FROM (
+        SELECT
+          s.name AS state_name,
+          row_number() OVER (
+            ORDER BY ((po.latitude::float8 - ${lat}) * (po.latitude::float8 - ${lat})
+                    + (po.longitude::float8 - ${lng}) * (po.longitude::float8 - ${lng}))
+          ) AS rn
+        FROM post_offices po
+        JOIN divisions dv ON dv.id = po.division_id
+        JOIN districts d ON d.id = dv.district_id
+        JOIN regions r ON r.id = d.region_id
+        JOIN states s ON s.id = r.state_id
+        WHERE po.latitude BETWEEN ${lat - 0.5} AND ${lat + 0.5}
+          AND po.longitude BETWEEN ${lng - 0.5} AND ${lng + 0.5}
+        ORDER BY rn
+        LIMIT 15
+      ) near
+      GROUP BY state_name
+      ORDER BY count(*) DESC, min(rn)
       LIMIT 1
     `
     return rows[0]?.state_name?.trim() || null
