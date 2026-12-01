@@ -3,12 +3,43 @@ import "server-only";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import * as schema from "./schema";
+import { createPoolWatchdog } from "./pool-watchdog";
 
 let _db: ReturnType<typeof drizzle> | null = null;
 let _sql: ReturnType<typeof postgres> | null = null;
 
+/**
+ * Replace a wedged pool (see pool-watchdog.ts for the Nov–Dec 2026 outage).
+ * Callers always go through getDb()/getSql() per use, so the next call builds
+ * a fresh pool; `end({ timeout: 1 })` force-closes the stuck sockets, which
+ * rejects the requests that were hanging on them instead of leaving them
+ * queued forever.
+ */
+function rebuildPool(): void {
+  const old = _sql;
+  _sql = null;
+  _db = null;
+  if (old) void old.end({ timeout: 1 }).catch(() => undefined);
+}
+
+const poolWatchdog = createPoolWatchdog({
+  probe: async () => {
+    const sql = _sql;
+    if (!sql) return false; // no pool yet → nothing to heal, don't open one
+    await sql`select 1`;
+    return true;
+  },
+  rebuild: rebuildPool,
+  // A healthy `select 1` through the pooler is ~5-30ms; 10s means every slot
+  // has been busy for 10s, twice in a row, 15s apart.
+  probeTimeoutMs: 10_000,
+  failuresBeforeRebuild: 2,
+  minRebuildGapMs: 60_000,
+});
+
 export function getDb() {
   if (_db) return _db;
+  poolWatchdog.start(15_000);
 
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {

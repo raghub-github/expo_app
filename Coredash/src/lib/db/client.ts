@@ -9,13 +9,43 @@ import {
   withQueryDeadline,
 } from "@/lib/db/deadline";
 
+import { createPoolWatchdog } from "@/lib/db/pool-watchdog";
+
 export { DB_QUERY_DEADLINE_MS, DbTimeoutError, isDbTimeoutError, withQueryDeadline };
 
 let _db: ReturnType<typeof drizzle> | null = null;
 let _sql: ReturnType<typeof postgres> | null = null;
 
+/**
+ * Replace a wedged pool (see pool-watchdog.ts — prod had all 12/12 sockets
+ * stuck for days). The deadline in withQueryDeadline only bounds the REQUEST;
+ * its `.cancel()` cannot free a slot whose session is stuck behind the
+ * transaction pooler. `end({ timeout: 1 })` force-closes those sockets, and
+ * the next getDb()/getSql() builds a fresh pool.
+ */
+function rebuildPool(): void {
+  const old = _sql;
+  _sql = null;
+  _db = null;
+  if (old) void old.end({ timeout: 1 }).catch(() => undefined);
+}
+
+const poolWatchdog = createPoolWatchdog({
+  probe: async () => {
+    const sql = _sql;
+    if (!sql) return false; // no pool yet → nothing to heal, don't open one
+    await sql`select 1`;
+    return true;
+  },
+  rebuild: rebuildPool,
+  probeTimeoutMs: 10_000,
+  failuresBeforeRebuild: 2,
+  minRebuildGapMs: 60_000,
+});
+
 export function getDb() {
   if (_db) return _db;
+  poolWatchdog.start(15_000);
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {
     throw new Error("DATABASE_URL environment variable is not set");
@@ -96,8 +126,12 @@ export async function withPgRetry<T>(run: () => Promise<T>, label: string, attem
     } catch (error) {
       lastError = error;
       // A deadline must never be retried: that would double the wait that the
-      // deadline exists to bound.
-      if (isDbTimeoutError(error)) throw error;
+      // deadline exists to bound. It is, however, the earliest sign of a
+      // wedged pool — probe now instead of waiting for the next interval.
+      if (isDbTimeoutError(error)) {
+        void poolWatchdog.tick();
+        throw error;
+      }
       if (attempt === attempts || !isRetryablePgError(error)) throw error;
       console.warn(`[coredash:db] ${label}: retry ${attempt}`);
       await new Promise((r) => setTimeout(r, 250 * attempt));
