@@ -64,6 +64,7 @@ import { cashfreeHeaderWebhookRoutes, cashfreeBodySignedWebhookRoutes } from "./
 import { offersRoutes } from "./modules/offers/offers.routes.js";
 import { customerSubscriptionModule } from "./modules/subscription/customer-subscription.routes.js";
 import { errorHandler } from "./plugins/errorHandler.js";
+import { TRUSTED_PROXY_CIDRS, isInternalCallerIp } from "./lib/http/client-ip.js";
 import { dbSlotRequest } from "./plugins/db-slot-request.js";
 import { requestLogger } from "./plugins/requestLogger.js";
 import { getDb } from "./db/client.js";
@@ -104,6 +105,10 @@ const app = Fastify({
         },
   requestIdLogLabel: "requestId",
   genReqId: () => ulid(),
+  // Behind nginx: resolve request.ip to the REAL client (see lib/http/client-ip.ts).
+  // Without this every public request looked like nginx's Docker IP, so the
+  // rate limiter below was one bucket for the entire platform (prod outage).
+  trustProxy: [...TRUSTED_PROXY_CIDRS],
 }).withTypeProvider<ZodTypeProvider>();
 
 // Tell Fastify how to compile Zod schemas for validation + serialization.
@@ -122,10 +127,20 @@ await app.register(cors, {
 });
 
 await app.register(rateLimit, {
-  max: env.NODE_ENV === "production" ? 600 : 2000,
+  // PER REAL CLIENT IP (trustProxy above). Headroom for carrier-grade NAT,
+  // where many phones share one public IPv4.
+  max: env.NODE_ENV === "production" ? 1200 : 2000,
   timeWindow: "1 minute",
+  // Containers on the Docker network (dashboard, workers, healthcheck) are not
+  // the public — never throttle them. Public traffic always resolves to its
+  // real (public) peer, so this cannot be reached by spoofing headers.
+  allowList: (request) => isInternalCallerIp(request.ip),
   errorResponseBuilder: (request, context) => {
     return {
+      // @fastify/rate-limit THROWS this object. Without statusCode the global
+      // error handler fell through to 500, so every throttled request looked
+      // like a server crash to the apps (and they retried even harder).
+      statusCode: context.statusCode,
       error: "rate_limit_exceeded",
       message: `Rate limit exceeded. Max ${context.max} requests per configured window.`,
       requestId: request.id,
