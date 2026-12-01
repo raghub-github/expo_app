@@ -3,6 +3,21 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
 let s3Client: S3Client | null = null
 
+/**
+ * Hard ceiling on any single R2 call (headers + body).
+ *
+ * WHY (prod, Nov–Dec 2026): the client had NO timeouts and the default 50-socket
+ * pool. Category icons are 2–3 MB originals that take seconds to stream, and the
+ * old route returned the R2 body as a live stream — when a visitor navigated
+ * away mid-download, nothing cancelled it, so that socket stayed checked out
+ * forever. After enough abandoned page loads all 50 were leaked:
+ *   "socket usage at capacity=50 and 1680 additional requests are enqueued"
+ * and every gatimitra.com image hung until the container was restarted.
+ * Now every read is fully buffered (always drains → socket returned) and
+ * time-bounded (a stalled R2 call is destroyed, never queued forever).
+ */
+const R2_CALL_TIMEOUT_MS = 20_000
+
 function getR2Client(): S3Client | null {
   const accessKey = process.env.R2_ACCESS_KEY?.trim()
   const secretKey = process.env.R2_SECRET_KEY?.trim()
@@ -19,9 +34,21 @@ function getR2Client(): S3Client | null {
       endpoint,
       credentials: { accessKeyId: accessKey, secretAccessKey: secretKey },
       forcePathStyle,
+      requestHandler: {
+        connectionTimeout: 5_000,
+        requestTimeout: R2_CALL_TIMEOUT_MS,
+        throwOnRequestTimeout: true,
+        socketTimeout: R2_CALL_TIMEOUT_MS,
+        httpsAgent: { keepAlive: true, maxSockets: 64 },
+      },
     })
   }
   return s3Client
+}
+
+/** Per-call abort so a request can never outlive R2_CALL_TIMEOUT_MS even if the handler misses it. */
+function r2CallOptions() {
+  return { abortSignal: AbortSignal.timeout(R2_CALL_TIMEOUT_MS) }
 }
 
 export function normalizeR2ObjectKey(key: string): string {
@@ -352,39 +379,10 @@ function r2LookupKeysFromSearch(search: string): string[] {
   return keys
 }
 
-/** Stream category/CMS files same-origin (no 302) so the browser can cache the bytes. */
-export async function streamAttachmentFromR2(
-  search: string
-): Promise<{ stream: ReadableStream; contentType: string } | null> {
-  const client = getR2Client()
-  const bucket = process.env.R2_BUCKET_NAME?.trim()
-  if (!client || !bucket) return null
-
-  const keys = r2LookupKeysFromSearch(search)
-  if (keys.length === 0) return null
-
-  const tried = new Set<string>()
-  for (const key of keys) {
-    if (tried.has(key)) continue
-    tried.add(key)
-    try {
-      const response = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }))
-      if (!response.Body) continue
-      const stream = response.Body.transformToWebStream()
-      return {
-        stream,
-        contentType: response.ContentType || 'application/octet-stream',
-      }
-    } catch (err: unknown) {
-      const code = (err as { name?: string })?.name
-      if (code !== 'NoSuchKey' && code !== 'NotFound') {
-        console.error('[r2AttachmentProxy] stream', key, err)
-      }
-    }
-  }
-  return null
-}
-
+/**
+ * Fully buffer the first existing candidate key. Buffering (never handing a live
+ * R2 stream to the response) is deliberate — see R2_CALL_TIMEOUT_MS.
+ */
 export async function fetchAttachmentFromR2(
   search: string
 ): Promise<{ body: Buffer; contentType: string } | null> {
@@ -401,7 +399,8 @@ export async function fetchAttachmentFromR2(
     tried.add(key)
     try {
       const response = await client.send(
-        new GetObjectCommand({ Bucket: bucket, Key: key })
+        new GetObjectCommand({ Bucket: bucket, Key: key }),
+        r2CallOptions()
       )
       if (!response.Body) continue
       const body = Buffer.from(await response.Body.transformToByteArray())

@@ -24,6 +24,9 @@ services:
   nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped
+    # Hung-process watchdog (see `autoheal` below). Static /healthz liveness probe.
+    labels:
+      autoheal: "true"
     ports:
       - "80:80"
       - "443:443"
@@ -135,6 +138,10 @@ services:
       context: ../..
       dockerfile: services/ws-gateway/Dockerfile
     restart: unless-stopped
+    # Hung-process watchdog (see `autoheal` below). /healthz is a pure HTTP
+    # liveness probe, so a Redis/DB blip can never cause a restart loop.
+    labels:
+      autoheal: "true"
     # PID 1 is npx/tsx, which never reaps orphans; tini does (zombie leak).
     init: true
     env_file:
@@ -209,6 +216,11 @@ services:
 
     restart: unless-stopped
 
+    # Hung-process watchdog (see `autoheal` below). /api/health is a pure HTTP
+    # liveness probe (no DB), so a DB blip can never cause a restart loop.
+    labels:
+      autoheal: "true"
+
     env_file:
       - ../../dashboard/.env.local
 
@@ -244,11 +256,20 @@ services:
         NEXT_PUBLIC_API_URL: ${CXSITE_PUBLIC_API_URL:-https://api.gatimitra.com}
         NEXT_PUBLIC_MAPBOX_TOKEN: ${NEXT_PUBLIC_MAPBOX_TOKEN}
     restart: unless-stopped
+    # Hung-process watchdog (see `autoheal` below). Plain HTTP liveness probe.
+    labels:
+      autoheal: "true"
     env_file:
       - ../../cxsite/.env.local
     environment:
       NODE_ENV: production
       PORT: "3000"
+      # Server routes (app assets, geo, categories, attachment fallback) call the
+      # API on the Docker network. cxsite/.env.local on the VPS carried the dev
+      # value http://127.0.0.1:3000 — inside this container that is cxsite
+      # ITSELF, so every one of those calls hit our own 404. `environment`
+      # overrides env_file, so this wins regardless of the .env.local value.
+      GATIMITRA_BACKEND_API_URL: http://backend:3000
     expose:
       - "3000"
     networks: [app]
@@ -268,6 +289,10 @@ services:
         NEXT_PUBLIC_ENABLE_PHONE_OTP_LOGIN: ${NEXT_PUBLIC_ENABLE_PHONE_OTP_LOGIN}
         NEXT_PUBLIC_ENABLE_PHONE_OTP_REGISTER: ${NEXT_PUBLIC_ENABLE_PHONE_OTP_REGISTER}
     restart: unless-stopped
+    # Hung-process watchdog (see `autoheal` below). /api/health is a pure HTTP
+    # liveness probe (no DB), so a DB blip can never cause a restart loop.
+    labels:
+      autoheal: "true"
     env_file:
       - ../../partnersite/.env.local
     environment:
@@ -292,6 +317,9 @@ services:
         NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY}
         NEXT_PUBLIC_APP_URL: ${COREDASH_PUBLIC_APP_URL:-https://treasury.gatimitra.com}
     restart: unless-stopped
+    # Hung-process watchdog (see `autoheal` below). Plain HTTP liveness probe.
+    labels:
+      autoheal: "true"
     # required:false so a missing Coredash/.env.local (before the operator pastes
     # it) can NEVER break `docker compose` parsing for the other services. The
     # coredash-deploy workflow also seeds a placeholder .env.local from .env.example.
@@ -319,6 +347,9 @@ services:
         NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
         NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY}
     restart: unless-stopped
+    # Hung-process watchdog (see `autoheal` below). Plain HTTP liveness probe.
+    labels:
+      autoheal: "true"
     env_file:
       - ../../rider-web/.env.local
     environment:
@@ -335,9 +366,16 @@ services:
   # Talks only to the Docker socket; no app network, no DB, tiny footprint.
   autoheal:
     image: willfarrell/autoheal:latest
-    restart: unless-stopped
+    # `always`, NOT `unless-stopped`. On the 2026-11-08 VPS reboot autoheal
+    # started before dockerd was answering its socket, exited 28 (curl
+    # timeout), and dockerd then restarted. Docker does NOT restart an
+    # `unless-stopped` container that was already exited when the daemon
+    # restarts — so the watchdog stayed dead for 3+ weeks and nothing
+    # recovered hung services. `always` is re-started on every daemon start.
+    restart: always
     environment:
-      # Only watch containers labelled autoheal=true (the backend, for now).
+      # Only watch containers labelled autoheal=true (backend, nginx, ws-gateway
+      # and every web app — all with DB-free HTTP liveness probes).
       AUTOHEAL_CONTAINER_LABEL: autoheal
       # Poll health every 10s; give a container 30s after (re)start before acting
       # (longer than the backend healthcheck's own 15s start-period).

@@ -4,8 +4,11 @@ import {
   r2KeyFromProxySearch,
   shouldRedirectAttachmentToR2,
   signR2GetUrl,
-  streamAttachmentFromR2,
 } from '@/lib/server/r2AttachmentProxy'
+import {
+  createAttachmentBytesCache,
+  type CachedAttachment,
+} from '@/lib/server/attachmentBytesCache'
 
 const PARTNER_ORIGIN =
   process.env.NEXT_PUBLIC_PARTNER_URL?.replace(/\/$/, '') || 'https://partner.gatimitra.com'
@@ -13,9 +16,17 @@ const PARTNER_ORIGIN =
 const BACKEND_ORIGIN = process.env.GATIMITRA_BACKEND_API_URL?.replace(/\/$/, '') || ''
 
 const UPSTREAM_TIMEOUT_MS = 8_000
-const MEM_TTL_MS = 10 * 60 * 1000
-const MEM_MAX = 80
-const memCache = new Map<string, { body: Buffer; contentType: string; exp: number }>()
+
+/**
+ * One process-wide byte-budgeted LRU + request coalescing (see
+ * attachmentBytesCache.ts). R2 keys are immutable per upload (re-uploads get a
+ * new timestamped key), so a 30-min TTL is purely a memory-freshness bound.
+ */
+const bytesCache = createAttachmentBytesCache({
+  budgetBytes: 160 * 1024 * 1024,
+  maxEntryBytes: 8 * 1024 * 1024,
+  ttlMs: 30 * 60 * 1000,
+})
 
 const CACHE_HEADERS = {
   'Cache-Control': 'public, max-age=31536000, immutable',
@@ -25,23 +36,16 @@ const REDIRECT_HEADERS = {
   'Cache-Control': 'private, max-age=300',
 }
 
-function remember(key: string, body: Buffer, contentType: string) {
-  if (body.length > 2_000_000) return
-  if (memCache.size >= MEM_MAX) {
-    const first = memCache.keys().next().value
-    if (first) memCache.delete(first)
-  }
-  memCache.set(key, { body, contentType, exp: Date.now() + MEM_TTL_MS })
-}
-
-function fromMemory(key: string): { body: Buffer; contentType: string } | null {
-  const hit = memCache.get(key)
-  if (!hit) return null
-  if (hit.exp < Date.now()) {
-    memCache.delete(key)
-    return null
-  }
-  return hit
+function bytesResponse(a: CachedAttachment): NextResponse {
+  // Zero-copy view over the cached Buffer (Node Buffers are never SharedArrayBuffer-backed).
+  const view = new Uint8Array(a.body.buffer as ArrayBuffer, a.body.byteOffset, a.body.byteLength)
+  return new NextResponse(view, {
+    status: 200,
+    headers: {
+      'Content-Type': a.contentType,
+      ...CACHE_HEADERS,
+    },
+  })
 }
 
 function upstreamProxyUrls(search: string): string[] {
@@ -51,6 +55,32 @@ function upstreamProxyUrls(search: string): string[] {
   }
   upstreams.push(`${PARTNER_ORIGIN}/api/attachments/proxy${search}`)
   return upstreams
+}
+
+/** Last resort when R2 credentials are missing / the key is absent there. */
+async function fetchFromUpstreams(search: string): Promise<CachedAttachment | null> {
+  for (const target of upstreamProxyUrls(search)) {
+    try {
+      const upstream = await fetch(target, {
+        headers: { Accept: 'image/*,*/*' },
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      })
+      if (!upstream.ok) {
+        await upstream.body?.cancel().catch(() => {})
+        continue
+      }
+      const contentType = upstream.headers.get('content-type') || ''
+      if (contentType.includes('text/html')) {
+        await upstream.body?.cancel().catch(() => {})
+        continue
+      }
+      const body = Buffer.from(await upstream.arrayBuffer())
+      return { body, contentType: contentType || 'application/octet-stream' }
+    } catch {
+      /* try next upstream */
+    }
+  }
+  return null
 }
 
 async function redirectToSignedOrUpstream(search: string, key: string): Promise<NextResponse | null> {
@@ -68,6 +98,7 @@ async function redirectToSignedOrUpstream(search: string, key: string): Promise<
         redirect: 'manual',
         signal: AbortSignal.timeout(4_000),
       })
+      await upstream.body?.cancel().catch(() => {})
       const loc = upstream.headers.get('location')
       if (loc && upstream.status >= 300 && upstream.status < 400) {
         const res = NextResponse.redirect(loc, 302)
@@ -82,9 +113,12 @@ async function redirectToSignedOrUpstream(search: string, key: string): Promise<
 }
 
 /**
- * Serves store/menu/gallery images like the customer app attachment proxy.
- * Prefer same-origin 200 stream for category/CMS assets (avoids noisy 302s + CORS).
- * Fall back to signed R2 302 only when streaming is unavailable.
+ * Serves store/menu/gallery/category images like the customer app attachment proxy.
+ *
+ * Always responds from a fully-buffered, cached copy (never a live R2 stream):
+ * streaming leaked an R2 socket every time a visitor left mid-download, and
+ * after enough of those the whole site's images hung (prod, Nov–Dec 2026).
+ * Category/CMS keys fall back to a signed 302 if the buffered read fails.
  */
 export async function GET(request: NextRequest) {
   const url = new URL(request.url)
@@ -98,77 +132,17 @@ export async function GET(request: NextRequest) {
   try {
     if (objectKey && shouldRedirectAttachmentToR2(objectKey)) {
       if (!forceRedirect) {
-        const streamed = await streamAttachmentFromR2(search)
-        if (streamed) {
-          return new NextResponse(streamed.stream, {
-            status: 200,
-            headers: {
-              'Content-Type': streamed.contentType,
-              ...CACHE_HEADERS,
-            },
-          })
-        }
-        const fromR2 = await fetchAttachmentFromR2(search)
-        if (fromR2) {
-          remember(cacheKey, fromR2.body, fromR2.contentType)
-          return new NextResponse(new Uint8Array(fromR2.body), {
-            status: 200,
-            headers: {
-              'Content-Type': fromR2.contentType,
-              ...CACHE_HEADERS,
-            },
-          })
-        }
+        const loaded = await bytesCache.load(cacheKey, () => fetchAttachmentFromR2(search))
+        if (loaded) return bytesResponse(loaded)
       }
       const redirected = await redirectToSignedOrUpstream(search, objectKey)
       if (redirected) return redirected
     }
 
-    const cached = fromMemory(cacheKey)
-    if (cached) {
-      return new NextResponse(new Uint8Array(cached.body), {
-        status: 200,
-        headers: {
-          'Content-Type': cached.contentType,
-          ...CACHE_HEADERS,
-        },
-      })
-    }
-
-    const fromR2 = await fetchAttachmentFromR2(search)
-    if (fromR2) {
-      remember(cacheKey, fromR2.body, fromR2.contentType)
-      return new NextResponse(new Uint8Array(fromR2.body), {
-        status: 200,
-        headers: {
-          'Content-Type': fromR2.contentType,
-          ...CACHE_HEADERS,
-        },
-      })
-    }
-
-    for (const target of upstreamProxyUrls(search)) {
-      try {
-        const upstream = await fetch(target, {
-          headers: { Accept: 'image/*,*/*' },
-          signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-        })
-        if (!upstream.ok) continue
-        const contentType = upstream.headers.get('content-type') || ''
-        if (contentType.includes('text/html')) continue
-        const body = Buffer.from(await upstream.arrayBuffer())
-        remember(cacheKey, body, contentType || 'application/octet-stream')
-        return new NextResponse(body, {
-          status: 200,
-          headers: {
-            'Content-Type': contentType || 'application/octet-stream',
-            ...CACHE_HEADERS,
-          },
-        })
-      } catch {
-        /* try next upstream */
-      }
-    }
+    const loaded = await bytesCache.load(cacheKey, async () => {
+      return (await fetchAttachmentFromR2(search)) ?? (await fetchFromUpstreams(search))
+    })
+    if (loaded) return bytesResponse(loaded)
 
     return NextResponse.json({ error: 'Attachment not found' }, {
       status: 404,

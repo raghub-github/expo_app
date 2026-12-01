@@ -155,6 +155,14 @@ async function generateDerivative(args: {
 export async function attachmentsRoutes(app: FastifyInstance) {
   app.get<{ Querystring: { key?: string; w?: string; q?: string; f?: string } }>(
     "/attachments/proxy",
+    {
+      // Own bucket, separate from the global API limit. A customer home screen
+      // fans out to hundreds of image redirects per minute (category rail ×
+      // sizes); counting those against the API budget is what tipped one phone
+      // into throttling everyone. Each hit is a memoised-signature 302 (cold
+      // resizes are separately capped by MAX_CONCURRENT_COLD_RESIZE).
+      config: { rateLimit: { max: 3000, timeWindow: "1 minute" } },
+    },
     async (req, reply) => {
       const key = req.query?.key;
       if (!key || typeof key !== "string") {
