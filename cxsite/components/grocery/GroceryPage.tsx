@@ -8,7 +8,6 @@ import GroceryCategoryBar from '@/components/grocery/GroceryCategoryBar'
 import GroceryHeroBanner from '@/components/grocery/GroceryHeroBanner'
 import GroceryProductCard, { type GroceryProduct } from '@/components/grocery/GroceryProductCard'
 import StoreInnerLink from '@/components/order/StoreInnerLink'
-import Footer from '@/components/layout/Footer'
 import OrderHeader from '@/components/order/OrderHeader'
 import { useLocationContext } from '@/components/providers/LocationProvider'
 import { getRestaurantGeoQueryString } from '@/lib/buildRestaurantGeoQuery'
@@ -218,7 +217,6 @@ export default function GroceryPage() {
           To order groceries, download the GatiMitra customer app — web checkout coming soon.
         </p>
       </main>
-      <Footer />
     </div>
   )
 }

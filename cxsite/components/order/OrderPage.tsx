@@ -8,7 +8,6 @@ import { useLocationContext } from '@/components/providers/LocationProvider'
 import { getRestaurantGeoQueryString } from '@/lib/buildRestaurantGeoQuery'
 import CategoriesSection from './CategoriesSection'
 import RestaurantDetailPage from './RestaurantDetailPage'
-import Footer from '@/components/layout/Footer'
 import type { UserAppCategoryTile } from '@/lib/server/fetchUserAppCategories'
 
 export interface CartItem {
@@ -59,19 +58,18 @@ export default function OrderPage({
 
   if (selectedRestaurantId) {
     return (
-      <>
+      <div className="bg-white pb-[84px] mb-[-84px] sm:pb-[104px] sm:mb-[-104px] md:pb-[120px] md:mb-[-120px] lg:pb-[136px] lg:mb-[-136px]">
         <RestaurantDetailPage 
           restaurantId={selectedRestaurantId}
           onBack={() => setSelectedRestaurantId(null)}
           onAddToCart={handleAddToCart}
         />
-        <Footer />
-      </>
+      </div>
     )
   }
 
   return (
-    <>
+    <div className="bg-white pb-[84px] mb-[-84px] sm:pb-[104px] sm:mb-[-104px] md:pb-[120px] md:mb-[-120px] lg:pb-[136px] lg:mb-[-136px]">
       <CategoriesSection
         initialCategories={initialCategories}
         onViewRestaurants={() => {
@@ -98,8 +96,7 @@ export default function OrderPage({
         onAddToCart={handleAddToCart}
         serviceAreaMode={serviceAreaMode}
       />
-      <Footer />
-    </>
+    </div>
   )
 }
 

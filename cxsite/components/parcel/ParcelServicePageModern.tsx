@@ -10,7 +10,6 @@ import ServiceSwitchModal from '@/components/auth/ServiceSwitchModal'
 import AppDownloadModal from '@/components/common/AppDownloadModal'
 import AppLinkSentToast from '@/components/common/AppLinkSentToast'
 import GatiMitraLogo from '@/components/common/GatiMitraLogo'
-import Footer from '@/components/layout/Footer'
 import { ServiceCategory, setCurrentService } from '@/lib/slices/authSlice'
 import { supabase } from '@/lib/supabase'
 
@@ -428,7 +427,6 @@ export default function ParcelServicePageModern() {
         />
       )}
 
-      <Footer />
 
       <style jsx global>{`
         @keyframes mesh {

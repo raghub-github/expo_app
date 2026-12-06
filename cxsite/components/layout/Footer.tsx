@@ -11,7 +11,6 @@ import {
   UtensilsCrossed,
   Truck,
   Users,
-  Tag,
   MapPin,
   Info,
   Newspaper,
@@ -51,7 +50,6 @@ export default function Footer() {
     { icon: <UtensilsCrossed size={14} />, text: "Food Delivery", href: "/order" },
     { icon: <Truck size={14} />, text: "Parcel Delivery", href: "/parcel", parcelGated: true },
     { icon: <Users size={14} />, text: "Ride and Cab Services", href: "/ride" },
-    { icon: <Tag size={14} />, text: "Deals & Offers", href: "/restaurants" },
     { icon: <MapPin size={14} />, text: "Around You", href: "/india/All/Stores" },
   ];
 
@@ -70,16 +68,16 @@ export default function Footer() {
     { icon: <PhoneCall size={14} />, text: "Contact Us", href: "/contact-us" },
     { icon: <AlertTriangle size={14} />, text: "Report an Issue", href: "/support?type=report" },
     { icon: <MessageSquare size={14} />, text: "Feedback", href: "/support?type=feedback" },
-    { icon: <FileText size={14} />, text: "Terms & Conditions", href: "/terms-and-conditions" },
-    { icon: <Lock size={14} />, text: "Privacy Policy", href: "/privacy-policy" },
   ];
 
-  const legalBottom: LinkItem[] = [
-    { icon: <FileText size={12} />, text: "Sitemap", href: "/sitemap" },
-    { icon: <Lock size={12} />, text: "Cookie Policy", href: "/cookies" },
-    { icon: <ShieldCheck size={12} />, text: "Accessibility", href: "/accessibility" },
-    { icon: <Trash2 size={12} />, text: "Delete Account", href: "/account-deletion" },
-    { icon: <FileText size={12} />, text: "Refund Policy", href: "/refund-policy" },
+  const legal: LinkItem[] = [
+    { icon: <Lock size={14} />, text: "Privacy Policy", href: "/privacy-policy" },
+    { icon: <FileText size={14} />, text: "Terms & Conditions", href: "/terms-and-conditions" },
+    { icon: <FileText size={14} />, text: "Cookie Policy", href: "/cookies" },
+    { icon: <FileText size={14} />, text: "Refund Policy", href: "/refund-policy" },
+    { icon: <Trash2 size={14} />, text: "Delete Account", href: "/account-deletion" },
+    { icon: <ShieldCheck size={14} />, text: "Accessibility", href: "/accessibility" },
+    { icon: <FileText size={14} />, text: "Sitemap", href: "/sitemap" },
   ];
 
   // Same official channels as rider.gatimitra.com footer.
@@ -94,12 +92,18 @@ export default function Footer() {
   return (
     <footer
       id="contact"
-      className="bg-gradient-to-br from-[#0c0c1a] to-[#121230] text-white py-12 px-4 md:px-8 relative overflow-hidden scroll-mt-20"
+      className="bg-gradient-to-br from-[#0c0c1a] to-[#121230] text-white py-12 px-4 md:px-8 relative mt-[84px] sm:mt-[104px] md:mt-[120px] lg:mt-[136px] overflow-visible scroll-mt-20"
     >
+      <img
+        src="/img/footer-mascot.png?v=2"
+        alt=""
+        aria-hidden
+        className="pointer-events-none absolute bottom-full right-2 z-20 w-[132px] translate-y-1 select-none sm:right-8 sm:w-[168px] md:right-12 md:w-[196px] lg:right-16 lg:w-[220px]"
+      />
       <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-emerald-400 via-violet-500 to-pink-500"></div>
 
       <div className="max-w-7xl mx-auto">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 mb-8">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-8 mb-8">
           <FooterColumn title="Quick Links">
             {quickLinks.map((l) => (
               <FooterLink key={l.text} {...l} />
@@ -112,7 +116,13 @@ export default function Footer() {
             ))}
           </FooterColumn>
 
-          <FooterColumn title="Support">
+          <FooterColumn title="Legal">
+            {legal.map((l) => (
+              <FooterLink key={l.text} {...l} />
+            ))}
+          </FooterColumn>
+
+          <FooterColumn title="Speak to Our Team">
             {support.map((l) => (
               <FooterLink key={l.text} {...l} />
             ))}
@@ -204,17 +214,6 @@ export default function Footer() {
         <div className="text-[#a0a0c0] text-[12px] font-medium text-center leading-relaxed">
           <div suppressHydrationWarning>© {new Date().getFullYear()} GatiMitra On Demand Services Private Limited</div>
           <div>All rights reserved • {GATIMITRA_TAGLINE}</div>
-        </div>
-        <div className="flex flex-wrap justify-center gap-x-4 gap-y-2">
-          {legalBottom.map((l) => (
-            <Link
-              key={l.text}
-              href={l.href}
-              className="text-[#b0b0d0] text-[12px] font-medium transition-colors hover:text-emerald-400 inline-flex items-center gap-1"
-            >
-              {l.text}
-            </Link>
-          ))}
         </div>
         <div className="flex gap-2">
           {['VISA', 'MC', 'UPI', 'COD'].map((method) => (

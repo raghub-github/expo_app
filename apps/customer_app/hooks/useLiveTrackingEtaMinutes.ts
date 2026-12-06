@@ -108,7 +108,10 @@ export function useLiveTrackingEtaMinutes(args: {
   useEffect(() => {
     if (!active) return;
     const tick = () => {
-      if (AppState.currentState !== "active") return;
+      // "unknown" is common before the first AppState event. Skipping it
+      // froze countdowns (accept-wait copy never left the first sentence).
+      const state = AppState.currentState;
+      if (state === "background" || state === "inactive") return;
       setNowMs((prev) => {
         const next = effectiveNowMs();
         // Bail when the displayed second is unchanged — avoids render storms.

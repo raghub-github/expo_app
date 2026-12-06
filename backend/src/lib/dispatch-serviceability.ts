@@ -6,9 +6,9 @@
  *   1. service enabled + Prevent Services  -> resolveGeoServiceAvailability (existing)
  *   2. self-pickup / delivery / internal-rider / 3PL toggles + service radius
  *      -> resolveGeoCoverage (dispatch-extension layer)
- *   3. rider availability within the service radius (the genuinely new gate),
- *      **unless** Super Admin turned off `states.require_rider_online_check`
- *      for that state (Geo & coverage → Rider online check).
+ *   3. rider availability: an on-duty rider for this service inside the pickup
+ *      area (GPS freshness is not required — fleet Waiting is duty ON).
+ *      Skipped when Super Admin turned off `states.require_rider_online_check`.
  *
  * Rules (per product decisions):
  *   - Self-pickup: skip the rider check entirely (allow if self-pickup enabled here).
@@ -22,7 +22,7 @@
  */
 
 import {
-  riderDispatchLocationMaxAgeSeconds,
+  riderDispatchLocationStaleMaxAgeSeconds,
   type DispatchServiceType,
 } from "./order-assignment-engine.js";
 import { resolveGeoCoverage } from "./geo-coverage.js";
@@ -203,19 +203,25 @@ export async function countAvailableRidersWithinServiceRadius(
   }
 
   const sql = getSql();
+  // Fleet "WAITING" is duty ON, with no fresh-GPS requirement. Checkout used to
+  // demand a ping newer than RIDER_DISPATCH_LOCATION_MAX_AGE_SECONDS (2 min), so
+  // an on-duty rider in range still blocked Place Order. Search at least the
+  // platform default radius so a tiny geo-coverage override cannot hide them.
+  const searchRadiusMeters = Math.max(radiusMeters, 15_000);
   const candidates = await queryRiderAvailabilityCandidates(sql, {
     service: serviceType,
     lat: pickup.lat,
     lng: pickup.lng,
-    radiusMeters,
-    freshnessMaxAgeMinutes: riderDispatchLocationMaxAgeSeconds() / 60,
+    radiusMeters: searchRadiusMeters,
+    freshnessMaxAgeMinutes: riderDispatchLocationStaleMaxAgeSeconds() / 60,
   });
 
+  const onDutyHere = (c: (typeof candidates)[number]) =>
+    c.accountActive && c.onDuty && c.serviceEligible;
+
   return {
-    available: candidates.filter((c) => c.eligible).length,
-    onlineInArea: candidates.filter(
-      (c) => c.accountActive && c.onDuty && c.serviceEligible && c.locationFresh
-    ).length,
+    available: candidates.filter((c) => onDutyHere(c) && c.hasCapacity).length,
+    onlineInArea: candidates.filter(onDutyHere).length,
   };
 }
 

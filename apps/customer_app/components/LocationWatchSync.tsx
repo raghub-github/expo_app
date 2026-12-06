@@ -6,7 +6,9 @@ import { useAuthStore } from "@/store/authStore";
 import {
   useLocationStore,
   coordsMovedSignificantly,
+  getGpsSavedMatch,
   noteAddressResolvedAt,
+  setGpsSavedMatch,
 } from "@/store/locationStore";
 import { isUnresolvedReverseResult, reverseGeocode } from "@/services/location.service";
 import { shouldReplaceFix } from "@/lib/locationFixSelection";
@@ -49,7 +51,8 @@ export function LocationWatchSync() {
 
   useEffect(() => {
     if (permissionStatus !== "granted") return;
-    if (locationSource === "selected") return;
+    // A manual pick stays put. An automatic saved-label match still follows a real move.
+    if (locationSource === "selected" && getGpsSavedMatch() == null) return;
     if (!reconcileReady) return;
     if (!hasSession) return;
 
@@ -59,7 +62,12 @@ export function LocationWatchSync() {
     const applyGpsFix = (loc: Location.LocationObject) => {
       if (cancelled) return;
       if (AppState.currentState !== "active") return;
-      if (useLocationStore.getState().locationSource === "selected") return;
+      if (
+        useLocationStore.getState().locationSource === "selected" &&
+        getGpsSavedMatch() == null
+      ) {
+        return;
+      }
 
       const next = {
         latitude: loc.coords.latitude,
@@ -91,6 +99,8 @@ export function LocationWatchSync() {
       }
 
       lastAppliedRef.current = next;
+      // The user left the matched saved place. Drop the borrowed label.
+      setGpsSavedMatch(null);
       const geocodeSeq = ++geocodeSeqRef.current;
       thermalAudit("GPS_UPDATE", { source: "foreground_poll" });
 
@@ -102,6 +112,8 @@ export function LocationWatchSync() {
         coordsSource: "watch",
         locationFreshness: "FRESH",
         locationSource: "current",
+        sessionSelectionKind: null,
+        sessionBoundAddressId: null,
       });
       saveLastKnownLocation({
         lat: next.latitude,
@@ -156,7 +168,12 @@ export function LocationWatchSync() {
     const pollGps = async () => {
       if (cancelled || pollInFlightRef.current) return;
       if (AppState.currentState !== "active") return;
-      if (useLocationStore.getState().locationSource === "selected") return;
+      if (
+        useLocationStore.getState().locationSource === "selected" &&
+        getGpsSavedMatch() == null
+      ) {
+        return;
+      }
       pollInFlightRef.current = true;
       try {
         const loc = await Location.getCurrentPositionAsync({

@@ -13,6 +13,7 @@ import ChunkLoadRecovery from "@/components/providers/ChunkLoadRecovery";
 import CategoryRailPrefetch from "@/components/order/CategoryRailPrefetch";
 import StoreNavSkeletonCleanup from "@/components/order/StoreNavSkeletonCleanup";
 import { GATIMITRA_SUBTAGLINE, GATIMITRA_TAGLINE } from "@/lib/brandTagline";
+import Footer from "@/components/layout/Footer";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://gatimitra.com"),
@@ -79,6 +80,7 @@ export default function RootLayout({
               <LocationVisitGate />
               <CartAnimationProvider>
                 {children}
+                <Footer />
               </CartAnimationProvider>
             </LocationProvider>
           </AppAssetsProvider>

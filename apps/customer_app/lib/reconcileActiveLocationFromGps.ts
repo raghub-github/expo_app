@@ -25,8 +25,13 @@ import {
   awaitTrustedDeviceFix,
   distanceFromAddressAnchorM,
   fixIsConclusive,
+  GPS_SAVED_MATCH_MAX_ACCURACY_M,
+  GPS_SAVED_MATCH_MAX_DISTANCE_M,
+  getGpsSavedMatch,
   isPlaceholderAddress,
+  noteAddressResolvedAt,
   resolveDeviceAddress,
+  setGpsSavedMatch,
   useLocationStore,
 } from "@/store/locationStore";
 import {
@@ -140,9 +145,17 @@ async function applyReconcileResult(
     allowRemoteSessionPreserve?: boolean;
     /** `gps` is a fallback for the decision only: do not move a live pin back onto it. */
     gpsIsCachedFallback?: boolean;
+    /** Accuracy of the fix this decision was made on. Unknown accuracy never auto-matches. */
+    accuracyM?: number | null;
   }
 ): Promise<ReconcileActiveLocationResult> {
   const prior = useLocationStore.getState();
+
+  // A place the user picked stays until they change it or tap Use Current Location.
+  // An automatic saved-label match is not a pick: a later, better fix may still replace it.
+  if (prior.locationSource === "selected" && getGpsSavedMatch() == null) {
+    return result;
+  }
   const priorKind = prior.sessionSelectionKind;
   const priorBoundId = prior.sessionBoundAddressId;
   const priorPin = {
@@ -172,24 +185,56 @@ async function applyReconcileResult(
     }
   }
 
-  if (result.source === "selected" && result.savedAddress) {
+  const livePin = useLocationStore.getState();
+  // The reconcile request can still be in flight when a newer GPS fix lands.
+  // A saved-address decision made on the older point must not move the pin back.
+  if (result.savedAddress && livePin.coords && livePin.locationSource === "current") {
+    const movedFromDecision = metresBetween(
+      livePin.coords.latitude,
+      livePin.coords.longitude,
+      gps.latitude,
+      gps.longitude
+    );
+    const believedMetres = Math.max(
+      GPS_SAVED_MATCH_MAX_DISTANCE_M,
+      livePin.coordsAccuracy ?? 0
+    );
+    if (movedFromDecision > believedMetres) {
+      setGpsSavedMatch(null);
+      return result;
+    }
+  }
+
+  const accurateEnough =
+    options?.accuracyM != null && options.accuracyM <= GPS_SAVED_MATCH_MAX_ACCURACY_M;
+  const closeEnough =
+    result.distanceM != null && result.distanceM <= GPS_SAVED_MATCH_MAX_DISTANCE_M;
+
+  if (result.source === "selected" && result.savedAddress && accurateEnough && closeEnough) {
     const a = result.savedAddress;
-    const kind =
-      result.distanceM != null && result.distanceM > result.retentionRadiusM
-        ? "remote"
-        : "nearby";
+    const label = (a.label ?? "Address").trim() || "Address";
+    // Fresh GPS stays the pin. The saved row's coordinates are not rewritten.
+    // Source stays "current": a later fix in another city must still be able to replace it.
+    // gpsSavedMatch only borrows the saved label while the device is still at that pin.
+    noteAddressResolvedAt(gps);
     useLocationStore.getState().setAddressAndCoords(
       {
-        primary: a.label ?? "Address",
-        secondary: a.fullAddress.slice(0, 80),
+        primary: label,
+        secondary: a.fullAddress,
         fullAddress: a.fullAddress,
         city: a.city,
         state: a.state,
         pincode: a.pincode,
       },
-      { latitude: a.latitude, longitude: a.longitude },
-      { source: "selected", selectionKind: kind, boundAddressId: a.id }
+      { latitude: gps.latitude, longitude: gps.longitude },
+      { source: "current", selectionKind: "nearby", boundAddressId: a.id }
     );
+    setGpsSavedMatch({
+      id: a.id,
+      label,
+      latitude: a.latitude,
+      longitude: a.longitude,
+    });
     // Seed Select-location list instantly — low internet must not wait on list fetch.
     if (queryClient) {
       mergeAddressesIntoQuery(queryClient, {
@@ -199,6 +244,7 @@ async function applyReconcileResult(
       });
     }
   } else if (!options?.gpsIsCachedFallback || prior.locationSource !== "current" || !prior.coords) {
+    setGpsSavedMatch(null);
     applyCurrentGpsPin(gps);
   }
 
@@ -296,7 +342,12 @@ function scheduleAccurateReconcileRefine(
       // Bail if user selected a pin during the network round-trip.
       if (userPickedPin()) return;
 
-      await applyReconcileResult(result, { latitude: next.latitude, longitude: next.longitude }, queryClient, options);
+      await applyReconcileResult(
+        result,
+        { latitude: next.latitude, longitude: next.longitude },
+        queryClient,
+        { ...options, accuracyM: next.accuracy }
+      );
     } catch (err) {
       if (__DEV__) {
         console.warn("[active-location] accurate_refine_failed", {
@@ -331,13 +382,17 @@ export async function reconcileActiveLocationFromGps(
   // Device time of the fix (§30): only for a genuinely fresh device fix.
   let capturedAtMs: number | undefined;
   let usedCachedStoreCoords = false;
+  let accuracyM: number | null = null;
 
   // Captured first: the GPS session may replace the store's coords while we wait.
-  const reference = useLocationStore.getState().coords;
+  const referenceState = useLocationStore.getState();
+  const reference = referenceState.coords;
+  const referenceAccuracy = referenceState.coordsAccuracy;
   const live = await awaitTrustedDeviceFix(RECONCILE_LIVE_FIX_WAIT_MS);
   if (live && (!reference || fixIsConclusive(live, reference))) {
     gps = { latitude: live.latitude, longitude: live.longitude };
     capturedAtMs = live.timestampMs;
+    accuracyM = live.accuracy;
   } else {
     // No believable fix in time. The cached pin keeps the gate moving; the final fix corrects it.
     if (!reference) {
@@ -346,6 +401,7 @@ export async function reconcileActiveLocationFromGps(
     }
     gps = reference;
     usedCachedStoreCoords = true;
+    accuracyM = referenceAccuracy;
   }
 
   const prior = useLocationStore.getState();
@@ -395,6 +451,7 @@ export async function reconcileActiveLocationFromGps(
     const applied = await applyReconcileResult(result, gps, queryClient, {
       ...options,
       gpsIsCachedFallback: usedCachedStoreCoords,
+      accuracyM,
     });
 
     // Accurate GPS refine after gate can open — do not await.

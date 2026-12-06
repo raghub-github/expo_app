@@ -1,6 +1,9 @@
 /**
- * Apply backend GET /active-location (+ addresses list) when GPS reconcile cannot run
- * (permission denied / services off). Keeps Saved Address SoT without inventing Current.
+ * Read the server's active pin into the query cache.
+ *
+ * The server row is the last session's pin. It must not become the delivery
+ * location while this device has a GPS fix, or while a GPS fix is still on the way.
+ * A saved address is shown only when that fresh fix is actually at the saved pin.
  */
 
 import type { QueryClient } from "@tanstack/react-query";
@@ -9,54 +12,19 @@ import {
   activeLocationQueryOptions,
   addressesQueryOptions,
 } from "@/hooks/useAddresses";
-import { useLocationStore } from "@/store/locationStore";
-import { invalidateFoodHomeLocationQueries } from "@/lib/invalidateFoodHomeLocationQueries";
-import { promptCartIfLocationBrokeServiceability } from "@/lib/promptCartIfLocationBrokeServiceability";
+import {
+  GPS_SAVED_MATCH_MAX_ACCURACY_M,
+  GPS_SAVED_MATCH_MAX_DISTANCE_M,
+  noteAddressResolvedAt,
+  setGpsSavedMatch,
+  useLocationStore,
+} from "@/store/locationStore";
 import { haversineKm } from "@/lib/billSummary";
-import type { SessionSelectionKind } from "@/store/locationStore";
-
-const DEFAULT_RETENTION_M = 500;
-
-function classifyKind(
-  gps: { latitude: number; longitude: number } | null,
-  saved: { latitude: number; longitude: number },
-  retentionRadiusM: number
-): SessionSelectionKind {
-  if (!gps) return "remote";
-  const meters = haversineKm(gps.latitude, gps.longitude, saved.latitude, saved.longitude) * 1000;
-  return meters <= retentionRadiusM ? "nearby" : "remote";
-}
-
-function locationSnapshot() {
-  const s = useLocationStore.getState();
-  return {
-    lat: s.coords?.latitude ?? null,
-    lng: s.coords?.longitude ?? null,
-    pincode: s.address?.pincode?.trim() || null,
-    boundAddressId: s.sessionBoundAddressId ?? null,
-    source: s.locationSource ?? null,
-  };
-}
-
-function sameLocationPin(
-  a: ReturnType<typeof locationSnapshot>,
-  b: ReturnType<typeof locationSnapshot>
-): boolean {
-  return (
-    a.lat === b.lat &&
-    a.lng === b.lng &&
-    a.pincode === b.pincode &&
-    a.boundAddressId === b.boundAddressId &&
-    a.source === b.source
-  );
-}
 
 export async function applyActiveLocationFromBackend(
-  queryClient?: QueryClient,
-  options?: { retentionRadiusM?: number }
+  queryClient?: QueryClient
 ): Promise<boolean> {
   try {
-    const before = locationSnapshot();
     const [active, addresses] = await Promise.all([
       queryClient
         ? queryClient.fetchQuery(activeLocationQueryOptions())
@@ -74,74 +42,55 @@ export async function applyActiveLocationFromBackend(
       }
     }
 
-    const retentionRadiusM = options?.retentionRadiusM ?? DEFAULT_RETENTION_M;
-    const gps = useLocationStore.getState().coords;
-    const boundId = active.addressId ?? null;
-    if (boundId != null) {
-      const saved = addresses.find((a) => a.id === boundId);
-      if (saved) {
-        const selectionKind = classifyKind(
-          gps,
-          { latitude: saved.latitude, longitude: saved.longitude },
-          retentionRadiusM
-        );
-        useLocationStore.getState().setAddressAndCoords(
-          {
-            primary: saved.label ?? "Address",
-            secondary: (saved.fullAddress ?? saved.label ?? "").slice(0, 80),
-            fullAddress: saved.fullAddress || saved.label || "Address",
-            city: saved.city,
-            state: saved.state,
-            pincode: saved.pincode,
-          },
-          { latitude: saved.latitude, longitude: saved.longitude },
-          { source: "selected", selectionKind, boundAddressId: boundId }
-        );
-        const after = locationSnapshot();
-        if (queryClient && !sameLocationPin(before, after)) {
-          void invalidateFoodHomeLocationQueries(queryClient);
-          void promptCartIfLocationBrokeServiceability(queryClient);
-        }
-        if (__DEV__) {
-          console.log("[active-location] apply_backend_bound", {
-            path: "applyActiveLocationFromBackend",
-            addressId: boundId,
-            source: "selected",
-            selectionKind,
-            skippedInvalidate: sameLocationPin(before, after),
+    const storeNow = useLocationStore.getState();
+    // A place the user picked is not replaced by a late saved-address response.
+    if (storeNow.locationSource === "selected") return true;
+
+    const gps = storeNow.coords;
+    // GPS is in flight or permission is still open. The old server pin must not
+    // become the delivery location before the device answers.
+    if (!gps && storeNow.permissionStatus !== "denied") {
+      return false;
+    }
+    // A device fix is already on screen. Never move it onto a stored address.
+    if (gps && storeNow.locationSource === "current") {
+      const boundId = active.addressId ?? null;
+      const saved = boundId != null ? addresses.find((a) => a.id === boundId) : undefined;
+      const accuracyOk =
+        storeNow.coordsAccuracy != null &&
+        storeNow.coordsAccuracy <= GPS_SAVED_MATCH_MAX_ACCURACY_M;
+      if (saved && accuracyOk) {
+        const distanceM =
+          haversineKm(gps.latitude, gps.longitude, saved.latitude, saved.longitude) * 1000;
+        if (distanceM <= GPS_SAVED_MATCH_MAX_DISTANCE_M) {
+          const label = (saved.label ?? "Address").trim() || "Address";
+          setGpsSavedMatch({
+            id: saved.id,
+            label,
+            latitude: saved.latitude,
+            longitude: saved.longitude,
           });
+          noteAddressResolvedAt(gps);
+          useLocationStore.getState().setAddressAndCoords(
+            {
+              primary: label,
+              secondary: saved.fullAddress ?? label,
+              fullAddress: saved.fullAddress || label,
+              city: saved.city,
+              state: saved.state,
+              pincode: saved.pincode,
+            },
+            gps,
+            { source: "current", selectionKind: "nearby", boundAddressId: boundId }
+          );
+          return true;
         }
-        return true;
       }
+      return false;
     }
 
-    if (active.latitude != null && active.longitude != null) {
-      const label = active.address?.trim() || "Current location";
-      useLocationStore.getState().setAddressAndCoords(
-        {
-          primary: label.slice(0, 48),
-          secondary: "",
-          fullAddress: label,
-        },
-        { latitude: active.latitude, longitude: active.longitude },
-        { source: "current" }
-      );
-      const after = locationSnapshot();
-      if (queryClient && !sameLocationPin(before, after)) {
-        void invalidateFoodHomeLocationQueries(queryClient);
-        void promptCartIfLocationBrokeServiceability(queryClient);
-      }
-      if (__DEV__) {
-        console.log("[active-location] apply_backend_pin", {
-          path: "applyActiveLocationFromBackend",
-          addressId: null,
-          source: "current",
-          skippedInvalidate: sameLocationPin(before, after),
-        });
-      }
-      return true;
-    }
-
+    // Permission is off and there is no device fix. Do not present the stored
+    // address as the current location; the permission sheet asks the user to choose.
     return false;
   } catch (err) {
     if (__DEV__) {

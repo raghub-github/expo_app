@@ -2,7 +2,7 @@
  * Grid-first food home header — reference layout (location, wallet, profile, search, veg).
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { View, TouchableOpacity, StyleSheet, Platform } from "react-native";
 import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
@@ -133,7 +133,7 @@ export function FoodHomeGridFirstHeader({
   // Prefetched / disk-cached avatars paint on first frame — no initials flash.
   const [avatarReady, setAvatarReady] = useState(() => isAvatarUriPrefetched(avatarUri));
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!avatarUri) {
       setAvatarReady(false);
       return;
@@ -149,7 +149,7 @@ export function FoodHomeGridFirstHeader({
         if (!cancelled) setAvatarReady(true);
       })
       .catch(() => {
-        /* onLoad / onError on Image still handle paint */
+        /* onLoad still paints a disk-cached photo */
       });
     return () => {
       cancelled = true;
@@ -274,7 +274,9 @@ export function FoodHomeGridFirstHeader({
             {avatarUri ? (
               <Image
                 source={{ uri: avatarUri }}
-                style={[styles.avatarImg, !avatarReady && styles.avatarImgPending]}
+                placeholder={{ uri: avatarUri }}
+                placeholderContentFit="cover"
+                style={styles.avatarImg}
                 contentFit="cover"
                 cachePolicy="memory-disk"
                 priority="high"

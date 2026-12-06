@@ -1,6 +1,5 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
-import Footer from '@/components/layout/Footer'
 import TeamMemberPage from '@/components/team/TeamMemberPage'
 import { PersonJsonLd } from '@/components/team/TeamJsonLd'
 import {
@@ -66,7 +65,6 @@ export default async function Page({ params }: PageProps) {
     <main className="w-full">
       <PersonJsonLd member={member} />
       <TeamMemberPage member={member} />
-      <Footer />
     </main>
   )
 }

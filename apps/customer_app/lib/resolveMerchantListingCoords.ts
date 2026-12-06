@@ -7,12 +7,15 @@ import type { LocationSource } from "@/store/locationStore";
 
 export type LatLng = { latitude: number; longitude: number };
 
+/** Saved row may supply the pin only when it is the same place as the on-screen location. */
+const SAME_PLACE_KM = 0.25;
+
 /**
  * Canonical lat/lng for nearby merchant discovery (home list, search radius, offers).
  *
- * Same drop as checkout when a saved delivery address is resolved
- * (`resolveCheckoutDeliveryAddress`). Live GPS is only used when it is the
- * active delivery pin — never a far bound address after travel.
+ * The pin on screen is the source of truth. A saved address is used only when it
+ * sits within 250m of that pin. A backend-bound address in another city must not
+ * keep the previous city's stores on Home.
  */
 export function resolveMerchantListingCoords(options: {
   locationSource: LocationSource | null;
@@ -29,30 +32,40 @@ export function resolveMerchantListingCoords(options: {
     return null;
   }
 
-  const checkoutAddr = resolveCheckoutDeliveryAddress(
+  const pin = { latitude: listingCoords.latitude, longitude: listingCoords.longitude };
+  const nearId = matchSavedAddressIdNearCoords(
     addresses,
-    listingCoords,
-    locationSource,
-    activeLocation
+    pin.latitude,
+    pin.longitude,
+    SAME_PLACE_KM
   );
-  if (checkoutAddr) {
-    return { latitude: checkoutAddr.latitude, longitude: checkoutAddr.longitude };
+  if (nearId != null) {
+    const addr = addresses.find((a) => a.id === nearId);
+    if (addr && Number.isFinite(addr.latitude) && Number.isFinite(addr.longitude)) {
+      return { latitude: addr.latitude, longitude: addr.longitude };
+    }
   }
 
-  if (locationSource === "selected" && addresses.length > 0) {
-    const nearId = matchSavedAddressIdNearCoords(
+  // No session pin source yet — still refuse a bound address that is not this pin.
+  if (locationSource == null) {
+    const checkoutAddr = resolveCheckoutDeliveryAddress(
       addresses,
-      listingCoords.latitude,
-      listingCoords.longitude,
-      0.25
+      pin,
+      locationSource,
+      activeLocation
     );
-    if (nearId != null) {
-      const addr = addresses.find((a) => a.id === nearId);
-      if (addr) {
-        return { latitude: addr.latitude, longitude: addr.longitude };
+    if (checkoutAddr) {
+      const stillHere = matchSavedAddressIdNearCoords(
+        [checkoutAddr],
+        pin.latitude,
+        pin.longitude,
+        SAME_PLACE_KM
+      );
+      if (stillHere != null) {
+        return { latitude: checkoutAddr.latitude, longitude: checkoutAddr.longitude };
       }
     }
   }
 
-  return listingCoords;
+  return pin;
 }

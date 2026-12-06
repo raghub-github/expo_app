@@ -11,8 +11,8 @@ import { MerchantDarkPalette, useMerchantUiDark } from "@/features/merchant-deta
 
 export const STORE_MERCHANT_SHEET_H_MARGIN = 12;
 export const STORE_MERCHANT_SHEET_BOTTOM_GAP = 8;
-export const MERCHANT_CART_CONTINUE_GREEN = StoreTheme.cartAction;
-export const MERCHANT_CART_CONTINUE_GREEN_PRESSED = StoreTheme.cartActionPressed;
+export const MERCHANT_CART_CONTINUE_GREEN = "#0E6B36";
+export const MERCHANT_CART_CONTINUE_GREEN_PRESSED = "#0A5529";
 export const MERCHANT_CART_CONTINUE_PINK = "#E23744";
 export const MERCHANT_CART_CONTINUE_PINK_PRESSED = "#CB202D";
 
@@ -343,14 +343,14 @@ export function MerchantMenuCartSheet({
               totalCount={totalCount}
               accentColor={continueBg}
             />
-            <AppText style={styles.itemCountText} numberOfLines={1}>
+            <AppText bold style={styles.itemCountText} numberOfLines={1}>
               {isStoreClosed ? closedTitle : itemLabel}
             </AppText>
           </View>
 
           {!isStoreClosed ? (
             <View style={styles.continueRight}>
-              <AppText style={styles.continueLabel}>Continue</AppText>
+              <AppText bold style={styles.continueLabel}>Continue</AppText>
               <Ionicons name="chevron-forward" size={17} color="#FFFFFF" />
             </View>
           ) : null}
@@ -482,7 +482,7 @@ const styles = StyleSheet.create({
   itemCountText: {
     flexShrink: 1,
     fontSize: 15,
-    fontWeight: "700",
+    fontWeight: "800",
     color: "#FFFFFF",
   },
   continueRight: {

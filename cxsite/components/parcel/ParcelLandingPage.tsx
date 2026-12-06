@@ -11,7 +11,6 @@ import AppDownloadModal from '@/components/common/AppDownloadModal'
 import AppLinkSentToast from '@/components/common/AppLinkSentToast'
 import AppAssetImage from '@/components/common/AppAssetImage'
 import GatiMitraLogo from '@/components/common/GatiMitraLogo'
-import Footer from '@/components/layout/Footer'
 import { useAppAssetUrl } from '@/components/providers/AppAssetsProvider'
 import { CX } from '@/lib/appAssetKeys'
 import {
@@ -515,7 +514,6 @@ export default function ParcelLandingPage() {
         </div>
       </section>
 
-      <Footer />
 
       <AuthModal isOpen={isAuthModalOpen} onClose={() => setIsAuthModalOpen(false)} />
       <UserProfileModal isOpen={isProfileModalOpen} onClose={() => setIsProfileModalOpen(false)} />

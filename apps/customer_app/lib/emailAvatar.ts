@@ -242,16 +242,17 @@ export function markAvatarUriPrefetched(uri: string | null | undefined): void {
   if (trimmed) prefetchedAvatarUris.add(trimmed);
 }
 
-export function prefetchEmailAvatar(profile: Pick<UserProfile, "email" | "is_email_verified" | "profile_image_url">) {
-  const stored = resolveStoredProfileAvatarUri(profile.profile_image_url);
-  if (stored && !prefetchedAvatarUris.has(stored)) {
-    prefetchedAvatarUris.add(stored);
-    void Image.prefetch(stored, { cachePolicy: "memory-disk" }).catch(() => {});
-  }
-
-  if (!profile.is_email_verified || !profile.email?.trim()) return;
-  const uri = pickVerifiedEmailAvatarUrl(profile.email, profile.profile_image_url);
+function warmAvatarUri(uri: string | null): void {
   if (!uri || prefetchedAvatarUris.has(uri)) return;
-  prefetchedAvatarUris.add(uri);
-  void Image.prefetch(uri, { cachePolicy: "memory-disk" }).catch(() => {});
+  void Image.prefetch(uri, { cachePolicy: "memory-disk" })
+    .then(() => {
+      prefetchedAvatarUris.add(uri);
+    })
+    .catch(() => {});
+}
+
+export function prefetchEmailAvatar(profile: Pick<UserProfile, "email" | "is_email_verified" | "profile_image_url">) {
+  warmAvatarUri(resolveStoredProfileAvatarUri(profile.profile_image_url));
+  if (!profile.is_email_verified || !profile.email?.trim()) return;
+  warmAvatarUri(pickVerifiedEmailAvatarUrl(profile.email, profile.profile_image_url));
 }

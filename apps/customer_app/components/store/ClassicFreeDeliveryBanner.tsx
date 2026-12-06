@@ -5,7 +5,6 @@
 import { StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { AppText } from "@/components/AppText";
-import { GatiMitraColors } from "@/constants/gatimitra";
 
 type Props = {
   label?: string;
@@ -18,7 +17,7 @@ export function ClassicFreeDeliveryBanner({
     <View style={styles.wrap} accessibilityRole="text">
       <View style={styles.ribbon}>
         <Ionicons name="bicycle" size={16} color="#FFFFFF" />
-        <AppText style={styles.text} numberOfLines={1}>
+        <AppText bold style={styles.text} numberOfLines={1}>
           {label}
         </AppText>
       </View>
@@ -38,15 +37,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: GatiMitraColors.deepMintStart,
+    backgroundColor: "#0E6B36",
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
   text: {
     color: "#FFFFFF",
-    fontSize: 13,
-    fontWeight: "700",
+    fontSize: 14,
+    fontWeight: "800",
     textAlign: "center",
   },
 });

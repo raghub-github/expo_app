@@ -134,10 +134,10 @@ export function resolveDeliveryLocationLabel(options: {
     );
     if (nearId != null) {
       const saved = addresses.find((a) => a.id === nearId);
-      const savedFull = saved?.fullAddress?.trim();
-      if (savedFull && !isRawCoordinateText(savedFull)) return savedFull;
       const label = saved?.label?.trim();
       if (label && !isRawCoordinateText(label)) return label;
+      const savedFull = saved?.fullAddress?.trim();
+      if (savedFull && !isRawCoordinateText(savedFull)) return savedFull;
     }
   }
 

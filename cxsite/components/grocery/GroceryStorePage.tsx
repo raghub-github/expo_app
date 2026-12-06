@@ -6,7 +6,6 @@ import Link from 'next/link'
 import GroceryCategoryBar from '@/components/grocery/GroceryCategoryBar'
 import GroceryHeroBanner from '@/components/grocery/GroceryHeroBanner'
 import GroceryProductCard, { type GroceryProduct } from '@/components/grocery/GroceryProductCard'
-import Footer from '@/components/layout/Footer'
 import OrderHeader from '@/components/order/OrderHeader'
 import StorePageSkeleton from '@/components/restaurant/StorePageSkeleton'
 import { buildGroceryCategoryList } from '@/lib/groceryCategoryMeta'
@@ -232,7 +231,6 @@ export default function GroceryStorePage({
           To order groceries, download the GatiMitra customer app — web checkout coming soon.
         </p>
       </main>
-      <Footer />
     </div>
   )
 }

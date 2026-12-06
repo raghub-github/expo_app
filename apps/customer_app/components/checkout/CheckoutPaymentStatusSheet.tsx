@@ -22,14 +22,13 @@ import { StoreFonts } from "@/constants/storeTypography";
 import { useModalSheetBottomInset } from "@/hooks/useModalSheetBottomInset";
 import { upiAppDisplayName } from "@/lib/openUpiApp";
 
-/** Matches checkout Place Order CTA — accent only, not a full-green sheet. */
-const CTA_GREEN = "#137243";
-const SURFACE = "#FFFFFF";
-const BODY_BG = "#F7F8F7";
-const TRACK = "#E6EAE7";
-const TEXT = "#111827";
+const INK = "#3F4248";
+const SURFACE = "#F3F4F6";
+const BODY_BG = "#ECEEF1";
+const TRACK = "#D1D5DB";
+const TEXT = "#1F2937";
 const TEXT_MUTED = "#6B7280";
-const ICON_TILE = "#EEF2EF";
+const ICON_TILE = "#E5E7EB";
 
 export type CheckoutPaymentStatusPhase =
   | "preparing"
@@ -49,6 +48,8 @@ type Props = {
   paymentLogoKey?: string | null;
   paymentMethodLabel?: string | null;
   amountInr?: number | null;
+  /** Pre-GatiCash payable. Shown struck through instead of ₹0 when the wallet covers the bill. */
+  strikeAmountInr?: number | null;
   savedAmountInr?: number | null;
   storeName?: string | null;
   deliveryType?: "delivery" | "self_pickup";
@@ -85,6 +86,7 @@ export function CheckoutPaymentStatusSheet({
   paymentLogoKey = null,
   paymentMethodLabel = null,
   amountInr = null,
+  strikeAmountInr = null,
   savedAmountInr = null,
   storeName = null,
   deliveryType = "delivery",
@@ -96,6 +98,10 @@ export function CheckoutPaymentStatusSheet({
   const { eyebrow, title } = phaseHeadline(phase, deliveryType, upiApp);
   const amountLabel =
     amountInr != null && Number.isFinite(amountInr) ? `₹${formatInr(amountInr)}` : null;
+  const strikeLabel =
+    strikeAmountInr != null && Number.isFinite(strikeAmountInr) && strikeAmountInr > 0.005
+      ? `₹${formatInr(strikeAmountInr)}`
+      : null;
   const savedLabel =
     savedAmountInr != null && Number.isFinite(savedAmountInr) && savedAmountInr > 0.005
       ? `₹${formatInr(savedAmountInr)}`
@@ -198,8 +204,8 @@ export function CheckoutPaymentStatusSheet({
             <View style={styles.artTile}>
               <MaterialCommunityIcons
                 name={deliveryType === "self_pickup" ? "shopping-outline" : "moped"}
-                size={30}
-                color={CTA_GREEN}
+                size={26}
+                color="#111827"
               />
             </View>
             <View style={styles.artBadge}>
@@ -241,9 +247,21 @@ export function CheckoutPaymentStatusSheet({
             <View style={styles.payRowMain}>
               <AppText style={styles.payLabel} bold>
                 To pay:{" "}
-                <AppText style={styles.payAmount} bold>
-                  {amountLabel ?? "—"}
-                </AppText>
+                {strikeLabel ? (
+                  <>
+                    <AppText style={styles.payStrike} bold>
+                      {strikeLabel}
+                    </AppText>
+                    {"  "}
+                    <AppText style={styles.payAmount} bold>
+                      {amountLabel ?? "₹0"}
+                    </AppText>
+                  </>
+                ) : (
+                  <AppText style={styles.payAmount} bold>
+                    {amountLabel ?? "—"}
+                  </AppText>
+                )}
               </AppText>
               <View style={styles.methodPill}>
                 <CheckoutPaymentMethodLogo
@@ -263,7 +281,7 @@ export function CheckoutPaymentStatusSheet({
                 <Ionicons name="wallet-outline" size={18} color={TEXT} />
               </View>
               <AppText style={styles.savedText} bold>
-                Saved <AppText style={styles.savedAmount} bold>{savedLabel}</AppText>
+                You saved <AppText style={styles.savedAmount} bold>{savedLabel}</AppText> on this order
               </AppText>
             </View>
           ) : null}
@@ -312,7 +330,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    backgroundColor: "#3F3D89",
+    backgroundColor: "#4B5563",
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     paddingVertical: 14,
@@ -341,56 +359,60 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 20,
-    paddingTop: 18,
-    paddingBottom: 20,
-    minHeight: 96,
-    backgroundColor: CTA_GREEN,
-    borderTopLeftRadius: 0,
-    borderTopRightRadius: 0,
+    paddingTop: 16,
+    paddingBottom: 16,
+    backgroundColor: "#FFFFFF",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "#E5E7EB",
   },
   headerTextCol: {
     flex: 1,
     paddingRight: 12,
   },
   eyebrow: {
-    fontSize: 16,
+    fontSize: 13,
+    lineHeight: 18,
     fontFamily: StoreFonts.loraBold,
-    color: "rgba(255,255,255,0.95)",
-    marginBottom: 4,
+    color: "#6B7280",
+    letterSpacing: 0.6,
+    textTransform: "uppercase",
+    marginBottom: 2,
   },
   headerTitle: {
-    fontSize: 30,
-    lineHeight: 36,
+    fontSize: 26,
+    lineHeight: 32,
     fontFamily: StoreFonts.loraBold,
-    color: "#FFFFFF",
-    letterSpacing: -0.4,
+    color: "#111827",
+    letterSpacing: -0.3,
   },
   headerArt: {
-    width: 70,
-    height: 70,
+    width: 64,
+    height: 64,
     alignItems: "center",
     justifyContent: "center",
   },
   artTile: {
-    width: 56,
-    height: 56,
-    borderRadius: 14,
-    backgroundColor: "#FFFFFF",
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    backgroundColor: "#F3F4F6",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
     alignItems: "center",
     justifyContent: "center",
   },
   artBadge: {
     position: "absolute",
-    right: 0,
+    right: 2,
     bottom: 2,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: "#EA580C",
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: "#374151",
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 2,
-    borderColor: CTA_GREEN,
+    borderColor: "#FFFFFF",
   },
   body: {
     backgroundColor: BODY_BG,
@@ -425,7 +447,7 @@ const styles = StyleSheet.create({
   },
   storeName: {
     fontFamily: StoreFonts.loraBold,
-    color: CTA_GREEN,
+    color: "#374151",
   },
   addressText: {
     fontSize: 13,
@@ -456,22 +478,27 @@ const styles = StyleSheet.create({
     fontFamily: StoreFonts.loraBold,
     color: TEXT,
   },
+  payStrike: {
+    fontFamily: StoreFonts.loraBold,
+    color: TEXT_MUTED,
+    textDecorationLine: "line-through",
+  },
   methodPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "#F5F3FF",
+    backgroundColor: "#F3F4F6",
     paddingHorizontal: 10,
     paddingVertical: 7,
-    borderRadius: 999,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: "#DDD6FE",
+    borderColor: "#D1D5DB",
     maxWidth: "52%",
   },
   methodPillText: {
     fontSize: 12,
     fontFamily: StoreFonts.loraBold,
-    color: "#5B21B6",
+    color: "#374151",
     flexShrink: 1,
   },
   savedText: {
@@ -482,7 +509,7 @@ const styles = StyleSheet.create({
   },
   savedAmount: {
     fontFamily: StoreFonts.loraBold,
-    color: CTA_GREEN,
+    color: "#374151",
   },
   footer: {
     marginTop: 8,
@@ -497,6 +524,6 @@ const styles = StyleSheet.create({
   progressFill: {
     height: "100%",
     borderRadius: 999,
-    backgroundColor: CTA_GREEN,
+    backgroundColor: INK,
   },
 });

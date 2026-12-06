@@ -328,6 +328,34 @@ function mapBillingToResponse(b: BillingResult, snapshot?: Record<string, unknow
   };
 }
 
+const billInflight = new Map<string, Promise<unknown>>();
+const billResultCache = new Map<string, { at: number; body: unknown }>();
+const BILL_RESULT_TTL_MS = 20_000;
+
+/**
+ * Checkout often drops the socket while calculate is still running, then posts again.
+ * Share that in-flight work and keep a short success cache so the retry is the same bill,
+ * not a second full pricing pass.
+ */
+function shareCustomerBill<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const cached = billResultCache.get(key);
+  if (cached && Date.now() - cached.at < BILL_RESULT_TTL_MS) {
+    return Promise.resolve(cached.body as T);
+  }
+  const pending = billInflight.get(key);
+  if (pending) return pending as Promise<T>;
+  const job = run()
+    .then((body) => {
+      billResultCache.set(key, { at: Date.now(), body });
+      return body;
+    })
+    .finally(() => {
+      if (billInflight.get(key) === job) billInflight.delete(key);
+    });
+  billInflight.set(key, job);
+  return job;
+}
+
 export async function billingRoutes(app: FastifyInstance) {
   /** Cheap poll target so an open checkout can refetch the moment Super Admin toggles a rule. */
   app.get(
@@ -578,44 +606,72 @@ export async function billingRoutes(app: FastifyInstance) {
         }
       }
 
-      const result = await computeBillForOrder(db, {
-        customerId: Number(customerPk),
-        merchantId: body.merchantId,
-        items: norm.items,
-        ...(addressIdNum != null ? { addressId: addressIdNum } : {}),
-        ...(addressIdNum == null && hasDrop
-          ? { dropLat: body.dropLat, dropLon: body.dropLon }
-          : {}),
-        tipAmount: body.tipAmount,
-        donationAmount: body.donationAmount,
-        couponCode: body.couponCode,
-        pickupLat: body.pickupLat,
-        pickupLon: body.pickupLon,
-        serviceType: body.serviceType,
-        cityName: body.cityName ?? null,
-        livePincode: body.pincode ?? null,
-        liveState: body.stateName ?? null,
-        userSegment: body.userSegment,
-        subscriptionOptIn: body.subscriptionOptIn,
-        subscriptionPlanId: body.subscriptionPlanId,
-        subscriptionBillingCycle: body.subscriptionBillingCycle,
-        checkoutAudience: body.checkoutAudience,
-        couponRedemptionsByUser: body.couponRedemptionsByUser,
-        deliveryType: body.deliveryType,
-        selectedPlatformOfferId: body.selectedPlatformOfferId ?? null,
-        selectedMerchantOfferId: body.selectedMerchantOfferId ?? null,
-        forceNoAutoOffer: body.forceNoAutoOffer,
-        parcelWeightKg: body.parcelWeightKg ?? null,
-        parcelSpeed: body.parcelSpeed ?? null,
-        parcelScope: body.parcelScope ?? null,
-        paymentMode: body.paymentMode ?? null,
+      const billKey = [
+        customerPk,
+        body.merchantId,
+        addressIdNum ?? "",
+        body.dropLat ?? "",
+        body.dropLon ?? "",
+        body.deliveryType ?? "",
+        body.tipAmount ?? 0,
+        body.donationAmount ?? 0,
+        body.couponCode ?? "",
+        body.selectedPlatformOfferId ?? "",
+        body.selectedMerchantOfferId ?? "",
+        body.forceNoAutoOffer ? 1 : 0,
+        body.subscriptionOptIn ? 1 : 0,
+        norm.items
+          .map((item) => `${item.menuItemId}:${item.quantity}:${item.basePrice}`)
+          .join(","),
+      ].join("|");
+
+      const payload = await shareCustomerBill(billKey, async () => {
+        const result = await computeBillForOrder(db, {
+          customerId: Number(customerPk),
+          merchantId: body.merchantId,
+          items: norm.items,
+          ...(addressIdNum != null ? { addressId: addressIdNum } : {}),
+          ...(addressIdNum == null && hasDrop
+            ? { dropLat: body.dropLat, dropLon: body.dropLon }
+            : {}),
+          tipAmount: body.tipAmount,
+          donationAmount: body.donationAmount,
+          couponCode: body.couponCode,
+          pickupLat: body.pickupLat,
+          pickupLon: body.pickupLon,
+          serviceType: body.serviceType,
+          cityName: body.cityName ?? null,
+          livePincode: body.pincode ?? null,
+          liveState: body.stateName ?? null,
+          userSegment: body.userSegment,
+          subscriptionOptIn: body.subscriptionOptIn,
+          subscriptionPlanId: body.subscriptionPlanId,
+          subscriptionBillingCycle: body.subscriptionBillingCycle,
+          checkoutAudience: body.checkoutAudience,
+          couponRedemptionsByUser: body.couponRedemptionsByUser,
+          deliveryType: body.deliveryType,
+          selectedPlatformOfferId: body.selectedPlatformOfferId ?? null,
+          selectedMerchantOfferId: body.selectedMerchantOfferId ?? null,
+          forceNoAutoOffer: body.forceNoAutoOffer,
+          parcelWeightKg: body.parcelWeightKg ?? null,
+          parcelSpeed: body.parcelSpeed ?? null,
+          parcelScope: body.parcelScope ?? null,
+          paymentMode: body.paymentMode ?? null,
+        });
+        if (!result.ok) {
+          return { ok: false as const, error: result.code, message: result.message };
+        }
+        return {
+          ok: true as const,
+          body: mapBillingToResponse(result.billing, result.snapshot as Record<string, unknown>),
+        };
       });
 
-      if (!result.ok) {
-        return reply.status(400).send({ error: result.code, message: result.message });
+      if (!payload.ok) {
+        return reply.status(400).send({ error: payload.error, message: payload.message });
       }
 
-      return reply.send(mapBillingToResponse(result.billing, result.snapshot as Record<string, unknown>));
+      return reply.send(payload.body);
     }
   );
 

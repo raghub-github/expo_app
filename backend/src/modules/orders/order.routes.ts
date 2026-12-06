@@ -14,6 +14,7 @@ import { getStoreRatingsForStores } from "../merchants/merchant-store-ratings.js
 import { auth } from "../../plugins/auth.js";
 import {
   createPendingOrder,
+  failAbandonedCheckout,
   finalizeOrder,
   orderLinePricingFieldsFromSnapshot,
 } from "./order.placement.service.js";
@@ -1353,6 +1354,7 @@ export async function orderRoutes(app: FastifyInstance) {
           result.code === "ZERO_PAYABLE_WITHOUT_WALLET" ||
           result.code === "WALLET_DEBIT_FAILED" ||
           result.code === "PAYMENT_NOT_VERIFIED" ||
+          result.code === "PENDING_ORDER_FAILED" ||
           result.code === "INVALID_ADDRESS_DATA" ||
           result.code === "INVALID_CART_DATA"
             ? 400
@@ -1506,6 +1508,91 @@ export async function orderRoutes(app: FastifyInstance) {
         paymentConfirmBy: row.paymentConfirmBy ? row.paymentConfirmBy.toISOString() : null,
         ...(row.paymentFailureMessage ? { message: row.paymentFailureMessage } : {}),
       });
+    }
+  );
+
+  /**
+   * Same as /pending/:pendingId/fail, but the client may only have the
+   * idempotency key if it aborted before the create response arrived.
+   */
+  app.post(
+    "/pending/abandon",
+    {
+      schema: {
+        body: z.object({
+          pendingId: z.string().min(1).optional(),
+          idempotencyKey: z.string().min(1).optional(),
+        }),
+        response: {
+          200: z.object({ success: z.boolean(), paymentState: z.string() }),
+          404: z.object({ error: z.string(), message: z.string() }),
+        },
+      },
+    },
+    async (req, reply) => {
+      const sub = req.auth?.sub;
+      if (!sub || req.auth?.role !== "customer") {
+        return reply.status(404).send({ error: "NOT_FOUND", message: "Pending order not found." });
+      }
+      const db = getDb();
+      const [customerRow] = await db
+        .select({ id: customers.id })
+        .from(customers)
+        .where(eq(customers.customerId, sub))
+        .limit(1);
+      const customerPk = customerRow?.id ?? null;
+      if (customerPk === null) {
+        return reply.status(404).send({ error: "NOT_FOUND", message: "Pending order not found." });
+      }
+      const body = req.body as { pendingId?: string; idempotencyKey?: string };
+      const result = await failAbandonedCheckout(db, {
+        pendingId: body.pendingId,
+        idempotencyKey: body.idempotencyKey,
+        customerId: customerPk,
+      });
+      if (!result.ok) {
+        return reply.status(404).send({ error: "NOT_FOUND", message: "Pending order not found." });
+      }
+      return reply.send({ success: true, paymentState: result.paymentState });
+    }
+  );
+
+  /**
+   * Customer closed the placing sheet. Marks a still-open pending row FAILED
+   * (GatiCash reason when the wallet covered the bill). Finalized rows are left alone.
+   */
+  app.post(
+    "/pending/:pendingId/fail",
+    {
+      schema: {
+        params: z.object({ pendingId: z.string().min(1) }),
+        response: {
+          200: z.object({ success: z.boolean(), paymentState: z.string() }),
+          404: z.object({ error: z.string(), message: z.string() }),
+        },
+      },
+    },
+    async (req, reply) => {
+      const sub = req.auth?.sub;
+      if (!sub || req.auth?.role !== "customer") {
+        return reply.status(404).send({ error: "NOT_FOUND", message: "Pending order not found." });
+      }
+      const db = getDb();
+      const [customerRow] = await db
+        .select({ id: customers.id })
+        .from(customers)
+        .where(eq(customers.customerId, sub))
+        .limit(1);
+      const customerPk = customerRow?.id ?? null;
+      if (customerPk === null) {
+        return reply.status(404).send({ error: "NOT_FOUND", message: "Pending order not found." });
+      }
+      const { pendingId } = req.params as { pendingId: string };
+      const result = await failAbandonedCheckout(db, { pendingId, customerId: customerPk });
+      if (!result.ok) {
+        return reply.status(404).send({ error: "NOT_FOUND", message: "Pending order not found." });
+      }
+      return reply.send({ success: true, paymentState: result.paymentState });
     }
   );
 

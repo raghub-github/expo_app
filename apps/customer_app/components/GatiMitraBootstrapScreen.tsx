@@ -1,5 +1,5 @@
 /**
- * Approved launch splash — full-bleed mint + large Lora Bold wordmark + tagline.
+ * Approved launch splash — full-bleed mint + Poppins Black wordmark + tagline.
  *
  * Native cold-start shows the same `splash-brand.png` via AppTheme windowBackground
  * (`withBrandedNativeSplash`) before JS runs. This screen continues that brand until

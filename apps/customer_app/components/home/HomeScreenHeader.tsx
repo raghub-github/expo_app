@@ -3,7 +3,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { HOME_HEADER_BELOW_STATUS_GAP, resolveTopSafeInset } from "@/constants/layout";
 import { GatiMitraColors } from "@/constants/gatimitra";
-import { HOME_DARK } from "@/constants/homeDarkTheme";
+import { HOME_COLD_START_BG, HOME_LIGHT } from "@/constants/homeDarkTheme";
 import type { CustomerWeatherContext } from "@/services/weather.service";
 import { GatiCashHeaderPill } from "@/components/home/GatiCashHeaderPill";
 import { AppText } from "@/components/AppText";
@@ -14,11 +14,13 @@ const PAD = 16;
 /** Same content width as header row (pin → action icons). */
 const CONTENT_W = SCREEN_W - PAD * 2;
 
-const TITLE = HOME_DARK.text;
-const WEATHER_BORDER = HOME_DARK.border;
+const TITLE = HOME_LIGHT.text;
+const WEATHER_BORDER = HOME_LIGHT.border;
 const GREEN = GatiMitraColors.splashMint;
-const GREEN_TEXT = GatiMitraColors.splashMint;
-const PAGE_BG = HOME_DARK.page;
+/** State line — a step darker than the pin so "Haryana" reads clearly. */
+const GREEN_TEXT = "#0F766E";
+const PAGE_BG = HOME_LIGHT.page;
+const LIGHT_TEXT = HOME_LIGHT.text;
 
 type Props = {
   locationPrimary: string;
@@ -108,6 +110,7 @@ export function HomeLocationHeader({
   onLocationPress,
   onNotificationPress,
   skeleton = false,
+  light = true,
 }: Pick<
   Props,
   | "locationPrimary"
@@ -115,21 +118,24 @@ export function HomeLocationHeader({
   | "notificationBadgeCount"
   | "onLocationPress"
   | "onNotificationPress"
-> & { skeleton?: boolean }) {
+> & { skeleton?: boolean; light?: boolean }) {
+  void notificationBadgeCount;
+  void onNotificationPress;
   const insets = useSafeAreaInsets();
   const iconFontsLoaded = useIoniconsReady();
   // Exactly the status-bar inset — no extra chrome band. Row aligns to the top
   // so location text sits flush under the clock (icon buttons no longer center-pad it down).
   const topPad = resolveTopSafeInset(insets.top) + HOME_HEADER_BELOW_STATUS_GAP;
-  const showBadge = notificationBadgeCount != null && notificationBadgeCount > 0;
 
   // Never replace wallet / notification with skeleton — icons stay preloaded and visible.
   // Location text may still show a soft placeholder while address resolves.
   const primaryLabel = locationPrimary?.trim() || "Detecting location…";
   const secondaryLabel = locationSecondary?.trim() || (skeleton ? " " : "");
 
+  const titleColor = light ? LIGHT_TEXT : TITLE;
+
   return (
-    <View style={styles.headerBlock}>
+    <View style={[styles.headerBlock, light && styles.headerBlockLight]}>
       <View style={[styles.topRow, { paddingTop: topPad }]}>
         <TouchableOpacity style={styles.locationBlock} activeOpacity={0.82} onPress={onLocationPress}>
           {iconFontsLoaded ? (
@@ -140,13 +146,17 @@ export function HomeLocationHeader({
 
           <View style={styles.locationTextBlock}>
             <View style={styles.locationTitleRow}>
-              <AppText style={styles.locationPrimary} numberOfLines={1} ellipsizeMode="tail">
+              <AppText
+                style={[styles.locationPrimary, light && styles.locationPrimaryLight]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 {primaryLabel}
               </AppText>
               {iconFontsLoaded ? (
-                <Ionicons name="chevron-down" size={15} color={TITLE} style={styles.locationChevron} />
+                <Ionicons name="chevron-down" size={15} color={titleColor} style={styles.locationChevron} />
               ) : (
-                <View style={styles.chevronFallback} />
+                <View style={[styles.chevronFallback, light && { borderColor: LIGHT_TEXT }]} />
               )}
             </View>
             {secondaryLabel ? (
@@ -161,26 +171,7 @@ export function HomeLocationHeader({
         </TouchableOpacity>
 
         <View style={styles.headerIcons}>
-          <GatiCashHeaderPill dark />
-          <TouchableOpacity
-            style={styles.iconBtn}
-            activeOpacity={0.75}
-            onPress={onNotificationPress}
-            accessibilityLabel="Notifications"
-          >
-            {iconFontsLoaded ? (
-              <Ionicons name="notifications-outline" size={18} color={TITLE} />
-            ) : (
-              <View style={styles.bellFallback} />
-            )}
-            {showBadge ? (
-              <View style={styles.badge}>
-                <AppText style={styles.badgeText}>
-                  {notificationBadgeCount! > 9 ? "9+" : notificationBadgeCount}
-                </AppText>
-              </View>
-            ) : null}
-          </TouchableOpacity>
+          <GatiCashHeaderPill dark={!light} />
         </View>
       </View>
     </View>
@@ -219,7 +210,7 @@ export function HomeWeatherBanner({
 
           <View style={styles.weatherRight}>
             <AppText style={styles.weatherPromo}>{promo}</AppText>
-            <Ionicons name="chevron-forward" size={14} color={HOME_DARK.textDim} />
+            <Ionicons name="chevron-forward" size={14} color={HOME_LIGHT.textDim} />
           </View>
         </TouchableOpacity>
         </View>
@@ -237,13 +228,13 @@ export function HomeWeatherBanner({
       <View style={styles.weatherWrap}>
         <View style={[styles.weatherBanner, styles.weatherSkeleton]} accessibilityLabel="Loading weather">
           <View style={styles.weatherLeft}>
-            <GMSkeleton dark style={styles.skeletonIcon} />
-            <GMSkeleton dark style={styles.skeletonTemp} />
-            <GMSkeleton dark style={styles.skeletonLabel} />
+            <GMSkeleton style={styles.skeletonIcon} />
+            <GMSkeleton style={styles.skeletonTemp} />
+            <GMSkeleton style={styles.skeletonLabel} />
           </View>
           <View style={styles.weatherDivider} />
           <View style={styles.weatherRight}>
-            <GMSkeleton dark style={styles.skeletonPromo} />
+            <GMSkeleton style={styles.skeletonPromo} />
           </View>
         </View>
       </View>
@@ -283,18 +274,35 @@ const styles = StyleSheet.create({
     width: "100%",
     backgroundColor: PAGE_BG,
     paddingHorizontal: PAD,
-    paddingBottom: 2,
+    paddingBottom: 8,
     zIndex: 10,
+    overflow: "hidden",
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
+  },
+  headerBlockLight: {
+    backgroundColor: PAGE_BG,
+  },
+  locationPrimaryLight: {
+    color: LIGHT_TEXT,
+  },
+  iconBtnLight: {
+    backgroundColor: "#FFFFFF",
+    borderColor: "rgba(20, 80, 70, 0.12)",
+  },
+  badgeLight: {
+    borderColor: HOME_COLD_START_BG,
   },
   weatherShell: {
     width: "100%",
     minHeight: 34,
-    backgroundColor: PAGE_BG,
+    backgroundColor: "transparent",
   },
   weatherWrap: {
     width: "100%",
     paddingHorizontal: PAD,
-    paddingTop: 2,
+    paddingTop: 12,
     paddingBottom: 10,
     alignItems: "flex-start",
   },
@@ -371,13 +379,13 @@ const styles = StyleSheet.create({
     width: 5,
     height: 5,
     borderRadius: 2.5,
-    backgroundColor: GREEN,
+    backgroundColor: GREEN_TEXT,
     marginRight: 5,
   },
   locationSecondary: {
     flexShrink: 1,
     fontSize: 12,
-    fontWeight: "500",
+    fontWeight: "700",
     color: GREEN_TEXT,
   },
   headerIcons: {
@@ -390,9 +398,9 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: HOME_DARK.iconChip,
+    backgroundColor: HOME_LIGHT.iconChip,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: HOME_DARK.border,
+    borderColor: HOME_LIGHT.border,
     alignItems: "center",
     justifyContent: "center",
     shadowOpacity: 0,
@@ -424,12 +432,16 @@ const styles = StyleSheet.create({
     maxWidth: CONTENT_W,
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: HOME_DARK.weather,
+    backgroundColor: "#D5D1C8",
     borderWidth: 1,
-    borderColor: WEATHER_BORDER,
+    borderColor: "rgba(72, 64, 52, 0.16)",
     borderRadius: 999,
-    paddingVertical: 7,
-    paddingHorizontal: 12,
+    paddingVertical: 8,
+    paddingLeft: 8,
+    paddingRight: 12,
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
   },
   weatherLeft: {
     flexDirection: "row",
@@ -437,28 +449,32 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   weatherIcon: {
-    fontSize: 19,
-    lineHeight: 22,
-    marginRight: 5,
+    fontSize: 16,
+    lineHeight: 20,
+    marginRight: 6,
+    overflow: "hidden",
+    borderRadius: 12,
+    paddingHorizontal: 2,
+    paddingVertical: 1,
   },
   weatherTemp: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: "800",
-    color: TITLE,
+    color: "#111111",
     marginRight: 6,
     letterSpacing: -0.4,
     flexShrink: 0,
   },
   weatherLabel: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: TITLE,
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#1C2430",
     flexShrink: 0,
   },
   weatherDivider: {
     width: 1,
     height: 16,
-    backgroundColor: HOME_DARK.border,
+    backgroundColor: HOME_LIGHT.border,
     marginHorizontal: 8,
     flexShrink: 0,
   },
@@ -468,14 +484,14 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   weatherPromo: {
-    fontSize: 11,
-    fontWeight: "500",
-    color: HOME_DARK.textMuted,
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#3F4A45",
     marginRight: 4,
     flexShrink: 0,
   },
   weatherSkeleton: {
-    backgroundColor: HOME_DARK.weather,
+    backgroundColor: "#D5D1C8",
   },
   skeletonIcon: {
     width: 20,

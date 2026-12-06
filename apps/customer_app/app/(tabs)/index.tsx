@@ -11,6 +11,9 @@ import {
   RefreshControl,
   AppState,
   InteractionManager,
+  LayoutAnimation,
+  Platform,
+  UIManager,
   type AppStateStatus,
 } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
@@ -19,8 +22,12 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { StatusBar } from "expo-status-bar";
 import { GatiMitraColors } from "@/constants/gatimitra";
-import { resolveCustomerBottomNavHeight } from "@/constants/layout";
-import { HOME_DARK } from "@/constants/homeDarkTheme";
+import {
+  HOME_HEADER_BELOW_STATUS_GAP,
+  resolveCustomerBottomNavHeight,
+  resolveTopSafeInset,
+} from "@/constants/layout";
+import { HOME_COLD_START_BG } from "@/constants/homeDarkTheme";
 import { applyHomeStatusBarChrome } from "@/lib/applyHomeStatusBar";
 import { NATURAL_VERTICAL_SCROLL_PROPS } from "@/lib/naturalScrollProps";
 import { HomeLocationHeader, HomeWeatherBanner } from "@/components/home/HomeScreenHeader";
@@ -29,6 +36,7 @@ import {
   HomeLocationHeaderSkeleton,
 } from "@/components/home/HomeTabSkeletons";
 import { HomeServicesRow } from "@/components/home/HomeServicesRow";
+import { HomeTopStoresNearYou, useTopStoresNearYou } from "@/components/home/HomeTopStoresNearYou";
 import { HomePromoCarousel } from "@/components/home/HomePromoCarousel";
 import { HomeBrandBanner } from "@/components/home/HomeBrandBanner";
 import { HomeAdsStrip } from "@/components/HomeAdsStrip";
@@ -49,6 +57,7 @@ import {
   resolveHomeWeatherQueryParams,
 } from "@/lib/weather-location";
 import { resolveDeliveryLocationLabel } from "@/lib/resolveDeliveryLocationLabel";
+import { CURRENT_LOCATION_BADGE_RADIUS_M, distanceMeters } from "@/lib/addressGeo";
 import { useAddresses } from "@/hooks/useAddresses";
 import { normalizeOfferLocationParams } from "@/lib/featuredOfferGeo";
 import { reloadCustomerAppAssets, useAppAssetsStore } from "@/store/appAssetsStore";
@@ -68,12 +77,19 @@ import { enqueueImagePrefetchFront } from "@/lib/prefetchQueue";
 import { useHomeSkeletonFlags } from "@/hooks/useHomeSkeletonFlags";
 import { homeSkeletonLog } from "@/lib/homeSkeletonTelemetry";
 
-/** Tabs Home — softer dark shell (not pure black). */
-const PAGE_BG = HOME_DARK.page;
-const STATUS_CHROME = HOME_DARK.page;
+if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
+
+/** Tabs Home — mint cream, dark text. */
+const PAGE_BG = HOME_COLD_START_BG;
+const STATUS_CHROME = HOME_COLD_START_BG;
 export default function HomeScreen() {
   useTabScreenDebug("index");
   const insets = useAppSafeAreaInsets();
+  const headerClearance =
+    resolveTopSafeInset(insets.top) + HOME_HEADER_BELOW_STATUS_GAP + 50;
+  const [headerH, setHeaderH] = useState(headerClearance);
   const router = useRouter();
   const queryClient = useQueryClient();
   const isFocused = useIsFocused();
@@ -217,12 +233,41 @@ export default function HomeScreen() {
     () => ({ ...enabledServices, grocery: groceryEnabled }),
     [enabledServices, groceryEnabled]
   );
+  const { noStores: noNearbyStores, stores: nearbyStores } = useTopStoresNearYou();
+  const homeLayoutKey = `${noNearbyStores ? "grid" : "rail"}:${nearbyStores.length}`;
+  const homeLayoutKeyRef = useRef<string | null>(null);
+  if (homeLayoutKeyRef.current == null) {
+    homeLayoutKeyRef.current = homeLayoutKey;
+  } else if (homeLayoutKeyRef.current !== homeLayoutKey) {
+    homeLayoutKeyRef.current = homeLayoutKey;
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+  }
   const { accountBlocks } = useCustomerServiceBlocks();
   const weatherParams = useMemo(
     () => (coords ? resolveHomeWeatherQueryParams(address, coords) : { lat: undefined, lng: undefined }),
     [address, coords]
   );
+  const nearbySaved = useMemo(() => {
+    if (!coords || addresses.length === 0) return null;
+    let best: { id: number; distance: number } | null = null;
+    for (const addr of addresses) {
+      if (!Number.isFinite(addr.latitude) || !Number.isFinite(addr.longitude)) continue;
+      const d = distanceMeters(coords.latitude, coords.longitude, addr.latitude, addr.longitude);
+      if (!best || d < best.distance) best = { id: addr.id, distance: d };
+    }
+    if (!best || best.distance > CURRENT_LOCATION_BADGE_RADIUS_M) return null;
+    return addresses.find((addr) => addr.id === best!.id) ?? null;
+  }, [coords, addresses]);
+
   const locationPrimary = useMemo(() => {
+    const street = (nearbySaved?.fullAddress || address?.fullAddress || "").trim();
+    if (
+      street &&
+      street.toLowerCase() !== "current location" &&
+      !street.toLowerCase().startsWith("detecting")
+    ) {
+      return street;
+    }
     const resolved = resolveDeliveryLocationLabel({
       locationSource,
       address,
@@ -238,7 +283,7 @@ export default function HomeScreen() {
       resolved.toLowerCase() !== "current location" &&
       !resolved.toLowerCase().startsWith("detecting")
     ) {
-      return resolved.length > 42 ? `${resolved.slice(0, 41)}…` : resolved;
+      return resolved;
     }
     if (
       resolved.toLowerCase().startsWith("detecting") ||
@@ -259,6 +304,7 @@ export default function HomeScreen() {
     locationLoading,
     locationError,
     detectingTimedOut,
+    nearbySaved,
   ]);
 
   useEffect(() => {
@@ -267,11 +313,14 @@ export default function HomeScreen() {
     startupLaunchLog("HOME_LOCATION_UPDATED", { label: locationPrimary.slice(0, 48) });
   }, [locationPrimary]);
 
-  const locationSecondary = resolveHomeLocationSecondary(
-    address,
-    locationPrimary,
-    coords != null
-  );
+  const stateLine = (nearbySaved?.state || address?.state || "").trim();
+  const locationSecondary = stateLine
+    ? stateLine
+    : resolveHomeLocationSecondary(
+        address,
+        locationPrimary.split(",")[0] ?? locationPrimary,
+        coords != null
+      );
   const { data: weather, isPending: weatherPending } = useLocationWeather(weatherParams);
   // Layout always reserves weather height — header never uses skeleton chrome.
   const { promoCardH, serviceCardH, brandH } = useHomeScreenLayout(true);
@@ -428,9 +477,9 @@ export default function HomeScreen() {
   // Plain loader owns the first paint after splash (no gray box skeletons).
   if (showPlainHomeLoader) {
     return (
-      <View style={styles.container} onLayout={onHomeShellLayout}>
+      <View style={[styles.container, styles.coldStartContainer]} onLayout={onHomeShellLayout}>
         {isFocused ? (
-          <StatusBar style="light" backgroundColor={STATUS_CHROME} translucent />
+          <StatusBar style="dark" backgroundColor={STATUS_CHROME} translucent />
         ) : null}
         <HomeColdStartSkeleton reason="home_plain_loader" />
       </View>
@@ -439,12 +488,23 @@ export default function HomeScreen() {
 
   return (
     <View style={styles.container} onLayout={onHomeShellLayout}>
-      {/* Dark Home chrome → always white status icons (never follow light-mode dark icons). */}
+      <View pointerEvents="none" style={styles.stainLayer}>
+        <View style={styles.stainWarm} />
+        <View style={styles.stainOlive} />
+        <View style={styles.stainTea} />
+      </View>
       {isFocused ? (
-        <StatusBar style="light" backgroundColor={STATUS_CHROME} translucent />
+        <StatusBar style="dark" backgroundColor={STATUS_CHROME} translucent />
       ) : null}
-      {/* Location header only — plain sticky, no shadow. Weather scrolls with body. */}
-      <View style={styles.stickyHeader} pointerEvents="box-none">
+      {/* Solid header so weather and offers scroll behind it without showing through. */}
+      <View
+        style={styles.stickyHeader}
+        pointerEvents="box-none"
+        onLayout={(e) => {
+          const next = Math.round(e.nativeEvent.layout.height);
+          if (next > 0 && next !== headerH) setHeaderH(next);
+        }}
+      >
         {showLocationSkeleton ? (
           <HomeLocationHeaderSkeleton reason="awaiting_location_hydrate" />
         ) : (
@@ -479,7 +539,10 @@ export default function HomeScreen() {
         contentContainerStyle={[
           styles.bodyContent,
           // Clear the floating tab sheet — brand card keeps magicpin height (no tab pad inside).
-          { paddingBottom: resolveCustomerBottomNavHeight(insets.bottom) + 10 },
+          {
+            paddingTop: headerH,
+            paddingBottom: resolveCustomerBottomNavHeight(insets.bottom) + 8,
+          },
         ]}
         {...NATURAL_VERTICAL_SCROLL_PROPS}
         scrollEnabled
@@ -519,14 +582,17 @@ export default function HomeScreen() {
           cardHeight={serviceCardH}
           enabledServices={homeEnabledServices}
           accountBlocks={accountBlocks}
+          grid={noNearbyStores}
           skeleton={false}
           onAccountBlockedPress={(_id, reason, label, assetKey) =>
             openBlockSheet({ serviceLabel: label, reason, serviceAssetKey: assetKey })
           }
         />
 
-        <View style={styles.brandSpacer} />
+        <HomeTopStoresNearYou />
+
         <HomeBrandBanner bannerHeight={brandH} />
+
       </ScrollView>
 
       <WeatherDetailsSheet
@@ -543,9 +609,50 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: PAGE_BG,
   },
+  stainLayer: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 0,
+  },
+  stainWarm: {
+    position: "absolute",
+    top: -40,
+    right: -70,
+    width: 260,
+    height: 260,
+    borderRadius: 130,
+    backgroundColor: "rgba(156, 122, 74, 0.05)",
+  },
+  stainOlive: {
+    position: "absolute",
+    top: 280,
+    left: -90,
+    width: 240,
+    height: 240,
+    borderRadius: 120,
+    backgroundColor: "rgba(110, 118, 86, 0.04)",
+  },
+  stainTea: {
+    position: "absolute",
+    bottom: 40,
+    right: -40,
+    width: 220,
+    height: 180,
+    borderRadius: 110,
+    backgroundColor: "rgba(140, 108, 72, 0.035)",
+  },
+  coldStartContainer: {
+    backgroundColor: HOME_COLD_START_BG,
+  },
   stickyHeader: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
     zIndex: 30,
     backgroundColor: PAGE_BG,
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
   },
   body: {
     flex: 1,
@@ -555,8 +662,5 @@ const styles = StyleSheet.create({
     // Avoid flexGrow:1 — on Android it can collapse scroll range when content
     // is fitted to one screen, so vertical finger gestures feel dead.
     flexGrow: 0,
-  },
-  brandSpacer: {
-    height: 8,
   },
 });

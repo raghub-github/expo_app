@@ -3,6 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   hydrateUserAppCategoriesMemoryFromStorage,
   prefetchUserAppCategories,
+  prefetchUserAppCategoryImagesAwait,
+  readSyncUserAppCategories,
   seedUserAppCategoriesQueryIfCached,
 } from "@/lib/userAppCategoryCache";
 import { hydrateCategoryImageLastGood } from "@/lib/categoryImageLastGood";
@@ -17,6 +19,10 @@ export function UserAppCategoriesPrefetch() {
   useLayoutEffect(() => {
     for (const storeType of PREFETCH_STORE_TYPES) {
       seedUserAppCategoriesQueryIfCached(queryClient, storeType);
+      const cached = readSyncUserAppCategories(storeType);
+      if (cached?.items?.length || cached?.allTab?.imageUrl) {
+        void prefetchUserAppCategoryImagesAwait(cached.items ?? [], cached.allTab?.imageUrl);
+      }
     }
   }, [queryClient]);
 

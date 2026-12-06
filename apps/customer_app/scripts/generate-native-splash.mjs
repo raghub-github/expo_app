@@ -1,14 +1,11 @@
 /**
  * Native launch splash matching Zomato's centered brand stack, with GatiMitra branding.
  *
- * Layout (Zomato reference):
- *   flat brand colour → bold wordmark → thin hairline → spaced tagline
+ * Wordmark matches the Zomato splash: lowercase, extra-black geometric sans,
+ * same visual height on the screen. Hairline + tracked tagline sit under it.
  *
- * Renders bold Lora from the bundled @expo-google-fonts/lora TTF so native → JS
- * handoff never shows a thin/system fallback face.
- *
- * Android 12+ crops the splash image to a circle — fill that icon with the same
- * teal as the window so the circle edge disappears.
+ * Renders Poppins Black from @expo-google-fonts/poppins so native → JS handoff
+ * stays the same face.
  *
  * Usage: node scripts/generate-native-splash.mjs
  */
@@ -34,17 +31,21 @@ const BRAND_W = 1284;
 const BRAND_H = 2778;
 const ICON = 1024;
 
-/** Resolve Lora Bold TTF — monorepo hoist or app-local install. */
-function resolveLoraBoldTtf() {
+/**
+ * Zomato splash wordmark, measured on a 382×842 capture:
+ * glyph box is 42px tall (4.99% of screen height).
+ * "gatimitra" is longer, so width grows at the same font size; height stays matched.
+ */
+const ZOMATO_WORD_HEIGHT_RATIO = 42 / 842;
+
+function resolvePoppinsBlackTtf() {
   const candidates = [
-    path.join(repoRoot, "node_modules/@expo-google-fonts/lora/700Bold/Lora_700Bold.ttf"),
-    path.join(projectRoot, "node_modules/@expo-google-fonts/lora/700Bold/Lora_700Bold.ttf"),
+    path.join(repoRoot, "node_modules/@expo-google-fonts/poppins/900Black/Poppins_900Black.ttf"),
+    path.join(projectRoot, "node_modules/@expo-google-fonts/poppins/900Black/Poppins_900Black.ttf"),
   ];
   try {
-    const pkgDir = path.dirname(
-      require.resolve("@expo-google-fonts/lora/package.json")
-    );
-    candidates.unshift(path.join(pkgDir, "700Bold/Lora_700Bold.ttf"));
+    const pkgDir = path.dirname(require.resolve("@expo-google-fonts/poppins/package.json"));
+    candidates.unshift(path.join(pkgDir, "900Black/Poppins_900Black.ttf"));
   } catch {
     /* ignore */
   }
@@ -70,42 +71,34 @@ function fontFaceCss(ttfPath) {
   <defs>
     <style type="text/css"><![CDATA[
       @font-face {
-        font-family: "LoraBold";
+        font-family: "PoppinsBlack";
         src: url("${href}");
-        font-weight: 700;
+        font-weight: 900;
         font-style: normal;
       }
     ]]></style>
   </defs>`;
 }
 
-/**
- * Zomato stack proportions (relative to canvas width):
- * - Wordmark ~11–12% of width, optically centered
- * - Hairline ~78% of wordmark width, tight under title
- * - Tagline ~2.8–3.2% of width, wide tracking via textLength ≈ wordmark
- */
-function brandStack(width, height, ttfPath, opts = {}) {
-  const {
-    titleSize = Math.round(width * 0.112),
-    tagSize = Math.round(width * 0.028),
-    titleY = height * 0.485,
-    maxTagWidthRatio = 0.92,
-  } = opts;
+function brandStack(width, height, ttfPath) {
+  const wordHeight = Math.round(height * ZOMATO_WORD_HEIGHT_RATIO);
+  // Measured Poppins Black "gatimitra" paints about 1.38× the x-height estimate
+  // because t/i ascenders are included. 144px on a 2778 canvas matches Zomato's 42/842.
+  const titleSize = Math.round(height * 0.0518);
+  const tagSize = Math.max(18, Math.round(wordHeight * (7 / 42)));
   const cx = width / 2;
-  const family = ttfPath ? "LoraBold" : "Georgia, 'Times New Roman', Times, serif";
-  // Approximate wordmark width for line + tagline stretch (GatiMitra ~9 glyphs).
-  // Zomato: hairline ≈ logo width; tagline tracking spans nearly the same.
-  const wordmarkW = Math.round(titleSize * 5.2);
-  const lineW = Math.round(wordmarkW * 0.94);
-  const lineY = titleY + Math.round(titleSize * 0.38);
-  const tagY = lineY + Math.round(tagSize * 1.7);
-  const tagWidth = Math.round(wordmarkW * maxTagWidthRatio);
+  const family = ttfPath ? "PoppinsBlack" : "Arial Black, Arial, sans-serif";
+  const titleY = Math.round(height * 0.5 + wordHeight * 0.28);
+  const wordmarkW = Math.round(titleSize * 5.15);
+  const lineW = Math.round(wordmarkW * 0.92);
+  const lineY = titleY + Math.round(titleSize * 0.22);
+  const tagY = lineY + Math.round(tagSize * 2.4);
+  const tagWidth = Math.round(lineW * 0.72);
 
   return `
-  <text x="${cx}" y="${titleY}" text-anchor="middle" fill="#ffffff" font-size="${titleSize}" font-family="${escapeXml(family)}" font-weight="700">GatiMitra</text>
-  <rect x="${cx - lineW / 2}" y="${lineY}" width="${lineW}" height="2.5" rx="1.25" fill="#ffffff" fill-opacity="0.92"/>
-  <text x="${cx}" y="${tagY}" text-anchor="middle" fill="#ffffff" stroke="#ffffff" stroke-width="0.9" paint-order="stroke fill" font-size="${tagSize}" font-family="${escapeXml(family)}" font-weight="700" letter-spacing="3" textLength="${tagWidth}" lengthAdjust="spacingAndGlyphs">CRAFTED FOR CONVENIENCE</text>`;
+  <text x="${cx}" y="${titleY}" text-anchor="middle" fill="#ffffff" font-size="${titleSize}" font-family="${escapeXml(family)}" font-weight="900" letter-spacing="-2">gatimitra</text>
+  <rect x="${cx - lineW / 2}" y="${lineY}" width="${lineW}" height="3" rx="1.5" fill="#ffffff"/>
+  <text x="${cx}" y="${tagY}" text-anchor="middle" fill="#ffffff" font-size="${tagSize}" font-family="${escapeXml(family)}" font-weight="900" letter-spacing="1" textLength="${tagWidth}" lengthAdjust="spacing">CRAFTED FOR CONVENIENCE</text>`;
 }
 
 function brandSvg(width, height, ttfPath) {
@@ -117,15 +110,7 @@ function brandSvg(width, height, ttfPath) {
 </svg>`;
 }
 
-/**
- * Android 12+ SplashScreen API always draws this as a small centered icon.
- * Putting the wordmark here made a tiny unprofessional "first splash".
- * Solid mint only — MainActivity releases this overlay immediately so the
- * full-bleed AppTheme windowBackground (`plugins/withBrandedNativeSplash.js`
- * → splash-brand.png) is the first meaningful frame, continued by JS.
- */
-function android12Svg(_ttfPath) {
-  void _ttfPath;
+function android12Svg() {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${ICON}" height="${ICON}" viewBox="0 0 ${ICON} ${ICON}">
   <rect width="${ICON}" height="${ICON}" fill="${SPLASH_MINT}"/>
@@ -141,28 +126,27 @@ async function renderSvg(svg, outPath, width, height) {
 
 async function main() {
   fs.mkdirSync(outDir, { recursive: true });
-  const loraBold = resolveLoraBoldTtf();
-  if (!loraBold) {
+  const poppinsBlack = resolvePoppinsBlackTtf();
+  if (!poppinsBlack) {
     console.warn(
-      "[generate-native-splash] Lora_700Bold.ttf not found — using Georgia fallback. Install @expo-google-fonts/lora."
+      "[generate-native-splash] Poppins_900Black.ttf not found — using Arial Black fallback."
     );
   } else {
-    console.log(`[generate-native-splash] Using bold Lora: ${loraBold}`);
+    console.log(`[generate-native-splash] Using Poppins Black: ${poppinsBlack}`);
   }
-  await renderSvg(brandSvg(BRAND_W, BRAND_H, loraBold), BRAND_OUT, BRAND_W, BRAND_H);
-  // Native A12 icon = solid mint (no text). Full brand = windowBackground + JS cover.
-  await renderSvg(android12Svg(loraBold), ANDROID12_OUT, ICON, ICON);
+  await renderSvg(brandSvg(BRAND_W, BRAND_H, poppinsBlack), BRAND_OUT, BRAND_W, BRAND_H);
+  await renderSvg(android12Svg(), ANDROID12_OUT, ICON, ICON);
   console.log(
     JSON.stringify(
       {
         splashMint: SPLASH_MINT,
         layout: "windowBackground-brand + mint-A12-icon + js-cover",
-        font: loraBold ? "Lora_700Bold" : "Georgia-fallback",
+        font: poppinsBlack ? "Poppins_900Black" : "ArialBlack-fallback",
+        wordmark: "gatimitra",
         outputs: [
           path.relative(projectRoot, BRAND_OUT),
           path.relative(projectRoot, ANDROID12_OUT),
         ],
-        note: "A12 icon stays mint-only; withBrandedNativeSplash shows splash-brand immediately.",
       },
       null,
       2

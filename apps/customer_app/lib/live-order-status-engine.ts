@@ -178,6 +178,69 @@ function resolveStage(args: {
 export const ORDER_PLACED_OVERDUE_MESSAGE =
   "Confirmation is taking a little longer than usual.";
 
+/** How long the "usually responds" line stays before the overdue sentence. */
+export const ORDER_PLACED_RESPONSE_WINDOW_MS = 2 * 60_000;
+
+/** Headline stays "Order placed successfully" only for the first half minute. */
+export const ORDER_PLACED_HEADLINE_SWITCH_MS = 30_000;
+
+export const ORDER_PLACED_WAITING_HEADLINE = "Waiting for store acceptance";
+
+export type OrderPlacedAcceptWait = {
+  overdue: boolean;
+  /** Main headline. Switches 30s after the order is placed. */
+  headline: string;
+  /** Pill copy. Counts down while the restaurant can still respond on time. */
+  pillText: string;
+  /** Line under the headline. Empty when it would repeat the pill. */
+  reassurance: string;
+};
+
+/**
+ * Live copy while the merchant has not accepted.
+ * Uses the device clock against the order's createdAt so the sentence
+ * actually changes after 2 minutes even if the ETA clock is frozen.
+ */
+export function orderPlacedAcceptWait(
+  createdAt: string | null | undefined,
+  nowMs: number
+): OrderPlacedAcceptWait {
+  const createdMs = Date.parse(createdAt ?? "");
+  const headlineFor = (elapsedMs: number) =>
+    elapsedMs >= ORDER_PLACED_HEADLINE_SWITCH_MS
+      ? ORDER_PLACED_WAITING_HEADLINE
+      : "Order placed successfully";
+  if (!Number.isFinite(createdMs)) {
+    return {
+      overdue: false,
+      headline: "Order placed successfully",
+      pillText: "Usually responds within 2:00",
+      reassurance: "Restaurant is reviewing your order.",
+    };
+  }
+  const elapsed = Math.max(0, nowMs - createdMs);
+  const remainingMs = ORDER_PLACED_RESPONSE_WINDOW_MS - elapsed;
+  const headline = headlineFor(elapsed);
+  if (remainingMs <= 0) {
+    return {
+      overdue: true,
+      headline,
+      pillText: ORDER_PLACED_OVERDUE_MESSAGE,
+      reassurance: "",
+    };
+  }
+  const totalSec = Math.max(0, Math.ceil(remainingMs / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  const clock = `${mins}:${secs.toString().padStart(2, "0")}`;
+  return {
+    overdue: false,
+    headline,
+    pillText: `Usually responds within ${clock}`,
+    reassurance: "Restaurant is reviewing your order.",
+  };
+}
+
 function minutesFromTimestamp(iso: string | null | undefined, nowMs: number): number | null {
   if (!iso?.trim()) return null;
   const m = minutesUntil(iso, new Date(nowMs));

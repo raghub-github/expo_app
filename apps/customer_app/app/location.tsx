@@ -56,7 +56,7 @@ import { useAddresses, useActiveLocation, prefetchAddresses } from "@/hooks/useA
 import { hydrateAddressesQuery } from "@/lib/addressesCache";
 import { invalidateFoodHomeLocationQueries } from "@/lib/invalidateFoodHomeLocationQueries";
 import { SavedAddressLocationCard } from "@/components/address/SavedAddressLocationCard";
-import { distanceMeters } from "@/lib/addressGeo";
+import { CURRENT_LOCATION_BADGE_RADIUS_M, distanceMeters } from "@/lib/addressGeo";
 import { STATUS_BAR_TO_HEADER_GAP } from "@/constants/layout";
 import { GatiMitraColors } from "@/constants/gatimitra";
 
@@ -199,8 +199,36 @@ function highlightSegments(text: string, query: string): { text: string; match: 
   ].filter((s) => s.text.length > 0);
 }
 
-function formatLocationPreviewUpper(preview: string): string {
-  return preview.trim().toUpperCase();
+function formatLocationLine(
+  fullAddress?: string | null,
+  secondary?: string | null,
+  primary?: string | null,
+  state?: string | null
+): string {
+  const isPincode = (value?: string | null) => !!value && /^\d{6}$/.test(value.trim());
+  const fullParts = (fullAddress ?? "")
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const secondaryParts = (secondary ?? "")
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const stateCandidate =
+    state ??
+    [...fullParts].reverse().find((p) => !isPincode(p) && p.toLowerCase() !== "india");
+  const normalizedState = stateCandidate?.toLowerCase() ?? "";
+  const areaLocalityCandidates = [...secondaryParts, ...fullParts, primary ?? ""]
+    .map((p) => p.trim())
+    .filter(
+      (p) =>
+        !!p &&
+        !isPincode(p) &&
+        p.toLowerCase() !== "india" &&
+        p.toLowerCase() !== normalizedState
+    );
+  const area = Array.from(new Set(areaLocalityCandidates)).slice(0, 2).join(", ") || "Current location";
+  return stateCandidate ? `${area} (${stateCandidate})` : area;
 }
 
 function isPlaceholderLocationText(value?: string | null): boolean {
@@ -405,8 +433,16 @@ export default function SelectLocationScreen() {
     return null;
   }, [activeLocation, savedAddresses]);
 
-  /** SELECTED pill: prefer backend-bound addressId / isSelected; never while on live GPS. */
+  /** SELECTED pill: the saved place the user is standing at, or the one they picked. */
   const matchedSavedIdForPill = useMemo(() => {
+    if (coords && savedAddresses.length > 0 && locationSource !== "selected") {
+      let best: { id: number; distance: number } | null = null;
+      for (const addr of savedAddresses) {
+        const d = distanceMeters(coords.latitude, coords.longitude, addr.latitude, addr.longitude);
+        if (!best || d < best.distance) best = { id: addr.id, distance: d };
+      }
+      if (best && best.distance <= CURRENT_LOCATION_BADGE_RADIUS_M) return best.id;
+    }
     if (locationSource === "current") return null;
     if (activeLocation?.addressId != null) return activeLocation.addressId;
     const selected = savedAddresses.find((a) => a.isSelected);
@@ -422,17 +458,25 @@ export default function SelectLocationScreen() {
     return activeAddressId;
   }, [locationSource, coords, savedAddresses, activeAddressId, activeLocation?.addressId]);
 
-  // Preserve backend MRU order; only dedupe identical pins.
+  // Preserve backend MRU order, then pin the selected address to the top.
   const dedupedAndSortedAddresses = useMemo(() => {
     const round4 = (n: number) => Math.round(n * 10000) / 10000;
     const seen = new Set<string>();
-    return savedAddresses.filter((a) => {
+    const list = savedAddresses.filter((a) => {
       const key = `${round4(a.latitude)}_${round4(a.longitude)}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
-  }, [savedAddresses]);
+    const selectedId = matchedSavedIdForPill ?? activeAddressId;
+    if (selectedId == null) return list;
+    const selectedIndex = list.findIndex((a) => a.id === selectedId);
+    if (selectedIndex <= 0) return list;
+    const next = list.slice();
+    const [selected] = next.splice(selectedIndex, 1);
+    if (selected) next.unshift(selected);
+    return next;
+  }, [savedAddresses, matchedSavedIdForPill, activeAddressId]);
 
   const filteredSaved = useMemo(
     () =>
@@ -497,36 +541,7 @@ export default function SelectLocationScreen() {
     retry: 1,
   });
 
-  const formatLocationLine = (fullAddress?: string | null, secondary?: string | null, primary?: string | null, state?: string | null) => {
-    const isPincode = (value?: string | null) => !!value && /^\d{6}$/.test(value.trim());
-    const fullParts = (fullAddress ?? "")
-      .split(",")
-      .map((p) => p.trim())
-      .filter(Boolean);
-    const secondaryParts = (secondary ?? "")
-      .split(",")
-      .map((p) => p.trim())
-      .filter(Boolean);
-    const stateCandidate =
-      state ??
-      [...fullParts].reverse().find((p) => !isPincode(p) && p.toLowerCase() !== "india");
-    const normalizedState = stateCandidate?.toLowerCase() ?? "";
-    const areaLocalityCandidates = [...secondaryParts, ...fullParts, primary ?? ""]
-      .map((p) => p.trim())
-      .filter(
-        (p) =>
-          !!p &&
-          !isPincode(p) &&
-          p.toLowerCase() !== "india" &&
-          p.toLowerCase() !== normalizedState
-      );
-    const dedupedAreaLocality = Array.from(new Set(areaLocalityCandidates));
-    const area = dedupedAreaLocality.slice(0, 2).join(", ") || "Current location";
-    return stateCandidate ? `${area} (${stateCandidate})` : area;
-  };
-
   const refreshCurrentLocationPreview = useCallback(async () => {
-    // The live label the store already holds paints instantly; then confirm it.
     const store = useLocationStore.getState();
     if (store.locationSource === "current" && store.address && !isPlaceholderAddress(store.address)) {
       setCurrentLocationPreview(
@@ -1119,7 +1134,7 @@ export default function SelectLocationScreen() {
               <View style={styles.optionTextWrap}>
                 <AppText style={styles.actionTitle}>Use current location</AppText>
                 <AppText style={styles.optionSub} numberOfLines={1}>
-                  {loading ? "Getting location..." : formatLocationPreviewUpper(currentLocationPreview)}
+                  {loading ? "Getting location..." : currentLocationPreview}
                 </AppText>
               </View>
             </View>

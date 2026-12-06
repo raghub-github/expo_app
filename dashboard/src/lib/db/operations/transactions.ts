@@ -64,6 +64,8 @@ export interface TransactionRow {
   entityDisplayId: string | null;
   createdAt: string;
   updatedAt: string | null;
+  /** Why a checkout failed (GatiCash close, gateway). Null when there is no failure. */
+  failureMessage: string | null;
 }
 
 export interface ListTransactionsParams {
@@ -130,17 +132,26 @@ const UNION_CTE = sql`
       lower(COALESCE(NULLIF(po.billing_snapshot->>'billing_service_type',''), 'food')) AS service,
       'order' AS purpose,
       po.payment_state AS status,
-      CASE po.payment_state
-        WHEN 'created' THEN 'created'
-        WHEN 'pending_confirmation' THEN 'pending'
-        WHEN 'paid' THEN 'paid'
-        WHEN 'finalized' THEN 'paid'
-        WHEN 'captured_unfinalized' THEN 'captured_unfinalized'
-        WHEN 'reconciliation_required' THEN 'reconciliation_required'
-        WHEN 'failed' THEN 'failed'
-        WHEN 'refund_pending' THEN 'refund_pending'
-        WHEN 'refunded' THEN 'refunded'
-        WHEN 'refund_failed' THEN 'refund_failed'
+      CASE
+        WHEN po.payment_state IN ('paid', 'finalized')
+          AND COALESCE(po.gati_cash_applied, 0) > 0.005
+          AND (
+            lower(COALESCE(oc.status::text, '')) IN ('cancelled', 'canceled')
+            OR upper(replace(COALESCE(oc.current_status, ''), ' ', '_')) IN ('CANCELLED', 'CANCELED')
+            OR upper(COALESCE(ofood.order_status, '')) IN ('CANCELLED', 'CANCELED')
+            OR lower(COALESCE(po.refund_status, '')) IN ('refunded', 'completed', 'pending')
+          )
+          THEN 'refunded'
+        WHEN po.payment_state = 'created' THEN 'created'
+        WHEN po.payment_state = 'pending_confirmation' THEN 'pending'
+        WHEN po.payment_state = 'paid' THEN 'paid'
+        WHEN po.payment_state = 'finalized' THEN 'paid'
+        WHEN po.payment_state = 'captured_unfinalized' THEN 'captured_unfinalized'
+        WHEN po.payment_state = 'reconciliation_required' THEN 'reconciliation_required'
+        WHEN po.payment_state = 'failed' THEN 'failed'
+        WHEN po.payment_state = 'refund_pending' THEN 'refund_pending'
+        WHEN po.payment_state = 'refunded' THEN 'refunded'
+        WHEN po.payment_state = 'refund_failed' THEN 'refund_failed'
         ELSE 'unknown'
       END AS norm_status,
       CASE
@@ -155,7 +166,7 @@ const UNION_CTE = sql`
         ELSE lower(COALESCE(po.payment_method, 'upi'))
       END AS payment_mode,
       ROUND((COALESCE(po.grand_total,0) + COALESCE(po.gati_cash_applied,0)) * 100)::bigint AS gross_paise,
-      CASE WHEN po.payment_state IN ('finalized','paid')
+      CASE WHEN po.payment_state IN ('finalized','paid','refunded','refund_pending')
         THEN ROUND((COALESCE(po.grand_total,0) + COALESCE(po.gati_cash_applied,0)) * 100)::bigint ELSE 0 END AS paid_paise,
       COALESCE(po.currency,'INR') AS currency,
       po.razorpay_order_id, po.razorpay_payment_id,
@@ -180,7 +191,17 @@ const UNION_CTE = sql`
       po.grand_total AS grand_total_rupees,
       NULL::bigint AS fee_subtotal_paise,
       NULL::bigint AS gst_paise,
-      NULL::bigint AS refund_paise,
+      CASE
+        WHEN COALESCE(po.gati_cash_applied, 0) > 0.005
+          AND (
+            po.payment_state IN ('refunded', 'refund_pending')
+            OR lower(COALESCE(oc.status::text, '')) IN ('cancelled', 'canceled')
+            OR upper(COALESCE(ofood.order_status, '')) IN ('CANCELLED', 'CANCELED')
+          )
+          THEN ROUND(COALESCE(po.gati_cash_applied, 0) * 100)::bigint
+        ELSE NULL::bigint
+      END AS refund_paise,
+      NULLIF(TRIM(po.payment_failure_message), '') AS failure_message,
       oc.id AS core_id,
       c.trust_tier::text AS trust_tier,
       (oc.eta_breached_at IS NOT NULL) AS eta_breached,
@@ -320,6 +341,7 @@ const UNION_CTE = sql`
       NULL::bigint AS fee_subtotal_paise,
       NULL::bigint AS gst_paise,
       NULL::bigint AS refund_paise,
+      NULL::text AS failure_message,
       oc.id AS core_id,
       c.trust_tier::text AS trust_tier,
       (oc.eta_breached_at IS NOT NULL) AS eta_breached,
@@ -383,6 +405,7 @@ const UNION_CTE = sql`
       op.subtotal_paise AS fee_subtotal_paise,
       op.gst_amount_paise AS gst_paise,
       NULL::bigint AS refund_paise,
+      NULL::text AS failure_message,
       NULL::bigint AS core_id,
       NULL::text AS trust_tier,
       false AS eta_breached,
@@ -432,6 +455,7 @@ const UNION_CTE = sql`
       NULL::bigint AS fee_subtotal_paise,
       NULL::bigint AS gst_paise,
       rwp.refund_amount_paise AS refund_paise,
+      NULL::text AS failure_message,
       NULL::bigint AS core_id,
       NULL::text AS trust_tier,
       false AS eta_breached,
@@ -487,6 +511,7 @@ const UNION_CTE = sql`
       spmt.subtotal_paise AS fee_subtotal_paise,
       spmt.gst_amount_paise AS gst_paise,
       CASE WHEN spmt.refund_amount IS NOT NULL THEN ROUND(spmt.refund_amount * 100)::bigint ELSE NULL END AS refund_paise,
+      NULL::text AS failure_message,
       NULL::bigint AS core_id,
       NULL::text AS trust_tier,
       false AS eta_breached,
@@ -534,6 +559,7 @@ const UNION_CTE = sql`
       NULL::bigint AS fee_subtotal_paise,
       NULL::bigint AS gst_paise,
       NULL::bigint AS refund_paise,
+      NULL::text AS failure_message,
       NULL::bigint AS core_id,
       NULL::text AS trust_tier,
       false AS eta_breached,
@@ -583,6 +609,7 @@ const UNION_CTE = sql`
       mop.subtotal_paise AS fee_subtotal_paise,
       mop.gst_amount_paise AS gst_paise,
       NULL::bigint AS refund_paise,
+      NULL::text AS failure_message,
       NULL::bigint AS core_id,
       NULL::text AS trust_tier,
       false AS eta_breached,
@@ -632,6 +659,7 @@ const UNION_CTE = sql`
       NULL::bigint AS fee_subtotal_paise,
       NULL::bigint AS gst_paise,
       NULL::bigint AS refund_paise,
+      NULL::text AS failure_message,
       NULL::bigint AS core_id,
       c.trust_tier::text AS trust_tier,
       false AS eta_breached,
@@ -757,6 +785,7 @@ function mapTxnRow(r: Record<string, unknown>): TransactionRow {
     entityDisplayId: r.entity_display_id != null ? String(r.entity_display_id) : null,
     createdAt: new Date(String(r.created_at)).toISOString(),
     updatedAt: r.updated_at != null ? new Date(String(r.updated_at)).toISOString() : null,
+    failureMessage: r.failure_message != null ? String(r.failure_message) : null,
   };
 }
 

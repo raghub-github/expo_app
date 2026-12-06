@@ -7,13 +7,17 @@ import { Image } from "expo-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText } from "@/components/AppText";
 import { AppAssetImage, useAppAssetUrl } from "@/components/AppAssetImage";
-import { InstantPressable } from "@/components/InstantPressable";
+import { useInstantPressScale } from "@/components/InstantPressable";
+import Animated from "react-native-reanimated";
 import { CX } from "@/lib/appAssetKeys";
 import { GatiMitraColors } from "@/constants/gatimitra";
 import { MerchantDarkPalette, useMerchantUiDark } from "@/features/merchant-detail/merchantUiTheme";
 import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
 import { getAppAssetUrl, getAppAssetProxyUrl } from "@/store/appAssetsStore";
 import { enqueueImagePrefetchFront } from "@/lib/prefetchQueue";
+
+const CTA_REST = ["#149A72", "#157A38"] as const;
+const CTA_PRESSED = ["#0C6E52", "#0E5C2C"] as const;
 
 const POINTS: Array<{
   icon: ComponentProps<typeof Ionicons>["name"];
@@ -45,6 +49,7 @@ export function LongDistanceBottomSheet({ visible, onClose }: Props) {
   const insets = useSafeAreaInsets();
   const dark = useMerchantUiDark();
   const heroUrl = useAppAssetUrl(CX.store.longDistanceSheet);
+  const ctaPress = useInstantPressScale(0.97, { pressedOpacity: 1, haptic: true });
 
   // Prefetch only — never reload CMS assets on open (that delayed the sheet).
   useEffect(() => {
@@ -103,24 +108,28 @@ export function LongDistanceBottomSheet({ visible, onClose }: Props) {
               ))}
             </View>
 
-            <InstantPressable
-              onPress={onClose}
-              pressedScale={0.97}
-              pressedOpacity={0.9}
-              haptic
-              accessibilityRole="button"
-              accessibilityLabel="Okay, got it!"
-              style={styles.ctaPress}
-            >
-              <LinearGradient
-                colors={GatiMitraColors.checkoutGradient}
-                start={{ x: 0, y: 0.5 }}
-                end={{ x: 1, y: 0.5 }}
-                style={styles.cta}
+            <Animated.View style={ctaPress.style}>
+              <Pressable
+                onPress={onClose}
+                onPressIn={ctaPress.pressIn}
+                onPressOut={ctaPress.pressOut}
+                android_ripple={{ color: "rgba(0, 0, 0, 0.16)", foreground: true }}
+                accessibilityRole="button"
+                accessibilityLabel="Okay, got it!"
+                style={styles.ctaPress}
               >
-                <AppText style={styles.ctaText}>Okay, got it!</AppText>
-              </LinearGradient>
-            </InstantPressable>
+                {({ pressed }) => (
+                  <LinearGradient
+                    colors={pressed ? CTA_PRESSED : CTA_REST}
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    style={styles.cta}
+                  >
+                    <AppText bold style={styles.ctaText}>Okay, got it!</AppText>
+                  </LinearGradient>
+                )}
+              </Pressable>
+            </Animated.View>
           </View>
         </View>
       </View>

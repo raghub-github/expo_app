@@ -150,7 +150,7 @@ function SlidingQtyLabel({
   if (!frame.sliding) {
     return (
       <View style={slidingQtyStyles.slot} pointerEvents="none">
-        <AppText style={[textStyle, color ? { color } : null]}>{frame.incoming}</AppText>
+        <AppText bold numeric style={[textStyle, color ? { color } : null]}>{frame.incoming}</AppText>
       </View>
     );
   }
@@ -163,7 +163,7 @@ function SlidingQtyLabel({
           { opacity: outgoingOp, transform: [{ translateY: outgoingY }] },
         ]}
       >
-        <AppText style={[textStyle, color ? { color } : null]}>{frame.outgoing}</AppText>
+        <AppText bold numeric style={[textStyle, color ? { color } : null]}>{frame.outgoing}</AppText>
       </Animated.View>
       <Animated.View
         style={[
@@ -171,7 +171,7 @@ function SlidingQtyLabel({
           { opacity: incomingOp, transform: [{ translateY: incomingY }] },
         ]}
       >
-        <AppText style={[textStyle, color ? { color } : null]}>{frame.incoming}</AppText>
+        <AppText bold numeric style={[textStyle, color ? { color } : null]}>{frame.incoming}</AppText>
       </Animated.View>
     </View>
   );
@@ -275,6 +275,8 @@ export const StoreMenuInstantCartControl = React.memo(function StoreMenuInstantC
     : zomato
       ? ADD_REORDER
       : ADD_GREEN;
+  /** Filled stepper sits a step darker than the ADD outline. */
+  const stepperFill = darkSurface ? "#0B6B45" : zomato ? "#128A3E" : "#0E5C36";
   const [optimisticQty, setOptimisticQty] = useState<number | null>(null);
   const displayQty = optimisticQty ?? quantity;
   const showingAdd = displayQty === 0;
@@ -840,17 +842,21 @@ export const StoreMenuInstantCartControl = React.memo(function StoreMenuInstantC
           </Pressable>
         ) : (
           <View
-            style={[styles.cutoutStepperFrame, { borderColor: accentColor }]}
+            style={[
+              styles.cutoutStepperFrame,
+              { backgroundColor: stepperFill, borderColor: stepperFill },
+            ]}
             collapsable={false}
           >
             <View style={styles.stepperVisualRow} pointerEvents="none" collapsable={false}>
-              <AppText style={styles.qtyGlyphBordered}>−</AppText>
+              <AppText bold numeric style={[styles.qtyGlyphBordered, { color: "#FFFFFF" }]}>−</AppText>
               <SlidingQtyLabel
                 value={stepperQtyLabel}
                 direction={qtySlideDir}
                 textStyle={styles.qtyTextBordered}
+                color="#FFFFFF"
               />
-              <AppText style={styles.qtyGlyphBordered}>+</AppText>
+              <AppText bold numeric style={[styles.qtyGlyphBordered, { color: "#FFFFFF" }]}>+</AppText>
             </View>
             <Pressable
               accessible
@@ -908,8 +914,8 @@ export const StoreMenuInstantCartControl = React.memo(function StoreMenuInstantC
             compact && styles.qtyWrapCompact,
             circle && styles.qtyWrapCircle,
             {
-              backgroundColor: "#FFFFFF",
-              borderColor: accentColor,
+              backgroundColor: disabled ? "#F3F4F6" : stepperFill,
+              borderColor: disabled ? "#D1D5DB" : stepperFill,
             },
             disabled && styles.qtyWrapDisabled,
           ]}
@@ -921,10 +927,12 @@ export const StoreMenuInstantCartControl = React.memo(function StoreMenuInstantC
             collapsable={false}
           >
             <AppText
+              bold
+              numeric
               style={[
                 styles.qtyGlyph,
                 compact && styles.qtyGlyphCompact,
-                { color: accentColor },
+                { color: disabled ? "#9CA3AF" : "#FFFFFF" },
                 disabled && styles.qtyGlyphDisabled,
               ]}
             >
@@ -938,13 +946,15 @@ export const StoreMenuInstantCartControl = React.memo(function StoreMenuInstantC
                 compact && styles.qtyTextCompact,
                 disabled && styles.qtyTextDisabled,
               ]}
-              color={disabled ? undefined : accentColor}
+              color={disabled ? undefined : "#FFFFFF"}
             />
             <AppText
+              bold
+              numeric
               style={[
                 styles.qtyGlyph,
                 compact && styles.qtyGlyphCompact,
-                { color: accentColor },
+                { color: disabled ? "#9CA3AF" : "#FFFFFF" },
                 disabled && styles.qtyGlyphDisabled,
               ]}
             >
@@ -982,6 +992,7 @@ export const StoreMenuInstantCartControl = React.memo(function StoreMenuInstantC
         >
           {disabled ? (
             <AppText
+              bold={unavailableSoldOutStyle}
               style={[
                 styles.addBtnText,
                 styles.addBtnTextDisabled,
@@ -1028,8 +1039,8 @@ export const StoreMenuInstantCartControl = React.memo(function StoreMenuInstantC
             compact && styles.qtyWrapCompact,
             circle && styles.qtyWrapCircle,
             {
-              backgroundColor: "#FFFFFF",
-              borderColor: accentColor,
+              backgroundColor: disabled ? "#F3F4F6" : stepperFill,
+              borderColor: disabled ? "#D1D5DB" : stepperFill,
             },
             disabled && styles.qtyWrapDisabled,
           ]}
@@ -1037,10 +1048,12 @@ export const StoreMenuInstantCartControl = React.memo(function StoreMenuInstantC
         >
           <View style={styles.stepperVisualRow} pointerEvents="none" collapsable={false}>
             <AppText
+              bold
+              numeric
               style={[
                 styles.qtyGlyph,
                 compact && styles.qtyGlyphCompact,
-                { color: accentColor },
+                { color: disabled ? "#9CA3AF" : "#FFFFFF" },
                 disabled && styles.qtyGlyphDisabled,
               ]}
             >
@@ -1054,13 +1067,15 @@ export const StoreMenuInstantCartControl = React.memo(function StoreMenuInstantC
                 compact && styles.qtyTextCompact,
                 disabled && styles.qtyTextDisabled,
               ]}
-              color={disabled ? undefined : accentColor}
+              color={disabled ? undefined : "#FFFFFF"}
             />
             <AppText
+              bold
+              numeric
               style={[
                 styles.qtyGlyph,
                 compact && styles.qtyGlyphCompact,
-                { color: accentColor },
+                { color: disabled ? "#9CA3AF" : "#FFFFFF" },
                 disabled && styles.qtyGlyphDisabled,
               ]}
             >
@@ -1649,7 +1664,7 @@ const styles = StyleSheet.create({
   },
   addBtnTextSoldOut: {
     color: "#FFFFFF",
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: "800",
     letterSpacing: 0.2,
   },

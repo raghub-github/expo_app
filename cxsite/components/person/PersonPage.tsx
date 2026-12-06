@@ -9,7 +9,6 @@ import AuthModal from '@/components/auth/AuthModal'
 import ServiceSwitchModal from '@/components/auth/ServiceSwitchModal'
 import GatiMitraLogo from '@/components/common/GatiMitraLogo'
 import ParcelServiceControl from '@/components/common/ParcelServiceControl'
-import Footer from '@/components/layout/Footer'
 import { ServiceCategory, setCurrentService, logout } from '@/lib/slices/authSlice'
 import { truncateDisplayName } from '@/lib/truncateDisplayName'
 
@@ -687,7 +686,6 @@ export default function PersonPage() {
         onContinue={handleSwitchComplete}
       />
       
-      <Footer />
     </div>
   )
 }

@@ -10,6 +10,8 @@ import {
   StyleSheet,
   Dimensions,
   ActivityIndicator,
+  AppState,
+  type AppStateStatus,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -28,7 +30,11 @@ import { GMSkeleton, HomeOfferBannerSkeleton } from "@/components/ShimmerSkeleto
 import { AppText } from "@/components/AppText";
 import { HomeLocationHeader } from "@/components/home/HomeScreenHeader";
 import { GatiMitraColors } from "@/constants/gatimitra";
-import { HOME_DARK } from "@/constants/homeDarkTheme";
+import { HOME_COLD_START_BG, HOME_LIGHT } from "@/constants/homeDarkTheme";
+import {
+  applyHomeStatusBarChrome,
+  setHomeColdStartLightChrome,
+} from "@/lib/applyHomeStatusBar";
 import { StoreFonts } from "@/constants/storeTypography";
 import {
   HOME_HEADER_BELOW_STATUS_GAP,
@@ -56,9 +62,9 @@ const COLS = 2;
 const CARD_W = Math.floor((SCREEN_W - PAD * 2 - GAP * (COLS - 1)) / COLS);
 const PROMO_W = SCREEN_W - PAD * 2;
 
-const PAGE_BG = HOME_DARK.page;
+const PAGE_BG = HOME_LIGHT.page;
 const TAB_ACTIVE = GatiMitraColors.primaryMint;
-const TAB_INACTIVE = HOME_DARK.textMuted;
+const TAB_INACTIVE = "#6B7280";
 /** Short single-line slogans — never wrap on phone widths. */
 const HOME_LOADING_SLOGANS = [
   "Give us a sec — lining up nearby.",
@@ -73,8 +79,8 @@ const HOME_LOADING_SLOGANS = [
 const SLOGAN_ROTATE_MS = 3200;
 /** One left→right highlight pass (seamless loop). */
 const SHIMMER_SWEEP_MS = 1600;
-const SLOGAN_MUTED = HOME_DARK.textDim;
-const SLOGAN_BRIGHT = GatiMitraColors.splashMint;
+const SLOGAN_MUTED = "#5C6B66";
+const SLOGAN_BRIGHT = "#0F766E";
 
 /** Survives remounts so the next Home open doesn't repeat the last slogan. */
 let lastHomeLoadingSloganIndex: number | null = null;
@@ -122,13 +128,13 @@ export function HomeLocationHeaderSkeleton({ reason = "location_pending" }: { re
       onLayout={life.onLayout}
     >
       <View style={styles.locationRow}>
-        <GMSkeleton dark style={styles.pinCircle} />
+        <GMSkeleton style={styles.pinCircle} />
         <View style={styles.locationTextCol}>
-          <GMSkeleton dark style={styles.locationPrimaryLine} />
-          <GMSkeleton dark style={styles.locationSecondaryLine} />
+          <GMSkeleton style={styles.locationPrimaryLine} />
+          <GMSkeleton style={styles.locationSecondaryLine} />
         </View>
-        <GMSkeleton dark style={styles.walletPill} />
-        <GMSkeleton dark style={styles.bellCircle} />
+        <GMSkeleton style={styles.walletPill} />
+        <GMSkeleton style={styles.bellCircle} />
       </View>
     </View>
   );
@@ -144,7 +150,7 @@ export function HomeWeatherBannerSkeleton({ reason = "weather_pending" }: { reas
       onLayout={life.onLayout}
     >
       <View style={styles.weatherWrap}>
-        <GMSkeleton dark style={styles.weatherPill} />
+        <GMSkeleton style={styles.weatherPill} />
       </View>
     </View>
   );
@@ -163,9 +169,9 @@ export function HomePromoBannerSkeleton({
     <View style={styles.promoWrap} accessibilityLabel="Loading offers" onLayout={life.onLayout}>
       <HomeOfferBannerSkeleton width={PROMO_W} height={cardHeight} />
       <View style={styles.dotsRow}>
-        <GMSkeleton dark style={styles.dot} />
-        <GMSkeleton dark style={styles.dot} />
-        <GMSkeleton dark style={styles.dot} />
+        <GMSkeleton style={styles.dot} />
+        <GMSkeleton style={styles.dot} />
+        <GMSkeleton style={styles.dot} />
       </View>
     </View>
   );
@@ -185,11 +191,11 @@ export function HomeServicesGridSkeleton({
       {Array.from({ length: 6 }).map((_, i) => (
         <View key={i} style={[styles.cardShadow, { height: cardHeight, width: CARD_W }]}>
           <View style={[styles.card, { height: cardHeight }]}>
-            <GMSkeleton dark style={styles.cardTitle} />
-            <GMSkeleton dark style={styles.cardDesc} />
-            <GMSkeleton dark style={styles.cardDescShort} />
-            <GMSkeleton dark style={styles.cardPill} />
-            <GMSkeleton dark style={styles.cardArt} />
+            <GMSkeleton style={styles.cardTitle} />
+            <GMSkeleton style={styles.cardDesc} />
+            <GMSkeleton style={styles.cardDescShort} />
+            <GMSkeleton style={styles.cardPill} />
+            <GMSkeleton style={styles.cardArt} />
           </View>
         </View>
       ))}
@@ -212,7 +218,7 @@ export function HomeBrandBannerSkeleton({
       accessibilityLabel="Loading brand banner"
       onLayout={life.onLayout}
     >
-      <GMSkeleton dark style={[styles.brandBanner, { height: bannerHeight }]} />
+      <GMSkeleton style={[styles.brandBanner, { height: bannerHeight }]} />
     </View>
   );
 }
@@ -383,6 +389,20 @@ export function HomeColdStartSkeleton({ reason = "tabs_hold" }: { reason?: strin
     void ensureIoniconsLoaded();
   }, []);
 
+  // Mint-cream page needs dark status glyphs. Restore Home's dark chrome on exit.
+  useEffect(() => {
+    setHomeColdStartLightChrome(true);
+    applyHomeStatusBarChrome("cold-start");
+    const sub = AppState.addEventListener("change", (state: AppStateStatus) => {
+      if (state === "active") applyHomeStatusBarChrome("cold-start-resume");
+    });
+    return () => {
+      sub.remove();
+      setHomeColdStartLightChrome(false);
+      applyHomeStatusBarChrome("cold-start-unmount");
+    };
+  }, []);
+
   const address = useLocationStore((s) => s.address);
   const coords = useLocationStore((s) => s.coords);
   const locationSource = useLocationStore((s) => s.locationSource);
@@ -447,6 +467,7 @@ export function HomeColdStartSkeleton({ reason = "tabs_hold" }: { reason?: strin
   return (
     <View style={styles.coldStart} collapsable={false} accessibilityLabel="Loading home">
       <HomeLocationHeader
+        light
         locationPrimary={locationPrimary}
         locationSecondary={locationSecondary}
         onLocationPress={() => {}}
@@ -516,7 +537,7 @@ export function HomeColdStartSkeleton({ reason = "tabs_hold" }: { reason?: strin
 const styles = StyleSheet.create({
   coldStart: {
     flex: 1,
-    backgroundColor: PAGE_BG,
+    backgroundColor: HOME_COLD_START_BG,
   },
   mainBody: {
     flex: 1,
@@ -686,7 +707,7 @@ const styles = StyleSheet.create({
   },
   card: {
     width: "100%",
-    backgroundColor: "#5A5A63",
+    backgroundColor: HOME_LIGHT.serviceCard,
     borderRadius: 22,
     paddingTop: 14,
     paddingHorizontal: 14,
@@ -740,11 +761,11 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: HOME_DARK.card,
+    backgroundColor: "#FFFFFF",
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: HOME_DARK.border,
+    borderTopColor: "rgba(20, 80, 70, 0.10)",
     justifyContent: "flex-start",
     paddingTop: 8,
     // No elevation — Android hardware layers freeze Reanimated bounce dots above.

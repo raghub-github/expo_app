@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Download, Loader2 } from "lucide-react";
 import { ExportTransactionsSheet } from "@/components/transactions/ExportTransactionsSheet";
@@ -38,6 +39,7 @@ interface TransactionRow {
   entityDisplayId: string | null;
   createdAt: string;
   updatedAt: string | null;
+  failureMessage?: string | null;
 }
 interface ListResp {
   success: boolean;
@@ -148,6 +150,23 @@ function displayOrderId(value: string | null | undefined): string | null {
   if (!t || /^\d+$/.test(t)) return null;
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t)) return null;
   return t;
+}
+
+function OrderIdLink({ value }: { value: string | null | undefined }) {
+  const id = displayOrderId(value);
+  if (!id) return <>—</>;
+  return (
+    <Link
+      href={`/order/${encodeURIComponent(id)}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      prefetch={false}
+      onClick={(e) => e.stopPropagation()}
+      className="font-medium text-[#121212] underline decoration-[#121212]/25 underline-offset-2 hover:decoration-[#121212]"
+    >
+      {id}
+    </Link>
+  );
 }
 const fmtTime = (iso: string): string => {
   try { return new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }); }
@@ -465,7 +484,14 @@ export function TransactionsClient() {
                     {r.service === "person_ride" ? "Ride" : r.service.replace(/_/g, " ")}
                   </td>
                   <td className={`px-3 py-2.5 ${rowBorder}`}>
-                    <StatusBadge status={r.normStatus} raw={r.status} />
+                    <div className="flex flex-col items-start gap-1">
+                      <StatusBadge status={r.normStatus} raw={r.status} />
+                      {r.normStatus === "failed" && r.failureMessage ? (
+                        <span className="max-w-[12rem] text-[10px] leading-snug text-rose-700">
+                          {r.failureMessage}
+                        </span>
+                      ) : null}
+                    </div>
                   </td>
                   <td
                     className={`whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums text-[#121212] ${rowBorder}`}
@@ -483,7 +509,7 @@ export function TransactionsClient() {
                   <td
                     className={`whitespace-nowrap px-3 py-2.5 font-mono text-xs text-[#121212] ${rowBorder}`}
                   >
-                    {displayOrderId(r.businessOrderId) ?? "—"}
+                    <OrderIdLink value={r.businessOrderId} />
                   </td>
                   <td className={`px-3 py-2.5 ${rowBorder}`}>
                     <div className="font-medium text-[#121212]">{r.entityName ?? "—"}</div>
@@ -609,6 +635,7 @@ function DetailDrawer({ uid, onClose }: { uid: string; onClose: () => void }) {
           <div className="flex flex-col gap-5">
             <Section title="Summary">
               <KV k="Status"><StatusBadge status={row.normStatus} raw={row.status} /></KV>
+              {row.failureMessage ? <KV k="Failed reason">{row.failureMessage}</KV> : null}
               <KV k="App / Service">{row.app} · {row.service.replace(/_/g, " ")}</KV>
               <KV k="Purpose">{row.purpose}</KV>
               <KV k="Amount">{inr(row.grossPaise)} ({row.currency})</KV>
@@ -624,7 +651,7 @@ function DetailDrawer({ uid, onClose }: { uid: string; onClose: () => void }) {
             </Section>
 
             <Section title="Identifiers">
-              <KV k="Order ID" mono>{displayOrderId(row.businessOrderId) ?? "—"}</KV>
+              <KV k="Order ID" mono><OrderIdLink value={row.businessOrderId} /></KV>
               <KV k="Internal ref" mono>{row.internalRef ?? "—"}</KV>
               <KV k="Razorpay order" mono>{row.razorpayOrderId ?? "—"}</KV>
               <KV k="Razorpay payment" mono>{row.razorpayPaymentId ?? "—"}</KV>

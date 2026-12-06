@@ -1,6 +1,5 @@
 import type { Metadata } from 'next'
 import Header from '@/components/layout/Header'
-import Footer from '@/components/layout/Footer'
 import LocationSearchBar from '@/components/location-search/LocationSearchBar'
 import LocationSearchCategories from '@/components/location-search/LocationSearchCategories'
 import { fullPageTitle, pageTitleSegment } from '@/lib/pageTitle'
@@ -55,7 +54,6 @@ export default function LocationSearchPage() {
           <LocationSearchCategories />
         </div>
       </section>
-      <Footer />
     </main>
   )
 }

@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
-import Footer from '@/components/layout/Footer';
 import { 
   Briefcase, 
   TrendingUp, 
@@ -387,7 +386,6 @@ const Careers = () => {
             <p className="text-xl font-semibold">{loadingError}</p>
           </div>
         </div>
-        <Footer />
       </div>
     );
   }
@@ -1254,7 +1252,6 @@ const Careers = () => {
       )}
 
       {/* Footer */}
-      <Footer />
     </div>
   );
 };

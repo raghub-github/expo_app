@@ -37,7 +37,10 @@ import {
 } from "../merchants/merchant.service.js";
 import { resolveRouteServiceability } from "./serviceability.js";
 import { resolveDropGeoRefsFromPincode } from "../billing/geoRefFromPincode.js";
-import { loadDirectDeliveryRateSlabs } from "../delivery-slab-pricing/deliverySlabPricing.repository.js";
+import {
+  loadDirectDeliveryRateSlabs,
+  loadDirectDeliveryRateSlabsForLevels,
+} from "../delivery-slab-pricing/deliverySlabPricing.repository.js";
 import {
   calculateProgressiveSlabAmount,
   type SelectedSlabQuote,
@@ -287,7 +290,42 @@ async function resolveDrop(
  *  - /v1/billing/calculate (for `serviceable` flag)
  *  - rider payout preview
  */
+const storeQuoteInflight = new Map<string, Promise<StoreQuoteResult>>();
+
+function storeQuoteInflightKey(input: StoreQuoteInput): string {
+  const drop = input.drop;
+  const lat = drop?.lat != null && Number.isFinite(Number(drop.lat)) ? Number(drop.lat).toFixed(4) : "";
+  const lng = drop?.lng != null && Number.isFinite(Number(drop.lng)) ? Number(drop.lng).toFixed(4) : "";
+  return [
+    input.storeId,
+    input.actor === "rider" ? "rider" : "customer",
+    (input.serviceType ?? "FOOD").toUpperCase(),
+    input.addressId ?? "",
+    lat,
+    lng,
+    drop?.pincode ?? "",
+    drop?.state ?? "",
+    input.rideVehicleType ?? "",
+    input.riderId ?? "",
+  ].join("|");
+}
+
+/** Share one in-flight quote when checkout and the menu screen ask together. */
 export async function resolveStoreDeliveryQuote(
+  input: StoreQuoteInput
+): Promise<StoreQuoteResult> {
+  if (input.skipCache === true) return computeStoreDeliveryQuote(input);
+  const key = storeQuoteInflightKey(input);
+  const existing = storeQuoteInflight.get(key);
+  if (existing) return existing;
+  const pending = computeStoreDeliveryQuote(input).finally(() => {
+    if (storeQuoteInflight.get(key) === pending) storeQuoteInflight.delete(key);
+  });
+  storeQuoteInflight.set(key, pending);
+  return pending;
+}
+
+async function computeStoreDeliveryQuote(
   input: StoreQuoteInput
 ): Promise<StoreQuoteResult> {
   const env = getEnv();
@@ -429,13 +467,26 @@ export async function resolveStoreDeliveryQuote(
     try {
       if (!usedParcelVehiclePricing) {
         const db = getDb();
-        for (const geo of geoLevelsToTry) {
-          const result = await loadDirectDeliveryRateSlabs(db, {
-            geoLevel: geo.level,
-            geoRefId: geo.refId,
+        const actorType = (actor === "rider" ? "rider" : "customer") as DeliveryActorType;
+        let batched: Awaited<ReturnType<typeof loadDirectDeliveryRateSlabsForLevels>> | null = null;
+        try {
+          batched = await loadDirectDeliveryRateSlabsForLevels(db, {
+            levels: geoLevelsToTry.map((g) => ({ level: g.level, refId: g.refId })),
             serviceType: serviceTypeSlab,
-            actorType: (actor === "rider" ? "rider" : "customer") as DeliveryActorType,
+            actorType,
           });
+        } catch {
+          batched = null;
+        }
+        for (const geo of geoLevelsToTry) {
+          const result = batched
+            ? (batched.get(`${geo.level}:${geo.refId.toLowerCase()}`) ?? [])
+            : await loadDirectDeliveryRateSlabs(db, {
+                geoLevel: geo.level,
+                geoRefId: geo.refId,
+                serviceType: serviceTypeSlab,
+                actorType,
+              });
           slabWalkAttempts.push({ level: geo.level, refId: geo.refId, rows: result.length });
           if (result.length > 0) {
             slabs = result;

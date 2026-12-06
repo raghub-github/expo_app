@@ -5,6 +5,7 @@ import { View, TouchableOpacity, StyleSheet, useWindowDimensions, Platform } fro
 import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
+import Svg, { Defs, LinearGradient as SvgLinearGradient, Path, Stop } from "react-native-svg";
 import { useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { MerchantSummary } from "@/services/merchant.service";
@@ -43,6 +44,43 @@ function splitOfferLines(offer: string): [string, string?] {
     }
   }
   return [upper.toUpperCase()];
+}
+
+const PROMO_ZIG_H = 10;
+const PROMO_ZIG_W = 16;
+
+/** Teeth along the top of the doorstep card. Valleys sit on the card; peaks point up. */
+function PromoTopZigzag({
+  width,
+  start,
+  end,
+}: {
+  width: number;
+  start: string;
+  end: string;
+}) {
+  const d = useMemo(() => {
+    const teeth = Math.max(1, Math.ceil(width / PROMO_ZIG_W));
+    let path = `M0 ${PROMO_ZIG_H}`;
+    for (let i = 0; i < teeth; i += 1) {
+      const x = i * PROMO_ZIG_W;
+      path += ` L${x + PROMO_ZIG_W / 2} 0 L${Math.min(x + PROMO_ZIG_W, width)} ${PROMO_ZIG_H}`;
+    }
+    path += ` L${width} ${PROMO_ZIG_H} Z`;
+    return path;
+  }, [width]);
+
+  return (
+    <Svg width={width} height={PROMO_ZIG_H} style={styles.promoZig}>
+      <Defs>
+        <SvgLinearGradient id="promoZigFill" x1="0" y1="0" x2="1" y2="0">
+          <Stop offset="0" stopColor={start} />
+          <Stop offset="1" stopColor={end} />
+        </SvgLinearGradient>
+      </Defs>
+      <Path d={d} fill="url(#promoZigFill)" />
+    </Svg>
+  );
 }
 
 function SimilarRestaurantCard({
@@ -191,6 +229,12 @@ export function StoreFooterSection({
           </View>
         ) : null}
 
+        <View style={styles.promoWrap}>
+        <PromoTopZigzag
+          width={Math.max(0, width - 32)}
+          start={dark ? MerchantDarkPalette.card : StoreTheme.promoBannerStart}
+          end={dark ? MerchantDarkPalette.elevated : StoreTheme.promoBannerEnd}
+        />
         <LinearGradient
           colors={
             dark
@@ -215,6 +259,7 @@ export function StoreFooterSection({
             />
           </View>
         </LinearGradient>
+        </View>
 
         <View style={styles.disclaimerBlock}>
           {DISCLAIMERS.map((d) => (
@@ -378,20 +423,29 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: "#686B78",
   },
+  promoWrap: {
+    marginBottom: 24,
+  },
+  promoZig: {
+    marginBottom: -1,
+  },
   promoBanner: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    borderRadius: 12,
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
+    borderBottomLeftRadius: 12,
+    borderBottomRightRadius: 12,
     paddingVertical: 10,
     paddingLeft: 16,
     paddingRight: 0,
-    marginBottom: 24,
     overflow: "hidden",
     minHeight: 88,
   },
   promoBannerDark: {
     borderWidth: StyleSheet.hairlineWidth,
+    borderTopWidth: 0,
     borderColor: MerchantDarkPalette.border,
   },
   promoTextBlock: {

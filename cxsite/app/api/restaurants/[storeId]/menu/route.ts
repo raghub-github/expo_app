@@ -13,6 +13,79 @@ import {
 } from '@/lib/menuEffectiveStock'
 
 import { lookupMerchantStoreRow } from '@/lib/server/lookupMerchantStoreRow'
+import { getGatimitraBackendUrl } from '@/lib/server/gatimitraBackendUrl'
+
+type EngineMenuRow = {
+  menuItemId?: number
+  price?: number
+  basePrice?: number
+  flashSale?: Record<string, unknown> | null
+  canonicalPricing?: Record<string, unknown> | null
+}
+
+type MenuOfferKind = 'flash_sale' | 'offer' | 'bogo' | 'catalog'
+
+/** Customer-app menu (`/v1/merchants/:id/menu`) — commission, Boost, and Flash Sale. */
+async function fetchEngineMenuByItemId(storeKey: string): Promise<Map<number, EngineMenuRow>> {
+  const base = getGatimitraBackendUrl()
+  if (!base) return new Map()
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 8000)
+  try {
+    const res = await fetch(`${base}/v1/merchants/${encodeURIComponent(storeKey)}/menu`, {
+      cache: 'no-store',
+      signal: ctrl.signal,
+    })
+    if (!res.ok) return new Map()
+    const body = (await res.json()) as { menu?: EngineMenuRow[] }
+    const menu = Array.isArray(body?.menu) ? body.menu : []
+    const map = new Map<number, EngineMenuRow>()
+    for (const row of menu) {
+      const id = Number(row.menuItemId)
+      if (!Number.isFinite(id) || id <= 0) continue
+      map.set(id, row)
+    }
+    return map
+  } catch (err) {
+    console.error('[menu] engine menu fetch failed:', err instanceof Error ? err.message : err)
+    return new Map()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function pricesFromEngine(row: EngineMenuRow): {
+  price: number
+  offer_price: number | null
+  offer_kind: MenuOfferKind | null
+  offer_label: string | null
+} | null {
+  const payable = Math.round(Number(row.price))
+  if (!Number.isFinite(payable) || payable <= 0) return null
+  const baseRaw = row.basePrice != null ? Math.round(Number(row.basePrice)) : payable
+  const base = Number.isFinite(baseRaw) && baseRaw > 0 ? baseRaw : payable
+  const canon = row.canonicalPricing && typeof row.canonicalPricing === 'object' ? row.canonicalPricing : {}
+  const offerType = String(canon.merchant_offer_type ?? '')
+    .toUpperCase()
+    .replace(/[-\s]+/g, '_')
+  const offerName = typeof canon.merchant_offer_name === 'string' ? canon.merchant_offer_name.trim() : ''
+  const hasFlash = row.flashSale != null && typeof row.flashSale === 'object'
+  const hasStrike = base > payable
+  if (hasFlash && hasStrike) {
+    return { price: base, offer_price: payable, offer_kind: 'flash_sale', offer_label: 'Flash Sale' }
+  }
+  if (offerType === 'BOGO') {
+    return { price: payable, offer_price: null, offer_kind: 'bogo', offer_label: offerName || 'Buy 1 Get 1' }
+  }
+  if ((offerType === 'PERCENTAGE' || offerType === 'FLAT' || offerType === 'BOOST') && hasStrike) {
+    return { price: base, offer_price: payable, offer_kind: 'offer', offer_label: offerName || 'Offer' }
+  }
+  if (hasStrike) {
+    const pct = Math.max(1, Math.round((1 - payable / base) * 100))
+    return { price: base, offer_price: payable, offer_kind: 'catalog', offer_label: `${pct}% OFF` }
+  }
+  return { price: payable, offer_price: null, offer_kind: null, offer_label: null }
+}
 
 const DEBUG = process.env.NODE_ENV !== 'production' || process.env.DEBUG === '1'
 
@@ -55,7 +128,7 @@ export async function GET(
 
     // Fetch menu: merchant_menu_items.store_id = merchant_stores.id (bigint).
     // Use service role (SUPABASE_SERVICE_ROLE_KEY) so RLS does not return empty for anon.
-    const [categoriesRes, itemsRes] = await Promise.all([
+    const [categoriesRes, itemsRes, engineByItemId] = await Promise.all([
       db
         .from('merchant_menu_categories')
         .select(
@@ -73,6 +146,7 @@ export async function GET(
         .in('approval_status', ['APPROVED', 'PENDING'])
         .or('is_deleted.eq.false,is_deleted.is.null')
         .order('display_order', { ascending: true }),
+      fetchEngineMenuByItemId(String(storeRow.store_id ?? idParam)),
     ])
 
     if (DEBUG) {
@@ -200,8 +274,15 @@ export async function GET(
         const effectivelyInStock = isMenuItemEffectivelyInStock(itemOos, category)
         if (!effectivelyInStock) return null
 
-        const priced = applyCustomerMenuItemPricing(row, commission.percent)
+        const localPriced = applyCustomerMenuItemPricing(row, commission.percent)
         const menuItemId = Number(row.id)
+        const enginePriced = Number.isFinite(menuItemId) ? pricesFromEngine(engineByItemId.get(menuItemId) ?? {}) : null
+        const priced = enginePriced ?? {
+          price: localPriced.price,
+          offer_price: localPriced.offer_price,
+          offer_kind: null as MenuOfferKind | null,
+          offer_label: null as string | null,
+        }
         const approvedImage =
           approvedImageByItemId.get(menuItemId) ??
           (pendingOrRejectedPrimary.has(menuItemId)
@@ -217,8 +298,10 @@ export async function GET(
           category_id: categoryId ?? null,
           category_item: (row.food_type as string) ?? 'VEG',
           price: priced.price,
-          base_price: priced.base_price,
+          base_price: 'base_price' in priced ? priced.base_price : priced.price,
           offer_price: priced.offer_price,
+          offer_kind: priced.offer_kind,
+          offer_label: priced.offer_label,
           in_stock: true,
           is_active: row.is_active !== false,
           is_popular: row.is_popular === true,

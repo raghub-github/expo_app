@@ -79,7 +79,7 @@ export default function Header() {
       pathname === '/around-you' ||
       (pathname != null && /^\/india\/[^/]+\/[^/]+\/All\/Stores$/.test(pathname))
     const isCityAreaRoute = Boolean(pathname && pathname.split('/').filter(Boolean).length >= 2)
-    /** Home + city/area pages — exclude Around You (`/india/All/Stores`) so the Food Delivery hero is hidden there. */
+    /** Home + city/area pages — exclude Around You (`/india/All/Stores`) so the landing hero is hidden there. */
     const isLandingHeroPage = isLandingHeroRoute(pathname)
     /** Same landing-style header shell as home (nav + optional hero body). */
     const showLandingHeaderShell =
