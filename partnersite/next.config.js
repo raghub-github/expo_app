@@ -8,7 +8,7 @@ const nextConfig = {
   output: 'standalone',
   reactCompiler: true,
   // Phone / LAN testing hits the machine IP, not localhost — allow Next dev assets.
-  allowedDevOrigins: ['10.122.138.181', '127.0.0.1', 'localhost'],
+  allowedDevOrigins: ['172.31.180.181', '10.122.138.181', '127.0.0.1', 'localhost'],
   transpilePackages: [
     '@gatimitra/kot-print',
     '@gatimitra/bill-print',
