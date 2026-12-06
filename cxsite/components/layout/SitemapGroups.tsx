@@ -49,7 +49,6 @@ export const SITEMAP_GROUPS: SitemapGroup[] = [
     icon: 'fa-map-marker-alt',
     links: [
       { label: 'Restaurants', href: '/restaurants' },
-      { label: 'Brand Directory', href: '/brand/1' },
       { label: 'Location Search', href: '/location-search' },
       { label: 'India Stores', href: '/india/All/Stores' },
     ],

@@ -160,3 +160,6 @@ export async function prefetchProfile(queryClient: QueryClient): Promise<void> {
 export async function invalidateProfileCache(queryClient: QueryClient): Promise<void> {
   await queryClient.invalidateQueries({ queryKey: PROFILE_QUERY_KEY });
 }
+
+const bootProfile = readSyncCachedProfile();
+if (bootProfile) prefetchEmailAvatar(bootProfile);

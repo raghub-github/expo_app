@@ -1,5 +1,4 @@
 import Header from '@/components/layout/Header'
-import Footer from '@/components/layout/Footer'
 import CorporatesPage from '@/components/corporates/CorporatesPage'
 
 export default function Corporates() {
@@ -7,7 +6,6 @@ export default function Corporates() {
     <main>
       <Header />
       <CorporatesPage />
-      <Footer />
     </main>
   )
 }

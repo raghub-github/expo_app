@@ -2,8 +2,8 @@ import React from "react";
 import { View, StyleSheet } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 
-const ICON_GREY = "#D1D5DB";
-const ICON_GREY_SOFT = "#E5E7EB";
+const ICON_GREY = "#9CA3AF";
+const ICON_GREY_SOFT = "#A8B0BA";
 
 /** Zomato-style grey image card placeholder — cloche + cutlery when a menu item has no photo. */
 export function MenuItemImagePlaceholder({

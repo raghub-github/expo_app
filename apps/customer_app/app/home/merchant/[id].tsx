@@ -56,6 +56,8 @@ import {
   LongDistanceBottomSheet,
   prefetchLongDistanceSheetImage,
 } from "@/components/store/LongDistanceBottomSheet";
+import { AnimatedStoreSearchHint } from "@/components/store/AnimatedStoreSearchHint";
+import { StoreFonts } from "@/constants/storeTypography";
 import { useMenuItemBookmarks, useMenuItemBookmarkMutations } from "@/hooks/useMenuItemBookmarks";
 import { addressService, type Address } from "@/services/address.service";
 import { resolveCheckoutDeliveryAddress } from "@/lib/deliveryDropResolution";
@@ -377,6 +379,7 @@ export default function MerchantDetailScreen() {
     };
   }, []);
   const [headerSearchExpanded, setHeaderSearchExpanded] = useState(false);
+  const [searchFieldFocused, setSearchFieldFocused] = useState(false);
   const headerSearchExpandedSv = useSharedValue(false);
   const headerSearchInputRef = useRef<TextInput>(null);
   useEffect(() => {
@@ -2043,6 +2046,20 @@ export default function MerchantDetailScreen() {
     return n.length > 0 ? `Search in ${n}` : "Search menu";
   }, [merchant?.name]);
 
+  const showAnimatedSearchHint =
+    menuSearchQuery.trim().length === 0 && !searchFieldFocused;
+  const clearMenuSearch = useCallback(() => {
+    setMenuSearchQuery("");
+    setSearchFieldFocused(false);
+    headerSearchInputRef.current?.blur();
+  }, []);
+
+  const searchHintNames = useMemo(() => {
+    const menu = merchant?.menu ?? [];
+    const inStock = menu.filter((item) => item.inStock !== false).map((item) => item.name);
+    return inStock.length > 0 ? inStock : menu.map((item) => item.name);
+  }, [merchant?.menu]);
+
   const openOffersSheet = useCallback(() => setOffersSheetVisible(true), []);
   const closeOffersSheet = useCallback(() => setOffersSheetVisible(false), []);
   const openScheduleSheet = useCallback(() => setScheduleSheetVisible(true), []);
@@ -2633,17 +2650,23 @@ export default function MerchantDetailScreen() {
           isDiscoveryLayout ? (
             <View style={[styles.stickySearchWrap, styles.stickySearchWrapDark, { flex: 1 }]}>
               <Ionicons name="search" size={18} color={MerchantDarkPalette.textMuted} />
+              <View style={styles.stickySearchField}>
               <TextInput
                 ref={headerSearchInputRef}
                 style={[styles.stickySearchInput, styles.stickySearchInputDark]}
-                placeholder={stickySearchHint}
+                placeholder=""
                 placeholderTextColor={MerchantDarkPalette.textDim}
                 value={menuSearchQuery}
                 onChangeText={(text) => {
                   setMenuSearchQuery(text);
+                  if (text.trim().length === 0) setSearchFieldFocused(false);
                   if (!headerSearchExpanded) setHeaderSearchExpanded(true);
                 }}
-                onFocus={() => setHeaderSearchExpanded(true)}
+                onFocus={() => {
+                  setSearchFieldFocused(true);
+                  setHeaderSearchExpanded(true);
+                }}
+                onBlur={() => setSearchFieldFocused(false)}
                 returnKeyType="search"
                 autoCorrect={false}
                 autoCapitalize="none"
@@ -2658,22 +2681,47 @@ export default function MerchantDetailScreen() {
                   ios: {},
                 })}
               />
+              {showAnimatedSearchHint ? (
+                <AnimatedStoreSearchHint
+                  itemNames={searchHintNames}
+                  fallback={stickySearchHint}
+                  color={MerchantDarkPalette.textDim}
+                />
+              ) : null}
+              </View>
+              {menuSearchQuery.length > 0 ? (
+                <Pressable
+                  onPress={clearMenuSearch}
+                  hitSlop={8}
+                  style={styles.searchClearBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                >
+                  <Ionicons name="close" size={14} color="#4B5563" />
+                </Pressable>
+              ) : null}
             </View>
           ) : (
             <View style={styles.stickyHeaderRow}>
               <View style={[styles.stickySearchWrap, { flex: 1 }]}>
                 <Ionicons name="search" size={18} color={StoreTheme.searchIcon} />
+                <View style={styles.stickySearchField}>
                 <TextInput
                   ref={headerSearchInputRef}
                   style={styles.stickySearchInput}
-                  placeholder={stickySearchHint}
+                  placeholder=""
                   placeholderTextColor={StoreTheme.textSecondary}
                   value={menuSearchQuery}
                   onChangeText={(text) => {
                     setMenuSearchQuery(text);
+                    if (text.trim().length === 0) setSearchFieldFocused(false);
                     if (!headerSearchExpanded) setHeaderSearchExpanded(true);
                   }}
-                  onFocus={() => setHeaderSearchExpanded(true)}
+                  onFocus={() => {
+                    setSearchFieldFocused(true);
+                    setHeaderSearchExpanded(true);
+                  }}
+                  onBlur={() => setSearchFieldFocused(false)}
                   returnKeyType="search"
                   autoCorrect={false}
                   autoCapitalize="none"
@@ -2688,6 +2736,25 @@ export default function MerchantDetailScreen() {
                     ios: {},
                   })}
                 />
+                {showAnimatedSearchHint ? (
+                  <AnimatedStoreSearchHint
+                    itemNames={searchHintNames}
+                    fallback={stickySearchHint}
+                    color={StoreTheme.textSecondary}
+                  />
+                ) : null}
+                </View>
+                {menuSearchQuery.length > 0 ? (
+                  <Pressable
+                    onPress={clearMenuSearch}
+                    hitSlop={8}
+                    style={styles.searchClearBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear search"
+                  >
+                    <Ionicons name="close" size={14} color="#4B5563" />
+                  </Pressable>
+                ) : null}
               </View>
               <TouchableOpacity
                 onPress={openOptionsSheet}
@@ -3178,11 +3245,26 @@ const styles = StyleSheet.create({
   stickySearchHintTextFilledDark: {
     color: MerchantDarkPalette.text,
   },
+  stickySearchField: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: "center",
+  },
+  searchClearBtn: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#E5E7EB",
+    flexShrink: 0,
+  },
   stickySearchInput: {
     flex: 1,
     minWidth: 0,
     fontSize: 14,
     lineHeight: 20,
+    fontFamily: StoreFonts.loraRegular,
     color: StoreTheme.textPrimary,
     fontWeight: "500",
     paddingVertical: Platform.OS === "android" ? 0 : 2,

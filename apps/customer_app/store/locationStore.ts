@@ -363,6 +363,31 @@ export function resolveDeviceAddress(point: {
 const LABEL_STILL_NEARBY_M = 300;
 
 /**
+ * Auto-matched saved label for a fresh GPS pin.
+ * The saved address row is never rewritten; only the on-screen label is borrowed
+ * while the user is still standing next to that saved point.
+ */
+export type GpsSavedMatch = {
+  id: number;
+  label: string;
+  latitude: number;
+  longitude: number;
+};
+let gpsSavedMatch: GpsSavedMatch | null = null;
+
+/** Reliable auto-match only. A coarse fix must not silently pick Home/Work. */
+export const GPS_SAVED_MATCH_MAX_ACCURACY_M = 60;
+export const GPS_SAVED_MATCH_MAX_DISTANCE_M = 80;
+
+export function getGpsSavedMatch(): GpsSavedMatch | null {
+  return gpsSavedMatch;
+}
+
+export function setGpsSavedMatch(match: GpsSavedMatch | null): void {
+  gpsSavedMatch = match;
+}
+
+/**
  * Commit device coordinates immediately: the coordinate is live before its address is
  * known, so listings react at once. The address follows asynchronously, and only when the
  * user has actually moved away from where the current label was resolved.
@@ -373,12 +398,22 @@ function commitDeviceFix(fix: DeviceFix): void {
   if (wasSelected) addressAnchor = null;
   AsyncStorage.removeItem(STORAGE_KEY).catch(() => {}); // drop any stale selected pin
 
+  const match = gpsSavedMatch;
+  const matchStillHolds =
+    match != null &&
+    fix.accuracy != null &&
+    fix.accuracy <= GPS_SAVED_MATCH_MAX_ACCURACY_M &&
+    metresBetween(match.latitude, match.longitude, fix.latitude, fix.longitude) <=
+      GPS_SAVED_MATCH_MAX_DISTANCE_M;
+  if (!matchStillHolds) gpsSavedMatch = null;
+
   const labelIsReal = !wasSelected && !isPlaceholderAddress(prev.address);
   // Same object when the pin holds: zustand subscribers and coordinate-keyed queries see
   // no change, and only the accuracy and age below are updated.
   const heldPin = !wasSelected && prev.coords && pinStillHolds(prev.coords, fix) ? prev.coords : null;
-  const needsGeocode =
-    !labelIsReal || (heldPin == null && distanceFromAddressAnchorM(fix) >= ADDRESS_VALID_M);
+  const needsGeocode = matchStillHolds
+    ? false
+    : !labelIsReal || (heldPin == null && distanceFromAddressAnchorM(fix) >= ADDRESS_VALID_M);
 
   useLocationStore.setState({
     coords: heldPin ?? { latitude: fix.latitude, longitude: fix.longitude },
@@ -387,15 +422,19 @@ function commitDeviceFix(fix: DeviceFix): void {
     coordsSource: fix.source,
     locationFreshness: classifyFreshness(fix.timestampMs),
     locationSource: "current",
-    sessionSelectionKind: null,
-    sessionBoundAddressId: null,
+    sessionSelectionKind: matchStillHolds ? "nearby" : null,
+    sessionBoundAddressId: matchStillHolds ? match!.id : null,
     loading: false,
     refining: needsGeocode,
     detectingTimedOut: false,
     error: null,
     // Keep the last real label on screen while the geocode runs: never flash a spinner
-    // over a usable address. A saved-address label ("Home") is never reused for GPS.
-    address: labelIsReal ? prev.address : namedPlaceholder(DETECTING_ADDRESS),
+    // over a usable address. A saved label stays only while GPS is still at that place.
+    address: matchStillHolds
+      ? prev.address
+      : labelIsReal
+        ? prev.address
+        : namedPlaceholder(DETECTING_ADDRESS),
   });
 
   // Persist the label only when it really describes this point, so the next cold start
@@ -1001,20 +1040,23 @@ export const useLocationStore = create<LocationState>((set, get) => ({
     if (source === "selected") {
       locationFetchSeq++;
       addressAnchor = null;
+      gpsSavedMatch = null;
       // An earlier "use current location" no longer speaks for the user.
       if (activeAcquisition) activeAcquisition.force = false;
     }
     const prev = get();
     const selectionKind =
-      source === "selected"
-        ? (meta?.selectionKind ?? prev.sessionSelectionKind ?? "nearby")
-        : null;
+      meta?.selectionKind !== undefined
+        ? meta.selectionKind
+        : source === "selected"
+          ? (prev.sessionSelectionKind ?? "nearby")
+          : null;
     const boundAddressId =
-      source === "selected"
-        ? (meta?.boundAddressId !== undefined
-            ? meta.boundAddressId
-            : prev.sessionBoundAddressId)
-        : null;
+      meta?.boundAddressId !== undefined
+        ? meta.boundAddressId
+        : source === "selected"
+          ? prev.sessionBoundAddressId
+          : null;
     const sameCoords =
       prev.coords != null &&
       Math.abs(prev.coords.latitude - coords.latitude) < 1e-6 &&

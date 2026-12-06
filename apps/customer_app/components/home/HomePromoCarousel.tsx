@@ -81,7 +81,8 @@ function shouldShowLimitedTimeBadge(validTill: string | null | undefined): boole
 
 const BADGE_BG = "#FFFFFF";
 const BADGE_TEXT = "#15803D";
-const CTA_TEXT = GatiMitraColors.splashMint;
+const CTA_BG = "#FFFFFF";
+const CTA_TEXT = "#0F6B45";
 const DOT_ACTIVE = GatiMitraColors.splashMint;
 
 type Slide = {
@@ -264,8 +265,8 @@ function PromoSlideCard({ slide, index, cardHeight, mode, decodeImage, onPress }
     <>
       {!customBanner ? (
         <LinearGradient
-          colors={["rgba(12,100,68,0.22)", "rgba(12,100,68,0.06)", "transparent"]}
-          locations={[0, 0.45, 1]}
+          colors={["rgba(6, 64, 42, 0.55)", "rgba(6, 64, 42, 0.16)", "transparent"]}
+          locations={[0, 0.42, 0.72]}
           start={{ x: 0, y: 0.5 }}
           end={{ x: 1, y: 0.5 }}
           style={StyleSheet.absoluteFill}
@@ -289,7 +290,7 @@ function PromoSlideCard({ slide, index, cardHeight, mode, decodeImage, onPress }
           </View>
         ) : null}
 
-        <AppText style={styles.promoTitle} numberOfLines={2}>
+        <AppText bold style={styles.promoTitle} numberOfLines={2}>
           {slide.title}
         </AppText>
 
@@ -301,8 +302,8 @@ function PromoSlideCard({ slide, index, cardHeight, mode, decodeImage, onPress }
         ) : null}
 
         <View style={styles.promoBtn}>
-          <AppText style={styles.promoBtnText}>{slide.cta}</AppText>
-          <Ionicons name="chevron-forward" size={14} color={CTA_TEXT} />
+          <AppText bold style={styles.promoBtnText}>{slide.cta}</AppText>
+          <Ionicons name="arrow-forward" size={14} color={CTA_TEXT} />
         </View>
       </View>
     </>
@@ -513,41 +514,43 @@ export function HomePromoCarousel({
 const styles = StyleSheet.create({
   wrap: {
     paddingHorizontal: PAD,
-    marginBottom: 2,
+    marginBottom: 12,
   },
   scrollContent: {
     gap: SLIDE_GAP,
     paddingTop: 4,
   },
   promoCardOuter: {
-    borderRadius: 20,
-    shadowOpacity: 0,
-    shadowRadius: 0,
-    shadowOffset: { width: 0, height: 0 },
-    elevation: 0,
+    borderRadius: 22,
+    backgroundColor: "#12804E",
+    shadowColor: "#0B3D2A",
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 12,
+    elevation: 4,
   },
   promoCard: {
-    borderRadius: 20,
+    borderRadius: 22,
     overflow: "hidden",
     backgroundColor: "#12804E",
     justifyContent: "center",
   },
   promoBgImage: {
     ...StyleSheet.absoluteFillObject,
-    borderRadius: 20,
+    borderRadius: 22,
     width: "100%",
   },
   promoBgFallback: {
     ...StyleSheet.absoluteFillObject,
-    borderRadius: 20,
+    borderRadius: 22,
     backgroundColor: "#12804E",
   },
   promoTextCol: {
     flex: 1,
-    maxWidth: "62%",
+    maxWidth: "64%",
     paddingLeft: 18,
-    paddingRight: 8,
-    paddingTop: 10,
+    paddingRight: 10,
+    paddingTop: 14,
     paddingBottom: 14,
     justifyContent: "center",
     zIndex: 2,
@@ -570,33 +573,33 @@ const styles = StyleSheet.create({
   },
   promoTitle: {
     fontSize: 22,
-    fontWeight: "800",
     color: "#FFFFFF",
-    letterSpacing: -0.4,
+    letterSpacing: -0.3,
     lineHeight: 26,
     marginBottom: 4,
+    includeFontPadding: false,
   },
   promoSub: {
     fontSize: 13,
-    fontWeight: "500",
     color: "rgba(255,255,255,0.92)",
     lineHeight: 18,
-    marginBottom: 10,
+    marginBottom: 12,
+    includeFontPadding: false,
   },
   promoBtn: {
     flexDirection: "row",
     alignItems: "center",
     alignSelf: "flex-start",
-    backgroundColor: "#FFFFFF",
-    paddingHorizontal: 12,
+    backgroundColor: CTA_BG,
+    paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 999,
-    gap: 2,
+    gap: 6,
   },
   promoBtnText: {
-    fontSize: 12,
-    fontWeight: "700",
+    fontSize: 13,
     color: CTA_TEXT,
+    includeFontPadding: false,
   },
   dotsRow: {
     flexDirection: "row",
@@ -615,6 +618,6 @@ const styles = StyleSheet.create({
     width: 16,
   },
   dotInactive: {
-    backgroundColor: "rgba(255,255,255,0.28)",
+    backgroundColor: "rgba(28, 36, 48, 0.22)",
   },
 });

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { AndroidBackHandler } from "@/components/AndroidBackHandler";
 import { CustomerTabBar, customerTabBarOffset } from "@/components/CustomerTabBar";
 import { GatiMitraColors } from "@/constants/gatimitra";
-import { HOME_DARK } from "@/constants/homeDarkTheme";
+import { HOME_COLD_START_BG } from "@/constants/homeDarkTheme";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import {
   fetchProfileWithCache,
@@ -154,8 +154,8 @@ export default function TabsLayout() {
             headerShown: false,
             lazy: false,
             freezeOnBlur: false,
-            sceneStyle: { backgroundColor: HOME_DARK.page },
-            // Light status-bar icons over the dark home are applied by
+            sceneStyle: { backgroundColor: HOME_COLD_START_BG },
+            // Dark status-bar icons over mint-cream Home are applied by
             // StatusBarRouteChromeGuard (applyTabsHomeStatusBar). statusBarStyle /
             // statusBarBackgroundColor are native-stack options that bottom tabs
             // neither type nor read.

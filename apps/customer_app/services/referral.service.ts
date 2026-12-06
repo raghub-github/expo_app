@@ -135,15 +135,17 @@ export const referralService = {
         response?: { data?: { error?: string; code?: string; message?: string; userMessage?: string } };
       };
       const payload = ax.response?.data;
+      const rawMessage = payload?.userMessage || payload?.message;
+      const message =
+        !rawMessage || rawMessage === "An internal error occurred"
+          ? "Could not verify referral code. Try again."
+          : rawMessage;
       return {
         ok: false,
         valid: false,
         error: payload?.code || payload?.error,
-        message:
-          payload?.userMessage ||
-          payload?.message ||
-          "Invalid referral code. Please check the code and try again.",
-        userMessage: payload?.userMessage,
+        message,
+        userMessage: payload?.userMessage === "An internal error occurred" ? message : payload?.userMessage,
       };
     }
   },

@@ -51,7 +51,7 @@ export function useNearbyGroceryAvailability() {
     enabled: canQuery,
     staleTime: MERCHANTS_LIST_STALE_MS,
     initialData: cached && cached.length > 0 ? cached : undefined,
-    placeholderData: (prev) => prev,
+    placeholderData: undefined,
   });
 
   // Veg preference must not hide the grocery tile — use non-veg list for presence.

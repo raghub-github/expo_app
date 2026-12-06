@@ -88,7 +88,7 @@ export function GatiCashHeaderPill({
       accessibilityLabel={`GatiCash wallet, balance ${displayAmount} rupees`}
     >
       {iconFontsLoaded ? (
-        <Ionicons name="wallet-outline" size={15} color={iconColor} />
+        <Ionicons name="wallet-outline" size={12} color={iconColor} />
       ) : (
         <View style={[styles.walletDot, dark ? styles.walletDotOnDark : null]} />
       )}
@@ -157,12 +157,12 @@ const styles = StyleSheet.create({
     maxWidth: 52,
   },
   amount: {
-    marginTop: 0,
-    fontSize: 10,
+    marginTop: 1,
+    fontSize: 12,
     fontWeight: "800",
     color: TITLE_DARK,
-    letterSpacing: -0.15,
-    lineHeight: 12,
+    letterSpacing: -0.2,
+    lineHeight: 14,
     maxWidth: 38,
     textAlign: "center",
   },

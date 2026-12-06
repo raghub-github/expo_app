@@ -4,7 +4,6 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Check, Minus, Plus, ShoppingCart, Zap } from 'lucide-react'
 import OrderHeader from '@/components/order/OrderHeader'
-import Footer from '@/components/layout/Footer'
 import GroceryProductBreadcrumbBanner from '@/components/grocery/GroceryProductBreadcrumbBanner'
 import {
   GroceryProductImageSource,
@@ -370,7 +369,6 @@ export default function GroceryProductDetailPage({
           products={categoryProducts}
         />
       </main>
-      <Footer />
     </div>
   )
 }

@@ -14,7 +14,6 @@ import AppLinkSentToast from '@/components/common/AppLinkSentToast'
 import { useLocationContext } from '@/components/providers/LocationProvider'
 import GatiMitraLogo from '@/components/common/GatiMitraLogo'
 import ParcelServiceControl from '@/components/common/ParcelServiceControl'
-import Footer from '@/components/layout/Footer'
 import { ServiceCategory, setCurrentService } from '@/lib/slices/authSlice'
 
 // Service Categories for Person/Ride
@@ -849,7 +848,6 @@ export default function PersonServicePage() {
         />
       )}
 
-      <Footer />
     </>
   )
 }

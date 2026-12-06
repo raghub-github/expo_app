@@ -17,6 +17,7 @@ import {
 import { CheckoutText } from "@/components/checkout/CheckoutText";
 import { useAnimatedCount } from "@/hooks/useAnimatedCount";
 import { Ionicons } from "@expo/vector-icons";
+import Svg, { Path } from "react-native-svg";
 import type { BillingLine, CalculateBillResponse } from "@/services/billing.service";
 import { GatiMitraColors } from "@/constants/gatimitra";
 import { MerchantDarkPalette, useMerchantUiDark } from "@/features/merchant-detail/merchantUiTheme";
@@ -47,17 +48,49 @@ const SAVINGS_BANNER_BG = "#E0F2FE";
 const SAVINGS_TEXT_COLOR = "#2563EB";
 const SAVINGS_PLAN_GOLD = "#CB7F00";
 const OKAY_COLOR = GM.emerald;
-const SCALLOP_COUNT = 34;
-const SCALLOP_BUMPS = Array.from({ length: SCALLOP_COUNT }, (_, i) => i);
+const SAVED_ZIG_H = 8;
+const SAVED_ZIG_W = 14;
 
-function SavingsScallopWave() {
-  const dark = useMerchantUiDark();
+function SavingsZigzag({
+  width,
+  color,
+  edge,
+}: {
+  width: number;
+  color: string;
+  edge: "top" | "bottom";
+}) {
+  const d = useMemo(() => {
+    if (width <= 0) return "";
+    const teeth = Math.max(1, Math.round(width / SAVED_ZIG_W));
+    const tooth = width / teeth;
+    if (edge === "bottom") {
+      let path = "M0 0";
+      for (let i = 0; i < teeth; i += 1) {
+        const x = i * tooth;
+        const mid = x + tooth / 2;
+        const end = i === teeth - 1 ? width : x + tooth;
+        path += ` L${mid} ${SAVED_ZIG_H} L${end} 0`;
+      }
+      path += ` L${width} 0 Z`;
+      return path;
+    }
+    let path = `M0 ${SAVED_ZIG_H}`;
+    for (let i = 0; i < teeth; i += 1) {
+      const x = i * tooth;
+      const mid = x + tooth / 2;
+      const end = i === teeth - 1 ? width : x + tooth;
+      path += ` L${mid} 0 L${end} ${SAVED_ZIG_H}`;
+    }
+    path += ` L${width} ${SAVED_ZIG_H} Z`;
+    return path;
+  }, [width, edge]);
+
+  if (width <= 0) return null;
   return (
-    <View style={styles.scallopRow}>
-      {SCALLOP_BUMPS.map((i) => (
-        <View key={i} style={[styles.scallopBump, dark && styles.scallopBumpDark]} />
-      ))}
-    </View>
+    <Svg width={width} height={SAVED_ZIG_H} style={edge === "top" ? styles.savedZigzagTop : styles.savedZigzagBottom}>
+      <Path d={d} fill={color} />
+    </Svg>
   );
 }
 
@@ -73,13 +106,24 @@ function BillSavingsBanner({
   flashSaleSaved?: number;
 }) {
   const dark = useMerchantUiDark();
+  const [bannerWidth, setBannerWidth] = useState(0);
   const total = formatCheckoutSavingsRupees(totalSaved);
   const subWaivedNum = Math.round(subscriptionWaived * 100) / 100;
   const flashNum = Math.round(flashSaleSaved * 100) / 100;
 
   return (
-    <View style={styles.savingsBannerOuter}>
-      <SavingsScallopWave />
+    <View
+      style={styles.savingsBannerOuter}
+      onLayout={(event) => {
+        const next = Math.round(event.nativeEvent.layout.width);
+        if (next > 0 && next !== bannerWidth) setBannerWidth(next);
+      }}
+    >
+      <SavingsZigzag
+        width={bannerWidth}
+        color={dark ? "rgba(45, 212, 191, 0.16)" : SAVINGS_BANNER_BG}
+        edge="top"
+      />
       <View style={[styles.savingsBanner, dark && styles.savingsBannerDark]}>
         <CheckoutText style={[styles.savingsText, dark && styles.savingsTextDark]}>
           🥳 You saved ₹{total}
@@ -102,6 +146,11 @@ function BillSavingsBanner({
           )}
         </CheckoutText>
       </View>
+      <SavingsZigzag
+        width={bannerWidth}
+        color={dark ? "rgba(45, 212, 191, 0.16)" : SAVINGS_BANNER_BG}
+        edge="bottom"
+      />
     </View>
   );
 }
@@ -1179,7 +1228,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
-    paddingHorizontal: 18,
+    paddingHorizontal: 0,
     paddingTop: 0,
     width: "100%",
   },
@@ -1193,7 +1242,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     elevation: 6,
   },
-  scrollContent: { paddingBottom: 28 },
+  scrollContent: { paddingBottom: 28, paddingHorizontal: 18 },
   sheetTitle: {
     fontSize: 20,
     fontWeight: "800",
@@ -1271,20 +1320,9 @@ const styles = StyleSheet.create({
     color: "#6B7280",
   },
   toPayValue: { fontSize: 20, fontWeight: "800", color: "#111827" },
-  savingsBannerOuter: { marginTop: 16, marginHorizontal: -18 },
-  scallopRow: {
-    flexDirection: "row",
-    height: 9,
-    overflow: "hidden",
-    marginBottom: -5,
-  },
-  scallopBump: {
-    width: 11,
-    height: 11,
-    borderRadius: 5.5,
-    backgroundColor: SAVINGS_BANNER_BG,
-    marginTop: -5.5,
-  },
+  savingsBannerOuter: { marginTop: 16, marginHorizontal: -18, alignSelf: "stretch" },
+  savedZigzagTop: { marginBottom: -1 },
+  savedZigzagBottom: { marginTop: -1 },
   savingsBanner: {
     backgroundColor: SAVINGS_BANNER_BG,
     paddingVertical: 13,
@@ -1361,5 +1399,4 @@ const styles = StyleSheet.create({
   discountValueDark: { color: MerchantDarkPalette.accent, fontWeight: "700" },
   savingsBannerDark: { backgroundColor: "rgba(45, 212, 191, 0.16)" },
   savingsTextDark: { color: MerchantDarkPalette.accent },
-  scallopBumpDark: { backgroundColor: "rgba(45, 212, 191, 0.16)" },
 });

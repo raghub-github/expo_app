@@ -398,10 +398,10 @@ test("final fix corrects a decision made on a poor first fix", async () => {
 
   for (const cb of device.watches) cb(at(OFFICE.latitude, OFFICE.longitude, 8));
 
-  assert.ok(await until(() => useLocationStore.getState().locationSource === "current"));
-  assert.equal(backend.boundId, null);
   // "Home" must not survive as the label of a place 11 km from home.
   assert.ok(await until(() => useLocationStore.getState().address?.primary === "Road at 25.694"));
+  assert.equal(useLocationStore.getState().locationSource, "current");
+  assert.equal(backend.boundId, null);
 });
 
 test("iOS fractional timestamps do not get reconcile rejected by the backend (HTTP 400)", async () => {

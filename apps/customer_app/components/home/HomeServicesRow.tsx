@@ -1,12 +1,14 @@
 /**
- * Six service cards in a 2-column grid — height adapts to fill one-screen home layout.
+ * Service cards in one horizontal rail — about two cards on screen, the next peeking in.
  *
  * Base order: Food, Ride, Parcel/Grocery mid, Ecom.
  * Explore Nearby is inserted just after the last currently-active card.
  */
 
 import { useLayoutEffect, useState, useCallback, useMemo } from "react";
-import { View, Text, StyleSheet, Dimensions, Platform } from "react-native";
+import { View, Text, StyleSheet, Dimensions, Platform, ScrollView } from "react-native";
+import Animated, { LinearTransition } from "react-native-reanimated";
+import { NATURAL_HORIZONTAL_SCROLL_PROPS } from "@/lib/naturalScrollProps";
 import { useRouter } from "expo-router";
 import { AppAssetImage } from "@/components/AppAssetImage";
 import { CX } from "@/lib/appAssetKeys";
@@ -22,14 +24,16 @@ import { useServiceCardOfferPills } from "@/hooks/useServiceCardOfferPills";
 import { InstantPressable } from "@/components/InstantPressable";
 import { HomeServicesGridSkeleton } from "@/components/home/HomeTabSkeletons";
 import { homeSkeletonLog } from "@/lib/homeSkeletonTelemetry";
-import { HOME_DARK } from "@/constants/homeDarkTheme";
+import { HOME_LIGHT } from "@/constants/homeDarkTheme";
 
 const { width: SCREEN_W } = Dimensions.get("window");
 const PAD = 16;
-/** Clear gutter between cards (row + column) — magicpin-like airy grid. */
+/** Gutter between rail cards. */
 const GAP = 12;
-const COLS = 2;
-const CARD_W = Math.floor((SCREEN_W - PAD * 2 - GAP * (COLS - 1)) / COLS);
+/** ~2 cards on screen, with the next card peeking in. */
+const CARD_W = Math.floor((SCREEN_W - PAD - GAP) / 2.18);
+/** Two columns when this place has no nearby stores. */
+const GRID_CARD_W = Math.floor((SCREEN_W - PAD * 2 - GAP) / 2);
 const DEFAULT_CARD_H = 126;
 /** Magicpin-style soft tile radius. */
 const CARD_RADIUS = 22;
@@ -208,6 +212,7 @@ export function orderHomeServicesWithNearbyPlacement(
 type ServiceTileProps = {
   item: ServiceItem;
   cardHeight: number;
+  cardWidth?: number;
   /** Top-right offer pill — only when a live geo offer exists. */
   offerPillLabel?: string | null;
 };
@@ -223,6 +228,8 @@ type Props = {
   accountBlocks?: CustomerAccountBlocksMap;
   /** Full-grid shimmer while CMS service art map is still cold. */
   skeleton?: boolean;
+  /** 2×2 grid where this location has no nearby stores. Rail otherwise. */
+  grid?: boolean;
   onAccountBlockedPress?: (
     serviceId: CustomerHomeServiceId,
     reason: string,
@@ -263,6 +270,7 @@ function accountBlockReasonFor(
 function ServiceTile({
   item,
   cardHeight,
+  cardWidth = CARD_W,
   offerPillLabel,
   enabled,
   accountBlockReason,
@@ -284,7 +292,7 @@ function ServiceTile({
   const canPress = enabled || isAccountBlocked;
 
   return (
-    <View style={[styles.cardShadow, { height: cardHeight }]}>
+    <View style={[styles.cardShadow, { height: cardHeight, width: cardWidth }]}>
       <InstantPressable
         style={[
           styles.card,
@@ -354,15 +362,14 @@ function ServiceTile({
         ) : null}
 
         <AppText
+          bold
           style={[
             styles.title,
             !enabled && styles.textMuted,
             offerPillLabel ? styles.titleWithOffer : null,
           ]}
           numberOfLines={2}
-          maxFontSizeMultiplier={1.1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.82}
+          allowFontScaling={false}
         >
           {item.title}
         </AppText>
@@ -415,6 +422,7 @@ export function HomeServicesRow({
   enabledServices,
   accountBlocks,
   skeleton = false,
+  grid = false,
   onAccountBlockedPress,
 }: Props) {
   const offerPills = useServiceCardOfferPills(true);
@@ -445,24 +453,52 @@ export function HomeServicesRow({
     return <HomeServicesGridSkeleton cardHeight={cardHeight} />;
   }
 
+  const tiles = services.map((s) => (
+    <ServiceTile
+      key={s.id}
+      item={s}
+      cardHeight={cardHeight}
+      cardWidth={grid ? GRID_CARD_W : CARD_W}
+      offerPillLabel={offerPills[s.id] ?? null}
+      enabled={isServiceEnabled(s.id, enabledServices)}
+      accountBlockReason={accountBlockReasonFor(s.id, accountBlocks)}
+      onAccountBlockedPress={onAccountBlockedPress}
+    />
+  ));
+
+  if (grid) {
+    return (
+      <Animated.View layout={LinearTransition.duration(340)} style={styles.grid}>
+        {tiles}
+      </Animated.View>
+    );
+  }
+
   return (
-    <View style={styles.grid}>
-      {services.map((s) => (
-        <ServiceTile
-          key={s.id}
-          item={s}
-          cardHeight={cardHeight}
-          offerPillLabel={offerPills[s.id] ?? null}
-          enabled={isServiceEnabled(s.id, enabledServices)}
-          accountBlockReason={accountBlockReasonFor(s.id, accountBlocks)}
-          onAccountBlockedPress={onAccountBlockedPress}
-        />
-      ))}
-    </View>
+    <Animated.View layout={LinearTransition.duration(340)}>
+      <ScrollView
+        {...NATURAL_HORIZONTAL_SCROLL_PROPS}
+        style={styles.rail}
+        contentContainerStyle={styles.railContent}
+      >
+        {tiles}
+      </ScrollView>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
+  rail: {
+    marginTop: 6,
+    marginBottom: 14,
+    flexGrow: 0,
+  },
+  railContent: {
+    flexDirection: "row",
+    alignItems: "stretch",
+    paddingHorizontal: PAD,
+    gap: GAP,
+  },
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -470,23 +506,26 @@ const styles = StyleSheet.create({
     gap: GAP,
     rowGap: GAP,
     columnGap: GAP,
-    marginTop: 10,
+    marginTop: 6,
+    marginBottom: 14,
     overflow: "visible",
   },
   cardShadow: {
     width: CARD_W,
     borderRadius: CARD_RADIUS,
-    backgroundColor: "#5A5A63",
-    // Flat tile — no box shadow.
-    shadowOpacity: 0,
-    elevation: 0,
+    backgroundColor: HOME_LIGHT.serviceCard,
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 1,
   },
   card: {
     width: "100%",
-    backgroundColor: "#5A5A63",
+    backgroundColor: HOME_LIGHT.serviceCard,
     borderRadius: CARD_RADIUS,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,255,255,0.10)",
+    borderColor: HOME_LIGHT.border,
     paddingTop: 12,
     // Room for the bottom tag band — title + art must never invade it.
     paddingBottom: TAG_PILL_BAND_H + 2,
@@ -496,7 +535,7 @@ const styles = StyleSheet.create({
   },
   cardPressedOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(255,255,255,0.14)",
+    backgroundColor: HOME_LIGHT.cardPress,
     borderRadius: CARD_RADIUS,
     zIndex: 6,
   },
@@ -567,14 +606,14 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
   },
   textMuted: {
-    color: HOME_DARK.textDim,
+    color: HOME_LIGHT.textDim,
   },
   title: {
-    fontSize: 15,
-    fontWeight: "800",
-    color: HOME_DARK.text,
-    lineHeight: 19,
+    fontSize: 16,
+    color: "#111111",
+    lineHeight: 22,
     letterSpacing: -0.2,
+    includeFontPadding: false,
     // Wide enough for "Courier Service" / "Explore Nearby" on two lines.
     maxWidth: "70%",
     paddingRight: 4,
@@ -618,8 +657,9 @@ const styles = StyleSheet.create({
     letterSpacing: 0.15,
     includeFontPadding: false,
     // System bold — custom Lora metrics clipped "Going Out" → "Going" in release.
-    fontWeight: "700",
-    ...(Platform.OS === "android" ? { fontFamily: "sans-serif-medium" } : null),
+    ...(Platform.OS === "android"
+      ? { fontFamily: "sans-serif-black", fontWeight: "normal" as const }
+      : { fontWeight: "800" as const }),
   },
   mediaCol: {
     position: "absolute",

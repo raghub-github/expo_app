@@ -1,4 +1,4 @@
-/** Routes that show the split landing hero (home + city/area brand pages). */
+/** Routes that show the split landing hero (home + city/area landing pages). */
 export function isLandingHeroRoute(pathname: string | null): boolean {
   if (!pathname) return false
 

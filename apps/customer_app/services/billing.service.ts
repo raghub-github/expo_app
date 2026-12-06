@@ -10,6 +10,7 @@
 
 import api from "./api";
 import { BILLING_CALCULATE_TIMEOUT_MS } from "@/constants";
+import { isNetworkError } from "@/utils/networkError";
 
 const BILLING_PREFIX = "/v1/billing";
 
@@ -287,6 +288,37 @@ export type CheckoutOffersResponse = {
   }>;
 };
 
+const calculateInflight = new Map<string, Promise<CalculateBillResponse>>();
+
+function calculateFlightKey(payload: CalculateBillPayload): string {
+  const items = (payload.items ?? [])
+    .map((item) => `${item.menuItemId}:${item.quantity}`)
+    .join(",");
+  return [
+    payload.merchantId,
+    payload.addressId ?? "",
+    payload.dropLat ?? "",
+    payload.dropLon ?? "",
+    payload.deliveryType ?? "",
+    payload.tipAmount ?? 0,
+    payload.donationAmount ?? 0,
+    payload.couponCode ?? "",
+    payload.selectedPlatformOfferId ?? "",
+    payload.selectedMerchantOfferId ?? "",
+    items,
+  ].join("|");
+}
+
+async function postCalculateBill(payload: CalculateBillPayload): Promise<CalculateBillResponse> {
+  const { data } = await api.post<CalculateBillResponse>(`${BILLING_PREFIX}/calculate`, payload, {
+    timeout: BILLING_CALCULATE_TIMEOUT_MS,
+    // A dead keep-alive socket was surfacing as Network Error on this POST
+    // while other GETs to the same host still succeeded.
+    headers: { Connection: "close" },
+  });
+  return data;
+}
+
 export const billingService = {
   /** Super Admin bumps this when a fee or tax is enabled or disabled. */
   async getRulesetVersion(): Promise<number> {
@@ -301,11 +333,31 @@ export const billingService = {
     payload: CalculateBillPayload,
     options?: { signal?: AbortSignal }
   ): Promise<CalculateBillResponse> {
-    const { data } = await api.post<CalculateBillResponse>(`${BILLING_PREFIX}/calculate`, payload, {
-      timeout: BILLING_CALCULATE_TIMEOUT_MS,
-      signal: options?.signal,
+    if (options?.signal) {
+      return postCalculateBill(payload);
+    }
+    const key = calculateFlightKey(payload);
+    const existing = calculateInflight.get(key);
+    if (existing) return existing;
+    const run = (async () => {
+      const started = Date.now();
+      try {
+        return await postCalculateBill(payload);
+      } catch (err) {
+        const elapsed = Date.now() - started;
+        const message = err instanceof Error ? err.message.toLowerCase() : "";
+        const timedOut = message.includes("timeout") || message.includes("timed out") || elapsed > 12_000;
+        // A fast socket drop never reached the server. One fresh connection is enough.
+        // A slow drop already occupied the server; checkout must not stack another 45s POST.
+        if (timedOut || !isNetworkError(err)) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        return postCalculateBill(payload);
+      }
+    })().finally(() => {
+      if (calculateInflight.get(key) === run) calculateInflight.delete(key);
     });
-    return data;
+    calculateInflight.set(key, run);
+    return run;
   },
 
   async getCheckoutOffers(params: {

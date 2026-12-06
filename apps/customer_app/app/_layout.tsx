@@ -145,7 +145,7 @@ import {
   getSmsPermissionGranted,
 } from "@/lib/device-permissions";
 import { GatiMitraColors } from "@/constants/gatimitra";
-import { HOME_DARK } from "@/constants/homeDarkTheme";
+import { HOME_COLD_START_BG, HOME_DARK } from "@/constants/homeDarkTheme";
 import { applyHomeStatusBarChrome } from "@/lib/applyHomeStatusBar";
 import { DiscoveryColors } from "@/features/discovery-home/discoveryTheme";
 import { useDiscoveryLayout } from "@/hooks/useDiscoveryLayout";
@@ -802,7 +802,7 @@ export default function RootLayout() {
               backgroundColor: showNativeBrandHold
                 ? "transparent"
                 : rootIsTabs
-                  ? HOME_DARK.page
+                  ? HOME_COLD_START_BG
                   : GatiMitraColors.softBackground,
             }}
           >
@@ -915,7 +915,7 @@ export default function RootLayout() {
                 collapsable={false}
                 style={[
                   StyleSheet.absoluteFillObject,
-                  { zIndex: 9000, backgroundColor: HOME_DARK.page },
+                  { zIndex: 9000, backgroundColor: HOME_COLD_START_BG },
                 ]}
                 accessibilityLabel="Loading home"
               >
@@ -1570,7 +1570,7 @@ function RootStack({
   const resolvedStatusBarBackground = splashChromeActive
     ? SPLASH_CHROME_COLOR
     : inTabsHome
-      ? HOME_DARK.page
+      ? HOME_COLD_START_BG
       : inDiscoveryFood
         ? DiscoveryColors.bg
         : inOnboardingStack
@@ -1591,8 +1591,10 @@ function RootStack({
       : resolvedStatusBarBackground;
   const resolvedStatusBarStyle = splashChromeActive
     ? "light"
-    : inDiscoveryFood || inTabsHome
+    : inDiscoveryFood
       ? "light"
+      : inTabsHome
+        ? "dark"
       : isLightBarColor(barBgForContrast)
         ? "dark"
         : "light";
@@ -1631,10 +1633,10 @@ function RootStack({
       />
       <StatusBar
         hidden={false}
-        style={inTabsHome ? "light" : resolvedStatusBarStyle}
+        style={inTabsHome ? "dark" : resolvedStatusBarStyle}
         backgroundColor={
           inTabsHome
-            ? HOME_DARK.page
+            ? HOME_COLD_START_BG
             : splashChromeActive
               ? "transparent"
               : resolvedStatusBarBackground
@@ -1645,7 +1647,7 @@ function RootStack({
         style={{
           height: effectiveStatusBarHeight,
           backgroundColor: inTabsHome
-            ? HOME_DARK.page
+            ? HOME_COLD_START_BG
             : splashChromeActive
               ? SPLASH_CHROME_COLOR
               : resolvedStatusBarBackground === "transparent"
@@ -1661,9 +1663,9 @@ function RootStack({
           screenOptions={{
             headerShown: false,
             statusBarHidden: false,
-            statusBarStyle: inTabsHome ? "light" : resolvedStatusBarStyle,
+            statusBarStyle: inTabsHome ? "dark" : resolvedStatusBarStyle,
             statusBarBackgroundColor: inTabsHome
-              ? HOME_DARK.page
+              ? HOME_COLD_START_BG
               : splashChromeActive
                 ? "transparent"
                 : resolvedStatusBarBackground === "transparent"
@@ -1676,8 +1678,10 @@ function RootStack({
             contentStyle: {
               backgroundColor: splashChromeActive
                 ? SPLASH_CHROME_COLOR
-                : inTabsHome || inTabs
-                  ? HOME_DARK.page
+                : inTabsHome
+                  ? HOME_COLD_START_BG
+                  : inTabs
+                    ? HOME_DARK.page
                   : inAuthOrOnboarding
                     ? GatiMitraColors.splashMint
                     : GatiMitraColors.softBackground,

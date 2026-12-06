@@ -98,6 +98,77 @@ export async function loadDirectDeliveryRateSlabs(
   return firstEmptySuccess ?? [];
 }
 
+/**
+ * One round trip for every ancestor the quote walk would otherwise probe
+ * separately. The old per-level alias loop issued up to ~16 queries per level
+ * (and 5 empty levels before a state hit), which pushed /billing/calculate
+ * past the client timeout and surfaced as "Network Error".
+ * Most-specific level is chosen by the caller.
+ */
+export async function loadDirectDeliveryRateSlabsForLevels(
+  db: PostgresJsDatabase<Record<string, unknown>>,
+  args: {
+    levels: Array<{
+      level: "state" | "region" | "district" | "division" | "post_office" | "pincode";
+      refId: string;
+    }>;
+    serviceType: DeliveryServiceType;
+    actorType: DeliveryActorType;
+  }
+): Promise<Map<string, DeliveryRateSlabRow[]>> {
+  const grouped = new Map<string, DeliveryRateSlabRow[]>();
+  const levels = args.levels.filter((g) => g.refId.trim() !== "");
+  if (levels.length === 0) return grouped;
+
+  const serviceCandidates = uniqueStrings([
+    args.serviceType.toLowerCase(),
+    args.serviceType === "person_ride" ? "ride" : args.serviceType.toLowerCase(),
+  ]);
+  const actorCandidates = uniqueStrings([args.actorType.toLowerCase()]);
+  const levelClauses = levels.map(
+    (g) =>
+      sql`(lower(s.geo_level::text) = ${g.level} AND s.geo_ref_id = ${g.refId}::uuid)`
+  );
+
+  const rows = await db.execute(sql`
+    SELECT
+      s.id,
+      s.geo_level,
+      s.geo_ref_id,
+      s.service_type,
+      s.actor_type,
+      s.min_km,
+      s.max_km,
+      s.base_fare,
+      s.per_km_rate,
+      s.min_charge,
+      s.waiting_charge_per_min,
+      s.surge_multiplier,
+      s.priority,
+      s.is_active
+    FROM delivery_rate_slabs s
+    WHERE s.is_active = true
+      AND lower(s.service_type::text) IN (${sql.join(
+        serviceCandidates.map((s) => sql`${s}`),
+        sql`, `
+      )})
+      AND lower(s.actor_type::text) IN (${sql.join(
+        actorCandidates.map((s) => sql`${s}`),
+        sql`, `
+      )})
+      AND (${sql.join(levelClauses, sql` OR `)})
+    ORDER BY s.min_km ASC, s.max_km ASC NULLS LAST, s.priority DESC, s.id ASC
+  `);
+
+  for (const row of mapRows(toRows(rows))) {
+    const key = `${String(row.geoLevel).toLowerCase()}:${String(row.geoRefId).toLowerCase()}`;
+    const list = grouped.get(key);
+    if (list) list.push(row);
+    else grouped.set(key, [row]);
+  }
+  return grouped;
+}
+
 export async function loadEffectiveDeliveryRateSlabs(
   db: PostgresJsDatabase<Record<string, unknown>>,
   args: {

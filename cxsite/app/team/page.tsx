@@ -1,5 +1,4 @@
 import type { Metadata } from 'next'
-import Footer from '@/components/layout/Footer'
 import TeamPage from '@/components/team/TeamPage'
 import { OrganizationLeadershipJsonLd, TeamIndexJsonLd } from '@/components/team/TeamJsonLd'
 import { teamIndexCanonicalUrl } from '@/lib/team'
@@ -46,7 +45,6 @@ export default function Page() {
       <OrganizationLeadershipJsonLd />
       <TeamIndexJsonLd />
       <TeamPage />
-      <Footer />
     </main>
   )
 }

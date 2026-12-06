@@ -198,6 +198,11 @@ function MerchantGridCardInner({
                 </AppText>
               </View>
             ) : null}
+            {isMerchantPureVeg(merchant) && !foodLocked ? (
+              <View style={styles.vegOnImage} pointerEvents="none">
+                <PureVegPill />
+              </View>
+            ) : null}
           </View>
         </View>
 
@@ -213,31 +218,32 @@ function MerchantGridCardInner({
         <AppText style={styles.name} numberOfLines={1}>
           {merchant.name}
         </AppText>
-        {isMerchantPureVeg(merchant) ? <PureVegPill /> : null}
         <View style={styles.metaRow}>
-          {foodLocked ? (
-            <AppText style={[styles.metaText, styles.metaBlocked]} numberOfLines={1}>
-              Unavailable in this area
-            </AppText>
-          ) : showNearFast ? (
-            <>
-              <Ionicons name="flash" size={11} color="#22C55E" />
-              <AppText style={[styles.metaText, styles.metaFast]} numberOfLines={1}>
-                Near & Fast
+          <View style={styles.metaLeft}>
+            {foodLocked ? (
+              <AppText style={[styles.metaText, styles.metaBlocked]} numberOfLines={1}>
+                Unavailable in this area
               </AppText>
-            </>
-          ) : (
-            <>
-              <Ionicons
-                name={weatherDelayMinutes > 0 ? "rainy-outline" : "time-outline"}
-                size={11}
-                color="#9CA3AF"
-              />
-              <AppText style={styles.metaText} numberOfLines={1}>
-                {deliveryLabel}
-              </AppText>
-            </>
-          )}
+            ) : showNearFast ? (
+              <>
+                <Ionicons name="flash" size={11} color="#22C55E" />
+                <AppText style={[styles.metaText, styles.metaFast]} numberOfLines={1}>
+                  Near & Fast
+                </AppText>
+              </>
+            ) : (
+              <>
+                <Ionicons
+                  name={weatherDelayMinutes > 0 ? "rainy-outline" : "time-outline"}
+                  size={11}
+                  color="#9CA3AF"
+                />
+                <AppText style={styles.metaText} numberOfLines={1}>
+                  {deliveryLabel}
+                </AppText>
+              </>
+            )}
+          </View>
         </View>
       </View>
     </Pressable>
@@ -347,14 +353,29 @@ const styles = StyleSheet.create({
   metaRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 3,
+    justifyContent: "space-between",
+    gap: 6,
     marginTop: 4,
+  },
+  metaLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    flex: 1,
+    minWidth: 0,
+  },
+  vegOnImage: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    zIndex: 4,
+    marginTop: 0,
   },
   metaText: {
     fontSize: 11,
     fontWeight: "500",
     color: "#9CA3AF",
-    flex: 1,
+    flexShrink: 1,
   },
   metaFast: {
     color: "#22C55E",

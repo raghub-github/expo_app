@@ -12,7 +12,6 @@ import AppLinkSentToast from '@/components/common/AppLinkSentToast'
 import AppAssetImage from '@/components/common/AppAssetImage'
 import GatiMitraLogo from '@/components/common/GatiMitraLogo'
 import ParcelServiceControl from '@/components/common/ParcelServiceControl'
-import Footer from '@/components/layout/Footer'
 import { CX } from '@/lib/appAssetKeys'
 import { resolveAndroidDownloadUrl, resolveIosDownloadUrl } from '@/lib/appDownload'
 import { AppleStoreIcon, GooglePlayIcon } from '@/components/common/StoreBrandIcons'
@@ -439,7 +438,6 @@ export default function RideLandingPage() {
         </div>
       </section>
 
-      <Footer />
 
       <AuthModal isOpen={isAuthModalOpen} onClose={() => setIsAuthModalOpen(false)} />
       <UserProfileModal isOpen={isProfileModalOpen} onClose={() => setIsProfileModalOpen(false)} />

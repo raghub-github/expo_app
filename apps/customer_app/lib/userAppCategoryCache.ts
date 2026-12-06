@@ -38,7 +38,7 @@ const prefetchedImageUris = new Set<string>();
 /** In-flight prefetch promises so callers can await without double-fetch. */
 const prefetchInFlight = new Map<string, Promise<boolean>>();
 
-const PREFETCH_CONCURRENCY = 10;
+const PREFETCH_CONCURRENCY = 16;
 /** Warm every visible chip (All + under-price + full rail) before paint when possible. */
 export const VISIBLE_CATEGORY_IMAGE_PREFETCH_COUNT = 24;
 
@@ -332,17 +332,11 @@ export function prefetchUserAppCategoryImages(
   void prefetchUrisWithConcurrency(uris);
 }
 
-/** Prefer this on home: warm the first visible chips before the rest. */
+/** Warm every chip image at once — do not wait for the first row before the rest. */
 export async function prefetchUserAppCategoryImagesAwait(
   categories: UserAppCategoryItem[],
   allTabImageUrl?: string | null,
-  options?: { visibleFirst?: number }
+  _options?: { visibleFirst?: number }
 ): Promise<void> {
-  const visibleFirst = options?.visibleFirst ?? VISIBLE_CATEGORY_IMAGE_PREFETCH_COUNT;
-  const visible = collectCategoryImageUris(categories, allTabImageUrl, visibleFirst);
-  await prefetchUrisWithConcurrency(visible);
-  const rest = collectCategoryImageUris(categories, allTabImageUrl).filter(
-    (u) => !visible.includes(u)
-  );
-  void prefetchUrisWithConcurrency(rest);
+  await prefetchUrisWithConcurrency(collectCategoryImageUris(categories, allTabImageUrl));
 }

@@ -7,7 +7,7 @@
  */
 
 import { randomBytes } from "crypto";
-import { and, eq, gt, isNull, lt, inArray } from "drizzle-orm";
+import { and, eq, gt, isNull, lt, inArray, or } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 // drizzleSql alias used to avoid name collision in offer snapshot helpers
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
@@ -1459,6 +1459,22 @@ export async function finalizeOrder(
   // order, payment id, or signature to verify — the wallet debit below IS the payment.
   const walletSettled = expectedAmountPaise <= 0;
 
+  // A wallet-only checkout the customer closed (or the reconciler abandoned) must
+  // not debit GatiCash afterwards. Gateway checkouts are NOT refused here: a
+  // verified captured payment always becomes an order (the webhook finalizer
+  // does the same for FAILED rows) — refusing it would strand captured money.
+  if (
+    walletSettled &&
+    String(pending.paymentState ?? "").toLowerCase() === PENDING_PAYMENT_STATES.FAILED &&
+    !pending.finalizedOrderId
+  ) {
+    return {
+      ok: false,
+      code: "PENDING_ORDER_FAILED",
+      message: pending.paymentFailureMessage?.trim() || "Checkout was closed before payment was confirmed.",
+    };
+  }
+
   let razorpayOrderId: string | null = input.razorpayOrderId?.trim() || null;
   let razorpayPaymentId: string | null = input.razorpayPaymentId?.trim() || null;
   const razorpaySignature = input.razorpaySignature?.trim() || null;
@@ -1620,6 +1636,27 @@ export async function finalizeOrder(
   let orderCorePk: number | undefined;
   try {
     const result = await db.transaction(async (tx) => {
+      const locked = await tx.execute(sql`
+        SELECT payment_state, finalized_order_id
+        FROM pending_orders
+        WHERE pending_id = ${pending.pendingId}
+        FOR UPDATE
+      `);
+      const lockedRows: Array<Record<string, unknown>> = Array.isArray(locked)
+        ? (locked as Array<Record<string, unknown>>)
+        : ((locked as { rows?: unknown[] })?.rows as Array<Record<string, unknown>>) ?? [];
+      const lockedState = String(lockedRows[0]?.payment_state ?? "").toLowerCase();
+      const lockedFinalized = lockedRows[0]?.finalized_order_id;
+      // Wallet-only race guard: the customer closed the sheet while this finalize
+      // was in flight. Gateway-paid rows proceed (payment verified above).
+      if (
+        walletSettled &&
+        lockedState === "failed" &&
+        (lockedFinalized == null || String(lockedFinalized).trim() === "")
+      ) {
+        return { ok: false as const, code: "PENDING_ORDER_FAILED" as const };
+      }
+
       const seqResult = await tx.execute(
         sql`SELECT ('GM' || nextval('order_id_seq'))::text as order_id`
       );
@@ -1959,6 +1996,13 @@ export async function finalizeOrder(
     // direct Supabase channel publish or a dedicated notifications table that
     // matches the schema in code. See order GM-* placement audit in
     // `payment_events` + `orders_core` itself for current observability.
+    if (result && "ok" in result && result.ok === false) {
+      return {
+        ok: false,
+        code: result.code,
+        message: "Checkout was closed before GatiCash was confirmed.",
+      };
+    }
     orderIdText = result.orderIdText;
     orderCorePk = result.orderCorePk;
 
@@ -2202,6 +2246,122 @@ export async function logPaymentEvent(
   } catch {
     // audit log failures must never block payment processing
   }
+}
+
+/**
+ * Customer closed the placing sheet before GatiCash (or gateway) payment was
+ * confirmed. Marks the pending row FAILED immediately so the transactions
+ * list does not keep it on CREATED. Never touches a row that already finalized.
+ *
+ * Once a gateway order exists the app's "closed" is NOT proof of no payment
+ * (UPI intent can capture after the sheet is gone), so those rows are not
+ * failed blind: their confirm window is pulled to now and the payment
+ * reconciler asks Razorpay on its next tick — FAILED on no payment,
+ * finalized on a capture.
+ */
+export async function failAbandonedCheckout(
+  db: PostgresJsDatabase<Record<string, unknown>>,
+  args: { pendingId?: string | null; idempotencyKey?: string | null; customerId: number }
+): Promise<{ ok: true; paymentState: string } | { ok: false; code: string }> {
+  const pendingId = args.pendingId?.trim() || "";
+  const idempotencyKey = args.idempotencyKey?.trim() || "";
+  const where =
+    pendingId.length > 0
+      ? and(eq(pendingOrders.pendingId, pendingId), eq(pendingOrders.customerId, args.customerId))
+      : idempotencyKey.length > 0
+        ? and(eq(pendingOrders.idempotencyKey, idempotencyKey), eq(pendingOrders.customerId, args.customerId))
+        : null;
+  if (!where) return { ok: false, code: "PENDING_ORDER_NOT_FOUND" };
+
+  const [row] = await db
+    .select({
+      id: pendingOrders.id,
+      pendingId: pendingOrders.pendingId,
+      paymentState: pendingOrders.paymentState,
+      finalizedOrderId: pendingOrders.finalizedOrderId,
+      gatiCashApplied: pendingOrders.gatiCashApplied,
+      razorpayOrderId: pendingOrders.razorpayOrderId,
+      razorpayPaymentId: pendingOrders.razorpayPaymentId,
+    })
+    .from(pendingOrders)
+    .where(where)
+    .limit(1);
+  if (!row) return { ok: false, code: "PENDING_ORDER_NOT_FOUND" };
+
+  const state = String(row.paymentState ?? "").toLowerCase();
+  if (row.finalizedOrderId || state === "finalized" || state === "paid" || state === "refunded") {
+    return { ok: true, paymentState: state || "finalized" };
+  }
+  // Only a still-open checkout may be closed. captured_unfinalized /
+  // reconciliation_required / refund_* carry real money — never fail those.
+  const openStates: string[] = [
+    PENDING_PAYMENT_STATES.CREATED,
+    PENDING_PAYMENT_STATES.PENDING_CONFIRMATION,
+  ];
+  if (!openStates.includes(state)) return { ok: true, paymentState: state || "unknown" };
+
+  if (row.razorpayOrderId?.trim() || row.razorpayPaymentId?.trim()) {
+    await db
+      .update(pendingOrders)
+      .set({ paymentConfirmBy: new Date(), updatedAt: new Date() })
+      .where(
+        and(
+          eq(pendingOrders.id, row.id),
+          isNull(pendingOrders.finalizedOrderId),
+          inArray(pendingOrders.paymentState, openStates)
+        )
+      );
+    await logPaymentEvent(db, {
+      eventType: "CHECKOUT_CLOSED_BY_CUSTOMER",
+      source: "customer_app",
+      pendingId: row.pendingId,
+      razorpayOrderId: row.razorpayOrderId ?? null,
+      razorpayPaymentId: row.razorpayPaymentId ?? null,
+      prevState: state,
+      newState: state,
+      payload: { gatewayRecheck: true },
+    });
+    return { ok: true, paymentState: state };
+  }
+
+  const wallet = Number(row.gatiCashApplied ?? 0) > 0.005;
+  const failureCode = wallet ? "GATICASH_CHECKOUT_CLOSED" : "CHECKOUT_CLOSED";
+  const failureMessage = wallet
+    ? "Customer closed the placing screen before GatiCash was confirmed"
+    : "Customer closed checkout before payment was confirmed";
+
+  const failed = await db
+    .update(pendingOrders)
+    .set({
+      paymentState: PENDING_PAYMENT_STATES.FAILED,
+      paymentFailureCode: failureCode,
+      paymentFailureMessage: failureMessage,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(pendingOrders.id, row.id),
+        isNull(pendingOrders.finalizedOrderId),
+        inArray(pendingOrders.paymentState, openStates),
+        // A gateway order minted since the read above → leave it to the reconciler.
+        or(isNull(pendingOrders.razorpayOrderId), eq(pendingOrders.razorpayOrderId, ""))
+      )
+    )
+    .returning({ id: pendingOrders.id });
+  // Lost the race (finalized / gateway started meanwhile): report the row as it was.
+  if (failed.length === 0) return { ok: true, paymentState: state };
+
+  await logPaymentEvent(db, {
+    eventType: "CHECKOUT_CLOSED_BY_CUSTOMER",
+    source: "customer_app",
+    pendingId: row.pendingId,
+    prevState: state || PENDING_PAYMENT_STATES.CREATED,
+    newState: PENDING_PAYMENT_STATES.FAILED,
+    failureCode,
+    failureMessage,
+  });
+
+  return { ok: true, paymentState: PENDING_PAYMENT_STATES.FAILED };
 }
 
 /**
@@ -3126,13 +3286,27 @@ export async function reconcilePendingPayments(
 
   let stalePending: (typeof pendingOrders.$inferSelect)[] = [];
   try {
+    const abandonedCreatedBefore = new Date(now.getTime() - 60_000);
     stalePending = await db
       .select()
       .from(pendingOrders)
       .where(
-        and(
-          inArray(pendingOrders.paymentState, staleStates),
-          lt(pendingOrders.paymentConfirmBy, now)
+        or(
+          and(
+            inArray(pendingOrders.paymentState, staleStates),
+            lt(pendingOrders.paymentConfirmBy, now)
+          ),
+          // Pending row was inserted, then the customer left before Razorpay
+          // started. paymentConfirmBy stays null, so the window sweep never
+          // sees it and the dashboard stays CREATED.
+          and(
+            eq(pendingOrders.paymentState, PENDING_PAYMENT_STATES.CREATED),
+            isNull(pendingOrders.finalizedOrderId),
+            isNull(pendingOrders.paymentConfirmBy),
+            isNull(pendingOrders.razorpayPaymentId),
+            or(isNull(pendingOrders.razorpayOrderId), eq(pendingOrders.razorpayOrderId, "")),
+            lt(pendingOrders.createdAt, abandonedCreatedBefore)
+          )
         )
       )
       .limit(50);
@@ -3244,6 +3418,41 @@ export async function reconcilePendingPayments(
           razorpayPaymentId: row.razorpayPaymentId,
           paymentMethod: row.paymentMethod ?? "online",
           gatewayPayload: { via: "reconciler", policy: "finalize" },
+        });
+        continue;
+      }
+
+      // Checkout closed before any gateway order existed. No capture is possible.
+      if (!orderId && !row.razorpayPaymentId && !row.paymentConfirmBy && row.paymentState === PENDING_PAYMENT_STATES.CREATED) {
+        const wallet = Number(row.gatiCashApplied ?? 0) > 0.005;
+        const failureCode = wallet ? "GATICASH_CHECKOUT_CLOSED" : "CHECKOUT_CLOSED";
+        const failureMessage = wallet
+          ? "Customer closed the placing screen before GatiCash was confirmed"
+          : "Customer closed checkout before payment was confirmed";
+        await db
+          .update(pendingOrders)
+          .set({
+            paymentState: PENDING_PAYMENT_STATES.FAILED,
+            paymentFailureCode: failureCode,
+            paymentFailureMessage: failureMessage,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(pendingOrders.pendingId, row.pendingId),
+              eq(pendingOrders.paymentState, PENDING_PAYMENT_STATES.CREATED),
+              isNull(pendingOrders.finalizedOrderId)
+            )
+          );
+        await logPaymentEvent(db, {
+          eventType: "CHECKOUT_ABANDONED_BEFORE_GATEWAY",
+          source: "reconciler",
+          pendingId: row.pendingId,
+          prevState: row.paymentState,
+          newState: PENDING_PAYMENT_STATES.FAILED,
+          failureCode,
+          failureMessage,
+          payload: { via: "reconciler" },
         });
         continue;
       }

@@ -221,12 +221,15 @@ export async function applyReferral(input: ApplyReferralInput): Promise<ApplyRef
 
   const maxRefs = settings.max_successful_referrals;
   if (maxRefs != null && Number.isFinite(maxRefs) && maxRefs > 0) {
+    // Cap is successful referrals only. A code entered at signup stays
+    // first_order_pending until the order is delivered, and must not
+    // consume the referrer's limit.
     const [cnt] = await sql<Array<{ n: string }>>`
       SELECT COUNT(*)::text AS n
       FROM referral_relationships
       WHERE user_type = ${input.userType}::referral_user_type
         AND referrer_id = ${looked.userId}
-        AND status NOT IN ('fraud_blocked', 'cancelled', 'ineligible')
+        AND status = 'reward_credited'::referral_relationship_status
     `;
     if (Number(cnt?.n ?? 0) >= maxRefs) {
       return { ok: false, error: "referrer_limit_reached" };

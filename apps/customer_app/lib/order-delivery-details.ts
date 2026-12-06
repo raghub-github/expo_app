@@ -18,11 +18,21 @@ export function maskPhone(phone: string) {
   return `${digits.slice(0, 6)}XXXX`;
 }
 
+/** Full mobile for the person receiving the order. No XXXX mask. */
+function displayPhone(phone: string): string {
+  const digits = phone.replace(/\D/g, "");
+  if (!digits) return phone.trim();
+  if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
+  return digits;
+}
+
 function contactTitleFromOrder(order: OrderDetail): string | null {
   const contactName = order.deliveryContactName?.trim() || null;
   const contactPhone = order.deliveryContactPhone?.trim() || null;
-  if (contactName && contactPhone) return `${contactName}, ${maskPhone(contactPhone)}`;
-  return contactName ?? (contactPhone ? maskPhone(contactPhone) : null);
+  const phone = contactPhone ? displayPhone(contactPhone) : null;
+  if (contactName && phone) return `${contactName}, ${phone}`;
+  return contactName ?? phone;
 }
 
 export function buildOrderDeliveryDetailsView(order: OrderDetail): OrderDeliveryDetailsView {

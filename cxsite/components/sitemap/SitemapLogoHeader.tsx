@@ -7,7 +7,7 @@ import GatiMitraLogo from '@/components/common/GatiMitraLogo'
 export default function SitemapLogoHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-gray-200/80 bg-white/95 backdrop-blur-sm">
-      <div className="mx-auto flex h-14 max-w-7xl items-center px-4 sm:h-16 sm:px-6">
+      <div className="flex h-14 w-full items-center px-4 sm:h-16 sm:px-8 lg:px-12">
         <Link href="/" className="inline-flex items-center" aria-label="GatiMitra home">
           <GatiMitraLogo
             variant="withName"

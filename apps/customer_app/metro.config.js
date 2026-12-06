@@ -1,5 +1,25 @@
 require("graceful-fs").gracefulify(require("fs"));
 
+// Metro's file cache uses fs.promises, which graceful-fs does not queue.
+// A cold `expo start -c` then throws EMFILE and the bundle dies mid-reload.
+const fsPromises = require("fs").promises;
+function retryOnEmfile(fn) {
+  const bound = fn.bind(fsPromises);
+  return async function patched(...args) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      try {
+        return await bound(...args);
+      } catch (err) {
+        if (!err || err.code !== "EMFILE" || attempt === 7) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 40 * (attempt + 1)));
+      }
+    }
+  };
+}
+fsPromises.readFile = retryOnEmfile(fsPromises.readFile);
+fsPromises.open = retryOnEmfile(fsPromises.open);
+fsPromises.writeFile = retryOnEmfile(fsPromises.writeFile);
+
 const { getDefaultConfig } = require("expo/metro-config");
 const path = require("path");
 const os = require("os");
@@ -186,6 +206,6 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
 const { withExpoPlatformFallback } = require("./metro.expo-platform-fallback");
 withExpoPlatformFallback(config);
 
-config.maxWorkers = Number(process.env.METRO_MAX_WORKERS) || 2;
+config.maxWorkers = Number(process.env.METRO_MAX_WORKERS) || 1;
 
 module.exports = config;

@@ -59,7 +59,10 @@ import {
   isTerminalOrderStatus,
   normalizeCustomerOrderStatus,
 } from "@/lib/customer-order-status-display";
-import { buildLiveOrderStatusView, ORDER_PLACED_OVERDUE_MESSAGE } from "@/lib/live-order-status-engine";
+import {
+  buildLiveOrderStatusView,
+  orderPlacedAcceptWait,
+} from "@/lib/live-order-status-engine";
 import {
   orderItemHasCustomizations,
   type OrderDetailLineItem,
@@ -255,6 +258,8 @@ export function FoodLiveTrackingScreen({
     }, [queryClient, order.orderId])
   );
 
+  /** Device clock for the "restaurant is reviewing" sentence. Not the ETA clock. */
+  const [acceptWaitNow, setAcceptWaitNow] = useState(() => Date.now());
   const [mapFullscreen, setMapFullscreen] = useState(false);
   const [mapRefitNonce, setMapRefitNonce] = useState(0);
   const [itemsExpanded, setItemsExpanded] = useState(false);
@@ -639,15 +644,23 @@ export function FoodLiveTrackingScreen({
   /** Self-pick-up / takeaway: show pickup OTP for the whole active order. */
   const showPickupOtp =
     isSelfPickup && Boolean(displaySelfPickupOtp) && !isTerminalOrderStatus(orderStatus);
-  const headline = liveStatus.headline;
-  const awaitingAcceptOverdue =
-    liveStatus.stage === "ORDER_PLACED" &&
-    (() => {
-      const createdMs = Date.parse(order.createdAt);
-      if (!Number.isFinite(createdMs)) return false;
-      const now = liveEta.nowMs > 0 ? liveEta.nowMs : Date.now();
-      return now - createdMs >= 2 * 60_000;
-    })();
+  const waitingForAccept = liveStatus.stage === "ORDER_PLACED";
+  useEffect(() => {
+    if (!waitingForAccept) return;
+    setAcceptWaitNow(Date.now());
+    const id = setInterval(() => setAcceptWaitNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [waitingForAccept, order.orderId]);
+  const placedWait = waitingForAccept
+    ? orderPlacedAcceptWait(order.createdAt, acceptWaitNow)
+    : null;
+  const awaitingAcceptOverdue = placedWait?.overdue === true;
+  const headline = placedWait?.headline || liveStatus.headline;
+  const headlineReassurance = placedWait
+    ? placedWait.reassurance !== placedWait.pillText
+      ? placedWait.reassurance
+      : ""
+    : liveStatus.reassurance;
   /**
    * `buildLiveOrderStatusView` returns `kitchenDelayed: stage === "PREPARATION_DELAYED"`
    * (live-order-status-engine.ts), so the old second clause — `kitchenDelayed &&
@@ -702,9 +715,7 @@ export function FoodLiveTrackingScreen({
     liveStatus.stage === "NEARBY";
   /** Status pill — prefer engine pillText; fall back to live ETA when promise window is past/zero. */
   const etaPillText = (() => {
-    if (liveStatus.stage === "ORDER_PLACED" && awaitingAcceptOverdue) {
-      return ORDER_PLACED_OVERDUE_MESSAGE;
-    }
+    if (placedWait) return placedWait.pillText;
     if (isSelfPickup || liveStatus.stage !== "PICKED_UP") return liveStatus.pillText;
 
     const liveMins =
@@ -1183,10 +1194,9 @@ export function FoodLiveTrackingScreen({
         </View>
 
         <CheckoutText style={[styles.heroHeadline, { color: headerFg }]}>{headline}</CheckoutText>
-        {/* No duplicate delay line under headline — pill carries follow-up copy. */}
-        {!awaitingAcceptOverdue && !prepPastPromised && liveStatus.reassurance ? (
+        {!prepPastPromised && headlineReassurance ? (
           <CheckoutText style={[styles.heroReassurance, { color: headerFgMuted }]}>
-            {liveStatus.reassurance}
+            {headlineReassurance}
           </CheckoutText>
         ) : null}
 

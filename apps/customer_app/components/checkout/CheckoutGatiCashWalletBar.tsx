@@ -11,6 +11,7 @@ import { GatiMitraColors } from "@/constants/gatimitra";
 import { MerchantDarkPalette, useMerchantUiDark } from "@/features/merchant-detail/merchantUiTheme";
 
 const BRAND = GatiMitraColors.splashMint;
+const TICK_GREEN = "#0E6B36";
 const TITLE_DARK = "#111827";
 const TEXT_GRAY = "#6B7280";
 
@@ -69,7 +70,7 @@ export function CheckoutGatiCashWalletBar({
             accessibilityRole="checkbox"
             accessibilityState={{ checked }}
           >
-            <View style={[styles.checkBox, dark && styles.checkBoxDark, checked && styles.checkBoxOn, checked && dark && { backgroundColor: accent, borderColor: accent }]}>
+            <View style={[styles.checkBox, dark && styles.checkBoxDark, checked && styles.checkBoxOn]}>
               {checked ? <Ionicons name="checkmark" size={15} color="#FFFFFF" /> : null}
             </View>
           </Pressable>
@@ -137,8 +138,8 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
   },
   checkBoxOn: {
-    backgroundColor: BRAND,
-    borderColor: BRAND,
+    backgroundColor: TICK_GREEN,
+    borderColor: TICK_GREEN,
   },
   textCol: {
     flex: 1,

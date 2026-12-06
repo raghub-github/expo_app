@@ -352,6 +352,46 @@ export async function cancelFoodOrderForCustomer(
     }
   }
 
+  // GatiCash-paid checkouts stay "paid" on pending_orders unless we stamp the
+  // refund here — the transactions list reads that row, not the wallet ledger.
+  // Only when a refund is actually queued below: a post-accept cancel with no
+  // refund must not read "GatiCash was refunded".
+  if (refundableAmount > 0.005) {
+    try {
+      const sqlDb = getSql();
+      const formatted = row.formattedOrderId?.trim() || "";
+      await sqlDb`
+        UPDATE pending_orders
+        SET
+          payment_state = 'refunded',
+          refund_status = 'refunded',
+          refund_initiated_at = ${now.toISOString()}::timestamptz,
+          payment_failure_code = CASE
+            WHEN COALESCE(gati_cash_applied, 0) > 0.005 THEN 'GATICASH_REFUNDED'
+            ELSE payment_failure_code
+          END,
+          payment_failure_message = CASE
+            WHEN COALESCE(gati_cash_applied, 0) > 0.005
+              THEN 'GatiCash was refunded because the order was cancelled'
+            ELSE payment_failure_message
+          END,
+          updated_at = ${now.toISOString()}::timestamptz
+        WHERE payment_state IN ('finalized', 'paid')
+          AND COALESCE(gati_cash_applied, 0) > 0.005
+          -- Wallet-only: the GatiCash refund queued below is the whole refund. A
+          -- gateway-paid share is still on its way back; the Razorpay
+          -- refund.processed webhook stamps refunded when it lands.
+          AND COALESCE(TRIM(razorpay_payment_id), '') = ''
+          AND (
+            finalized_order_id = ${orderIdText}
+            OR (${formatted} <> '' AND finalized_order_id = ${formatted})
+          )
+      `;
+    } catch (pendingRefundErr) {
+      console.warn("[cancelFoodOrderForCustomer] pending refund stamp failed:", pendingRefundErr);
+    }
+  }
+
   // Move money after the HTTP cancel succeeds. Awaiting Razorpay here made the
   // customer app hang / time out / crash on cancel even though the order was
   // already CANCELLED in the DB.

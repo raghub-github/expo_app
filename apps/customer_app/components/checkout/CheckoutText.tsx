@@ -9,6 +9,8 @@ import {
 type Props = TextProps & {
   /** Override bold detection from style.fontWeight */
   bold?: boolean;
+  /** Force Poppins. Use for digits and stepper + / − so they stay heavy. */
+  numeric?: boolean;
 };
 
 function hasComplexChildren(children: React.ReactNode): boolean {
@@ -46,16 +48,27 @@ function decorationFrom(style: TextStyle): TextStyle | null {
 }
 
 /** Checkout typography — Lora for alphabetic text, Poppins for numeric text. */
-export function CheckoutText({ style, bold, children, ...rest }: Props) {
+export function CheckoutText({ style, bold, numeric, children, ...rest }: Props) {
   const flat = StyleSheet.flatten(style) ?? {};
   const isBold = bold ?? isBoldFontWeight(flat.fontWeight);
   const { fontWeight: _fw, fontFamily: _ff, ...segmentBase } = flat as TextStyle;
   const decoration = decorationFrom(segmentBase);
 
+  if (numeric && !hasComplexChildren(children)) {
+    return (
+      <Text
+        style={[segmentBase, { fontFamily: segmentFontFamily("numeric", true) }]}
+        {...rest}
+      >
+        {childrenToPlainText(children)}
+      </Text>
+    );
+  }
+
   if (hasComplexChildren(children)) {
     return (
       <Text
-        style={[segmentBase, { fontFamily: segmentFontFamily("alpha", isBold) }]}
+        style={[segmentBase, { fontFamily: segmentFontFamily(numeric ? "numeric" : "alpha", isBold) }]}
         {...rest}
       >
         {children}

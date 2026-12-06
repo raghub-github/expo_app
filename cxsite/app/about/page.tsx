@@ -1,5 +1,4 @@
 import type { Metadata } from 'next'
-import Footer from '@/components/layout/Footer'
 import AboutPage from '@/components/about/AboutPage'
 import { OrganizationLeadershipJsonLd } from '@/components/team/TeamJsonLd'
 import { GATIMITRA_STORY } from '@/lib/team'
@@ -43,7 +42,6 @@ export default function About() {
     <main className="w-full">
       <OrganizationLeadershipJsonLd />
       <AboutPage />
-      <Footer />
     </main>
   )
 }

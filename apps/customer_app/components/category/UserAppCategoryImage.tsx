@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Image, type ImageStyle } from "expo-image";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
@@ -69,7 +69,7 @@ function UserAppCategoryImageInner({
   const [localUri, setLocalUri] = useState<string | null>(localFile);
   const [, bump] = useState(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (uri) {
       prefetchFoodHomeImageUri(uri);
       void ensureLocalCategoryImage(cacheKey, uri)

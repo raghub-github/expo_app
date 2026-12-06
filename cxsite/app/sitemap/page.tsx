@@ -1,46 +1,45 @@
 import SitemapLogoHeader from '@/components/sitemap/SitemapLogoHeader'
-import Footer from '@/components/layout/Footer'
 import SitemapCoverage from '@/components/sitemap/SitemapCoverage'
 import { pageTitleSegment } from '@/lib/pageTitle'
 
 export const metadata = {
   title: pageTitleSegment('Sitemap'),
-  description:
-    'Explore GatiMitra coverage across India — live service points on the map and every location by name.',
+  description: 'Wherever the line reaches, GatiMitra delivers food, rides, and parcels across every live city.',
 }
 
 export default function SitemapPage() {
-  const mapboxToken =
-    process.env.NEXT_PUBLIC_MAPBOX_TOKEN?.trim() ||
-    process.env.MAPBOX_PUBLIC_TOKEN?.trim() ||
-    null
-
   return (
-    <div className="min-h-screen bg-[#f3f3f3]">
+    <div className="min-h-screen bg-[#f4f7f5]">
       <SitemapLogoHeader />
 
-      <main className="mx-auto max-w-7xl px-4 pb-16 pt-8 sm:px-6">
-        <section className="relative overflow-hidden rounded-3xl border border-[#16c2a5]/20 bg-gradient-to-br from-[#0c0c1a] via-[#1a1a2e] to-[#121230] p-8 text-white shadow-xl sm:p-10">
-          <div className="absolute -right-16 -top-16 h-52 w-52 rounded-full bg-[#16c2a5]/20 blur-3xl" />
-          <div className="absolute -bottom-20 -left-16 h-56 w-56 rounded-full bg-[#16c2a5]/15 blur-3xl" />
-          <div className="relative z-10">
-            <p className="mb-2 inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-[#9bf4e6]">
-              <i className="fas fa-map-marked-alt" />
-              Across India
-            </p>
-            <h1 className="text-3xl font-black sm:text-4xl">
-              Explore <span className="text-[#16c2a5]">GatiMitra</span> coverage
-            </h1>
-            <p className="mt-3 max-w-2xl text-sm text-[#c8c8df] sm:text-base">
-              See every live service point on the India map, then browse all location names below.
-            </p>
-          </div>
-        </section>
+      <main className="w-full pb-0">
+        <div className="px-4 pb-8 pt-10 sm:px-8 sm:pt-14 lg:px-12 lg:pb-10">
+          <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#109d4c]">Coverage</p>
+          <h1 className="mt-4 max-w-5xl text-4xl font-black leading-[1.05] tracking-tight text-[#142018] sm:text-5xl lg:text-6xl">
+            Wherever the line reaches, GatiMitra delivers.
+          </h1>
+          <p className="mt-5 max-w-2xl text-base leading-relaxed text-[#5a6b66] sm:text-lg">
+            Food, rides, and parcels follow the cities on this map. The route draws itself through every place that is live today.
+          </p>
+          <ul className="mt-8 flex flex-wrap gap-3">
+            <li className="inline-flex items-center gap-2 rounded-full border border-[#d7efe4] bg-white px-4 py-2 text-sm font-semibold text-[#24584f]">
+              <i className="fas fa-utensils text-[#109d4c]" aria-hidden />
+              Food delivery
+            </li>
+            <li className="inline-flex items-center gap-2 rounded-full border border-[#d7efe4] bg-white px-4 py-2 text-sm font-semibold text-[#24584f]">
+              <i className="fas fa-motorcycle text-[#109d4c]" aria-hidden />
+              Rides
+            </li>
+            <li className="inline-flex items-center gap-2 rounded-full border border-[#d7efe4] bg-white px-4 py-2 text-sm font-semibold text-[#24584f]">
+              <i className="fas fa-box text-[#109d4c]" aria-hidden />
+              Parcels
+            </li>
+          </ul>
+        </div>
 
-        <SitemapCoverage mapboxToken={mapboxToken} />
+        <SitemapCoverage />
       </main>
 
-      <Footer />
     </div>
   )
 }

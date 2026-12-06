@@ -17,9 +17,8 @@ const BORDER = GatiMitraColors.border;
 const TEXT = GatiMitraColors.textPrimaryNew;
 const MUTED = GatiMitraColors.textSecondary;
 const ACCENT = GatiMitraColors.emerald;
-const ZOMATO_RED = "#E23744";
-const CALL_BTN_BG = "#FFF0F0";
-const CALL_BTN_BORDER = "#FFD6D6";
+const CALL_BTN_BG = "#E8F8EE";
+const CALL_BTN_BORDER = "#BBF7D0";
 
 type OrderItem = {
   name: string;
@@ -101,7 +100,7 @@ export function OrderRestaurantCard({
           )}
         </View>
         <TouchableOpacity style={styles.restaurantCallBtn} onPress={onCallRestaurant} activeOpacity={0.85}>
-          <Ionicons name="call" size={20} color={ZOMATO_RED} />
+          <Ionicons name="call" size={20} color={ACCENT} />
         </TouchableOpacity>
       </View>
 

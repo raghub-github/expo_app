@@ -299,6 +299,19 @@ export default function OnboardingProfileScreen() {
       const preview = await referralService.preview(code);
       if (seq !== referralCheckSeqRef.current) return false;
       const valid = preview.ok === true;
+      const serverGlitch =
+        !valid &&
+        (preview.message === "Could not verify referral code. Try again." ||
+          preview.error === "internal_error");
+      if (serverGlitch) {
+        lastReferralResultRef.current = null;
+        setReferralValid(false);
+        setErrors((e) => ({
+          ...e,
+          referral: "Could not verify referral code. Try again.",
+        }));
+        return false;
+      }
       lastReferralResultRef.current = { code, valid };
       if (!valid) {
         setReferralValid(false);
@@ -409,7 +422,7 @@ export default function OnboardingProfileScreen() {
           source: "manual",
         });
         if (!applied.ok && !applied.alreadyApplied) {
-          if (applied.error === "REFERRAL_SERVICE_DISABLED") {
+          if (applied.error === "REFERRAL_SERVICE_DISABLED" || applied.error === "referrer_limit_reached") {
             setErrors({ referral: userMessageForReferralApplyError(applied.error) });
             return;
           }

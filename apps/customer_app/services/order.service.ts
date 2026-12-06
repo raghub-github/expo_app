@@ -337,7 +337,10 @@ export const orderService = {
     return data;
   },
 
-  async createPendingOrder(payload: CreatePendingPayload): Promise<CreatePendingResponse> {
+  async createPendingOrder(
+    payload: CreatePendingPayload,
+    signal?: AbortSignal
+  ): Promise<CreatePendingResponse> {
     const { idempotencyKey, ...body } = payload;
     const headers: Record<string, string> = {};
     if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
@@ -347,6 +350,7 @@ export const orderService = {
       idempotencyKey ? { ...body, idempotencyKey } : body,
       {
         timeout: ORDER_PLACEMENT_TIMEOUT_MS,
+        ...(signal ? { signal } : {}),
         ...(Object.keys(headers).length ? { headers } : {}),
       }
     );
@@ -356,16 +360,17 @@ export const orderService = {
   /** Pending order with retries on flaky LAN / slow billing recalc (idempotent via Idempotency-Key). */
   async createPendingOrderWithRetry(
     payload: CreatePendingPayload,
-    opts: { retries?: number; delayMs?: number } = {}
+    opts: { retries?: number; delayMs?: number; signal?: AbortSignal } = {}
   ): Promise<CreatePendingResponse> {
-    const { retries = 2, delayMs = 1200 } = opts;
+    const { retries = 2, delayMs = 1200, signal } = opts;
     let lastErr: unknown;
     for (let attempt = 0; attempt <= retries; attempt++) {
+      if (signal?.aborted) throw signal.reason ?? new Error("canceled");
       try {
-        return await this.createPendingOrder(payload);
+        return await this.createPendingOrder(payload, signal);
       } catch (e) {
         lastErr = e;
-        if (!isRetriableCheckoutError(e) || attempt === retries) throw e;
+        if (signal?.aborted || !isRetriableCheckoutError(e) || attempt === retries) throw e;
         await new Promise((r) => setTimeout(r, delayMs));
       }
     }
@@ -384,27 +389,55 @@ export const orderService = {
    * No Razorpay order exists for it, so there is nothing to verify — the backend settles
    * it off the wallet ledger. Idempotent, so retries are safe.
    */
-  async finalizeWalletOnlyOrder(pendingId: string): Promise<FinalizeOrderResponse> {
+  /**
+   * Customer closed the placing sheet. Marks the pending row FAILED immediately
+   * (GatiCash reason when the wallet covered the bill). No-op if already finalized.
+   */
+  async failCheckoutPending(args: {
+    pendingId?: string | null;
+    idempotencyKey?: string | null;
+  }): Promise<void> {
+    const pendingId = args.pendingId?.trim() || "";
+    const idempotencyKey = args.idempotencyKey?.trim() || "";
+    if (!pendingId && !idempotencyKey) return;
+    await api.post(
+      `${ORDERS_PREFIX}/pending/abandon`,
+      {
+        ...(pendingId ? { pendingId } : {}),
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+      },
+      { timeout: 12_000 }
+    );
+  },
+
+  async finalizeWalletOnlyOrder(
+    pendingId: string,
+    signal?: AbortSignal
+  ): Promise<FinalizeOrderResponse> {
     const { data } = await api.post<FinalizeOrderResponse>(
       `${ORDERS_PREFIX}/finalize-wallet`,
       { pendingId },
-      { timeout: ORDER_PLACEMENT_TIMEOUT_MS }
+      {
+        timeout: ORDER_PLACEMENT_TIMEOUT_MS,
+        ...(signal ? { signal } : {}),
+      }
     );
     return data;
   },
 
   async finalizeWalletOnlyOrderWithRetry(
     pendingId: string,
-    opts: { retries?: number; delayMs?: number } = {}
+    opts: { retries?: number; delayMs?: number; signal?: AbortSignal } = {}
   ): Promise<FinalizeOrderResponse> {
-    const { retries = 3, delayMs = 1500 } = opts;
+    const { retries = 3, delayMs = 1500, signal } = opts;
     let lastErr: unknown;
     for (let attempt = 0; attempt <= retries; attempt++) {
+      if (signal?.aborted) throw signal.reason ?? new Error("canceled");
       try {
-        return await this.finalizeWalletOnlyOrder(pendingId);
+        return await this.finalizeWalletOnlyOrder(pendingId, signal);
       } catch (e) {
         lastErr = e;
-        if (!isRetriableCheckoutError(e) || attempt === retries) throw e;
+        if (signal?.aborted || !isRetriableCheckoutError(e) || attempt === retries) throw e;
         await new Promise((r) => setTimeout(r, delayMs));
       }
     }

@@ -1,24 +1,26 @@
 /**
- * Tabs Home status bar — white icons on dark Home chrome.
+ * Tabs Home status bar — dark icons on the mint-cream Home page.
  *
- * Dark-themed screens (Home) → light-content (white glyphs).
+ * Home → dark-content (dark glyphs).
  * Light-themed screens → dark-content (dark glyphs).
- * Never leave splash/mint dark-content stuck on Home.
  */
 import { Appearance, Platform, StatusBar as NativeStatusBar } from "react-native";
 import { setStatusBarBackgroundColor, setStatusBarStyle } from "expo-status-bar";
-import { HOME_DARK } from "@/constants/homeDarkTheme";
+import { HOME_COLD_START_BG, HOME_DARK } from "@/constants/homeDarkTheme";
 import { GatiMitraColors } from "@/constants/gatimitra";
 import { useScreenChromeStore } from "@/store/screenChromeStore";
 
-export const HOME_STATUS_BAR_BG = HOME_DARK.page;
+export const HOME_STATUS_BAR_BG = HOME_COLD_START_BG;
 
-/** Dark page (Home) → white status icons. */
+/** Kept so the cold-start loader can mark itself; Home is always light. */
+export function setHomeColdStartLightChrome(_active: boolean): void {}
+
+/** Mint-cream Home → dark status icons. */
 export function applyHomeStatusBarChrome(reason?: string): void {
   void reason;
   applyStatusBarChrome({
     backgroundColor: HOME_STATUS_BAR_BG,
-    style: "light",
+    style: "dark",
     immersive: true,
   });
 }
@@ -84,7 +86,7 @@ export function applyStatusBarForSystemScheme(): void {
   const scheme = Appearance.getColorScheme();
   if (scheme === "dark") {
     applyStatusBarChrome({
-      backgroundColor: HOME_STATUS_BAR_BG,
+      backgroundColor: HOME_DARK.page,
       style: "light",
       immersive: true,
     });

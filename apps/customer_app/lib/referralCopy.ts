@@ -361,6 +361,12 @@ export function userMessageForReferralApplyError(error?: string | null): string 
   if (isReferralServiceDisabledError(error)) {
     return REFERRAL_CODE_UNAVAILABLE_USER_MESSAGE;
   }
+  if (error === "referrer_limit_reached") {
+    return "This referral code has reached its limit.";
+  }
+  if (error === "internal_error" || error === "An internal error occurred") {
+    return "Could not verify referral code. Try again.";
+  }
   return "Could not apply referral code.";
 }
 

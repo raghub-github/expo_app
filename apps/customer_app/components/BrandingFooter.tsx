@@ -123,12 +123,13 @@ const styles = StyleSheet.create({
     overflow: "visible",
   },
   brandText: {
-    fontSize: 28,
+    fontSize: 40,
+    lineHeight: 48,
     fontWeight: "800",
     color: WATERMARK_GRAY,
     textAlign: "center",
-    letterSpacing: 1.5,
-    transform: [{ scaleX: 1.05 }],
+    letterSpacing: 2.4,
+    transform: [{ scaleX: 1.18 }],
   },
   brandTextDiscovery: {
     color: "rgba(255, 255, 255, 0.22)",

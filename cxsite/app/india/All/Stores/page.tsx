@@ -1,6 +1,5 @@
 import { Suspense } from 'react'
 import Header from '@/components/layout/Header'
-import Footer from '@/components/layout/Footer'
 import AroundYouPage from '@/components/around-you/AroundYouPage'
 import GatiMitraSpinner from '@/components/common/GatiMitraSpinner'
 
@@ -17,7 +16,6 @@ export default function IndiaAllStoresPage() {
       >
         <AroundYouPage />
       </Suspense>
-      <Footer />
     </main>
   )
 }

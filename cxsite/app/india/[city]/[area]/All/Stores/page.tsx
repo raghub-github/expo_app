@@ -1,7 +1,6 @@
 import { Suspense } from 'react'
 import { redirect } from 'next/navigation'
 import Header from '@/components/layout/Header'
-import Footer from '@/components/layout/Footer'
 import AroundYouPage from '@/components/around-you/AroundYouPage'
 import LocationFromUrlSync from '@/components/location-search/LocationFromUrlSync'
 import GatiMitraSpinner from '@/components/common/GatiMitraSpinner'
@@ -33,7 +32,6 @@ export default async function IndiaCityAreaStoresPage({
       >
         <AroundYouPage />
       </Suspense>
-      <Footer />
     </main>
   )
 }

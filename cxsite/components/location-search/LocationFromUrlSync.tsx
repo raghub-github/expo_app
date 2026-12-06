@@ -48,7 +48,7 @@ async function resolveCoordsFromSlugs(
 /**
  * Syncs URL → LocationProvider display name for:
  * - `legacy`: /[city]/[area]
- * - `indiaAll`: /india/[city]/[area]/All (Magicpin-style discovery)
+ * - `indiaAll`: /india/[city]/[area]/All (location landing)
  * - `indiaAllStores`: /india/[city]/[area]/All/Stores (Around You with location in path)
  *
  * Also forward-geocodes city/area slugs so lat/lon are set (Around You "Distance" sort + APIs).

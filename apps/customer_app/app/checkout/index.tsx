@@ -34,7 +34,7 @@ import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { resolveTabBarBottomInset } from "@/constants/layout";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
+import Animated, { Easing, FadeIn, FadeInDown, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { keepPreviousData, useQuery, useQueries, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCartStore, type CartItem } from "@/store/cartStore";
 import { useLocationStore, getDeviceLocationReadiness } from "@/store/locationStore";
@@ -88,6 +88,8 @@ import { DEFAULT_STATUS_BAR_HEIGHT, STATUS_BAR_TO_HEADER_GAP } from "@/constants
 import { GMSkeleton } from "@/components/ShimmerSkeleton";
 import { haversineKm, SERVICE_RADIUS_KM } from "@/lib/billSummary";
 import { formatMerchantDistanceKm } from "@/lib/merchantDistance";
+import { useStoreDeliveryQuote } from "@/hooks/useStoreDeliveryQuote";
+import { findMerchantSummaryInCache } from "@/lib/prefetchMerchantDetail";
 import { matchSavedAddressIdNearCoords } from "@/lib/deliveryDropResolution";
 import {
   buildDeliveryInstructionsList,
@@ -113,6 +115,7 @@ import { isNetworkError, getNetworkErrorMessage } from "@/utils/networkError";
 import {
   getCheckoutBillStatusMessage,
   isCanceledRequestError,
+  isTimeoutError,
 } from "@/lib/checkoutBillStatus";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useAnimatedCount } from "@/hooks/useAnimatedCount";
@@ -883,6 +886,90 @@ const restaurantNoteMarqueeStyles = StyleSheet.create({
   textDark: { color: DiscoveryColors.teal },
 });
 
+const MEAL_TAB_TRACK_PAD = 3;
+
+function MealUpsellTabTrack({
+  tabs,
+  activeId,
+  onChange,
+  isDark,
+}: {
+  tabs: Array<{ id: string; label: string }>;
+  activeId: string;
+  onChange: (id: string) => void;
+  isDark: boolean;
+}) {
+  const index = Math.max(0, tabs.findIndex((tab) => tab.id === activeId));
+  const count = Math.max(1, tabs.length);
+  const progress = useSharedValue(index);
+  const segPx = useSharedValue(0);
+  const [trackW, setTrackW] = useState(0);
+
+  const seg = Math.max(0, trackW - MEAL_TAB_TRACK_PAD * 2) / count;
+
+  useEffect(() => {
+    segPx.value = seg;
+  }, [seg, segPx]);
+
+  useEffect(() => {
+    progress.value = withTiming(index, {
+      duration: 240,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [index, progress]);
+
+  const pillStyle = useAnimatedStyle(() => ({
+    width: segPx.value,
+    transform: [{ translateX: progress.value * segPx.value }],
+  }));
+
+  return (
+    <View
+      onLayout={(e) => {
+        const next = e.nativeEvent.layout.width;
+        setTrackW((prev) => (prev === next ? prev : next));
+      }}
+      style={[styles.upsellTabTrack, styles.upsellTabTrackFill, isDark && styles.darkUpsellTabTrack]}
+    >
+      {trackW > 0 ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.upsellTabPill,
+            { left: MEAL_TAB_TRACK_PAD },
+            isDark && styles.darkUpsellTabPill,
+            pillStyle,
+          ]}
+        />
+      ) : null}
+      {tabs.map((tab) => {
+        const selected = tab.id === activeId;
+        return (
+          <Pressable
+            key={tab.id}
+            onPress={() => onChange(tab.id)}
+            style={[styles.upsellTab, styles.upsellTabFlex]}
+            accessibilityRole="button"
+            accessibilityState={{ selected }}
+          >
+            <CheckoutText
+              style={[
+                styles.upsellTabLabel,
+                selected && styles.upsellTabLabelActive,
+                isDark && styles.darkUpsellTabLabel,
+                selected && isDark && styles.darkUpsellTabLabelActive,
+              ]}
+              numberOfLines={1}
+            >
+              {tab.label}
+            </CheckoutText>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 /** Footer delivery / takeaway — active segment matches Place Order CTA green. */
 const DELIVERY_TOGGLE_ACTIVE = CHECKOUT_CTA_GREEN;
 const DELIVERY_TOGGLE_BORDER = "rgba(19, 114, 67, 0.38)";
@@ -1483,6 +1570,10 @@ function CheckoutScreen() {
    * progress-complete must match this seq or they must not reopen the payment UI.
    */
   const paymentUiAttemptSeqRef = useRef(0);
+  /** Aborted when the customer closes the placing sheet, so pending/finalize cannot finish. */
+  const checkoutPlaceAbortRef = useRef<AbortController | null>(null);
+  /** Pending id created this attempt, so ✕ can mark it FAILED instead of leaving CREATED. */
+  const checkoutPendingIdRef = useRef<string | null>(null);
   const paymentFailureRetryNonce = useCheckoutPaymentFailureStore((s) => s.retryNonce);
   const paymentFailureChooseMethodNonce = useCheckoutPaymentFailureStore((s) => s.chooseMethodNonce);
   const paymentFailureVisible = useCheckoutPaymentFailureStore((s) => s.visible);
@@ -2719,7 +2810,11 @@ function CheckoutScreen() {
     // Never retry cancelled key-churn aborts as if they were real failures.
     retry: (failureCount, err) => {
       if (isCanceledRequestError(err)) return false;
-      return failureCount < 2;
+      // A timed-out calculate is already a 45s hold. Retrying it stacks another
+      // on the server and is what turned one slow bill into a Network Error.
+      if (isTimeoutError(err)) return false;
+      if (isNetworkError(err)) return false;
+      return failureCount < 1;
     },
     retryDelay: (attempt) => Math.min(600 * 2 ** attempt, 2500),
   });
@@ -5225,40 +5320,42 @@ function CheckoutScreen() {
     queryClient,
   ]);
 
-  // Auto-heal after a transient LAN drop — don't leave Place Order stuck on
-  // "Tap to retry bill" until the user notices.
+  // Auto-heal only after the in-service retry has already failed. Firing at 1.2s
+  // stacked a second POST on a calculate the server was still finishing, which
+  // is what showed up as Network Error + "still waiting".
   useEffect(() => {
     if (!billingHardError || toPayAmount != null || !billingEnabled) return;
+    if (billingQuery.isFetching) return;
     if (isCanceledRequestError(billingQuery.error)) return;
     const t = setTimeout(() => {
+      if (billingQuery.isFetching) return;
       void billingQuery.refetch();
-    }, 1200);
+    }, 4000);
     return () => clearTimeout(t);
   }, [
     billingHardError,
     toPayAmount,
     billingEnabled,
     billingQuery.error,
+    billingQuery.isFetching,
     billingQuery.refetch,
     billingKeyFingerprint,
   ]);
 
-  // Watchdog: if calculate hangs past the UI budget, mark stalled + soft-refetch.
-  // Do NOT cancelQueries here — aborting the in-flight POST surfaces as
-  // "Network Error" and can kill a bill that was about to land (LAN 10–20s).
+  // Watchdog: if calculate hangs past the UI budget, mark stalled so the retry
+  // row appears. Do NOT refetch here — the request is still in flight, and a
+  // second POST was aborting/piling onto it and showing up as Network Error.
   useEffect(() => {
     if (!billingEnabled || toPayAmount != null || !billingQuery.isFetching) return;
     const t = setTimeout(() => {
-      if (__DEV__) console.warn("[CHECKOUT] billing fetch watchdog — soft refetch");
+      if (__DEV__) console.warn("[CHECKOUT] billing fetch watchdog — still waiting");
       setBillStalled(true);
-      void billingQuery.refetch();
     }, CHECKOUT_BILL_FETCH_WATCHDOG_MS);
     return () => clearTimeout(t);
   }, [
     billingEnabled,
     toPayAmount,
     billingQuery.isFetching,
-    billingQuery.refetch,
     billingKeyFingerprint,
   ]);
   // The two animated totals used to be driven from here, which re-rendered this
@@ -5292,36 +5389,27 @@ function CheckoutScreen() {
     (deliveryType === "self_pickup" || !isDeliveryOutOfRange) &&
     !riderBlocksPlaceOrder;
 
+  const takeawayQuoteDrop =
+    selectedAddress == null
+      ? sessionCoords
+        ? { lat: sessionCoords.latitude, lng: sessionCoords.longitude }
+        : currentLocationCoords
+          ? { lat: currentLocationCoords.latitude, lng: currentLocationCoords.longitude }
+          : null
+      : null;
+  const { data: takeawayStoreQuote } = useStoreDeliveryQuote({
+    storeId: merchantId,
+    addressId: selectedAddress?.id ?? null,
+    drop: takeawayQuoteDrop,
+    enabled: !!merchantId && (selectedAddress != null || takeawayQuoteDrop != null),
+  });
+  /** Same store-quote distance the restaurant card prints. */
   const takeawayDistanceLabel = useMemo(() => {
-    const viewerLat = sessionCoords?.latitude ?? currentLocationCoords?.latitude;
-    const viewerLon = sessionCoords?.longitude ?? currentLocationCoords?.longitude;
-    if (
-      viewerLat != null &&
-      viewerLon != null &&
-      merchant?.latitude != null &&
-      merchant?.longitude != null
-    ) {
-      const km = haversineKm(
-        Number(viewerLat),
-        Number(viewerLon),
-        Number(merchant.latitude),
-        Number(merchant.longitude)
-      );
-      const fromHere = formatMerchantDistanceKm(km);
-      if (fromHere) return fromHere.replace(/\s+/g, " ").trim();
-    }
-    const fromMerchant = formatMerchantDistanceKm(merchant?.distanceKm);
-    if (fromMerchant) return fromMerchant.replace(/\s+/g, " ").trim();
-    return null;
-  }, [
-    sessionCoords?.latitude,
-    sessionCoords?.longitude,
-    currentLocationCoords?.latitude,
-    currentLocationCoords?.longitude,
-    merchant?.distanceKm,
-    merchant?.latitude,
-    merchant?.longitude,
-  ]);
+    const listed = merchantId ? findMerchantSummaryInCache(queryClient, merchantId)?.distanceKm : null;
+    const km = takeawayStoreQuote?.distance_km ?? listed ?? merchant?.distanceKm ?? null;
+    const formatted = formatMerchantDistanceKm(km);
+    return formatted ? formatted.replace(/\s+/g, " ").trim() : null;
+  }, [takeawayStoreQuote?.distance_km, merchantId, queryClient, merchant?.distanceKm]);
 
   const baseOrderPayload = useMemo(() => {
     if (!merchantId) return null;
@@ -5617,9 +5705,11 @@ function CheckoutScreen() {
     }
   }, [placeOrder.isPending]);
 
-  const finalizeArgsRef = useRef<{ pendingId: string; result: RazorpayPaymentResult | null } | null>(
-    null
-  );
+  const finalizeArgsRef = useRef<{
+    pendingId: string;
+    result: RazorpayPaymentResult | null;
+    attemptSeq?: number;
+  } | null>(null);
   /** Blocks overlapping Place Order / retry while createPending or finalize is in flight. */
   const placeOrderInFlightRef = useRef(false);
 
@@ -5627,12 +5717,17 @@ function CheckoutScreen() {
     // `result: null` means GatiCash covered the whole bill, so no gateway payment exists to
     // verify. Both settlements share this mutation so success / recovery / failure handling
     // below stays identical for every payment shape.
-    mutationFn: (args: { pendingId: string; result: RazorpayPaymentResult | null }) => {
+    mutationFn: (args: {
+      pendingId: string;
+      result: RazorpayPaymentResult | null;
+      attemptSeq?: number;
+    }) => {
       finalizeArgsRef.current = args;
       if (!args.result) {
         return orderService.finalizeWalletOnlyOrderWithRetry(args.pendingId, {
           retries: 3,
           delayMs: 1500,
+          signal: checkoutPlaceAbortRef.current?.signal,
         });
       }
       return orderService.finalizeOrderWithRetry(
@@ -5647,8 +5742,31 @@ function CheckoutScreen() {
     },
     onSuccess: (order) => {
       placeOrderInFlightRef.current = false;
+      checkoutPendingIdRef.current = null;
       const recoveryPendingId = finalizeArgsRef.current?.pendingId ?? "";
+      const attemptSeq = finalizeArgsRef.current?.attemptSeq;
+      const userClosedSheet =
+        attemptSeq != null && attemptSeq !== paymentUiAttemptSeqRef.current;
       finalizeArgsRef.current = null;
+      if (userClosedSheet) {
+        const closedOrderId = order?.orderId ?? (order as { order_id?: string })?.order_id;
+        idempotencyKeyRef.current = null;
+        void clearPendingCheckoutPayment();
+        setPaymentStatusPhase(null);
+        setPaymentSheetReady(false);
+        setRazorpayCreating(false);
+        if (closedOrderId) {
+          void orderService
+            .cancelFoodOrder(String(closedOrderId), {
+              reasonCode: "CUSTOMER_CLOSED_CHECKOUT",
+              reasonText: "Closed the placing-order sheet before confirming",
+            })
+            .catch((err) => {
+              console.warn("[checkout] cancel after sheet close failed", err);
+            });
+        }
+        return;
+      }
       setRazorpayModalVisible(false);
       setRazorpayOrderParams(null);
       // Order placed successfully — any future "Place order" tap should start a
@@ -5683,7 +5801,23 @@ function CheckoutScreen() {
       }
       goToOrderPlacedSuccess(String(orderId));
     },
-    onError: (err: Error & { response?: { data?: { message?: string } }; code?: string }) => {
+    onError: (err: Error & { response?: { data?: { message?: string } }; code?: string; name?: string }) => {
+      const closedAttempt =
+        finalizeArgsRef.current?.attemptSeq != null &&
+        finalizeArgsRef.current.attemptSeq !== paymentUiAttemptSeqRef.current;
+      const aborted =
+        closedAttempt ||
+        err?.code === "ERR_CANCELED" ||
+        err?.name === "CanceledError" ||
+        err?.name === "AbortError";
+      if (aborted) {
+        placeOrderInFlightRef.current = false;
+        finalizeArgsRef.current = null;
+        setRazorpayCreating(false);
+        setPaymentStatusPhase(null);
+        setPaymentSheetReady(false);
+        return;
+      }
       placeOrderInFlightRef.current = false;
       setRazorpayModalVisible(false);
       setRazorpayOrderParams(null);
@@ -5768,6 +5902,30 @@ function CheckoutScreen() {
     },
   });
 
+  const abandonCheckoutPayment = useCallback(
+    (pendingId?: string | null, idempotencyKey?: string | null) => {
+      const id = pendingId?.trim() || "";
+      const key = idempotencyKey?.trim() || "";
+      if (!id && !key) return;
+      void (async () => {
+        const delays = [0, 1200, 3500];
+        for (let i = 0; i < delays.length; i++) {
+          if (delays[i] > 0) await new Promise((r) => setTimeout(r, delays[i]));
+          try {
+            await orderService.failCheckoutPending({
+              pendingId: id || null,
+              idempotencyKey: key || null,
+            });
+            return;
+          } catch {
+            // Create can commit after the first call. Keep retrying before leaving CREATED.
+          }
+        }
+      })();
+    },
+    []
+  );
+
   const runPlaceOrderFlow = useCallback(async () => {
     if (
       placeOrderInFlightRef.current ||
@@ -5798,7 +5956,17 @@ function CheckoutScreen() {
       setPaymentSheetReady(false);
       openGatewayAfterProgressRef.current = false;
       const attemptSeq = ++paymentUiAttemptSeqRef.current;
-      setPaymentStatusPhase("preparing");
+      checkoutPlaceAbortRef.current?.abort();
+      const placeAbort = new AbortController();
+      checkoutPlaceAbortRef.current = placeAbort;
+      // 100% GatiCash has nothing to confirm on a payment sheet — place straight away.
+      if (!fullyPaidByGatiCash) {
+        setPaymentStatusPhase("preparing");
+      } else {
+        setPaymentStatusPhase(null);
+        setPaymentSheetReady(false);
+      }
+      let attemptKey: string | null = null;
       try {
         const payload = baseOrderPayload;
         if (!payload) {
@@ -5816,14 +5984,31 @@ function CheckoutScreen() {
         if (!idempotencyKeyRef.current) {
           idempotencyKeyRef.current = `chk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
         }
+        attemptKey = idempotencyKeyRef.current;
         const gatewayMethod = selectedPayInstrument
           ? orderPayloadPaymentMethod(selectedPayInstrument)
           : paymentMethod;
-        const pending = await orderService.createPendingOrderWithRetry({
-          ...payload,
-          paymentMethod: gatewayMethod,
-          idempotencyKey: idempotencyKeyRef.current,
-        });
+        const pending = await orderService.createPendingOrderWithRetry(
+          {
+            ...payload,
+            paymentMethod: gatewayMethod,
+            idempotencyKey: idempotencyKeyRef.current,
+          },
+          { signal: placeAbort.signal }
+        );
+        checkoutPendingIdRef.current = pending.pendingId;
+        if (placeAbort.signal.aborted || !paymentUiStillActive()) {
+          const abandonedId = pending.pendingId;
+          checkoutPendingIdRef.current = null;
+          abandonCheckoutPayment(abandonedId, attemptKey);
+          placeOrderInFlightRef.current = false;
+          setPaymentStatusPhase(null);
+          setPaymentSheetReady(false);
+          openGatewayAfterProgressRef.current = false;
+          idempotencyKeyRef.current = null;
+          void clearPendingCheckoutPayment();
+          return;
+        }
         const { label: etaLabel } = checkoutDeliveryEtaRef.current;
         const pendingSessionMeta = {
           pendingId: pending.pendingId,
@@ -5862,10 +6047,27 @@ function CheckoutScreen() {
             showPaymentFailedSheet(toPayAmount);
             return;
           }
+          // ✕ on the placing sheet bumps paymentUiAttemptSeqRef. Do not settle
+          // GatiCash after the customer already closed that sheet.
+          if (!paymentUiStillActive()) {
+            checkoutPendingIdRef.current = null;
+            abandonCheckoutPayment(pending.pendingId, attemptKey);
+            placeOrderInFlightRef.current = false;
+            setPaymentStatusPhase(null);
+            setPaymentSheetReady(false);
+            openGatewayAfterProgressRef.current = false;
+            idempotencyKeyRef.current = null;
+            void clearPendingCheckoutPayment();
+            return;
+          }
           // Wallet settle is the payment attempt — safe to resume if the app dies mid-flight.
           void persistPendingCheckoutPayment(pendingAttemptMeta);
           // Lock stays until finalizeOrder onSuccess / onError.
-          finalizeOrder.mutate({ pendingId: pending.pendingId, result: null });
+          finalizeOrder.mutate({
+            pendingId: pending.pendingId,
+            result: null,
+            attemptSeq,
+          });
           return;
         }
         // Default "UPI, Cards & more" → null lock → full Razorpay (UPI + cards + more).
@@ -5892,6 +6094,8 @@ function CheckoutScreen() {
 
         if (wantsQr) {
           if (!paymentUiStillActive()) {
+            checkoutPendingIdRef.current = null;
+            abandonCheckoutPayment(pending.pendingId, attemptKey);
             placeOrderInFlightRef.current = false;
             return;
           }
@@ -5950,6 +6154,8 @@ function CheckoutScreen() {
           }
         } else if (isDummyKey) {
           if (!paymentUiStillActive()) {
+            checkoutPendingIdRef.current = null;
+            abandonCheckoutPayment(pending.pendingId, attemptKey);
             placeOrderInFlightRef.current = false;
             return;
           }
@@ -5962,6 +6168,8 @@ function CheckoutScreen() {
         } else {
           // User closed the status sheet with ✕ while mint was in flight — never reopen.
           if (!paymentUiStillActive()) {
+            checkoutPendingIdRef.current = null;
+            abandonCheckoutPayment(pending.pendingId, attemptKey);
             placeOrderInFlightRef.current = false;
             return;
           }
@@ -5982,7 +6190,24 @@ function CheckoutScreen() {
         // Gateway UI owns the rest of the attempt — allow cancel / retry.
         placeOrderInFlightRef.current = false;
       } catch (e) {
+        const aborted =
+          placeAbort.signal.aborted ||
+          (e as { code?: string; name?: string })?.code === "ERR_CANCELED" ||
+          (e as { name?: string })?.name === "CanceledError" ||
+          (e as { name?: string })?.name === "AbortError";
         placeOrderInFlightRef.current = false;
+        if (aborted) {
+          const abandonedId = checkoutPendingIdRef.current;
+          checkoutPendingIdRef.current = null;
+          abandonCheckoutPayment(abandonedId, attemptKey);
+          setAwaitingGatewayUi(false);
+          setPaymentStatusPhase(null);
+          setPaymentSheetReady(false);
+          openGatewayAfterProgressRef.current = false;
+          idempotencyKeyRef.current = null;
+          void clearPendingCheckoutPayment();
+          return;
+        }
         setAwaitingGatewayUi(false);
         setPaymentStatusPhase(null);
         setPaymentSheetReady(false);
@@ -6015,6 +6240,8 @@ function CheckoutScreen() {
     merchantName,
     selectedPayInstrument,
     checkoutMethod,
+    fullyPaidByGatiCash,
+    abandonCheckoutPayment,
   ]);
 
   const handlePlaceOrderPress = useCallback(async () => {
@@ -6113,6 +6340,11 @@ function CheckoutScreen() {
   const handleRazorpayCancel = useCallback(() => {
     // Invalidate any in-flight mint / progress-complete so payment UI cannot auto-reopen.
     paymentUiAttemptSeqRef.current += 1;
+    checkoutPlaceAbortRef.current?.abort();
+    const abandonedId = checkoutPendingIdRef.current;
+    const abandonedKey = idempotencyKeyRef.current;
+    checkoutPendingIdRef.current = null;
+    abandonCheckoutPayment(abandonedId, abandonedKey);
     openGatewayAfterProgressRef.current = false;
     setAwaitingGatewayUi(false);
     setRazorpayModalVisible(false);
@@ -6127,7 +6359,7 @@ function CheckoutScreen() {
     // Let the user re-tap "Place order" with a fresh intent — most cancels mean
     // "I changed my mind" not "retry the same idempotent attempt".
     idempotencyKeyRef.current = null;
-  }, []);
+  }, [abandonCheckoutPayment]);
 
   const handlePaymentStatusProgressComplete = useCallback(() => {
     // Floating ✕ / cancel clears this — never open payment after user cancelled.
@@ -6501,7 +6733,9 @@ function CheckoutScreen() {
     [merchantId, merchant?.menu, router]
   );
 
-  const completeYourMealItems = useMemo(() => {
+  const [mealUpsellTab, setMealUpsellTab] = useState("popular");
+
+  const mealUpsellPool = useMemo(() => {
     const raw = merchant?.menu ?? (merchant as { menu_items?: import("@/services/merchant.service").MenuItem[] } | undefined)?.menu_items;
     const menu = Array.isArray(raw) ? raw : [];
     const normalized = menu
@@ -6515,6 +6749,16 @@ function CheckoutScreen() {
           typeof rawImage === "string" && rawImage.trim()
             ? toAbsoluteImageUrl(rawImage.trim()) ?? rawImage.trim()
             : undefined;
+        const categoryName = String(
+          (m as { categoryName?: string | null }).categoryName ??
+            (m as { category?: string | null }).category ??
+            (m as { category_name?: string | null }).category_name ??
+            ""
+        ).trim();
+        const orderRaw =
+          (m as { categoryDisplayOrder?: number | null }).categoryDisplayOrder ??
+          (m as { category_display_order?: number | null }).category_display_order;
+        const categoryDisplayOrder = Number.isFinite(Number(orderRaw)) ? Number(orderRaw) : 999;
         return {
           id: String((m as { id?: string }).id ?? (m as { item_id?: string }).item_id ?? ""),
           menuItemId: (m as { menuItemId?: number }).menuItemId,
@@ -6525,6 +6769,8 @@ function CheckoutScreen() {
           imageUrl,
           isRecommended: (m as { isRecommended?: boolean }).isRecommended ?? (m as { is_recommended?: boolean }).is_recommended,
           isPopular: (m as { isPopular?: boolean }).isPopular ?? (m as { is_popular?: boolean }).is_popular,
+          categoryName,
+          categoryDisplayOrder,
           hasVariants: Boolean((m as { hasVariants?: boolean }).hasVariants ?? (m as { has_variants?: boolean }).has_variants),
           hasAddons: Boolean((m as { hasAddons?: boolean }).hasAddons ?? (m as { has_addons?: boolean }).has_addons),
           hasCustomizations: Boolean(
@@ -6532,9 +6778,10 @@ function CheckoutScreen() {
               (m as { has_customizations?: boolean }).has_customizations
           ),
           description: (m as { description?: string }).description,
+          inStock: (m as { inStock?: boolean }).inStock,
         };
       })
-      .filter((m) => Boolean(m.imageUrl));
+      .filter((m) => Boolean(m.imageUrl) && m.inStock !== false);
     const isAlreadyInCart = (m: (typeof normalized)[number]) => {
       const numId = m.menuItemId != null ? String(m.menuItemId) : null;
       return items.some(
@@ -6544,15 +6791,48 @@ function CheckoutScreen() {
           (numId != null && (i.menuItemId === numId || i.menuItemId?.startsWith?.(numId + "_")))
       );
     };
-    return [...normalized]
-      .sort((a, b) => {
+    const rank = (m: (typeof normalized)[number]) =>
+      (m.isRecommended ? 2 : 0) + (m.isPopular ? 1 : 0);
+    return normalized
+      .filter((m) => !isAlreadyInCart(m))
+      .sort((a, b) => rank(b) - rank(a));
+  }, [merchant, items]);
+
+  const mealUpsellTabs = useMemo(() => {
+    type MealItem = (typeof mealUpsellPool)[number];
+    const dessertRe =
+      /dessert|sweet|mithai|mishti|ice\s?cream|kulfi|falooda|cake|pastry|brownie|gulab|rasgulla|rasmalai|cham\s?cham|halwa|kheer|laddu|laddoo|barfi|burfi|pudding|waffle|cookie|jalebi|sandesh|chocolate|tiramisu|cheesecake|mousse|donut|doughnut|cupcake|payasam|modak|peda|shrikhand|basundi|phirni/;
+    const sideRe =
+      /\bsides?\b|bread|naan|roti|chapati|chapatti|paratha|kulcha|rumali|phulka|raita|salad|papad|accompaniment|\bdips?\b|fries/;
+    const kindOf = (m: MealItem): "dessert" | "side" | "other" => {
+      const hay = `${m.categoryName} ${m.name}`.toLowerCase();
+      if (dessertRe.test(hay)) return "dessert";
+      if (sideRe.test(hay)) return "side";
+      return "other";
+    };
+    const byScore = (list: MealItem[]) =>
+      [...list].sort((a, b) => {
         const aScore = (a.isRecommended ? 2 : 0) + (a.isPopular ? 1 : 0);
         const bScore = (b.isRecommended ? 2 : 0) + (b.isPopular ? 1 : 0);
         return bScore - aScore;
-      })
-      .filter((m) => !isAlreadyInCart(m))
-      .slice(0, 10);
-  }, [merchant, items]);
+      });
+    const flagged = mealUpsellPool.filter((m) => m.isPopular || m.isRecommended);
+    const popularItems = byScore(flagged.length > 0 ? flagged : mealUpsellPool).slice(0, 10);
+    const desserts = byScore(mealUpsellPool.filter((m) => kindOf(m) === "dessert")).slice(0, 10);
+    const sides = byScore(mealUpsellPool.filter((m) => kindOf(m) === "side")).slice(0, 10);
+    return [
+      { id: "popular", label: "Popular", items: popularItems },
+      { id: "desserts", label: "Desserts", items: desserts },
+      { id: "sides", label: "Sides", items: sides },
+    ];
+  }, [mealUpsellPool]);
+
+  const activeMealUpsellTabId = mealUpsellTabs.some((t) => t.id === mealUpsellTab)
+    ? mealUpsellTab
+    : (mealUpsellTabs[0]?.id ?? "popular");
+
+  const completeYourMealItems =
+    mealUpsellTabs.find((t) => t.id === activeMealUpsellTabId)?.items ?? [];
 
   const handleUpsellItemPress = useCallback(
     (m: (typeof completeYourMealItems)[number]) => {
@@ -6703,11 +6983,23 @@ function CheckoutScreen() {
                   {deliveryEta}
                 </CheckoutText>
                 {deliveryType === "self_pickup" ? (
-                  <CheckoutText style={[styles.headerEtaSecondary, isDiscoveryDark && { color: DiscoveryColors.text }]}>
-                    {takeawayDistanceLabel
-                      ? ` · Pickup · ${takeawayDistanceLabel} from you`
-                      : " · Pickup at restaurant"}
-                  </CheckoutText>
+                  <>
+                    <CheckoutText style={[styles.headerEtaSecondary, isDiscoveryDark && { color: DiscoveryColors.text }]}>
+                      {takeawayDistanceLabel ? ` · Pickup · ${takeawayDistanceLabel}` : " · Pickup"}
+                    </CheckoutText>
+                    <CheckoutText style={[styles.headerAddressSep, isDiscoveryDark && { color: DiscoveryColors.textDim }]}>
+                      {"  |  "}
+                    </CheckoutText>
+                    <CheckoutText
+                      style={[
+                        styles.headerFullAddressInline,
+                        isDiscoveryDark && { color: DiscoveryColors.textMuted },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {(storeFullAddress ?? "").trim() || "Restaurant pickup"}
+                    </CheckoutText>
+                  </>
                 ) : hasDeliveryAddress ? (
                   <>
                     <CheckoutText style={[styles.headerEtaSecondary, isDiscoveryDark && { color: DiscoveryColors.text }]}>
@@ -6834,8 +7126,8 @@ function CheckoutScreen() {
                 activeOpacity={0.8}
               >
                 <View style={styles.checkoutActionPill}>
-                <CheckoutText style={styles.checkoutActionPillPlus}>+</CheckoutText>
-                <CheckoutText style={styles.checkoutActionPillTextMint}>Add more items</CheckoutText>
+                <CheckoutText bold numeric style={styles.checkoutActionPillPlus}>+</CheckoutText>
+                <CheckoutText bold style={styles.checkoutActionPillTextMint}>Add more items</CheckoutText>
                 </View>
               </TouchableOpacity>
               <TouchableOpacity
@@ -6849,7 +7141,7 @@ function CheckoutScreen() {
               >
                 <View style={styles.checkoutActionPill}>
                 <Ionicons name="document-text-outline" size={14} color={isDiscoveryDark ? DiscoveryColors.textMuted : CX.textSecondary} />
-                <CheckoutText style={[styles.checkoutActionPillText, dMuted]} numberOfLines={1}>
+                <CheckoutText bold style={[styles.checkoutActionPillText, dMuted]} numberOfLines={1}>
                   Add a note for the restaurant
                 </CheckoutText>
                 </View>
@@ -6865,7 +7157,7 @@ function CheckoutScreen() {
               >
                 <View style={styles.checkoutActionPill}>
                 <Ionicons name="restaurant-outline" size={14} color={isDiscoveryDark ? DiscoveryColors.textMuted : CX.textSecondary} />
-                <CheckoutText style={[styles.checkoutActionPillText, dMuted]} numberOfLines={1}>
+                <CheckoutText bold style={[styles.checkoutActionPillText, dMuted]} numberOfLines={1}>
                   {"Don't send cutlery"}
                 </CheckoutText>
                 </View>
@@ -6880,7 +7172,7 @@ function CheckoutScreen() {
         </Animated.View>
 
         {/* Complete your meal with — above coupons/subscription; ~3.5 cards visible; names wrap */}
-        {completeYourMealItems.length > 0 ? (
+        {mealUpsellPool.length > 0 ? (
           <Animated.View entering={FadeInDown.duration(ANIM_DURATION).delay(40)} style={styles.section}>
             <View style={[styles.checkoutFullBleedSection, dCard]}>
               <View style={styles.upsellSectionHeader}>
@@ -6892,8 +7184,20 @@ function CheckoutScreen() {
                 </View>
                 <CheckoutText style={[styles.upsellSectionTitle, dText]}>Complete your meal with</CheckoutText>
               </View>
+              <MealUpsellTabTrack
+                tabs={mealUpsellTabs}
+                activeId={activeMealUpsellTabId}
+                onChange={setMealUpsellTab}
+                isDark={isDiscoveryDark}
+              />
               <View style={styles.upsellScrollWrap}>
+                {completeYourMealItems.length === 0 ? (
+                  <View style={[styles.upsellEmpty, { height: upsellChipLayout.chipW + 44 }]}>
+                    <CheckoutText style={[styles.upsellEmptyText, dMuted]}>Nothing to add here</CheckoutText>
+                  </View>
+                ) : (
                 <ScrollView
+                  key={activeMealUpsellTabId}
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={[
@@ -6969,6 +7273,7 @@ function CheckoutScreen() {
                     );
                   })}
                 </ScrollView>
+                )}
               </View>
             </View>
           </Animated.View>
@@ -7565,8 +7870,8 @@ function CheckoutScreen() {
 
         {/* Cancellation policy — above footer */}
         <View style={styles.cancellationBlock}>
-          <CheckoutText style={[styles.cancellationTitle, dMuted]}>CANCELLATION POLICY</CheckoutText>
-          <CheckoutText style={[styles.cancellationText, dMuted]}>
+          <CheckoutText bold style={[styles.cancellationTitle, dMuted]}>CANCELLATION POLICY</CheckoutText>
+          <CheckoutText bold style={[styles.cancellationText, dMuted]}>
             A 100% cancellation fee will be applied if you cancel the order after it is confirmed from your end.{" "}
             See our <LegalLink id="refund-cancellation-policy" style={isDiscoveryDark ? { color: DiscoveryColors.teal } : undefined} />.
           </CheckoutText>
@@ -8903,6 +9208,7 @@ function CheckoutScreen() {
 
       <CheckoutPaymentStatusSheet
         visible={
+          !fullyPaidByGatiCash &&
           (paymentStatusPhase != null || paymentReturnBusy || awaitingGatewayUi) &&
           !payMethodsVisible &&
           !upiQrVisible &&
@@ -8918,10 +9224,25 @@ function CheckoutScreen() {
         }
         ready={paymentSheetReady || paymentReturnBusy || awaitingGatewayUi}
         onProgressComplete={handlePaymentStatusProgressComplete}
-        upiApp={checkoutMethod?.upiApp ?? selectedPayInstrument?.upiApp ?? null}
-        paymentLogoKey={selectedPayInstrument?.logoKey ?? checkoutMethod?.upiApp ?? null}
-        paymentMethodLabel={selectedPayInstrument?.label ?? null}
+        upiApp={
+          fullyPaidByGatiCash
+            ? null
+            : checkoutMethod?.upiApp ?? selectedPayInstrument?.upiApp ?? null
+        }
+        paymentLogoKey={
+          fullyPaidByGatiCash
+            ? "wallet"
+            : selectedPayInstrument?.logoKey ?? checkoutMethod?.upiApp ?? null
+        }
+        paymentMethodLabel={fullyPaidByGatiCash ? "GatiCash" : selectedPayInstrument?.label ?? null}
         amountInr={typeof toPayAmount === "number" ? toPayAmount : null}
+        strikeAmountInr={
+          fullyPaidByGatiCash && displayPreWalletAmount != null && displayPreWalletAmount > 0.005
+            ? displayPreWalletAmount
+            : fullyPaidByGatiCash && gatiCashApplyAmount > 0.005
+              ? gatiCashApplyAmount
+              : null
+        }
         savedAmountInr={
           typeof displayCheckoutSavings === "number" && displayCheckoutSavings > 0.005
             ? displayCheckoutSavings
@@ -8942,6 +9263,8 @@ function CheckoutScreen() {
       <CheckoutTakeawayConfirmModal
         visible={takeawayConfirmVisible}
         distanceLabel={takeawayDistanceLabel}
+        storeName={merchant?.name ?? merchantName ?? null}
+        storeAddress={storeFullAddress ?? null}
         onCancel={() => setTakeawayConfirmVisible(false)}
         onContinue={() => {
           setTakeawayConfirmVisible(false);
@@ -9596,7 +9919,7 @@ const styles = StyleSheet.create({
   checkoutActionPillHit: {
     paddingVertical: 8,
     paddingHorizontal: 12,
-    borderRadius: 20,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: "#E5E7EB",
     backgroundColor: "#FFFFFF",
@@ -9612,18 +9935,18 @@ const styles = StyleSheet.create({
   },
   checkoutActionPillPlus: {
     fontSize: 16,
-    fontWeight: "700",
+    fontWeight: "800",
     color: CX.mint,
     lineHeight: 18,
   },
   checkoutActionPillTextMint: {
     fontSize: 13,
-    fontWeight: "600",
+    fontWeight: "800",
     color: CX.mint,
   },
   checkoutActionPillText: {
     fontSize: 13,
-    fontWeight: "500",
+    fontWeight: "800",
     color: "#444444",
     flexShrink: 0,
   },
@@ -9791,6 +10114,92 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: "#1C1C1C",
     letterSpacing: -0.2,
+  },
+  upsellTabScroll: {
+    flexGrow: 0,
+  },
+  upsellTabTrackContent: {
+    flexGrow: 1,
+  },
+  upsellTabTrack: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F1F2F4",
+    borderRadius: 999,
+    padding: 3,
+    gap: 0,
+    marginBottom: 12,
+  },
+  upsellTabTrackFill: {
+    flex: 1,
+  },
+  upsellTabPill: {
+    position: "absolute",
+    top: 3,
+    bottom: 3,
+    borderRadius: 999,
+    backgroundColor: "#FFFFFF",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  darkUpsellTabPill: {
+    backgroundColor: "#3A3A3A",
+  },
+  upsellTab: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderRadius: 999,
+    minHeight: 32,
+    zIndex: 1,
+  },
+  upsellTabFlex: {
+    flex: 1,
+    paddingHorizontal: 8,
+  },
+  upsellTabActive: {
+    backgroundColor: "#FFFFFF",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  upsellTabLabel: {
+    fontSize: 13,
+    lineHeight: 16,
+    fontWeight: "500",
+    color: "#9AA0A6",
+  },
+  upsellTabLabelActive: {
+    color: "#1C1C1C",
+    fontWeight: "600",
+  },
+  upsellEmpty: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 16,
+  },
+  upsellEmptyText: {
+    fontSize: 13,
+    fontWeight: "500",
+    color: "#9AA0A6",
+  },
+  darkUpsellTabTrack: {
+    backgroundColor: "#2A2A2A",
+  },
+  darkUpsellTabActive: {
+    backgroundColor: "#3A3A3A",
+  },
+  darkUpsellTabLabel: {
+    color: "#8B919A",
+  },
+  darkUpsellTabLabelActive: {
+    color: "#F3F4F6",
   },
   upsellScrollWrap: {
     marginHorizontal: -16,
@@ -11858,16 +12267,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 0,
   },
   cancellationTitle: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "700",
     color: GatiMitraColors.textSecondary,
     letterSpacing: 0.4,
-    marginBottom: 2,
+    marginBottom: 8,
   },
   cancellationText: {
     fontSize: 12,
+    fontWeight: "600",
     color: GatiMitraColors.textSecondary,
-    lineHeight: 16,
+    lineHeight: 18,
   },
   ctaDisabled: {
     paddingVertical: 16,

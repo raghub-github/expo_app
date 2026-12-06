@@ -4,65 +4,17 @@ All feature/API docs live in this file. Add new sections below; do not create a 
 
 ---
 
-# 1. Brands API – Location-Based (Swiggy/Zomato Style)
+# 1. Brand directory (removed)
 
-## Overview
+The customer-site brand directory is removed. Do not restore it.
 
-- **Initially (no location set):** All brands are shown so users can browse the full list.
-- **When user sets location:** The list is filtered by location. Only brands that have at least one **active child store within 8–10 km** of the user are shown. If none are in range, a “No brands available in your area yet” message is shown.
+Removed surface:
 
-## Database
+- Category sections on location pages: Food Delivery Brands, Fashion Brands, Pharma & Health Brands, Electronics & Tech Brands, Explore More Brands, including “No brands available in this location” and “Coming Soon” empty states.
+- `components/home/BrandSections.tsx`, `components/home/BrandsByLocationView.tsx`, `components/brand/BrandNotFound404.tsx`
+- `app/brand/[id]`, `GET /api/brands`, `GET /api/brands/[parent_merchant_id]`
 
-- **Tables:** `public.merchant_parents` (brands), `public.merchant_stores` (child stores with lat/lon).
-- **merchant_parents:** `id`, `parent_merchant_id`, `parent_name`, `brand_name`, `merchant_type`, `store_logo`, `business_category`, `is_active`, `approval_status`, `city`, `state`, `registration_status`.
-- **merchant_stores (for geo):** `parent_id`, `parent_merchant_id`, `latitude`, `longitude`, `is_active`, `status` (store_status), `approval_status` (store_approval_status). Filter: `is_active = true`, `status = 'ACTIVE'`, `approval_status = 'APPROVED'`, lat/lon not null. If `parent_merchant_id` is null, it is resolved from `merchant_parents.id`.
-
-**Indexes:** `merchant_stores_location_idx` on `(latitude, longitude)`; `merchant_stores_parent_merchant_id_idx`; same as before on `merchant_parents`.
-
-## Geo filtering rules
-
-- **User location:** Passed as `lat` and `lon` query params.
-- **Distance:** Haversine formula; default radius **10 km** (configurable `radius_km`, max 50).
-- **Child stores:** Only stores with `is_active = true`, `status = 'ACTIVE'`, `approval_status = 'APPROVED'`, and within radius are considered. Distinct `parent_merchant_id` (or resolved via `parent_id` → `merchant_parents`) → then fetch those brands from `merchant_parents`.
-- **Fallback:** If no brands in 10 km, backend automatically tries **15 km** once before returning empty.
-- **No location:** If `lat`/`lon` missing or invalid, API returns **all brands** (`location_filter_applied: false`). This is the initial state before the user sets location.
-
-## API: GET /api/brands
-
-- **Query params:** `lat`, `lon` (geo); `city`, `area` (location slugs for URL-based filtering); `category` (e.g. `food`, `fashion`, `pharma`, `electronics`); `radius_km`, `page`, `limit`.
-- **Returns:** `{ brands: [...], location_filter_applied?: boolean, message?: string }`. When `city` (and optional `area`) provided: only brands with a store in that city/area. When lat/lon provided: only nearby brands. When neither: all brands.
-- **Cache:** `Cache-Control: no-store, max-age=0`.
-
-## API: GET /api/brands/[parent_merchant_id]
-
-- Unchanged: single BRAND by id; same filters. 404 if not found.
-
-## UI (location-based, dynamic)
-
-- **Initially:** No location → `BrandSections` calls `/api/brands` (no params) and shows **all brands**.
-- **When user sets location:** Header/geolocation or manual search updates `LocationProvider` → `BrandSections` calls `/api/brands?lat=...&lon=...` and shows only **brands near that location**. If none in range, shows “No brands available in your area yet” with suggestion to change location.
-- **Sections:** Same category-wise sections (Food, Fashion, Pharma, Electronics, More). When location is set, only nearby brands appear in sections; when not set, all brands appear.
-- **Empty states:**
-  - **Location set but no brands in range:** “No brands available in your area yet” (first section) with hint to change location.
-  - **Section has no brands (in that category):** “Coming Soon” for that section.
-- **Refresh:** Polling every 30s; refetch on tab focus.
-
-## Behaviour summary
-
-- **No location:** All brands shown (browse full list).
-- **Location set (e.g. Chennai):** Only brands with a store within 10 km of Chennai; if none, show “No brands in your area yet”.
-- **Location set (e.g. Delhi):** Only Delhi nearby brands. Distance-based when location is set; production-ready.
-
-## Dynamic URL routing (Zomato-style)
-
-- **URL format:** `/{city}/{area}?category={category_id}` (e.g. `/chennai/omr?category=food`, `/patna/agam-kuan`).
-- **Slug rules:** City and area are lowercase; spaces become hyphens; SEO-friendly. See `lib/slug.ts` (`toSlug`, `slugToTitle`).
-- **When user selects or searches location:** Header calls `router.push(\`/${citySlug}/${areaSlug}\`)` so the URL updates without full page reload (SPA).
-- **Page:** `app/[city]/[area]/page.tsx` – validates slug, renders `BrandsByLocationView` with city/area/category from URL and searchParams.
-- **Backend:** `GET /api/brands?city=...&area=...&category=...` filters by `merchant_stores.city` (and optional area via `landmark` / `full_address`), then returns brands. No global listing; only location-specific brands.
-- **Fallbacks:** City exists but no brands → “Coming Soon in {City}”. Area with no brands → “No brands available in this location”. Invalid slug → redirect to `/`.
-- **SEO:** `generateMetadata` sets title “Brands in {Area}, {City} | GatiMitra”, description, and canonical URL (when `NEXT_PUBLIC_SITE_URL` is set).
-- **Context sync:** `LocationFromUrlSync` on the city/area page updates `LocationProvider` so the header shows the current location (e.g. “Agam Kuan, Patna”).
+Location URLs (`/{city}/{area}` and `/india/{city}/{area}/All`) still sync the header location via `LocationFromUrlSync`. They render the same landing sections as home (`LandingHero`, `LandingFoodPromise`, `LandingAppShowcase`). Store discovery stays on `/india/All/Stores` and `/order`.
 
 ---
 

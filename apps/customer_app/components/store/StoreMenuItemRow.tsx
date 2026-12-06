@@ -25,6 +25,18 @@ import { getBasePrice, getItemDiet, getSellingPrice, isItemSpicy } from "./store
 import { formatMenuPortionLabel } from "@/lib/format-menu-portion-label";
 import { useMenuItemCartQty } from "@/hooks/useMenuItemCartQty";
 import { isMenuItemImageReady, ensureMenuItemImageWarm } from "@/lib/prefetchMenuItemImages";
+
+/** URIs that already painted on this store visit. Search clear remounts rows; don't flash them back to skeleton. */
+const paintedMenuImageUris = new Set<string>();
+
+function menuImageAlreadyShown(uri: string | null | undefined): boolean {
+  if (!uri) return false;
+  return paintedMenuImageUris.has(uri) || isMenuItemImageReady(uri);
+}
+
+function rememberPaintedMenuImage(uri: string | null | undefined) {
+  if (uri) paintedMenuImageUris.add(uri);
+}
 import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
 import { sizedImageUrl } from "@/lib/imageSizing";
 import { formatOfferRupee, computeCatalogDiscountPercent, resolveMenuOfferPriceDisplay, type ItemOfferDisplay } from "@/lib/itemOfferDisplay";
@@ -114,10 +126,15 @@ export const StoreMenuItemRow = React.memo(function StoreMenuItemRow({
   const [useOriginalImage, setUseOriginalImage] = useState(false);
   const imageUri = useOriginalImage ? originalImageUri : sizedImageUri;
   const [imageFailed, setImageFailed] = useState(false);
-  /** Once painted, never show the placeholder again — prevents scroll recycle flicker. */
-  const [imagePainted, setImagePainted] = useState(() =>
-    !!(eagerImage && imageUri && isMenuItemImageReady(imageUri))
+  const imageKey = sizedImageUri ?? originalImageUri ?? "";
+  /** Once painted, never show the placeholder again — including after search is cleared. */
+  const [paintedUri, setPaintedUri] = useState(() =>
+    menuImageAlreadyShown(imageKey) ? imageKey : ""
   );
+  if (imageKey && paintedUri !== imageKey && menuImageAlreadyShown(imageKey)) {
+    setPaintedUri(imageKey);
+  }
+  const imagePainted = paintedUri === imageKey && imageKey.length > 0;
   const warmedRef = useRef<string | null>(null);
 
   const isCustomisable = !!(item.hasVariants || item.hasAddons || item.hasCustomizations);
@@ -134,11 +151,14 @@ export const StoreMenuItemRow = React.memo(function StoreMenuItemRow({
     setImageFailed(false);
     const first = sizedImageUri ?? originalImageUri;
     if (!first) {
-      setImagePainted(false);
+      setPaintedUri("");
       return;
     }
-    // Eager above-fold: skip shimmer when already decoded; still mount Image now.
-    setImagePainted(Boolean(eagerImage && isMenuItemImageReady(first)));
+    if (menuImageAlreadyShown(first)) {
+      setPaintedUri(first);
+      return;
+    }
+    setPaintedUri("");
     if (eagerImage) warmImage(first);
   }, [sizedImageUri, originalImageUri, eagerImage, warmImage]);
 
@@ -150,7 +170,7 @@ export const StoreMenuItemRow = React.memo(function StoreMenuItemRow({
       originalImageUri !== sizedImageUri
     ) {
       setUseOriginalImage(true);
-      setImagePainted(false);
+      setPaintedUri("");
       warmImage(originalImageUri);
       return;
     }
@@ -395,7 +415,7 @@ export const StoreMenuItemRow = React.memo(function StoreMenuItemRow({
                 <MenuItemImagePlaceholder />
               ) : (
                 <ViewportGate
-                  eager={eagerImage}
+                  eager={eagerImage || imagePainted}
                   // Small lead so scroll feels instant — not so large that half the menu mounts.
                   rootMargin={120}
                   placeholderHeight={IMAGE_SIZE}
@@ -412,10 +432,16 @@ export const StoreMenuItemRow = React.memo(function StoreMenuItemRow({
                       cachePolicy="memory-disk"
                       recyclingKey={`${item.listRowKey ?? item.id}:${useOriginalImage ? "raw" : "sized"}`}
                       transition={0}
-                      priority={eagerImage ? "high" : "normal"}
+                      priority={eagerImage || imagePainted ? "high" : "normal"}
                       allowDownscaling
-                      onLoad={() => setImagePainted(true)}
-                      onDisplay={() => setImagePainted(true)}
+                      onLoad={() => {
+                        rememberPaintedMenuImage(imageUri);
+                        setPaintedUri(imageUri ?? "");
+                      }}
+                      onDisplay={() => {
+                        rememberPaintedMenuImage(imageUri);
+                        setPaintedUri(imageUri ?? "");
+                      }}
                       onError={handleImageError}
                     />
                   </View>

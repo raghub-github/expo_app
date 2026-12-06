@@ -17,7 +17,7 @@ const MUTED = GatiMitraColors.textSecondary;
 const ACCENT = GatiMitraColors.emerald;
 const BANNER_TEXT = "#B85C38";
 const PEACH_BANNER = "#FFF5F0";
-const EDIT_RED = "#E23744";
+const EDIT_GREEN = "#16A34A";
 const ICON_CIRCLE = "#F3F4F6";
 const FOOTER_GREEN = "#0B6E4F";
 const VIEW_MAP_BORDER = "#A7F3D0";
@@ -118,7 +118,6 @@ function DetailRow({
   title,
   subtitle,
   subtitleNode,
-  editTone = "primary",
   editDisabled = false,
   actionKind = "edit",
   onEdit,
@@ -177,7 +176,7 @@ function DetailRow({
             ) : (
               <BiPencilSquareIcon
                 size={16}
-                color={editDisabled ? "#D1D5DB" : editTone === "muted" ? MUTED : EDIT_RED}
+                color={editDisabled ? "#D1D5DB" : EDIT_GREEN}
               />
             )}
           </TouchableOpacity>

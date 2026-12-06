@@ -3,8 +3,9 @@ import { supabase } from '@/lib/supabase'
 
 const DEFAULT_LIMIT = 200
 const MAX_LIMIT = 200
-const CACHE_TTL_MS = 5 * 60 * 1000
-const pointsCache = new Map<string, { data: unknown; expires: number }>()
+
+export const dynamic = 'force-dynamic'
+export const revalidate = 0
 
 export type ServicePointDto = {
   id: number
@@ -22,18 +23,6 @@ export async function GET(request: NextRequest) {
     let limit = limitParam != null ? parseInt(limitParam, 10) : DEFAULT_LIMIT
     if (Number.isNaN(limit) || limit < 1) limit = DEFAULT_LIMIT
     if (limit > MAX_LIMIT) limit = MAX_LIMIT
-
-    const cacheKey = `all|${limit}`
-    const now = Date.now()
-    const cached = pointsCache.get(cacheKey)
-    if (cached && cached.expires > now) {
-      return NextResponse.json(cached.data, {
-        headers: {
-          'Content-Type': 'application/json',
-          'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=60',
-        },
-      })
-    }
 
     const { data, error } = await supabase
       .from('service_points')
@@ -68,11 +57,10 @@ export async function GET(request: NextRequest) {
       })
     )
 
-    pointsCache.set(cacheKey, { data: list, expires: now + CACHE_TTL_MS })
     return NextResponse.json(list, {
       headers: {
         'Content-Type': 'application/json',
-        'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=60',
+        'Cache-Control': 'no-store, max-age=0',
       },
     })
   } catch {

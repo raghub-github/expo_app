@@ -36,6 +36,7 @@ import { useDiscoveryLayout } from "@/hooks/useDiscoveryLayout";
 import { DiscoveryFloatingBar } from "@/features/discovery-home/DiscoveryFloatingBar";
 import { DiscoveryColors } from "@/features/discovery-home/discoveryTheme";
 import { GatiMitraColors } from "@/constants/gatimitra";
+import { HOME_LIGHT } from "@/constants/homeDarkTheme";
 import {
   acknowledgeNavigatorPrimaryTab,
   getCustomerPrimaryTabNavState,
@@ -65,7 +66,8 @@ import {
  * Bottom dock UI: floating full-bleed sheet (rounded top corners), 5px above system nav.
  * Light theme white bg matches main area; mint active icon/label; clear press feedback.
  */
-const TAB_ACTIVE = GatiMitraColors.primaryMint;
+/** Selected tab — a step darker than primary mint so the highlight reads clearly. */
+const TAB_ACTIVE = "#16A34A";
 const TAB_INACTIVE = GatiMitraColors.textSecondary;
 const TAB_DISABLED = "#9CA3AF";
 const TAB_INACTIVE_DARK = DiscoveryColors.textMuted;
@@ -238,9 +240,8 @@ export function CustomerTabBar({ state, navigation }: BottomTabBarProps) {
     TABS[resolveOptimisticPrimaryTabIndex(activeRouteName, tabIndexForRoute)]?.routeName ??
     activeRouteName;
 
-  /** Dark dock on Tabs Home + Discovery Food. */
-  const darkChrome =
-    chromeRouteName === "index" || (discoveryLayout && chromeRouteName === "food");
+  /** Dark dock on Discovery Food only. Tabs Home stays light. */
+  const darkChrome = discoveryLayout && chromeRouteName === "food";
   const discoveryHandlersReady =
     darkChrome && discoveryChromeActive && !dockVisible && !!discoveryOnSort && !!discoveryOnFilters;
   /** HOME edge + Relevance|Filters dock (mirrors HOME + cart). */
@@ -252,7 +253,11 @@ export function CustomerTabBar({ state, navigation }: BottomTabBarProps) {
   const inactiveColor = darkChrome ? TAB_INACTIVE_DARK : TAB_INACTIVE;
   const disabledColor = darkChrome ? TAB_DISABLED_DARK : TAB_DISABLED;
   const activeColor = TAB_ACTIVE;
-  const sheetFill = darkChrome ? TAB_SHEET_FILL_DARK : TAB_SHEET_FILL_LIGHT;
+  const sheetFill = darkChrome
+    ? TAB_SHEET_FILL_DARK
+    : chromeRouteName === "index"
+      ? HOME_LIGHT.serviceCard
+      : TAB_SHEET_FILL_LIGHT;
   const sheetEdge = darkChrome ? TAB_SHEET_EDGE_DARK : TAB_SHEET_EDGE_LIGHT;
   const sheetLift = darkChrome ? TAB_SHEET_LIFT_DARK : TAB_SHEET_LIFT_LIGHT;
   const pressBg = darkChrome ? TAB_PRESS_BG_DARK : TAB_PRESS_BG;

@@ -40,6 +40,9 @@ interface MenuItem {
   category_item?: string;
   price: number;
   offer_price?: number | null;
+  /** flash_sale | offer | bogo | catalog — same labels as the customer app menu. */
+  offer_kind?: 'flash_sale' | 'offer' | 'bogo' | 'catalog' | null;
+  offer_label?: string | null;
   image_url?: string | null;
   in_stock?: boolean;
   description?: string;
@@ -55,6 +58,234 @@ interface MenuItem {
   isVeg?: boolean;
   spiceLevel?: number;
   prepTime?: number;
+}
+
+type MenuApiItem = {
+  id: string
+  item_name: string
+  description?: string | null
+  image_url?: string | null
+  category?: string | null
+  category_item?: string
+  price: number
+  offer_price?: number | null
+  offer_kind?: MenuItem['offer_kind']
+  offer_label?: string | null
+  in_stock?: boolean
+}
+
+function normalizeMenuItem(it: MenuApiItem, restaurantId: string): MenuItem {
+  return {
+    id: String(it.id),
+    restaurant_id: restaurantId,
+    item_name: it.item_name ?? '',
+    category: it.category ?? '',
+    category_item: (it.category_item ?? 'VEG').toUpperCase().startsWith('NON') ? 'NON_VEG' : 'VEG',
+    price: Number(it.price) || 0,
+    offer_price: it.offer_price != null ? it.offer_price : null,
+    offer_kind: it.offer_kind ?? null,
+    offer_label: it.offer_label ?? null,
+    image_url: toAbsoluteImageUrl(it.image_url ?? null) ?? it.image_url ?? null,
+    in_stock: it.in_stock !== false,
+    description: it.description ?? undefined,
+    is_active: true,
+  }
+}
+
+type MenuFilterState = {
+  sortBy: 'default' | 'price_asc' | 'price_desc'
+  diet: 'all' | 'veg' | 'nonveg'
+  flashOnly: boolean
+  offersOnly: boolean
+}
+
+const DEFAULT_MENU_FILTERS: MenuFilterState = {
+  sortBy: 'price_asc',
+  diet: 'all',
+  flashOnly: false,
+  offersOnly: false,
+}
+
+function menuFiltersActive(f: MenuFilterState): boolean {
+  return f.sortBy === 'price_desc' || f.diet !== 'all' || f.flashOnly || f.offersOnly
+}
+
+function menuFilterCount(f: MenuFilterState): number {
+  return (f.sortBy === 'price_desc' ? 1 : 0) + (f.diet !== 'all' ? 1 : 0) + (f.flashOnly ? 1 : 0) + (f.offersOnly ? 1 : 0)
+}
+
+function isVegDish(item: MenuItem): boolean {
+  const tag = String(item.category_item || item.category || 'VEG').toUpperCase()
+  return !tag.startsWith('NON')
+}
+
+function dishOnOffer(item: MenuItem): boolean {
+  return item.offer_kind === 'offer' || item.offer_kind === 'bogo' || (
+    item.offer_kind !== 'flash_sale' &&
+    item.offer_price != null &&
+    item.offer_price > 0 &&
+    item.offer_price < item.price
+  )
+}
+
+/** Unit the customer pays — offer/flash price when the engine struck the catalogue price. */
+function menuPayable(item: MenuItem): number {
+  if (
+    item.offer_kind !== 'bogo' &&
+    item.offer_price != null &&
+    item.offer_price > 0 &&
+    item.offer_price < item.price
+  ) {
+    return item.offer_price
+  }
+  return item.price
+}
+
+function FilterChip({
+  label,
+  active,
+  onClick,
+}: {
+  label: string
+  active: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-full border px-3 py-1.5 text-sm font-medium transition-colors ${
+        active
+          ? 'border-purple bg-purple text-white'
+          : 'border-neutral-200 bg-white text-text hover:border-purple/40'
+      }`}
+    >
+      {label}
+    </button>
+  )
+}
+
+function MenuFilterSideSheet({
+  open,
+  filters,
+  matchCount,
+  onClose,
+  onApply,
+}: {
+  open: boolean
+  filters: MenuFilterState
+  matchCount: (draft: MenuFilterState) => number
+  onClose: () => void
+  onApply: (next: MenuFilterState) => void
+}) {
+  const [draft, setDraft] = useState<MenuFilterState>(filters)
+
+  useEffect(() => {
+    if (open) setDraft(filters)
+  }, [open, filters])
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+
+  if (!open) return null
+
+  const count = matchCount(draft)
+  const toggleSort = (sortBy: MenuFilterState['sortBy']) => {
+    setDraft((d) => ({ ...d, sortBy: d.sortBy === sortBy ? 'price_asc' : sortBy }))
+  }
+
+  return (
+    <div className="fixed inset-0 z-[80] flex justify-end">
+      <button
+        type="button"
+        aria-label="Close filters"
+        className="absolute inset-0 bg-black/30"
+        onClick={onClose}
+      />
+      <aside className="relative flex h-full w-full max-w-sm flex-col bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-4">
+          <h2 className="text-lg font-semibold text-text">Filters and sorting</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md px-2 py-1 text-text-light hover:bg-neutral-100"
+            aria-label="Close"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5">
+          <section>
+            <p className="mb-2.5 text-[10px] font-bold uppercase tracking-[0.2em] text-text-light">Sort by</p>
+            <div className="flex flex-wrap gap-2">
+              <FilterChip
+                label="Price · low to high"
+                active={draft.sortBy === 'price_asc'}
+                onClick={() => toggleSort('price_asc')}
+              />
+              <FilterChip
+                label="Price · high to low"
+                active={draft.sortBy === 'price_desc'}
+                onClick={() => toggleSort('price_desc')}
+              />
+            </div>
+          </section>
+          <section>
+            <p className="mb-2.5 text-[10px] font-bold uppercase tracking-[0.2em] text-text-light">Diet</p>
+            <div className="flex flex-wrap gap-2">
+              <FilterChip
+                label="Veg"
+                active={draft.diet === 'veg'}
+                onClick={() => setDraft((d) => ({ ...d, diet: d.diet === 'veg' ? 'all' : 'veg' }))}
+              />
+              <FilterChip
+                label="Non-veg"
+                active={draft.diet === 'nonveg'}
+                onClick={() => setDraft((d) => ({ ...d, diet: d.diet === 'nonveg' ? 'all' : 'nonveg' }))}
+              />
+            </div>
+          </section>
+          <section>
+            <p className="mb-2.5 text-[10px] font-bold uppercase tracking-[0.2em] text-text-light">Offers</p>
+            <div className="flex flex-wrap gap-2">
+              <FilterChip
+                label="Flash sale"
+                active={draft.flashOnly}
+                onClick={() => setDraft((d) => ({ ...d, flashOnly: !d.flashOnly }))}
+              />
+              <FilterChip
+                label="On offer"
+                active={draft.offersOnly}
+                onClick={() => setDraft((d) => ({ ...d, offersOnly: !d.offersOnly }))}
+              />
+            </div>
+          </section>
+        </div>
+        <div className="flex items-center gap-3 border-t border-neutral-200 px-5 py-4">
+          <button
+            type="button"
+            onClick={() => setDraft(DEFAULT_MENU_FILTERS)}
+            className="text-sm font-semibold text-text-light hover:text-text"
+          >
+            Clear
+          </button>
+          <button
+            type="button"
+            onClick={() => onApply(draft)}
+            className="ml-auto rounded-lg bg-purple px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90"
+          >
+            {count > 0 ? `Apply (${count})` : 'Apply'}
+          </button>
+        </div>
+      </aside>
+    </div>
+  )
 }
 
 interface Restaurant {
@@ -236,6 +467,8 @@ function RestaurantPage({
   const [selectedCategory, setSelectedCategory] = useState('All')
   const [searchQuery, setSearchQuery] = useState('')
   const [localVegOnly, setLocalVegOnly] = useState(false)
+  const [menuFilters, setMenuFilters] = useState<MenuFilterState>(DEFAULT_MENU_FILTERS)
+  const [menuFilterOpen, setMenuFilterOpen] = useState(false)
   const [isTabsSticky, setIsTabsSticky] = useState(false)
   const isTabsStickyRef = useRef(false)
   const [showSkeleton, setShowSkeleton] = useState(!seeded)
@@ -263,6 +496,9 @@ function RestaurantPage({
   const menuColumnRef = useRef<HTMLDivElement>(null)
   const overviewStripRef = useRef<HTMLDivElement>(null)
   const sidebarNavRef = useRef<HTMLElement>(null)
+  /** Pause scroll-spy while a category click is animating. */
+  const scrollSpyLockRef = useRef(false)
+  const menuSectionElsRef = useRef<Map<string, HTMLElement>>(new Map())
   /** Keep menu column height while filtering so sticky sidebar doesn't jump. */
   const searchListMinHeightRef = useRef<number | null>(null)
   const photosSectionRef = useRef<HTMLDivElement>(null)
@@ -298,21 +534,9 @@ function RestaurantPage({
       headers: { 'Cache-Control': 'no-cache' },
     })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { items?: Array<{ id: string; item_name: string; description?: string | null; image_url?: string | null; category?: string | null; category_item?: string; price: number; offer_price?: number | null; in_stock?: boolean }> } | null) => {
+      .then((data: { items?: MenuApiItem[] } | null) => {
         if (!data?.items) return
-        const normalized: MenuItem[] = data.items.map((it) => ({
-          id: String(it.id),
-          restaurant_id: restaurantId,
-          item_name: it.item_name ?? '',
-          category: it.category ?? '',
-          category_item: (it.category_item ?? 'VEG').toUpperCase().startsWith('NON') ? 'NON_VEG' : 'VEG',
-          price: Number(it.price) || 0,
-          offer_price: it.offer_price != null ? it.offer_price : null,
-          image_url: toAbsoluteImageUrl(it.image_url ?? null) ?? it.image_url ?? null,
-          in_stock: it.in_stock !== false,
-          description: it.description ?? undefined,
-          is_active: true,
-        }))
+        const normalized: MenuItem[] = data.items.map((it) => normalizeMenuItem(it, restaurantId))
         setMenuItems(normalized)
         setMenuLoadError(null)
       })
@@ -579,38 +803,12 @@ function RestaurantPage({
       })
         .then((res) =>
           res.json().then(
-            (data: {
-              items?: Array<{
-                id: string
-                item_name: string
-                description?: string | null
-                image_url?: string | null
-                category?: string | null
-                category_item?: string
-                price: number
-                offer_price?: number | null
-                in_stock?: boolean
-              }>
-            }) => ({ ok: res.ok, data })
+            (data: { items?: MenuApiItem[] }) => ({ ok: res.ok, data })
           )
         )
         .then(({ ok, data }) => {
           const apiItems = ok && data?.items ? data.items : []
-          const normalized: MenuItem[] = apiItems.map((it) => ({
-            id: String(it.id),
-            restaurant_id: restaurantId,
-            item_name: it.item_name ?? '',
-            category: it.category ?? '',
-            category_item: (it.category_item ?? 'VEG').toUpperCase().startsWith('NON')
-              ? 'NON_VEG'
-              : 'VEG',
-            price: Number(it.price) || 0,
-            offer_price: it.offer_price != null ? it.offer_price : null,
-            image_url: toAbsoluteImageUrl(it.image_url ?? null) ?? it.image_url ?? null,
-            in_stock: it.in_stock !== false,
-            description: it.description ?? undefined,
-            is_active: true,
-          }))
+          const normalized: MenuItem[] = apiItems.map((it) => normalizeMenuItem(it, restaurantId))
           setMenuItems(normalized)
           setMenuLoadError(null)
           setLoadingMenu(false)
@@ -662,8 +860,23 @@ function RestaurantPage({
     }
   }, [restaurantId, groceryMenu, supabase])
 
-  // Sidebar: All + unique category names + VEG/NON_VEG
-  const categories = ['All', ...Array.from(new Set([...menuItems.map(i => i.category), ...menuItems.map(i => i.category_item)].filter(Boolean)))]
+  // Food sections only. Diet (VEG / NON_VEG) stays on the veg toggle and the filter sheet.
+  const foodSections = useMemo(() => {
+    const names: string[] = []
+    const counts = new Map<string, number>()
+    const seen = new Set<string>()
+    for (const item of menuItems) {
+      const name = (item.category || '').trim()
+      if (!name) continue
+      if (!seen.has(name)) {
+        seen.add(name)
+        names.push(name)
+      }
+      if (item.in_stock !== false) counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+    return { names, counts }
+  }, [menuItems])
+  const categories = ['All', ...foodSections.names]
 
   const groceryCategories = useMemo(
     () => [
@@ -692,18 +905,120 @@ function RestaurantPage({
     })
   }, [groceryProducts, selectedCategory, searchQuery])
 
-  // Filtered menu items
-  const filteredMenuItems = menuItems.filter(item => {
-    if (item.in_stock === false) return false;
-    const categoryMatch = selectedCategory === 'All' || item.category_item === selectedCategory || item.category === selectedCategory;
-    const vegMatch = !localVegOnly || (String(item.category_item || item.category || '').toUpperCase() === 'VEG');
-    const q = searchQuery.trim().toLowerCase();
+  const menuItemMatches = useCallback((item: MenuItem, filters: MenuFilterState, vegOnly: boolean) => {
+    if (item.in_stock === false) return false
+    const veg = isVegDish(item)
+    const wantVeg = vegOnly || filters.diet === 'veg'
+    const wantNonVeg = !vegOnly && filters.diet === 'nonveg'
+    if (wantVeg && !veg) return false
+    if (wantNonVeg && veg) return false
+    if (filters.flashOnly && filters.offersOnly) {
+      if (item.offer_kind !== 'flash_sale' && !dishOnOffer(item)) return false
+    } else if (filters.flashOnly && item.offer_kind !== 'flash_sale') {
+      return false
+    } else if (filters.offersOnly && !dishOnOffer(item)) {
+      return false
+    }
+    const q = searchQuery.trim().toLowerCase()
     const searchMatch =
       !q ||
       item.item_name?.toLowerCase().includes(q) ||
-      Boolean(item.description && item.description.toLowerCase().includes(q));
-    return categoryMatch && vegMatch && searchMatch;
-  });
+      Boolean(item.description && item.description.toLowerCase().includes(q))
+    return searchMatch
+  }, [searchQuery])
+
+  const countMenuForFilters = useCallback(
+    (draft: MenuFilterState) => {
+      const vegOnly = draft.diet === 'nonveg' ? false : draft.diet === 'veg' ? true : localVegOnly
+      return menuItems.filter((item) => menuItemMatches(item, draft, vegOnly)).length
+    },
+    [menuItems, menuItemMatches, localVegOnly]
+  )
+
+  const sortMenuDishes = useCallback((list: MenuItem[]) => {
+    return [...list].sort((a, b) => {
+      if (menuFilters.sortBy === 'price_desc') return menuPayable(b) - menuPayable(a)
+      return menuPayable(a) - menuPayable(b)
+    })
+  }, [menuFilters.sortBy])
+
+  const filteredMenuItems = menuItems.filter((item) => menuItemMatches(item, menuFilters, localVegOnly))
+
+  // Zomato-style sections: Flash Sale first, then each food category in menu order.
+  const menuSections = useMemo(() => {
+    const flash: MenuItem[] = []
+    const byCategory = new Map<string, MenuItem[]>()
+    for (const item of filteredMenuItems) {
+      if (item.offer_kind === 'flash_sale') {
+        flash.push(item)
+        continue
+      }
+      const title = (item.category || 'Menu').trim() || 'Menu'
+      const bucket = byCategory.get(title) ?? []
+      bucket.push(item)
+      byCategory.set(title, bucket)
+    }
+    const sections: { title: string; items: MenuItem[] }[] = []
+    if (flash.length > 0) sections.push({ title: 'Flash Sale', items: sortMenuDishes(flash) })
+    const orderedTitles = foodSections.names.filter((name) => byCategory.has(name))
+    for (const title of byCategory.keys()) {
+      if (!orderedTitles.includes(title)) orderedTitles.push(title)
+    }
+    for (const title of orderedTitles) {
+      const items = byCategory.get(title)
+      if (items && items.length > 0) sections.push({ title, items: sortMenuDishes(items) })
+    }
+    return sections
+  }, [filteredMenuItems, foodSections.names, sortMenuDishes])
+
+  const sidebarCategories = groceryMenu
+    ? browseCategories
+    : ['All', ...menuSections.map((section) => section.title)]
+
+  const scrollToMenuSection = useCallback((title: string) => {
+    setSelectedCategory(title)
+    scrollSpyLockRef.current = true
+    const headerH = menuSelectionsHeaderRef.current?.getBoundingClientRect().height ?? 88
+    const target =
+      title === 'All' ? menuColumnRef.current : menuSectionElsRef.current.get(title) ?? null
+    if (target) {
+      const top = target.getBoundingClientRect().top + window.scrollY - headerH - 8
+      window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+    }
+    window.setTimeout(() => {
+      scrollSpyLockRef.current = false
+    }, 700)
+  }, [])
+
+  useEffect(() => {
+    if (groceryMenu || activeTab !== 'menu' || menuSections.length === 0) return
+    const onScroll = () => {
+      if (scrollSpyLockRef.current) return
+      const headerH = menuSelectionsHeaderRef.current?.getBoundingClientRect().height ?? 88
+      const marker = headerH + 16
+      let current = 'All'
+      for (const section of menuSections) {
+        const el = menuSectionElsRef.current.get(section.title)
+        if (!el) continue
+        if (el.getBoundingClientRect().top <= marker) current = section.title
+      }
+      setSelectedCategory((prev) => (prev === current ? prev : current))
+    }
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [menuSections, groceryMenu, activeTab])
+
+  useEffect(() => {
+    const nav = sidebarNavRef.current
+    if (!nav || groceryMenu) return
+    const active = nav.querySelector<HTMLElement>(`[data-browse-cat="${CSS.escape(selectedCategory)}"]`)
+    if (!active) return
+    const navRect = nav.getBoundingClientRect()
+    const btnRect = active.getBoundingClientRect()
+    if (btnRect.top < navRect.top) nav.scrollTop -= navRect.top - btnRect.top
+    else if (btnRect.bottom > navRect.bottom) nav.scrollTop += btnRect.bottom - navRect.bottom
+  }, [selectedCategory, groceryMenu])
 
   // Popular items (if any flag exists)
   // You can define popularItems logic if you have a flag, else leave empty
@@ -922,7 +1237,7 @@ function RestaurantPage({
     const itemData = {
       id: itemId,
       name: itemName,
-      basePrice: menuItem.price,
+      basePrice: menuPayable(menuItem),
       quantity: 1,
       restaurantId: restaurant.id,
       restaurantName: restaurant.name,
@@ -948,7 +1263,7 @@ function RestaurantPage({
     const itemData = {
       id: customItem.id,
       name: customItem.item_name,
-      basePrice: customItem.price,
+      basePrice: menuPayable(customItem),
       quantity,
       size,
       addons,
@@ -1702,7 +2017,11 @@ function RestaurantPage({
                 <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-text-light mb-2.5">Diet</p>
                 <button
                   type="button"
-                  onClick={() => setLocalVegOnly(!localVegOnly)}
+                  onClick={() => {
+                    const next = !localVegOnly
+                    setLocalVegOnly(next)
+                    setMenuFilters((f) => ({ ...f, diet: next ? 'veg' : f.diet === 'veg' ? 'all' : f.diet }))
+                  }}
                   className={`group flex w-full items-center justify-between gap-3 py-2 border-b border-transparent hover:border-mint/25 transition-all ${
                     localVegOnly ? 'text-mint' : 'text-text'
                   }`}
@@ -1729,20 +2048,30 @@ function RestaurantPage({
                 <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-text-light mb-2.5 shrink-0">Browse</p>
                 <nav
                   ref={sidebarNavRef}
-                  className="flex flex-row lg:flex-col gap-1 overflow-x-auto pb-1 lg:pb-2 -mx-1 px-1 lg:mx-0 lg:px-0 no-scrollbar lg:overflow-x-hidden"
+                  className="flex flex-row lg:flex-col gap-1 overflow-x-auto pb-1 lg:max-h-[calc(100vh-9rem)] lg:overflow-y-auto lg:pb-2 -mx-1 px-1 lg:mx-0 lg:px-0 no-scrollbar"
                 >
-                  {browseCategories.map((cat) => (
+                  {sidebarCategories.map((cat) => (
                     <button
                       key={cat}
                       type="button"
-                      onClick={() => setSelectedCategory(cat)}
-                      className={`shrink-0 text-left px-3 py-2 rounded-xl text-sm font-medium transition-all duration-200 border border-transparent ${
+                      data-browse-cat={cat}
+                      onClick={() => (groceryMenu ? setSelectedCategory(cat) : scrollToMenuSection(cat))}
+                      className={`shrink-0 flex items-baseline justify-between gap-2 text-left px-3 py-2 rounded-xl text-sm font-medium transition-all duration-200 border ${
                         selectedCategory === cat
-                          ? 'text-purple bg-purple-light/50 border-border/40'
-                          : 'text-text-light hover:text-text hover:bg-white/50'
+                          ? 'text-purple bg-purple-light/70 border-purple/30 shadow-sm'
+                          : 'text-text-light border-transparent hover:text-text hover:bg-white/50'
                       }`}
                     >
-                      {cat}
+                      <span>{cat}</span>
+                      <span className={`ml-1.5 tabular-nums text-xs font-normal ${selectedCategory === cat ? 'text-purple/70' : 'text-text-light/70'}`}>
+                        {cat === 'All'
+                          ? groceryMenu
+                            ? groceryProducts.length
+                            : filteredMenuItems.length
+                          : groceryMenu
+                            ? groceryProducts.filter((p) => p.category === cat).length
+                            : menuSections.find((section) => section.title === cat)?.items.length ?? 0}
+                      </span>
                     </button>
                   ))}
                 </nav>
@@ -1951,7 +2280,8 @@ function RestaurantPage({
                             ) : null}
                           </div>
 
-                          <p className="shrink-0 text-sm text-text-light">
+                          <div className="flex shrink-0 items-center gap-3">
+                          <p className="text-sm text-text-light">
                             {searchQuery.trim() ? (
                               <>
                                 Showing{' '}
@@ -1968,13 +2298,47 @@ function RestaurantPage({
                               </>
                             )}
                           </p>
+                          <button
+                            type="button"
+                            onClick={() => setMenuFilterOpen(true)}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-semibold transition-colors ${
+                              menuFiltersActive(menuFilters)
+                                ? 'border-purple bg-purple text-white'
+                                : 'border-neutral-200 bg-white text-text hover:border-purple/40'
+                            }`}
+                          >
+                            <i className="fas fa-sliders-h text-xs" aria-hidden />
+                            Filter
+                            {menuFilterCount(menuFilters) > 0 ? (
+                              <span className={`rounded-full px-1.5 text-[10px] font-bold ${menuFiltersActive(menuFilters) ? 'bg-white/20' : 'bg-purple text-white'}`}>
+                                {menuFilterCount(menuFilters)}
+                              </span>
+                            ) : null}
+                          </button>
+                          </div>
                         </div>
                       </div>
 
                       <div ref={menuScrollContainerRef} className="relative z-0 [overflow-anchor:none]">
-                        {filteredMenuItems.length > 0 ? (
-                          <ul className="divide-y divide-border/25">
-                          {filteredMenuItems.map((item) => (
+                        {menuSections.length > 0 ? (
+                          <div className="space-y-12">
+                          {menuSections.map((section) => (
+                            <section
+                              key={section.title}
+                              data-menu-section={section.title}
+                              ref={(el) => {
+                                if (el) menuSectionElsRef.current.set(section.title, el)
+                                else menuSectionElsRef.current.delete(section.title)
+                              }}
+                            >
+                              <header className="border-b border-border/30 pb-3">
+                                <h3 className="text-2xl font-semibold tracking-tight text-text">{section.title}</h3>
+                                <p className="mt-1 text-xs font-semibold uppercase tracking-[0.16em] text-text-light">
+                                  {section.items.length} {section.items.length === 1 ? 'item' : 'items'}
+                                </p>
+                              </header>
+                              <ul className="divide-y divide-border/25">
+                          {section.items.map((item) => (
                             <li key={item.id} className="group relative py-7">
                               <div className="absolute left-0 top-1/2 -translate-y-1/2 w-px h-0 group-hover:h-3/5 bg-gradient-to-b from-transparent via-mint to-transparent opacity-0 group-hover:opacity-100 transition-all duration-500 rounded-full" aria-hidden />
                               <div className="flex gap-5 sm:gap-8 pl-0 sm:pl-2">
@@ -2012,19 +2376,16 @@ function RestaurantPage({
                                           {item.category_item}
                                         </span>
                                       )}
-                                      {item.offer_price != null && item.offer_price < item.price && (
-                                        <span className="text-[10px] tracking-wide text-gold font-bold">
-                                          {Math.max(
-                                            1,
-                                            Math.round((1 - Number(item.offer_price) / Number(item.price)) * 100)
-                                          )}
-                                          % Off - Great Deals
+                                      {item.offer_label ? (
+                                        <span
+                                          className={`text-[10px] tracking-wide font-bold ${
+                                            item.offer_kind === 'flash_sale' ? 'text-orange-600' : 'text-gold'
+                                          }`}
+                                        >
+                                          {item.offer_label}
                                         </span>
-                                      )}
+                                      ) : null}
                                     </div>
-                                    {item.category ? (
-                                      <p className="text-xs text-text-light/80">{item.category}</p>
-                                    ) : null}
                                     {item.description ? (
                                       <p className="text-sm text-text-light leading-relaxed max-w-xl">{item.description}</p>
                                     ) : null}
@@ -2036,13 +2397,15 @@ function RestaurantPage({
                                     <div className="text-right tabular-nums">
                                       {item.offer_price != null && item.offer_price < item.price ? (
                                         <>
-                                          <span className="block text-sm text-text-light line-through">₹{item.price}</span>
+                                          <span className="block text-sm text-text-light line-through">₹{Math.round(item.price)}</span>
                                           <span className="text-xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-purple to-mint">
-                                            ₹{item.offer_price}
+                                            {item.offer_kind === 'flash_sale' || item.offer_kind === 'offer'
+                                              ? `Get for ₹${Math.round(item.offer_price)}`
+                                              : `₹${Math.round(item.offer_price)}`}
                                           </span>
                                         </>
                                       ) : (
-                                        <span className="text-xl font-bold text-text">₹{item.price}</span>
+                                        <span className="text-xl font-bold text-text">₹{Math.round(item.price)}</span>
                                       )}
                                     </div>
                                   </div>
@@ -2050,7 +2413,10 @@ function RestaurantPage({
                               </div>
                             </li>
                           ))}
-                        </ul>
+                              </ul>
+                            </section>
+                          ))}
+                          </div>
                       ) : (
                         <div className="py-16 text-center space-y-4">
                           <p className="text-text-light text-sm">No dishes match your filters.</p>
@@ -2060,6 +2426,7 @@ function RestaurantPage({
                               setSelectedCategory('All')
                               clearMenuSearch()
                               setLocalVegOnly(false)
+                              setMenuFilters(DEFAULT_MENU_FILTERS)
                             }}
                             className="text-sm font-semibold text-purple hover:text-mint transition-colors underline underline-offset-4 decoration-border hover:decoration-mint"
                           >
@@ -2488,6 +2855,19 @@ function RestaurantPage({
           </button>
         )}
       </div>
+
+      <MenuFilterSideSheet
+        open={menuFilterOpen}
+        filters={menuFilters}
+        matchCount={countMenuForFilters}
+        onClose={() => setMenuFilterOpen(false)}
+        onApply={(next) => {
+          setMenuFilters(next)
+          if (next.diet === 'veg') setLocalVegOnly(true)
+          else if (next.diet === 'nonveg') setLocalVegOnly(false)
+          setMenuFilterOpen(false)
+        }}
+      />
 
       {showAppDownloadModal && (
         <AppDownloadModal
