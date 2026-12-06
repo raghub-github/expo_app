@@ -58,6 +58,46 @@ async function addMonthlyUsage(
   `;
 }
 
+/**
+ * Super Admin "max successful referrals" is enforced HERE, when the referrer
+ * would actually be paid. Attribution (applyReferral) only counts referrals
+ * that already paid out, so a referrer may hold any number of pending
+ * referees; without this check every one of them would pay once their first
+ * order lands, and the configured cap would never bind.
+ *
+ * "Successful" = another relationship of the same referrer that reached
+ * reward_credited or already paid the referrer. The relationship being
+ * credited is excluded, so later milestones of an already-paid referral are
+ * never blocked by its own earlier payout. Callers hold
+ * withCampaignBudgetLock, which serialises concurrent credits.
+ */
+async function referrerSuccessfulReferralCapReached(relationshipId: number): Promise<boolean> {
+  const settings = await getReferralSettings();
+  const max = settings.max_successful_referrals;
+  if (max == null || !Number.isFinite(max) || max <= 0) return false;
+  const sql = getSql();
+  const [row] = await sql<Array<{ n: string }>>`
+    SELECT COUNT(*)::text AS n
+    FROM referral_relationships cur
+    JOIN referral_relationships r
+      ON r.user_type = cur.user_type
+     AND r.referrer_id = cur.referrer_id
+     AND r.id <> cur.id
+    WHERE cur.id = ${relationshipId}
+      AND (
+        r.status = 'reward_credited'::referral_relationship_status
+        OR EXISTS (
+          SELECT 1
+          FROM referral_reward_transactions t
+          WHERE t.referral_relationship_id = r.id
+            AND t.reward_party = 'referrer'::referral_reward_party
+            AND t.status = 'credited'::referral_reward_tx_status
+        )
+      )
+  `;
+  return Number(row?.n ?? 0) >= max;
+}
+
 async function resolveCustomerNotificationId(customerPk: number): Promise<string | null> {
   const sql = getSql();
   const [row] = await sql<Array<{ customer_id: string | null }>>`
@@ -624,17 +664,19 @@ export async function creditReferralReward(opts: {
   if (opts.userType === "customer") {
     if (!party || party === "referrer") {
       const referrerKey = `ref_cust_${opts.relationshipId}_rule_${opts.rule.id}_referrer`;
-      const r1 = await creditCustomerGatiCash({
-        customerPk: opts.beneficiaryOverride && party === "referrer"
-          ? opts.beneficiaryOverride
-          : opts.referrerId,
-        amount: opts.rule.reward_amount,
-        relationshipId: opts.relationshipId,
-        ruleId: opts.rule.id,
-        party: "referrer",
-        idempotencyKey: referrerKey,
-        ...audit,
-      });
+      const r1: { skipped?: string } = (await referrerSuccessfulReferralCapReached(opts.relationshipId))
+        ? { skipped: "max_successful_referrals" }
+        : await creditCustomerGatiCash({
+            customerPk: opts.beneficiaryOverride && party === "referrer"
+              ? opts.beneficiaryOverride
+              : opts.referrerId,
+            amount: opts.rule.reward_amount,
+            relationshipId: opts.relationshipId,
+            ruleId: opts.rule.id,
+            party: "referrer",
+            idempotencyKey: referrerKey,
+            ...audit,
+          });
       if (party === "referrer") {
         return { credited: !r1.skipped, skipped: r1.skipped };
       }
@@ -665,6 +707,9 @@ export async function creditReferralReward(opts: {
   }
 
   const resolvedParty = party ?? "referrer";
+  if (resolvedParty === "referrer" && (await referrerSuccessfulReferralCapReached(opts.relationshipId))) {
+    return { credited: false, skipped: "max_successful_referrals" };
+  }
   const beneficiary =
     opts.beneficiaryOverride ??
     (resolvedParty === "referred" ? opts.referredUserId : opts.referrerId);

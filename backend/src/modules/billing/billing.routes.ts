@@ -331,6 +331,24 @@ function mapBillingToResponse(b: BillingResult, snapshot?: Record<string, unknow
 const billInflight = new Map<string, Promise<unknown>>();
 const billResultCache = new Map<string, { at: number; body: unknown }>();
 const BILL_RESULT_TTL_MS = 20_000;
+/** Hard ceiling so a long-lived process never accumulates unbounded bills. */
+const BILL_RESULT_MAX_ENTRIES = 2_000;
+
+function rememberBill(key: string, body: unknown): void {
+  const now = Date.now();
+  // Map iterates in insertion order (oldest first): drop expired, then overflow.
+  for (const [k, v] of billResultCache) {
+    if (now - v.at < BILL_RESULT_TTL_MS) break;
+    billResultCache.delete(k);
+  }
+  billResultCache.delete(key);
+  while (billResultCache.size >= BILL_RESULT_MAX_ENTRIES) {
+    const oldest = billResultCache.keys().next().value;
+    if (oldest === undefined) break;
+    billResultCache.delete(oldest);
+  }
+  billResultCache.set(key, { at: now, body });
+}
 
 /**
  * Checkout often drops the socket while calculate is still running, then posts again.
@@ -346,7 +364,7 @@ function shareCustomerBill<T>(key: string, run: () => Promise<T>): Promise<T> {
   if (pending) return pending as Promise<T>;
   const job = run()
     .then((body) => {
-      billResultCache.set(key, { at: Date.now(), body });
+      rememberBill(key, body);
       return body;
     })
     .finally(() => {
@@ -606,58 +624,47 @@ export async function billingRoutes(app: FastifyInstance) {
         }
       }
 
-      const billKey = [
-        customerPk,
-        body.merchantId,
-        addressIdNum ?? "",
-        body.dropLat ?? "",
-        body.dropLon ?? "",
-        body.deliveryType ?? "",
-        body.tipAmount ?? 0,
-        body.donationAmount ?? 0,
-        body.couponCode ?? "",
-        body.selectedPlatformOfferId ?? "",
-        body.selectedMerchantOfferId ?? "",
-        body.forceNoAutoOffer ? 1 : 0,
-        body.subscriptionOptIn ? 1 : 0,
-        norm.items
-          .map((item) => `${item.menuItemId}:${item.quantity}:${item.basePrice}`)
-          .join(","),
-      ].join("|");
+      const billInput = {
+        customerId: Number(customerPk),
+        merchantId: body.merchantId,
+        items: norm.items,
+        ...(addressIdNum != null ? { addressId: addressIdNum } : {}),
+        ...(addressIdNum == null && hasDrop
+          ? { dropLat: body.dropLat, dropLon: body.dropLon }
+          : {}),
+        tipAmount: body.tipAmount,
+        donationAmount: body.donationAmount,
+        couponCode: body.couponCode,
+        pickupLat: body.pickupLat,
+        pickupLon: body.pickupLon,
+        serviceType: body.serviceType,
+        cityName: body.cityName ?? null,
+        livePincode: body.pincode ?? null,
+        liveState: body.stateName ?? null,
+        userSegment: body.userSegment,
+        subscriptionOptIn: body.subscriptionOptIn,
+        subscriptionPlanId: body.subscriptionPlanId,
+        subscriptionBillingCycle: body.subscriptionBillingCycle,
+        checkoutAudience: body.checkoutAudience,
+        couponRedemptionsByUser: body.couponRedemptionsByUser,
+        deliveryType: body.deliveryType,
+        selectedPlatformOfferId: body.selectedPlatformOfferId ?? null,
+        selectedMerchantOfferId: body.selectedMerchantOfferId ?? null,
+        forceNoAutoOffer: body.forceNoAutoOffer,
+        parcelWeightKg: body.parcelWeightKg ?? null,
+        parcelSpeed: body.parcelSpeed ?? null,
+        parcelScope: body.parcelScope ?? null,
+        paymentMode: body.paymentMode ?? null,
+      } satisfies Parameters<typeof computeBillForOrder>[1];
+
+      // Key on EVERY pricing input (payment mode, plan, parcel fields, addons …)
+      // plus the ruleset version, so a retry reuses the bill but any change —
+      // including a Super Admin rule toggle the checkout polls for — re-prices.
+      const rulesetVersion = await getRulesetVersion(db).catch(() => null);
+      const billKey = JSON.stringify([rulesetVersion, billInput]);
 
       const payload = await shareCustomerBill(billKey, async () => {
-        const result = await computeBillForOrder(db, {
-          customerId: Number(customerPk),
-          merchantId: body.merchantId,
-          items: norm.items,
-          ...(addressIdNum != null ? { addressId: addressIdNum } : {}),
-          ...(addressIdNum == null && hasDrop
-            ? { dropLat: body.dropLat, dropLon: body.dropLon }
-            : {}),
-          tipAmount: body.tipAmount,
-          donationAmount: body.donationAmount,
-          couponCode: body.couponCode,
-          pickupLat: body.pickupLat,
-          pickupLon: body.pickupLon,
-          serviceType: body.serviceType,
-          cityName: body.cityName ?? null,
-          livePincode: body.pincode ?? null,
-          liveState: body.stateName ?? null,
-          userSegment: body.userSegment,
-          subscriptionOptIn: body.subscriptionOptIn,
-          subscriptionPlanId: body.subscriptionPlanId,
-          subscriptionBillingCycle: body.subscriptionBillingCycle,
-          checkoutAudience: body.checkoutAudience,
-          couponRedemptionsByUser: body.couponRedemptionsByUser,
-          deliveryType: body.deliveryType,
-          selectedPlatformOfferId: body.selectedPlatformOfferId ?? null,
-          selectedMerchantOfferId: body.selectedMerchantOfferId ?? null,
-          forceNoAutoOffer: body.forceNoAutoOffer,
-          parcelWeightKg: body.parcelWeightKg ?? null,
-          parcelSpeed: body.parcelSpeed ?? null,
-          parcelScope: body.parcelScope ?? null,
-          paymentMode: body.paymentMode ?? null,
-        });
+        const result = await computeBillForOrder(db, billInput);
         if (!result.ok) {
           return { ok: false as const, error: result.code, message: result.message };
         }
