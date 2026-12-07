@@ -205,6 +205,39 @@ export async function getPaymentDetails(paymentId: string) {
   return await razorpay.payments.fetch(paymentId);
 }
 
+/**
+ * Fetch a Razorpay order: its amount and the server-set `notes` it was created
+ * with. Callers use the notes to check what a client-supplied order id was
+ * actually created for.
+ */
+export async function fetchRazorpayOrder(orderId: string): Promise<{
+  id: string;
+  amount: number;
+  status: string;
+  notes: Record<string, string>;
+}> {
+  const razorpay = getRazorpayInstance();
+  const order = (await razorpay.orders.fetch(orderId)) as unknown as {
+    id?: unknown;
+    amount?: unknown;
+    status?: unknown;
+    notes?: unknown;
+  };
+  const rawNotes = order?.notes;
+  const notes: Record<string, string> = {};
+  if (rawNotes && typeof rawNotes === "object" && !Array.isArray(rawNotes)) {
+    for (const [k, v] of Object.entries(rawNotes as Record<string, unknown>)) {
+      if (v != null) notes[k] = String(v);
+    }
+  }
+  return {
+    id: String(order?.id ?? ""),
+    amount: Number(order?.amount ?? 0),
+    status: String(order?.status ?? ""),
+    notes,
+  };
+}
+
 export type RazorpayOrderPayment = {
   id: string;
   status: string; // created | authorized | captured | refunded | failed

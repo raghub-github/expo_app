@@ -8,6 +8,7 @@ import { customers } from "../../db/schema.js";
 import { getEnv } from "../../config/env.js";
 import {
   createRazorpayOrder,
+  fetchRazorpayOrder,
   verifyRazorpaySignature,
 } from "../../services/payment/razorpayService.js";
 import { priceWithGst } from "../rider/rider-subscription.service.js";
@@ -730,8 +731,12 @@ async function upsertCustomerSubscription(args: {
   const expiresAt = addBillingPeriod(now, args.billingCycle);
 
   const paymentId = args.razorpayPaymentId?.trim() || null;
-  const subId = await args.sql.begin(async (tx) => {
+  const result = await args.sql.begin(async (tx) => {
     if (paymentId) {
+      // Client verify, webhook and reconciler can all deliver the same payment at
+      // once. A transaction-scoped lock (safe through the transaction pooler)
+      // makes the second caller wait and then see the first caller's row.
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`customer_subscription:${paymentId}`}))`;
       const existing = await tx`
         SELECT id
         FROM customer_subscriptions
@@ -741,14 +746,10 @@ async function upsertCustomerSubscription(args: {
       `;
       const existingId = Number((existing[0] as { id?: number } | undefined)?.id);
       if (Number.isFinite(existingId) && existingId > 0) {
-        await tx`
-          UPDATE customer_subscriptions
-          SET status = 'active',
-              expires_at = GREATEST(expires_at, ${expiresAt.toISOString()}::timestamptz),
-              updated_at = NOW()
-          WHERE id = ${existingId}
-        `;
-        return existingId;
+        // One payment buys one membership period. A replayed verify / webhook
+        // must not touch the row: re-activating or re-extending it would hand
+        // out a free period after expiry, or revive a refunded membership.
+        return { id: existingId, created: false };
       }
     }
 
@@ -786,16 +787,18 @@ async function upsertCustomerSubscription(args: {
       )
       RETURNING id
     `;
-    return Number((inserted[0] as { id: number }).id);
+    return { id: Number((inserted[0] as { id: number }).id), created: true };
   });
 
-  const db = getDb();
-  await db
-    .update(customers)
-    .set({ gmitraPlusActive: true })
-    .where(eq(customers.id, args.customerId));
+  if (result.created) {
+    const db = getDb();
+    await db
+      .update(customers)
+      .set({ gmitraPlusActive: true })
+      .where(eq(customers.id, args.customerId));
+  }
 
-  return subId;
+  return result.id;
 }
 
 export async function activateCustomerSubscriptionFromCheckout(args: {
@@ -917,6 +920,66 @@ export async function createCustomerSubscriptionPaymentOrder(args: {
   };
 }
 
+type SubscriptionOrderTerms = {
+  customerId: number;
+  planId: number;
+  billingCycle: string;
+  amountPaise: number | null;
+};
+
+/**
+ * What a Razorpay order was created for, read only from server-written sources:
+ * the PAYMENT_ATTEMPT_INITIATED anchor logged at create-order, else the order's
+ * own notes on Razorpay. `null` means it is not a customer-membership order.
+ */
+async function loadSubscriptionOrderTerms(
+  sql: ReturnType<typeof getSql>,
+  razorpayOrderId: string
+): Promise<SubscriptionOrderTerms | null | "unreachable"> {
+  const anchors = await sql<Array<{ amount_paise: number | string | null; payload: unknown }>>`
+    SELECT amount_paise, payload
+    FROM payment_events
+    WHERE razorpay_order_id = ${razorpayOrderId}
+      AND event_type = 'PAYMENT_ATTEMPT_INITIATED'
+    ORDER BY created_at DESC
+    LIMIT 1
+  `;
+  const anchor = anchors[0];
+  if (anchor) {
+    let payload: Record<string, unknown> = {};
+    if (typeof anchor.payload === "string") {
+      try {
+        payload = JSON.parse(anchor.payload) as Record<string, unknown>;
+      } catch {
+        payload = {};
+      }
+    } else if (anchor.payload && typeof anchor.payload === "object") {
+      payload = anchor.payload as Record<string, unknown>;
+    }
+    if (String(payload.flow ?? "") !== "customer_subscription") return null;
+    return {
+      customerId: Number(payload.customer_id),
+      planId: Number(payload.plan_id),
+      billingCycle: String(payload.billing_cycle ?? ""),
+      amountPaise: anchor.amount_paise != null ? Number(anchor.amount_paise) : null,
+    };
+  }
+
+  let order: Awaited<ReturnType<typeof fetchRazorpayOrder>>;
+  try {
+    order = await fetchRazorpayOrder(razorpayOrderId);
+  } catch {
+    return "unreachable";
+  }
+  if (order.notes.type !== "customer_subscription") return null;
+  return {
+    customerId: Number(order.notes.customer_id),
+    planId: Number(order.notes.plan_id),
+    billingCycle: String(order.notes.billing_cycle ?? ""),
+    amountPaise: Number.isFinite(order.amount) && order.amount > 0 ? order.amount : null,
+  };
+}
+
 export async function verifyCustomerSubscriptionPayment(args: {
   customerId: number;
   planId: number;
@@ -924,6 +987,11 @@ export async function verifyCustomerSubscriptionPayment(args: {
   razorpayOrderId: string;
   razorpayPaymentId: string;
   razorpaySignature: string;
+  /**
+   * The webhook / reconciler pass the Razorpay order's own notes (server-set),
+   * so customer/plan/cycle are already the order's terms. Client calls are not.
+   */
+  trustedOrderNotes?: boolean;
 }) {
   const allowSimulated =
     process.env.NODE_ENV !== "production" && args.razorpaySignature === "simulated_signature";
@@ -936,6 +1004,33 @@ export async function verifyCustomerSubscriptionPayment(args: {
   }
 
   const sql = getSql();
+
+  // The signature only proves "this payment belongs to this order". The client
+  // sends plan + cycle separately, so bind them to what the order was created
+  // for — otherwise a signature from any cheaper order (a ₹1 wallet top-up, a
+  // weekly plan) could activate a yearly membership.
+  let paidAmount: number | null = null;
+  if (!args.trustedOrderNotes && !allowSimulated) {
+    const terms = await loadSubscriptionOrderTerms(sql, args.razorpayOrderId.trim());
+    if (terms === "unreachable") {
+      return {
+        ok: false as const,
+        status: 503,
+        error:
+          "We couldn't confirm this payment yet. If money was deducted, your membership will activate automatically in a few minutes.",
+      };
+    }
+    if (
+      !terms ||
+      terms.customerId !== args.customerId ||
+      terms.planId !== args.planId ||
+      terms.billingCycle !== args.billingCycle
+    ) {
+      return { ok: false as const, status: 400, error: "This payment does not match the selected membership." };
+    }
+    if (terms.amountPaise != null && terms.amountPaise > 0) paidAmount = terms.amountPaise / 100;
+  }
+
   const price = await loadCheckoutPrice(sql, args.planId, args.billingCycle);
   if (!price) {
     return { ok: false as const, status: 404, error: "Plan price not found" };
@@ -947,7 +1042,7 @@ export async function verifyCustomerSubscriptionPayment(args: {
     planId: args.planId,
     priceId: price.priceId,
     billingCycle: args.billingCycle,
-    amountPaid: price.total,
+    amountPaid: paidAmount ?? price.total,
     razorpayOrderId: args.razorpayOrderId,
     razorpayPaymentId: args.razorpayPaymentId,
   });

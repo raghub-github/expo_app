@@ -64,6 +64,7 @@ test("reconciler CAPTURED -> customer-subscription verify once + SETTLED", async
     customerId: 5, planId: 2, billingCycle: "monthly",
     razorpayOrderId: "order_anc_1", razorpayPaymentId: "pay_a",
     razorpaySignature: (verifyCalls.customer[0] as { razorpaySignature: string }).razorpaySignature,
+    trustedOrderNotes: true,
   });
   assert.ok(events.some((e) => e.eventType === "ANCHORED_PAYMENT_SETTLED"));
 });

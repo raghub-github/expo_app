@@ -72,6 +72,11 @@ async function resolveFromPincodeRpc(args: {
  * Nearest post office carries the Geo & coverage toggle after it cascades
  * (state → region → district → division → office). A state-only read hides
  * a city/district where Parcel was switched on.
+ *
+ * Not the single nearest office: India Post coordinates are noisy, and on prod
+ * data nearest-one put Mumbai and Gurugram in MADHYA PRADESH and Hyderabad in
+ * state "NA". Take the 15 nearest, keep the state most of them belong to (same
+ * vote as resolveStateNameFromCoords), then use the nearest office in that state.
  */
 async function resolveFromNearestPostOffice(
   lat: number,
@@ -81,28 +86,51 @@ async function resolveFromNearestPostOffice(
   if (!sql) return null
   try {
     const rows = await sql<(ServiceFlagRow & { state_name: string; pincode: string | null })[]>`
+      WITH near AS (
+        SELECT
+          po.id,
+          po.is_food_enabled,
+          po.is_parcel_enabled,
+          po.is_ride_enabled,
+          s.id AS state_id,
+          s.name AS state_name,
+          row_number() OVER (
+            ORDER BY ((po.latitude::float8 - ${lat}) * (po.latitude::float8 - ${lat})
+                    + (po.longitude::float8 - ${lng}) * (po.longitude::float8 - ${lng}))
+          ) AS rn
+        FROM post_offices po
+        JOIN divisions dv ON dv.id = po.division_id
+        JOIN districts d ON d.id = dv.district_id
+        JOIN regions r ON r.id = d.region_id
+        JOIN states s ON s.id = r.state_id
+        WHERE po.latitude BETWEEN ${lat - 0.5} AND ${lat + 0.5}
+          AND po.longitude BETWEEN ${lng - 0.5} AND ${lng + 0.5}
+        ORDER BY rn
+        LIMIT 15
+      ),
+      top_state AS (
+        SELECT state_id
+        FROM near
+        GROUP BY state_id
+        ORDER BY count(*) DESC, min(rn)
+        LIMIT 1
+      )
       SELECT
-        po.is_food_enabled,
-        po.is_parcel_enabled,
-        po.is_ride_enabled,
-        s.name AS state_name,
+        n.is_food_enabled,
+        n.is_parcel_enabled,
+        n.is_ride_enabled,
+        n.state_name,
         (
           SELECT pc.pincode
           FROM pincode_post_offices ppo
           JOIN pincodes pc ON pc.id = ppo.pincode_id AND pc.is_active
-          WHERE ppo.post_office_id = po.id
+          WHERE ppo.post_office_id = n.id
           ORDER BY pc.pincode
           LIMIT 1
         ) AS pincode
-      FROM post_offices po
-      JOIN divisions dv ON dv.id = po.division_id
-      JOIN districts d ON d.id = dv.district_id
-      JOIN regions r ON r.id = d.region_id
-      JOIN states s ON s.id = r.state_id
-      WHERE po.latitude BETWEEN ${lat - 0.5} AND ${lat + 0.5}
-        AND po.longitude BETWEEN ${lng - 0.5} AND ${lng + 0.5}
-      ORDER BY ((po.latitude::float8 - ${lat}) * (po.latitude::float8 - ${lat})
-              + (po.longitude::float8 - ${lng}) * (po.longitude::float8 - ${lng}))
+      FROM near n
+      JOIN top_state ts ON ts.state_id = n.state_id
+      ORDER BY n.rn
       LIMIT 1
     `
     const row = rows[0]

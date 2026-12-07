@@ -406,7 +406,28 @@ export default function ProfileScreen() {
         await queryClient.invalidateQueries({ queryKey: PROFILE_QUERY_KEY });
         openMembershipActiveSheet(subscriptionPlanName);
       } catch (error) {
-        Alert.alert("Payment failed", paymentErrorMessage(error, "Could not confirm membership payment."));
+        // Razorpay already reported success, so the money is captured. The
+        // webhook / reconciler activates the membership from the server side —
+        // never tell the customer it failed (they would pay a second time).
+        membershipPayRef.current = null;
+        setRazorpayVisible(false);
+        setRazorpayParams(null);
+        const status = (error as { response?: { status?: number } })?.response?.status;
+        if (status === 400) {
+          Alert.alert(
+            "Payment not applied",
+            paymentErrorMessage(error, "This payment could not be applied to your membership.")
+          );
+        } else {
+          Alert.alert(
+            "Payment received",
+            "We're confirming your membership. It will activate automatically in a few minutes, so there's no need to pay again."
+          );
+          setTimeout(() => {
+            void queryClient.invalidateQueries({ queryKey: CURRENT_SUBSCRIPTION_QUERY_KEY });
+            void queryClient.invalidateQueries({ queryKey: PROFILE_QUERY_KEY });
+          }, 60_000);
+        }
       } finally {
         setMembershipPaying(false);
       }
