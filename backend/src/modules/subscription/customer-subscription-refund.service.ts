@@ -298,6 +298,7 @@ export async function reconcileActiveSubscriptionsForRefundedOrders(
        cs.source_order_id = oc.order_id
        OR (
          cs.source_order_id IS NULL
+         AND cs.razorpay_payment_id IS NULL
          AND cs.created_at >= oc.placed_at - INTERVAL '5 minutes'
          AND cs.created_at <= oc.placed_at + INTERVAL '2 hours'
        )

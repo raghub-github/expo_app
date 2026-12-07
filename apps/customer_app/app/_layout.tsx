@@ -106,7 +106,12 @@ import { capturePlayInstallReferrerOnce } from "@/lib/playInstallReferrer";
 import { referralService } from "@/services/referral.service";
 import { endStartupApiGate, extendStartupApiGate } from "@/lib/startup-api-gate";
 import { startupLaunchLog, startupMeasure } from "@/lib/startupPerf";
-import { resetInitialShellReady, useInitialShellReady } from "@/lib/startupShellReady";
+import {
+  markHomeContentPainted,
+  resetInitialShellReady,
+  useHomeContentPainted,
+  useInitialShellReady,
+} from "@/lib/startupShellReady";
 import {
   ensureSplashHardDeadlineArmed,
   isSplashExited,
@@ -349,6 +354,8 @@ export default function RootLayout() {
     }
   }
   const initialShellReady = useInitialShellReady();
+  const homeContentPainted = useHomeContentPainted();
+  const [homeCoverLaidOut, setHomeCoverLaidOut] = useState(false);
 
   const hydrated = useAuthStore((s) => s.hydrated);
   const session = useAuthStore((s) => s.session);
@@ -378,10 +385,16 @@ export default function RootLayout() {
   const destinationCommitted =
     (criticalReady || syncReturning) && !onRootIndexHold;
   const destinationReady = destinationCommitted && initialShellReady;
-  const showNativeBrandHold = !destinationCommitted;
-  // Soft home skeletons fill a brief gap only while Tabs JS warms — never brand art.
+  /**
+   * Release builds dismiss the native splash before Home's module evaluates, which
+   * left a blank white stack. Keep the branded window until the shimmer cover has
+   * laid out, and keep that cover up until Home itself paints.
+   */
   const showHomeShellPlaceholder =
-    destinationCommitted && !initialShellReady && rootIsTabs;
+    destinationCommitted && rootIsTabs && !homeContentPainted;
+  const showNativeBrandHold =
+    !destinationCommitted ||
+    (showHomeShellPlaceholder && !homeCoverLaidOut && !homeContentPainted);
 
   const dismissBrandingSplash = useCallback((reason: string) => {
     const first = markSplashExited(reason);
@@ -722,15 +735,39 @@ export default function RootLayout() {
     router,
   ]);
 
-  // Dismiss branding the moment we leave Index — skeleton placeholder covers Metro lag.
+  // Dismiss branding only once the shimmer cover has pixels (or Home already painted).
+  // Dismissing on destinationCommitted alone revealed a blank white stack in release.
   useLayoutEffect(() => {
     if (!destinationCommitted) return;
+    if (showHomeShellPlaceholder && !homeCoverLaidOut && !homeContentPainted) return;
     markSplashArmed();
     startupMeasure("splash_fade_armed", "process_start");
     if (!isSplashExited()) {
-      dismissBrandingSplash("destination_committed");
+      dismissBrandingSplash(
+        homeContentPainted ? "home_content_painted" : "home_shimmer_cover"
+      );
     }
-  }, [destinationCommitted, dismissBrandingSplash]);
+  }, [
+    destinationCommitted,
+    showHomeShellPlaceholder,
+    homeCoverLaidOut,
+    homeContentPainted,
+    dismissBrandingSplash,
+  ]);
+
+  // Some Android release frames skip onLayout on the cover. Don't hold the brand forever.
+  useEffect(() => {
+    if (!showHomeShellPlaceholder || homeCoverLaidOut || homeContentPainted) return;
+    const t = setTimeout(() => setHomeCoverLaidOut(true), 700);
+    return () => clearTimeout(t);
+  }, [showHomeShellPlaceholder, homeCoverLaidOut, homeContentPainted]);
+
+  // If Home never lays out, drop the cover so an error screen can show.
+  useEffect(() => {
+    if (!showHomeShellPlaceholder) return;
+    const t = setTimeout(() => markHomeContentPainted("cover_timeout"), 12_000);
+    return () => clearTimeout(t);
+  }, [showHomeShellPlaceholder]);
 
   useEffect(() => {
     if (!criticalReady || session) return;
@@ -821,7 +858,11 @@ export default function RootLayout() {
                 caused "Attempted to navigate before mounting the Root Layout"
                 when splash deadline / forceSplashUnblock kicked router.replace. */}
             <NavigatorWithRecovery>
-              <RootStack onLayoutRootView={onLayoutRootView} splashActive={!splashExited} />
+              <RootStack
+                onLayoutRootView={onLayoutRootView}
+                splashActive={!splashExited}
+                holdNativeBrand={showNativeBrandHold}
+              />
             </NavigatorWithRecovery>
             <AndroidSystemNavigationFill />
             {criticalReady ? (
@@ -910,12 +951,11 @@ export default function RootLayout() {
             {showHomeShellPlaceholder ? (
               <View
                 pointerEvents="none"
-                // No elevation — Android hardware layers with high elevation were
-                // freezing the first painted frame (slogan/motion looked blocked).
                 collapsable={false}
+                onLayout={() => setHomeCoverLaidOut(true)}
                 style={[
                   StyleSheet.absoluteFillObject,
-                  { zIndex: 9000, backgroundColor: HOME_COLD_START_BG },
+                  { zIndex: 20, elevation: 4, backgroundColor: HOME_COLD_START_BG },
                 ]}
                 accessibilityLabel="Loading home"
               >
@@ -1513,9 +1553,11 @@ function NavigatorWithRecovery({ children }: { children: React.ReactNode }) {
 function RootStack({
   onLayoutRootView,
   splashActive,
+  holdNativeBrand,
 }: {
   onLayoutRootView: () => void;
   splashActive: boolean;
+  holdNativeBrand: boolean;
 }) {
   const insets = useSafeAreaInsets();
   // Typed-routes infers a narrow tuple (e.g. [string]) for the current route, so indexing
@@ -1676,15 +1718,17 @@ function RootStack({
               immersiveStatusBar ||
               resolvedStatusBarBackground === "transparent",
             contentStyle: {
-              backgroundColor: splashChromeActive
-                ? SPLASH_CHROME_COLOR
-                : inTabsHome
-                  ? HOME_COLD_START_BG
-                  : inTabs
-                    ? HOME_DARK.page
-                  : inAuthOrOnboarding
-                    ? GatiMitraColors.splashMint
-                    : GatiMitraColors.softBackground,
+              backgroundColor: holdNativeBrand
+                ? "transparent"
+                : splashChromeActive
+                  ? SPLASH_CHROME_COLOR
+                  : inTabsHome
+                    ? HOME_COLD_START_BG
+                    : inTabs
+                      ? HOME_DARK.page
+                    : inAuthOrOnboarding
+                      ? GatiMitraColors.splashMint
+                      : GatiMitraColors.softBackground,
             },
             animation: "slide_from_right",
             /**

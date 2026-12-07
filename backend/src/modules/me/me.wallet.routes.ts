@@ -362,26 +362,49 @@ export async function meWalletRoutes(app: FastifyInstance) {
             cwt.created_at,
             COALESCE(
               NULLIF(BTRIM(o.formatted_order_id), ''),
-              NULLIF(BTRIM(o.order_id), ''),
               CASE
-                WHEN cwt.reference_id ~* '^GM[A-Z]?[0-9]+'
-                  THEN cwt.reference_id
+                WHEN BTRIM(cwt.reference_id) ~* '^GM[A-Z0-9]+$'
+                  THEN BTRIM(cwt.reference_id)
                 ELSE NULL
               END
             ) AS formatted_order_id
           FROM customer_wallet_transactions cwt
           LEFT JOIN LATERAL (
-            SELECT formatted_order_id, order_id
-            FROM orders_core
-            WHERE cwt.reference_id IS NOT NULL
-              AND BTRIM(cwt.reference_id) <> ''
-              AND (
-                order_id = cwt.reference_id
-                OR formatted_order_id = cwt.reference_id
-                OR id::text = cwt.reference_id
+            SELECT COALESCE(
+              (
+                SELECT NULLIF(BTRIM(c.formatted_order_id), '')
+                FROM orders_core c
+                WHERE upper(BTRIM(c.order_id)) = upper(BTRIM(ref.raw))
+                   OR upper(BTRIM(c.formatted_order_id)) = upper(BTRIM(ref.raw))
+                   OR c.id::text = BTRIM(ref.raw)
+                ORDER BY c.id DESC
+                LIMIT 1
+              ),
+              (
+                SELECT NULLIF(BTRIM(f.formatted_order_id), '')
+                FROM orders_food f
+                WHERE upper(BTRIM(f.core_order_id)) = upper(BTRIM(ref.raw))
+                  AND NULLIF(BTRIM(f.formatted_order_id), '') IS NOT NULL
+                ORDER BY f.id DESC
+                LIMIT 1
+              ),
+              (
+                SELECT NULLIF(BTRIM(e.formatted_order_id), '')
+                FROM customer_order_notification_events e
+                WHERE upper(BTRIM(e.order_id)) = upper(BTRIM(ref.raw))
+                  AND NULLIF(BTRIM(e.formatted_order_id), '') IS NOT NULL
+                ORDER BY e.id DESC
+                LIMIT 1
               )
-            ORDER BY id DESC
-            LIMIT 1
+            ) AS formatted_order_id
+            FROM (
+              SELECT COALESCE(
+                NULLIF(BTRIM(cwt.reference_id), ''),
+                NULLIF(BTRIM(cwt.transaction_metadata->>'orderId'), ''),
+                NULLIF(BTRIM(cwt.transaction_metadata->>'order_id'), '')
+              ) AS raw
+            ) ref
+            WHERE ref.raw IS NOT NULL
           ) o ON TRUE
           WHERE cwt.customer_id = ${resolved.internalId}
           ORDER BY cwt.created_at DESC

@@ -68,6 +68,61 @@ async function resolveFromPincodeRpc(args: {
   }
 }
 
+/**
+ * Nearest post office carries the Geo & coverage toggle after it cascades
+ * (state → region → district → division → office). A state-only read hides
+ * a city/district where Parcel was switched on.
+ */
+async function resolveFromNearestPostOffice(
+  lat: number,
+  lng: number
+): Promise<GeoServiceAvailabilityPayload | null> {
+  const sql = getSql()
+  if (!sql) return null
+  try {
+    const rows = await sql<(ServiceFlagRow & { state_name: string; pincode: string | null })[]>`
+      SELECT
+        po.is_food_enabled,
+        po.is_parcel_enabled,
+        po.is_ride_enabled,
+        s.name AS state_name,
+        (
+          SELECT pc.pincode
+          FROM pincode_post_offices ppo
+          JOIN pincodes pc ON pc.id = ppo.pincode_id AND pc.is_active
+          WHERE ppo.post_office_id = po.id
+          ORDER BY pc.pincode
+          LIMIT 1
+        ) AS pincode
+      FROM post_offices po
+      JOIN divisions dv ON dv.id = po.division_id
+      JOIN districts d ON d.id = dv.district_id
+      JOIN regions r ON r.id = d.region_id
+      JOIN states s ON s.id = r.state_id
+      WHERE po.latitude BETWEEN ${lat - 0.5} AND ${lat + 0.5}
+        AND po.longitude BETWEEN ${lng - 0.5} AND ${lng + 0.5}
+      ORDER BY ((po.latitude::float8 - ${lat}) * (po.latitude::float8 - ${lat})
+              + (po.longitude::float8 - ${lng}) * (po.longitude::float8 - ${lng}))
+      LIMIT 1
+    `
+    const row = rows[0]
+    if (!row) return null
+    return {
+      ok: true,
+      found: true,
+      food: row.is_food_enabled === true,
+      parcel: row.is_parcel_enabled === true,
+      ride: row.is_ride_enabled === true,
+      pincode: row.pincode?.trim() || null,
+      stateName: row.state_name?.trim() || null,
+      resolvedLevel: 'post_office',
+    }
+  } catch (err) {
+    console.warn('[resolveGeoServiceAvailability] nearest post office failed:', err)
+    return null
+  }
+}
+
 async function resolveFromStateName(stateName: string): Promise<GeoServiceAvailabilityPayload | null> {
   const sql = getSql()
   if (!sql) return null
@@ -155,7 +210,14 @@ export async function resolveGeoServiceAvailabilityFromDb(args: {
 
   let base: GeoServiceAvailabilityPayload | null = null
 
-  if (pincode) {
+  // Coords win over a loose pincode/state name: the nearest office row is the
+  // Geo & coverage toggle for this pin (including a district that was switched on).
+  if (lat != null && lng != null) {
+    const fromOffice = await resolveFromNearestPostOffice(lat, lng)
+    if (fromOffice) base = fromOffice
+  }
+
+  if (!base && pincode) {
     const fromPincode = await resolveFromPincodeRpc({
       pincode,
       lat,

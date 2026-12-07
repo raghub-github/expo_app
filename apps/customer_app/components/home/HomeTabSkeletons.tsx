@@ -35,7 +35,6 @@ import {
   applyHomeStatusBarChrome,
   setHomeColdStartLightChrome,
 } from "@/lib/applyHomeStatusBar";
-import { StoreFonts } from "@/constants/storeTypography";
 import {
   HOME_HEADER_BELOW_STATUS_GAP,
   HOME_WEATHER_BANNER_H,
@@ -79,7 +78,7 @@ const HOME_LOADING_SLOGANS = [
 const SLOGAN_ROTATE_MS = 3200;
 /** One left→right highlight pass (seamless loop). */
 const SHIMMER_SWEEP_MS = 1600;
-const SLOGAN_MUTED = "#5C6B66";
+const SLOGAN_MUTED = "#134E4A";
 const SLOGAN_BRIGHT = "#0F766E";
 
 /** Survives remounts so the next Home open doesn't repeat the last slogan. */
@@ -353,7 +352,7 @@ function ShimmerSlogan() {
 
   const textStyle = useAnimatedStyle(() => ({
     color: interpolateColor(pulse.value, [0, 1], [SLOGAN_MUTED, SLOGAN_BRIGHT]),
-    opacity: 0.72 + pulse.value * 0.28,
+    opacity: 1,
   }));
 
   return (
@@ -569,11 +568,10 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   sloganGlyph: {
-    fontSize: 16,
-    lineHeight: 24,
-    // Family alone — Android ignores/breaks custom faces when fontWeight is also set.
-    fontFamily: StoreFonts.loraBold,
-    letterSpacing: 0.15,
+    fontSize: 18,
+    lineHeight: 26,
+    fontWeight: "700",
+    letterSpacing: 0.2,
     includeFontPadding: false,
     color: SLOGAN_MUTED,
   },

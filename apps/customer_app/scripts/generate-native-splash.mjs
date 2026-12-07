@@ -1,8 +1,8 @@
 /**
  * Native launch splash matching Zomato's centered brand stack, with GatiMitra branding.
  *
- * Wordmark matches the Zomato splash: lowercase, extra-black geometric sans,
- * same visual height on the screen. Hairline + tracked tagline sit under it.
+ * Wordmark is "GatiMitra" (G and M capital). Hairline + a larger, uncrushed
+ * tagline sit under it so the slogan stays readable on the mint field.
  *
  * Renders Poppins Black from @expo-google-fonts/poppins so native → JS handoff
  * stays the same face.
@@ -34,7 +34,7 @@ const ICON = 1024;
 /**
  * Zomato splash wordmark, measured on a 382×842 capture:
  * glyph box is 42px tall (4.99% of screen height).
- * "gatimitra" is longer, so width grows at the same font size; height stays matched.
+ * "GatiMitra" is longer than a short wordmark, so width grows at the same font size.
  */
 const ZOMATO_WORD_HEIGHT_RATIO = 42 / 842;
 
@@ -82,23 +82,24 @@ function fontFaceCss(ttfPath) {
 
 function brandStack(width, height, ttfPath) {
   const wordHeight = Math.round(height * ZOMATO_WORD_HEIGHT_RATIO);
-  // Measured Poppins Black "gatimitra" paints about 1.38× the x-height estimate
+  // Measured Poppins Black "GatiMitra" paints about 1.38× the x-height estimate
   // because t/i ascenders are included. 144px on a 2778 canvas matches Zomato's 42/842.
   const titleSize = Math.round(height * 0.0518);
-  const tagSize = Math.max(18, Math.round(wordHeight * (7 / 42)));
+  // Tagline was ~7/42 of the wordmark and then squeezed with textLength, which
+  // made "CRAFTED FOR CONVENIENCE" a thin unreadable strip. Keep it large.
+  const tagSize = Math.max(28, Math.round(wordHeight * (13 / 42)));
   const cx = width / 2;
   const family = ttfPath ? "PoppinsBlack" : "Arial Black, Arial, sans-serif";
   const titleY = Math.round(height * 0.5 + wordHeight * 0.28);
-  const wordmarkW = Math.round(titleSize * 5.15);
+  const wordmarkW = Math.round(titleSize * 5.35);
   const lineW = Math.round(wordmarkW * 0.92);
-  const lineY = titleY + Math.round(titleSize * 0.22);
-  const tagY = lineY + Math.round(tagSize * 2.4);
-  const tagWidth = Math.round(lineW * 0.72);
+  const lineY = titleY + Math.round(titleSize * 0.28);
+  const tagY = lineY + Math.round(tagSize * 2.15);
 
   return `
-  <text x="${cx}" y="${titleY}" text-anchor="middle" fill="#ffffff" font-size="${titleSize}" font-family="${escapeXml(family)}" font-weight="900" letter-spacing="-2">gatimitra</text>
-  <rect x="${cx - lineW / 2}" y="${lineY}" width="${lineW}" height="3" rx="1.5" fill="#ffffff"/>
-  <text x="${cx}" y="${tagY}" text-anchor="middle" fill="#ffffff" font-size="${tagSize}" font-family="${escapeXml(family)}" font-weight="900" letter-spacing="1" textLength="${tagWidth}" lengthAdjust="spacing">CRAFTED FOR CONVENIENCE</text>`;
+  <text x="${cx}" y="${titleY}" text-anchor="middle" fill="#ffffff" font-size="${titleSize}" font-family="${escapeXml(family)}" font-weight="900" letter-spacing="-1">GatiMitra</text>
+  <rect x="${cx - lineW / 2}" y="${lineY}" width="${lineW}" height="4" rx="2" fill="#ffffff"/>
+  <text x="${cx}" y="${tagY}" text-anchor="middle" fill="#ffffff" font-size="${tagSize}" font-family="${escapeXml(family)}" font-weight="700" letter-spacing="2.5">CRAFTED FOR CONVENIENCE</text>`;
 }
 
 function brandSvg(width, height, ttfPath) {
@@ -142,7 +143,7 @@ async function main() {
         splashMint: SPLASH_MINT,
         layout: "windowBackground-brand + mint-A12-icon + js-cover",
         font: poppinsBlack ? "Poppins_900Black" : "ArialBlack-fallback",
-        wordmark: "gatimitra",
+        wordmark: "GatiMitra",
         outputs: [
           path.relative(projectRoot, BRAND_OUT),
           path.relative(projectRoot, ANDROID12_OUT),

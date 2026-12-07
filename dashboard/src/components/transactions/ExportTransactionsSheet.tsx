@@ -175,6 +175,7 @@ const SERVICES = [
   { value: "parcel", label: "Parcel" },
   { value: "person_ride", label: "Ride" },
   { value: "wallet_topup", label: "Wallet top-up" },
+  { value: "membership", label: "Membership" },
   { value: "subscription", label: "Subscription" },
   { value: "onboarding", label: "Onboarding" },
   { value: "wallet_dues", label: "Wallet dues" },

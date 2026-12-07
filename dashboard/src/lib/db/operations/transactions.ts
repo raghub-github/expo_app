@@ -667,6 +667,67 @@ const UNION_CTE = sql`
       NULL::text AS ledger_order_id
     FROM customer_wallet_topup_intents wti
     LEFT JOIN customers c ON c.id = wti.customer_id
+
+    UNION ALL
+    -- Customer membership bought directly (profile Join / Renew), not inside a food order.
+    SELECT
+      'customer_membership:' || cs.id::text AS uid,
+      'customer_membership' AS source,
+      'customer' AS app,
+      'membership' AS service,
+      'membership' AS purpose,
+      cs.status::text AS status,
+      CASE lower(COALESCE(cs.status::text, ''))
+        WHEN 'refunded' THEN 'refunded'
+        WHEN 'revoked' THEN 'refunded'
+        WHEN 'cancelled_refunded' THEN 'refunded'
+        WHEN 'cancelled' THEN 'cancelled'
+        WHEN 'canceled' THEN 'cancelled'
+        WHEN 'active' THEN 'paid'
+        WHEN 'expired' THEN 'paid'
+        ELSE 'pending'
+      END AS norm_status,
+      'razorpay' AS payment_mode,
+      ROUND(COALESCE(cs.amount_paid, 0) * 100)::bigint AS gross_paise,
+      CASE
+        WHEN lower(COALESCE(cs.status::text, '')) IN ('active', 'expired', 'refunded', 'revoked', 'cancelled_refunded')
+          THEN ROUND(COALESCE(cs.amount_paid, 0) * 100)::bigint
+        ELSE 0
+      END AS paid_paise,
+      'INR' AS currency,
+      cs.razorpay_order_id,
+      cs.razorpay_payment_id,
+      cs.id::text AS internal_ref,
+      NULL AS business_order_id,
+      'customer' AS entity_type,
+      cs.customer_id::text AS entity_id,
+      c.full_name AS entity_name,
+      COALESCE(c.primary_mobile, c.customer_id, cs.customer_id::text) AS entity_display_id,
+      cs.created_at,
+      cs.updated_at,
+      NULL::text AS order_status,
+      NULL::text AS order_current_status,
+      false AS is_bulk,
+      NULL::text AS order_source,
+      NULL::jsonb AS billing_snapshot,
+      NULL::numeric AS tip_rupees,
+      NULL::numeric AS gati_cash_rupees,
+      cs.amount_paid AS grand_total_rupees,
+      NULL::bigint AS fee_subtotal_paise,
+      NULL::bigint AS gst_paise,
+      CASE
+        WHEN cs.refunded_amount IS NOT NULL THEN ROUND(cs.refunded_amount * 100)::bigint
+        ELSE NULL
+      END AS refund_paise,
+      NULL::text AS failure_message,
+      NULL::bigint AS core_id,
+      c.trust_tier::text AS trust_tier,
+      false AS eta_breached,
+      NULL::bigint AS merchant_store_id,
+      NULL::text AS ledger_order_id
+    FROM customer_subscriptions cs
+    LEFT JOIN customers c ON c.id = cs.customer_id
+    WHERE cs.source_order_id IS NULL
   )
 `;
 
@@ -1538,6 +1599,8 @@ export async function getTransactionDetail(uid: string): Promise<TransactionDeta
         if (rr.gst_amount_paise != null) breakdown.push({ label: "GST", amountPaise: Number(rr.gst_amount_paise), kind: "tax" });
         breakdown.push({ label: "Total", amountPaise: Number(rr.amount_paise ?? row?.grossPaise ?? 0), kind: "total" });
       }
+    } else if (source === "customer_membership" && row) {
+      breakdown.push({ label: "Membership", amountPaise: row.grossPaise, kind: "total" });
     } else if (row) {
       // Wallet top-up / other: single amount.
       breakdown.push({ label: row.service === "wallet_topup" ? "Top-up amount" : "Amount", amountPaise: row.grossPaise, kind: "total" });

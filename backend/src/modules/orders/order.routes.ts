@@ -31,6 +31,7 @@ import {
 } from "../../lib/customer-order-detail-items.js";
 import { normalizeOrderItemSpecialInstructions } from "../../lib/order-item-special-instructions.js";
 import { customerOrderRefWhere } from "../../lib/order-ref-resolve.js";
+import { pickFormattedOrderId } from "../../lib/display-order-id.js";
 import { getRiderAverageRating } from "../../lib/rider-average-rating.js";
 import { resolveOrderDeliveryDetails } from "../../lib/order-delivery-details.js";
 import { buildDeliveryPromiseComparison } from "../../lib/delivery-promise-comparison.js";
@@ -1049,7 +1050,17 @@ export async function orderRoutes(app: FastifyInstance) {
           return {
             orderId: orderIdDisplay,
             coreOrderId: row.id,
-            formattedOrderId: row.formattedOrderId ?? orderIdDisplay,
+            formattedOrderId: pickFormattedOrderId(
+              orderIdDisplay,
+              row.formattedOrderId,
+              foodRow?.formattedOrderId,
+              typeof row.checkoutMetadata === "object" && row.checkoutMetadata
+                ? (row.checkoutMetadata as { formatted_order_id?: string }).formatted_order_id
+                : null,
+              typeof row.billingSnapshot === "object" && row.billingSnapshot
+                ? (row.billingSnapshot as { formatted_order_id?: string }).formatted_order_id
+                : null
+            ),
             status: resolveCustomerAppOrderStatus({
               currentStatus: row.currentStatus,
               coreStatus: row.status,
@@ -1776,6 +1787,7 @@ export async function orderRoutes(app: FastifyInstance) {
           riderReachedPickupAt: ordersFood.riderReachedPickupAt,
           riderPickedUpAt: ordersFood.riderPickedUpAt,
           orderStatus: ordersFood.orderStatus,
+          formattedOrderId: ordersFood.formattedOrderId,
           acceptedAt: ordersFood.acceptedAt,
           preparingAt: ordersFood.preparingAt,
           deliveredAt: ordersFood.deliveredAt,
@@ -2277,7 +2289,17 @@ export async function orderRoutes(app: FastifyInstance) {
       return {
         orderId: orderIdDisplay,
         coreOrderId: coreRow.id,
-        formattedOrderId: coreRow.formattedOrderId ?? orderIdDisplay,
+        formattedOrderId: pickFormattedOrderId(
+          orderIdDisplay,
+          coreRow.formattedOrderId,
+          foodRow?.formattedOrderId,
+          typeof coreRow.checkoutMetadata === "object" && coreRow.checkoutMetadata
+            ? (coreRow.checkoutMetadata as { formatted_order_id?: string }).formatted_order_id
+            : null,
+          typeof coreRow.billingSnapshot === "object" && coreRow.billingSnapshot
+            ? (coreRow.billingSnapshot as { formatted_order_id?: string }).formatted_order_id
+            : null
+        ),
         status: appStatus,
         merchantName: foodRow?.restaurantName ?? merchantPublicName ?? null,
         merchantPublicName: merchantPublicName ?? foodRow?.restaurantName ?? null,

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import type { SitemapServicePoint } from '@/components/sitemap/types'
 
 const VIEW_W = 1280
@@ -101,7 +101,6 @@ export default function SitemapCorridorMap({
   points: SitemapServicePoint[]
   loading?: boolean
 }) {
-  const reactId = useId().replace(/:/g, '')
   const lineRefs = useRef<Array<Array<SVGPathElement | null>>>([])
   const hubs = useMemo(() => buildHubs(points), [points])
   const segments = useMemo(() => routeSegments(hubs), [hubs])
@@ -143,14 +142,14 @@ export default function SitemapCorridorMap({
     <div className="relative w-full overflow-hidden border-y border-[#d7efe8] bg-[#f7fbfb]">
       <svg viewBox={`0 0 ${VIEW_W} ${VIEW_H}`} role="img" aria-label="Live GatiMitra service cities" className="h-auto w-full">
         <defs>
-          <pattern id={`gm-dots-${reactId}`} width="22" height="22" patternUnits="userSpaceOnUse">
+          <pattern id="gm-sitemap-dots" width="22" height="22" patternUnits="userSpaceOnUse">
             <circle cx="2" cy="2" r="1.35" fill="#c5ddd8" />
           </pattern>
-          <filter id={`gm-pin-${reactId}`} x="-40%" y="-20%" width="180%" height="180%">
+          <filter id="gm-sitemap-pin" x="-40%" y="-20%" width="180%" height="180%">
             <feDropShadow dx="0" dy="2" stdDeviation="1.4" floodColor="#0f3d38" floodOpacity="0.25" />
           </filter>
         </defs>
-        <rect width={VIEW_W} height={VIEW_H} fill={`url(#gm-dots-${reactId})`} />
+        <rect width={VIEW_W} height={VIEW_H} fill="url(#gm-sitemap-dots)" />
 
         {segments.map((segment, index) => (
           <g key={`${segment.d}-${index}`}>
@@ -206,7 +205,7 @@ export default function SitemapCorridorMap({
               <animate attributeName="r" values="8;58" dur="2.2s" begin="1.1s" repeatCount="indefinite" />
               <animate attributeName="opacity" values="0.9;0" dur="2.2s" begin="1.1s" repeatCount="indefinite" />
             </circle>
-            <g filter={`url(#gm-pin-${reactId})`} transform={`translate(${hub.x - 14} ${hub.y - 36})`}>
+            <g filter="url(#gm-sitemap-pin)" transform={`translate(${hub.x - 14} ${hub.y - 36})`}>
               <path d="M14 0C7.4 0 2 5.3 2 11.8 2 20.2 14 34 14 34s12-13.8 12-22.2C26 5.3 20.6 0 14 0z" fill="#14343a" />
               <circle cx="14" cy="12" r="4.2" fill="#f4fbfa" />
             </g>
@@ -236,24 +235,6 @@ export default function SitemapCorridorMap({
         {loading ? 'Loading service cities…' : `${hubs.length} ${hubs.length === 1 ? 'city' : 'cities'} live`}
       </div>
 
-      <style jsx>{`
-        .gm-map-hub {
-          opacity: 0;
-          transform-box: fill-box;
-          transform-origin: center;
-          animation: gm-hub-in 0.55s ease forwards;
-        }
-        @keyframes gm-hub-in {
-          from {
-            opacity: 0;
-            transform: translateY(10px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-      `}</style>
     </div>
   )
 }

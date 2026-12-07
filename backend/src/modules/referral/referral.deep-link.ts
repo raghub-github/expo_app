@@ -54,6 +54,11 @@ export function buildReferralLandingHtml(args: {
       : "Join GatiMitra and unlock referral rewards on your first order.");
   const ogDescription = `${ogSummary}. Referral applies automatically after install — no code to type.`;
   const storeUrl = args.appStoreUrl?.trim() || null;
+  const intentUrl =
+    `intent://${path}?code=${encodeURIComponent(args.code)}` +
+    `&click=${encodeURIComponent(args.clickToken)}` +
+    `#Intent;scheme=${encodeURIComponent(scheme)};package=${encodeURIComponent(args.packageName)};` +
+    `S.browser_fallback_url=${encodeURIComponent(playStoreUrl)};end`;
   // Reuse the production OG asset already served for address-share (WhatsApp-crawler friendly).
   const ogImage = `${args.publicBase}/addr/og-logo.png`;
 
@@ -110,49 +115,59 @@ export function buildReferralLandingHtml(args: {
           : `<div class="desc">${escapeHtml(ogDescription)}</div>`
       }
       <div class="code">${escapeHtml(args.code)}</div>
-      <button class="btn" id="openApp" type="button">Get the app</button>
+      <a class="btn" id="openApp" href="${escapeAttr(playStoreUrl)}">Get the app</a>
       <p class="note">Your referral applies automatically after install — you never need to type the code.</p>
     </div>
   </div>
   <script>
     (function () {
       var appUrl = ${JSON.stringify(appUrl)};
+      var intentUrl = ${JSON.stringify(intentUrl)};
       var playStoreUrl = ${JSON.stringify(playStoreUrl)};
       var appStoreUrl = ${JSON.stringify(storeUrl)};
       var ua = navigator.userAgent || "";
       var isAndroid = /Android/i.test(ua);
       var isIos = /iPad|iPhone|iPod/i.test(ua) && !window.MSStream;
-      var storeFallback = isIos ? appStoreUrl : isAndroid ? playStoreUrl : null;
+      var storeUrl = isIos && appStoreUrl ? appStoreUrl : playStoreUrl;
+      var btn = document.getElementById("openApp");
+      if (btn) btn.setAttribute("href", storeUrl);
 
       function goToStore() {
-        if (storeFallback) window.location.href = storeFallback;
+        window.location.href = storeUrl;
       }
 
-      function openApp() {
-        if (!isAndroid && !isIos) {
-          goToStore();
+      function openInstalledApp() {
+        if (isAndroid) {
+          window.location.href = intentUrl;
           return;
         }
-        var startedAt = Date.now();
-        var settled = false;
-        function fallback() {
-          if (settled) return;
-          settled = true;
-          if (document.hidden || Date.now() - startedAt > 2500) return;
-          goToStore();
+        if (isIos) {
+          window.location.href = appUrl;
+          return;
         }
-        document.addEventListener("visibilitychange", function () {
-          if (document.hidden) settled = true;
-        });
-        window.addEventListener("pagehide", function () {
-          settled = true;
-        });
-        setTimeout(fallback, 1200);
-        window.location.href = appUrl;
+        goToStore();
       }
 
-      document.getElementById("openApp").addEventListener("click", openApp);
-      openApp();
+      if (btn) {
+        btn.addEventListener("click", function (event) {
+          if (!isAndroid && !isIos) return;
+          event.preventDefault();
+          var timer = setTimeout(goToStore, 1600);
+          function cancelFallback() {
+            if (document.hidden) clearTimeout(timer);
+          }
+          document.addEventListener("visibilitychange", cancelFallback);
+          window.addEventListener("pagehide", function () { clearTimeout(timer); });
+          openInstalledApp();
+        });
+      }
+
+      if (isAndroid || isIos) {
+        setTimeout(openInstalledApp, 400);
+        setTimeout(function () {
+          if (!document.hidden) goToStore();
+        }, 2200);
+      }
     })();
   </script>
 </body>

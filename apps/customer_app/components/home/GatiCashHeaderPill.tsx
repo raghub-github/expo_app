@@ -163,7 +163,7 @@ const styles = StyleSheet.create({
     color: TITLE_DARK,
     letterSpacing: -0.2,
     lineHeight: 14,
-    maxWidth: 38,
+    maxWidth: 48,
     textAlign: "center",
   },
   amountOnDark: {

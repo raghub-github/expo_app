@@ -349,19 +349,98 @@ export async function getActiveCustomerSubscription(customerId: number) {
         p.cashback_enabled,
         p.cashback_percentage,
         p.priority_support,
-        p.badge_text
+        p.badge_text,
+        p.headline,
+        p.description
       FROM customer_subscriptions cs
       JOIN subscription_plans p ON p.id = cs.plan_id
       WHERE cs.customer_id = ${customerId}
         AND cs.status = 'active'
         AND cs.expires_at > NOW()
         AND p.plan_audience = 'CUSTOMER'
-        AND p.is_active = true
       ORDER BY cs.created_at DESC
       LIMIT 1
     `;
     const row = (Array.isArray(rows) ? rows[0] : null) as Record<string, unknown> | undefined;
-    if (!row) return { ok: true as const, active: false, subscription: null, plan: null };
+    if (!row) {
+      const latestRows = await sql`
+        SELECT
+          cs.id,
+          cs.plan_id,
+          cs.billing_cycle,
+          cs.status,
+          cs.starts_at,
+          cs.expires_at,
+          cs.amount_paid,
+          p.code,
+          p.name,
+          p.headline,
+          p.description,
+          p.badge_text,
+          p.free_delivery_enabled,
+          p.max_free_delivery_radius_km,
+          p.discount_percentage,
+          p.cashback_enabled,
+          p.cashback_percentage,
+          p.priority_support
+        FROM customer_subscriptions cs
+        JOIN subscription_plans p ON p.id = cs.plan_id
+        WHERE cs.customer_id = ${customerId}
+          AND p.plan_audience = 'CUSTOMER'
+        ORDER BY cs.expires_at DESC NULLS LAST, cs.created_at DESC
+        LIMIT 1
+      `;
+      const latest = (Array.isArray(latestRows) ? latestRows[0] : null) as
+        | Record<string, unknown>
+        | undefined;
+      if (!latest || latest.expires_at == null) {
+        return { ok: true as const, active: false, subscription: null, plan: null };
+      }
+      const latestStatus = String(latest.status ?? "").trim().toLowerCase();
+      const latestExpiresMs = new Date(toIsoTimestamp(latest.expires_at)).getTime();
+      const ended =
+        !Number.isFinite(latestExpiresMs) ||
+        latestExpiresMs <= Date.now() ||
+        latestStatus === "expired" ||
+        latestStatus === "cancelled" ||
+        latestStatus === "canceled" ||
+        latestStatus === "refunded";
+      // A future date on a non-active row is not a membership. Don't surface it
+      // as a countdown next to "Join".
+      if (!ended) {
+        return { ok: true as const, active: false, subscription: null, plan: null };
+      }
+      const latestBenefits = await loadPlanBenefits(sql, Number(latest.plan_id));
+      return {
+        ok: true as const,
+        active: false,
+        subscription: {
+          id: Number(latest.id),
+          planId: Number(latest.plan_id),
+          planName: String(latest.name ?? ""),
+          planCode: String(latest.code ?? ""),
+          billingCycle: String(latest.billing_cycle ?? ""),
+          status: String(latest.status ?? ""),
+          startsAt: toIsoTimestamp(latest.starts_at),
+          expiresAt: toIsoTimestamp(latest.expires_at),
+          amountPaid: latest.amount_paid != null ? Number(latest.amount_paid) : null,
+        },
+        plan: {
+          planId: Number(latest.plan_id),
+          planName: String(latest.name ?? ""),
+          badgeText: latest.badge_text != null ? String(latest.badge_text) : null,
+          headline: latest.headline != null ? String(latest.headline) : null,
+          description: latest.description != null ? String(latest.description) : null,
+          freeDeliveryEnabled: latest.free_delivery_enabled === true,
+          maxFreeDeliveryRadiusKm: Number(latest.max_free_delivery_radius_km ?? 7),
+          discountPercentage: latest.discount_percentage != null ? Number(latest.discount_percentage) : null,
+          cashbackEnabled: latest.cashback_enabled === true,
+          cashbackPercentage: latest.cashback_percentage != null ? Number(latest.cashback_percentage) : null,
+          prioritySupport: latest.priority_support === true,
+          benefits: latestBenefits.map((b) => b.label),
+        },
+      };
+    }
 
     const [benefits] = await Promise.all([loadPlanBenefits(sql, Number(row.plan_id))]);
 
@@ -383,6 +462,8 @@ export async function getActiveCustomerSubscription(customerId: number) {
         planId: Number(row.plan_id),
         planName: String(row.name ?? ""),
         badgeText: row.badge_text != null ? String(row.badge_text) : null,
+        headline: row.headline != null ? String(row.headline) : null,
+        description: row.description != null ? String(row.description) : null,
         freeDeliveryEnabled: row.free_delivery_enabled === true,
         maxFreeDeliveryRadiusKm: Number(row.max_free_delivery_radius_km ?? 7),
         discountPercentage: row.discount_percentage != null ? Number(row.discount_percentage) : null,
@@ -648,29 +729,65 @@ async function upsertCustomerSubscription(args: {
   const now = new Date();
   const expiresAt = addBillingPeriod(now, args.billingCycle);
 
-  await args.sql`
-    UPDATE customer_subscriptions
-    SET status = 'expired', updated_at = NOW()
-    WHERE customer_id = ${args.customerId}
-      AND status = 'active'
-      AND expires_at > NOW()
-  `;
+  const paymentId = args.razorpayPaymentId?.trim() || null;
+  const subId = await args.sql.begin(async (tx) => {
+    if (paymentId) {
+      const existing = await tx`
+        SELECT id
+        FROM customer_subscriptions
+        WHERE razorpay_payment_id = ${paymentId}
+        ORDER BY id DESC
+        LIMIT 1
+      `;
+      const existingId = Number((existing[0] as { id?: number } | undefined)?.id);
+      if (Number.isFinite(existingId) && existingId > 0) {
+        await tx`
+          UPDATE customer_subscriptions
+          SET status = 'active',
+              expires_at = GREATEST(expires_at, ${expiresAt.toISOString()}::timestamptz),
+              updated_at = NOW()
+          WHERE id = ${existingId}
+        `;
+        return existingId;
+      }
+    }
 
-  const inserted = await args.sql`
-    INSERT INTO customer_subscriptions (
-      customer_id, plan_id, price_id, billing_cycle,
-      starts_at, expires_at, status, amount_paid,
-      razorpay_order_id, razorpay_payment_id, source_order_id
-    ) VALUES (
-      ${args.customerId}, ${args.planId}, ${args.priceId},
-      ${args.billingCycle}::public.subscription_billing_cycle,
-      ${now.toISOString()}, ${expiresAt.toISOString()},
-      'active', ${args.amountPaid},
-      ${args.razorpayOrderId ?? null}, ${args.razorpayPaymentId ?? null},
-      ${args.sourceOrderId ?? null}
-    )
-    RETURNING id
-  `;
+    if (paymentId) {
+      await tx`
+        UPDATE customer_subscriptions
+        SET status = 'expired', updated_at = NOW()
+        WHERE customer_id = ${args.customerId}
+          AND status = 'active'
+          AND expires_at > NOW()
+          AND razorpay_payment_id IS DISTINCT FROM ${paymentId}
+      `;
+    } else {
+      await tx`
+        UPDATE customer_subscriptions
+        SET status = 'expired', updated_at = NOW()
+        WHERE customer_id = ${args.customerId}
+          AND status = 'active'
+          AND expires_at > NOW()
+      `;
+    }
+
+    const inserted = await tx`
+      INSERT INTO customer_subscriptions (
+        customer_id, plan_id, price_id, billing_cycle,
+        starts_at, expires_at, status, amount_paid,
+        razorpay_order_id, razorpay_payment_id, source_order_id
+      ) VALUES (
+        ${args.customerId}, ${args.planId}, ${args.priceId},
+        ${args.billingCycle}::public.subscription_billing_cycle,
+        ${now.toISOString()}, ${expiresAt.toISOString()},
+        'active', ${args.amountPaid},
+        ${args.razorpayOrderId ?? null}, ${paymentId},
+        ${args.sourceOrderId ?? null}
+      )
+      RETURNING id
+    `;
+    return Number((inserted[0] as { id: number }).id);
+  });
 
   const db = getDb();
   await db
@@ -678,7 +795,7 @@ async function upsertCustomerSubscription(args: {
     .set({ gmitraPlusActive: true })
     .where(eq(customers.id, args.customerId));
 
-  return Number((inserted[0] as { id: number }).id);
+  return subId;
 }
 
 export async function activateCustomerSubscriptionFromCheckout(args: {
@@ -753,7 +870,7 @@ export async function createCustomerSubscriptionPaymentOrder(args: {
     return { ok: false as const, status: 503, error: "Payment gateway not configured" };
   }
 
-  const receipt = `cust_sub_${args.customerId}_${args.planId}_${args.billingCycle}_${Date.now()}`;
+  const receipt = `csub_${args.customerId}_${args.planId}_${Date.now()}`.slice(0, 40);
   const subNotes = {
     type: "customer_subscription",
     customer_id: String(args.customerId),
