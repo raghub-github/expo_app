@@ -16,7 +16,6 @@ import {
   readCachedProfile,
   readSyncCachedProfile,
 } from "@/lib/profileCache";
-import { GatiMitraColors } from "@/constants/gatimitra";
 import { foodFixDbg, foodNavDbg } from "@/lib/tabNavDebug";
 import { hrefForRequestedPrimaryTab } from "@/lib/customerPrimaryTabNav";
 import { startupMeasure } from "@/lib/startupPerf";
@@ -52,7 +51,7 @@ export default function IndexScreen() {
   const session = useAuthStore((s) => s.session);
   const hydrated = useAuthStore((s) => s.hydrated);
   const sessionRestorePending = useAuthStore((s) => s.sessionRestorePending);
-  const [checkingProfile, setCheckingProfile] = useState(true);
+  const [, setCheckingProfile] = useState(true);
   const focusedRef = useRef(true);
   const segmentsRef = useRef(segments);
   segmentsRef.current = segments;
@@ -239,17 +238,14 @@ export default function IndexScreen() {
     };
   }, [hydrated, sessionRestorePending, session?.accessToken, goHome, goOnboarding, goLogin]);
 
-  // Soft hold under root overlays — mint-only looked like a broken blank splash
-  // when the branded cover dismissed before Home skeletons painted.
-  if (!hydrated || checkingProfile) {
-    return <View style={styles.hold} accessibilityLabel="Loading" />;
-  }
-  return <View style={styles.hold} />;
+  // Transparent so the native branded splash stays visible until the root
+  // shimmer cover has laid out. An opaque hold here was the production white screen.
+  return <View style={styles.hold} accessibilityLabel="Loading" />;
 }
 
 const styles = StyleSheet.create({
   hold: {
     flex: 1,
-    backgroundColor: GatiMitraColors.softBackground,
+    backgroundColor: "transparent",
   },
 });

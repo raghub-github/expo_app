@@ -71,6 +71,64 @@ export function formatSubscriptionExpiryLabel(iso: string | null | undefined): s
   });
 }
 
+/** Profile membership row: real expiry date when active, "Expired" when lapsed. */
+export function formatMembershipExpiryRow(
+  iso: string | null | undefined,
+  now: Date = new Date(),
+  expired = false
+): { primary: string; secondary: string | null; expired: boolean } | null {
+  const expiry = iso?.trim() ? new Date(iso) : null;
+  const expiryOk = expiry != null && !Number.isNaN(expiry.getTime());
+  const date = expiryOk
+    ? expiry.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+    : null;
+
+  if (expired || (expiryOk && expiry.getTime() <= now.getTime())) {
+    return { primary: "Expired", secondary: null, expired: true };
+  }
+  if (!expiryOk) return null;
+
+  const ms = expiry.getTime() - now.getTime();
+  const totalSec = Math.floor(ms / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+
+  const secondary =
+    days > 1 ? `${days} days left` : days === 1 ? "1 day left" : hours > 0 ? `${hours}h ${mins}m left` : `${mins}m left`;
+
+  return { primary: date ?? "Active", secondary, expired: false };
+}
+
+/** Compact live countdown plus short expiry date for the profile membership row. */
+export function formatSubscriptionExpiryClock(
+  iso: string | null | undefined,
+  now: Date = new Date()
+): { time: string; date: string; expired: boolean } | null {
+  if (!iso?.trim()) return null;
+  const expiry = new Date(iso);
+  if (Number.isNaN(expiry.getTime())) return null;
+
+  const date = expiry.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  const ms = expiry.getTime() - now.getTime();
+  if (ms <= 0) return { time: "Expired", date, expired: true };
+
+  const totalSec = Math.floor(ms / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+
+  const time =
+    days > 0
+      ? `${days}d ${hours}h`
+      : hours > 0
+        ? `${hours}h ${String(mins).padStart(2, "0")}m`
+        : `${mins}m ${String(secs).padStart(2, "0")}s`;
+
+  return { time, date, expired: false };
+}
+
 /** Daily-updated countdown for membership banners (e.g. "Expires in 5 days"). */
 export function formatSubscriptionExpiryCountdown(
   iso: string | null | undefined,

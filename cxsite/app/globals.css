@@ -1325,9 +1325,34 @@ img {
   --showcase-accent-soft: rgba(243, 112, 33, 0.14);
   position: relative;
   min-height: 100svh;
-  overflow: hidden;
+  /* Clip sideways spill only. A vertical clip was slicing the peach circle in half. */
+  overflow-x: clip;
+  overflow-y: visible;
   background: #faf9f7;
   box-sizing: border-box;
+}
+
+/* Mascot gap above the footer uses the same wash as this section. */
+body:has(.landing-app-showcase) {
+  background-color: #faf9f7;
+}
+
+.gm-map-hub {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: gm-hub-in 0.55s ease forwards;
+}
+
+@keyframes gm-hub-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .landing-app-showcase__blobs {
@@ -1359,11 +1384,11 @@ img {
 }
 
 .landing-app-showcase__blob--bl {
-  bottom: -8%;
-  left: 35%;
-  width: 22rem;
-  height: 22rem;
-  background: rgba(255, 190, 140, 0.22);
+  bottom: 4.5rem;
+  left: 28%;
+  width: 28rem;
+  height: 28rem;
+  background: rgba(255, 190, 140, 0.28);
 }
 
 .landing-app-showcase__inner {

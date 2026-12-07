@@ -42,11 +42,9 @@ function AuthRestorer({ children }: { children: React.ReactNode }) {
       try {
         // First restore auth from localStorage immediately
         store.dispatch(restoreAuth())
-        console.log('[AuthRestorer] Auth state restored from localStorage')
-        
+
         // Verify user still exists in database (non-blocking)
-        const result = await store.dispatch(verifyUserInDatabase() as any)
-        console.log('[AuthRestorer] User verification result:', result)
+        await store.dispatch(verifyUserInDatabase() as any)
       } catch (error) {
         console.error('[AuthRestorer] Error during auth initialization:', error)
       } finally {

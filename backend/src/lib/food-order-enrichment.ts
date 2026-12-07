@@ -168,6 +168,7 @@ export type OrdersFoodListSummary = {
   orderStatus: string | null;
   rejectedReason: string | null;
   cancelledByLabel: string | null;
+  formattedOrderId: string | null;
 };
 
 /** Batch-load orders_food rows for customer order list (food orders only). */
@@ -209,6 +210,7 @@ export async function loadOrdersFoodSummariesByCoreRows(
       orderStatus: ordersFood.orderStatus,
       rejectedReason: ordersFood.rejectedReason,
       cancelledByLabel: ordersFood.cancelledByLabel,
+      formattedOrderId: ordersFood.formattedOrderId,
     })
     .from(ordersFood)
     .where(matchClause);

@@ -66,7 +66,7 @@ import { prioritizeVisibleMerchantBanners } from "@/lib/prefetchMerchantBanners"
 import { resetFoodHomeListScrollGuard } from "@/lib/foodHomeScrollGuard";
 import { warmFoodHomeEntry } from "@/lib/navigateToFoodHome";
 import { useTabScreenDebug } from "@/lib/tabNavDebug";
-import { markInitialShellReady } from "@/lib/startupShellReady";
+import { markHomeContentPainted, markInitialShellReady } from "@/lib/startupShellReady";
 import { isSessionGpsBootstrapActive } from "@/lib/sessionLocationBootstrap";
 import { startupLaunchLog, startupProcessAgeMs } from "@/lib/startupPerf";
 import {
@@ -108,6 +108,7 @@ export default function HomeScreen() {
 
   const onHomeShellLayout = useCallback(() => {
     markHomeShellReady("home");
+    markHomeContentPainted("home");
   }, [markHomeShellReady]);
   const [refreshing, setRefreshing] = useState(false);
   const [weatherSheetVisible, setWeatherSheetVisible] = useState(false);
@@ -382,20 +383,25 @@ export default function HomeScreen() {
    * Plain Home loader (shimmer slogan + pulse rings + jumping dots) until the
    * first meaningful paint — NOT gray promo/service box skeletons.
    */
+  const locationPrimaryLower = locationPrimary.toLowerCase();
   const locationSettled =
     locationHydrated &&
     Boolean(locationPrimary) &&
-    !locationPrimary.toLowerCase().startsWith("detecting") &&
-    !locationPrimary.toLowerCase().startsWith("updating");
+    !locationPrimaryLower.startsWith("detecting") &&
+    !locationPrimaryLower.startsWith("updating") &&
+    !locationPrimaryLower.startsWith("tap to") &&
+    !locationPrimaryLower.startsWith("enable");
+  // Cached / already-resolved pin should paint Home immediately. Offers, weather,
+  // and images fill in underneath — they must not keep the full-screen loader up.
+  const cachedPlaceReady = locationHydrated && Boolean(coords) && locationSettled;
   const homeImagesPrefetched = useAppAssetsStore((s) => s.homeImagesPrefetched);
-  // Hold the plain loader until location + offers + service art are actually ready
-  // so Home does not pop in empty and then fill a second later.
   const contentReady =
-    !forceSkeletons &&
-    locationSettled &&
-    offersResolved &&
-    weatherReady &&
-    (homeImagesPrefetched || assetsLoaded);
+    cachedPlaceReady ||
+    (!forceSkeletons &&
+      locationSettled &&
+      offersResolved &&
+      weatherReady &&
+      (homeImagesPrefetched || assetsLoaded));
   const [plainLoaderDone, setPlainLoaderDone] = useState(false);
   useEffect(() => {
     if (!splashExited) return;
@@ -407,7 +413,7 @@ export default function HomeScreen() {
     const t = setTimeout(() => setPlainLoaderDone(true), 8_000);
     return () => clearTimeout(t);
   }, [splashExited, contentReady]);
-  const showPlainHomeLoader = splashExited && !plainLoaderDone && !contentReady;
+  const showPlainHomeLoader = !plainLoaderDone && !contentReady;
 
   useEffect(() => {
     if (!splashExited) return;

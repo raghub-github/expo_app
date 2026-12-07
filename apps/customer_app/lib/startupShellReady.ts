@@ -131,3 +131,48 @@ export function useStartupShellGate(): {
   }, []);
   return { shellReady: ready, markShellReady };
 }
+
+/**
+ * Home's own first layout. The root shimmer cover stays up until this flips,
+ * so a release build cannot reveal a blank white navigator while Home's
+ * module is still evaluating.
+ */
+type HomePaintGlobal = {
+  __gatimitraHomeContentPainted?: {
+    painted: boolean;
+    listeners: Set<() => void>;
+  };
+};
+
+function homePaintStore() {
+  const g = globalThis as HomePaintGlobal;
+  if (!g.__gatimitraHomeContentPainted) {
+    g.__gatimitraHomeContentPainted = {
+      painted: false,
+      listeners: new Set(),
+    };
+  }
+  return g.__gatimitraHomeContentPainted;
+}
+
+export function markHomeContentPainted(reason: string): void {
+  const s = homePaintStore();
+  if (s.painted) return;
+  s.painted = true;
+  startupLaunchLog("HOME_CONTENT_PAINTED", { reason, blocksHome: false });
+  s.listeners.forEach((l) => l());
+}
+
+export function useHomeContentPainted(): boolean {
+  return useSyncExternalStore(
+    (onStoreChange) => {
+      const s = homePaintStore();
+      s.listeners.add(onStoreChange);
+      return () => {
+        s.listeners.delete(onStoreChange);
+      };
+    },
+    () => homePaintStore().painted,
+    () => homePaintStore().painted
+  );
+}

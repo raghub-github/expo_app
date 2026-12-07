@@ -50,6 +50,8 @@ const FINALIZERS: Record<string, Finalizer> = {
       razorpayOrderId: orderId,
       razorpayPaymentId: paymentId,
       razorpaySignature: signature,
+      // notes here are the anchor's / Razorpay's own, not client input.
+      trustedOrderNotes: true,
     });
     return { ok: r.ok, code: r.ok ? undefined : r.error };
   },

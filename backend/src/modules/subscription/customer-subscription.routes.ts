@@ -77,16 +77,21 @@ function registerCustomerSubscriptionRoutes(app: FastifyInstance) {
       return reply.code(403).send({ success: false, error: "Customer not found" });
     }
     const body = subscribeBodySchema.parse(req.body ?? {});
-    const result = await createCustomerSubscriptionPaymentOrder({
-      customerId: customerPk,
-      planId: body.planId,
-      billingCycle: body.billingCycle,
-    });
-    if (!result.ok) {
-      return reply.code(result.status).send({ success: false, error: result.error });
+    try {
+      const result = await createCustomerSubscriptionPaymentOrder({
+        customerId: customerPk,
+        planId: body.planId,
+        billingCycle: body.billingCycle,
+      });
+      if (!result.ok) {
+        return reply.code(result.status).send({ success: false, error: result.error });
+      }
+      const { ok: _ok, ...payload } = result;
+      return reply.send({ ...payload, success: true });
+    } catch (err) {
+      app.log.error({ err }, "POST /subscription/subscribe failed");
+      return reply.code(502).send({ success: false, error: razorpayFailureMessage(err) });
     }
-    const { ok: _ok, ...payload } = result;
-    return reply.send({ ...payload, success: true });
   });
 
   app.post("/subscription/verify-payment", async (req, reply) => {
@@ -98,20 +103,34 @@ function registerCustomerSubscriptionRoutes(app: FastifyInstance) {
       return reply.code(403).send({ success: false, error: "Customer not found" });
     }
     const body = paymentBodySchema.parse(req.body ?? {});
-    const result = await verifyCustomerSubscriptionPayment({
-      customerId: customerPk,
-      planId: body.planId,
-      billingCycle: body.billingCycle,
-      razorpayOrderId: body.razorpayOrderId,
-      razorpayPaymentId: body.razorpayPaymentId,
-      razorpaySignature: body.razorpaySignature,
-    });
-    if (!result.ok) {
-      return reply.code(result.status).send({ success: false, error: result.error });
+    try {
+      const result = await verifyCustomerSubscriptionPayment({
+        customerId: customerPk,
+        planId: body.planId,
+        billingCycle: body.billingCycle,
+        razorpayOrderId: body.razorpayOrderId,
+        razorpayPaymentId: body.razorpayPaymentId,
+        razorpaySignature: body.razorpaySignature,
+      });
+      if (!result.ok) {
+        return reply.code(result.status).send({ success: false, error: result.error });
+      }
+      const { ok: _ok, ...payload } = result;
+      return reply.send({ ...payload, success: true });
+    } catch (err) {
+      app.log.error({ err }, "POST /subscription/verify-payment failed");
+      return reply.code(502).send({ success: false, error: razorpayFailureMessage(err) });
     }
-    const { ok: _ok, ...payload } = result;
-    return reply.send({ ...payload, success: true });
   });
+}
+
+function razorpayFailureMessage(err: unknown): string {
+  const record = err as { error?: { description?: string }; message?: string };
+  const description = record?.error?.description?.trim();
+  if (description) return description;
+  const message = record?.message?.trim();
+  if (message && !/key secret|credentials/i.test(message)) return message;
+  return "Payment could not be completed. Please try again.";
 }
 
 export async function customerSubscriptionModule(app: FastifyInstance) {

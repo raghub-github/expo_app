@@ -12,16 +12,6 @@ export const isSupabaseConfigured = Boolean(
   supabaseUrl.startsWith('https://')
 )
 
-// Log configuration status for debugging
-if (typeof window !== 'undefined') {
-  console.log('[Supabase] Configuration check:', {
-    hasUrl: Boolean(supabaseUrl),
-    hasKey: Boolean(supabaseAnonKey),
-    isConfigured: isSupabaseConfigured,
-    url: supabaseUrl ? supabaseUrl.substring(0, 30) + '...' : 'NOT SET'
-  })
-}
-
 // Create the Supabase client
 let supabase: SupabaseClient
 
@@ -32,7 +22,6 @@ if (isSupabaseConfigured) {
       autoRefreshToken: true,
     }
   })
-  console.log('[Supabase] Client initialized successfully')
 } else {
   // Create a mock client for development without Supabase
   console.warn('[Supabase] Not configured - using mock client. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in .env.local')

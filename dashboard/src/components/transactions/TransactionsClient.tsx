@@ -73,6 +73,7 @@ const SERVICE_OPTIONS: Record<string, { value: string; label: string }[]> = {
     { value: "parcel", label: "Parcel" },
     { value: "person_ride", label: "Ride" },
     { value: "wallet_topup", label: "Wallet Top-up" },
+    { value: "membership", label: "Membership" },
   ],
   merchant: [
     { value: "subscription", label: "Subscription" },
@@ -481,7 +482,7 @@ export function TransactionsClient() {
                   </td>
                   <td className={`px-3 py-2.5 capitalize text-[#121212] ${rowBorder}`}>{r.app}</td>
                   <td className={`px-3 py-2.5 capitalize text-[#121212] ${rowBorder}`}>
-                    {r.service === "person_ride" ? "Ride" : r.service.replace(/_/g, " ")}
+                    {r.service === "person_ride" ? "Ride" : r.service === "membership" ? "Membership" : r.service.replace(/_/g, " ")}
                   </td>
                   <td className={`px-3 py-2.5 ${rowBorder}`}>
                     <div className="flex flex-col items-start gap-1">

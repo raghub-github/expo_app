@@ -69,6 +69,8 @@ export type CurrentSubscription = {
     planId: number;
     planName: string;
     badgeText: string | null;
+    headline?: string | null;
+    description?: string | null;
     freeDeliveryEnabled: boolean;
     maxFreeDeliveryRadiusKm: number;
     discountPercentage: number | null;
@@ -116,6 +118,61 @@ export async function fetchCurrentSubscription(): Promise<CurrentSubscription> {
 }
 
 export { formatSubscriptionExpiryLabel, formatSubscriptionExpiryCountdown };
+
+export type SubscriptionCheckoutStart = {
+  skipPayment: boolean;
+  subscriptionId?: number;
+  orderId?: string;
+  keyId?: string;
+  amount?: number;
+  billingCycle: string;
+  planName?: string;
+};
+
+export async function startCustomerSubscriptionCheckout(input: {
+  planId: number;
+  billingCycle: "weekly" | "monthly" | "yearly";
+}): Promise<SubscriptionCheckoutStart> {
+  const { data } = await api.post<{
+    success: boolean;
+    skipPayment?: boolean;
+    subscriptionId?: number;
+    orderId?: string;
+    keyId?: string;
+    amount?: number;
+    billingCycle?: string;
+    plan?: { name?: string };
+    error?: string;
+  }>("/v1/subscription/subscribe", input);
+  if (!data.success) {
+    throw new Error(data.error || "Could not start membership payment");
+  }
+  return {
+    skipPayment: data.skipPayment === true,
+    subscriptionId: data.subscriptionId,
+    orderId: data.orderId,
+    keyId: data.keyId,
+    amount: data.amount,
+    billingCycle: data.billingCycle || input.billingCycle,
+    planName: data.plan?.name,
+  };
+}
+
+export async function verifyCustomerSubscriptionCheckout(input: {
+  planId: number;
+  billingCycle: "weekly" | "monthly" | "yearly";
+  razorpayOrderId: string;
+  razorpayPaymentId: string;
+  razorpaySignature: string;
+}): Promise<void> {
+  const { data } = await api.post<{ success: boolean; error?: string }>(
+    "/v1/subscription/verify-payment",
+    input
+  );
+  if (!data.success) {
+    throw new Error(data.error || "Could not confirm membership payment");
+  }
+}
 
 export function formatPlanPriceLine(price: SubscriptionPlanPrice): string {
   return `₹${Math.round(price.amount)} for 1 ${price.cycleLabel}`;

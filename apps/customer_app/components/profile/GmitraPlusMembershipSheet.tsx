@@ -40,12 +40,17 @@ export type GmitraPlusMembershipSheetProps = {
   freeDeliveryNote?: string | null;
   expiryCountdown?: string | null;
   description?: string | null;
+  /** Plan headline from the subscription record. Used as the sheet title when set. */
+  headline?: string | null;
   /** e.g. "for 3 months at ₹99" under the primary CTA. */
   ctaSubtitle?: string | null;
   /** Headline price line when joining/renewing, e.g. "₹99". */
   highlightPrice?: string | null;
   onBrowseRestaurants?: () => void;
   onRenew?: () => void;
+  /** Join or renew — opens the membership payment options. */
+  onJoin?: () => void;
+  joining?: boolean;
 };
 
 export function GmitraPlusMembershipSheet({
@@ -58,10 +63,13 @@ export function GmitraPlusMembershipSheet({
   freeDeliveryNote,
   expiryCountdown,
   description,
+  headline,
   ctaSubtitle,
   highlightPrice,
   onBrowseRestaurants,
   onRenew,
+  onJoin,
+  joining = false,
 }: GmitraPlusMembershipSheetProps) {
   const insets = useSafeAreaInsets();
   const displayName = planName?.trim() || "GMitra Plus";
@@ -80,15 +88,18 @@ export function GmitraPlusMembershipSheet({
       ? "MEMBERSHIP EXPIRED"
       : "GMITRA PLUS";
 
+  const planHeadline = headline?.trim() || null;
   const title = active
     ? `${displayName} is active`
-    : expired
-      ? highlightPrice
-        ? `Renew ${displayName} at just ${highlightPrice}`
-        : `Renew ${displayName}`
-      : highlightPrice
-        ? `Get ${displayName} at just ${highlightPrice}`
-        : `Join ${displayName}`;
+    : planHeadline
+      ? planHeadline
+      : expired
+        ? highlightPrice
+          ? `Renew ${displayName} at just ${highlightPrice}`
+          : `Renew ${displayName}`
+        : highlightPrice
+          ? `Get ${displayName} at just ${highlightPrice}`
+          : `Join ${displayName}`;
 
   const body =
     description?.trim() ||
@@ -96,9 +107,11 @@ export function GmitraPlusMembershipSheet({
       ? expiryCountdown
         ? `${expiryCountdown}. Perks apply automatically on every eligible order.`
         : "Your membership perks apply automatically on every eligible order — no coupon needed."
-      : expired
-        ? "Renew now to enjoy unlimited free deliveries and other GatiMitra member benefits."
-        : `Unlock free deliveries and member-only offers with ${displayName} on GatiMitra.`);
+      : planHeadline
+        ? highlightPrice
+          ? `${expired ? "Renew" : "Get"} ${displayName} at just ${highlightPrice}.`
+          : null
+        : null);
 
   const primaryLabel = active ? "Got it" : expired ? "Renew now" : "Join now";
   const primarySub =
@@ -108,11 +121,16 @@ export function GmitraPlusMembershipSheet({
         (highlightPrice ? `Save on every eligible order` : null);
 
   const handlePrimary = () => {
+    if (joining) return;
     if (active) {
       onClose();
       return;
     }
     onClose();
+    if (onJoin) {
+      onJoin();
+      return;
+    }
     if (expired && onRenew) {
       onRenew();
       return;
@@ -134,7 +152,7 @@ export function GmitraPlusMembershipSheet({
         </View>
 
         <AppText style={styles.title}>{title}</AppText>
-        <AppText style={styles.subtitle}>{body}</AppText>
+        {body ? <AppText style={styles.subtitle}>{body}</AppText> : null}
 
         {!active ? (
           <View style={styles.perkPreview}>
@@ -173,7 +191,12 @@ export function GmitraPlusMembershipSheet({
       </View>
 
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-        <TouchableOpacity style={styles.primaryBtn} onPress={handlePrimary} activeOpacity={0.9}>
+        <TouchableOpacity
+          style={[styles.primaryBtn, joining && styles.primaryBtnDisabled]}
+          onPress={handlePrimary}
+          activeOpacity={0.9}
+          disabled={joining}
+        >
           <AppText style={styles.primaryBtnText}>{primaryLabel}</AppText>
           {primarySub ? <AppText style={styles.primaryBtnSub}>{primarySub}</AppText> : null}
         </TouchableOpacity>
@@ -321,6 +344,7 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     backgroundColor: "#fff",
   },
+  primaryBtnDisabled: { opacity: 0.7 },
   primaryBtn: {
     alignItems: "center",
     justifyContent: "center",
