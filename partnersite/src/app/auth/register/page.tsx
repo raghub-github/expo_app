@@ -392,7 +392,7 @@ export default function RegisterPage() {
         setLoading(false);
         return;
       }
-      const result = await requestEmailOTP(em);
+      const result = await requestEmailOTP(em, { forRegistration: true });
       if (!result.success) {
         if (result.error === "EMAIL_RATE_LIMIT_EXCEEDED") {
           setError(OTP_RATE_LIMIT_USER_MESSAGE);
@@ -854,7 +854,7 @@ export default function RegisterPage() {
                           setLoading(false);
                           return;
                         }
-                        const result = await requestEmailOTP(em);
+                        const result = await requestEmailOTP(em, { forRegistration: true });
                         if (!result.success) {
                           if (result.error === "EMAIL_RATE_LIMIT_EXCEEDED") {
                             setError(OTP_RATE_LIMIT_USER_MESSAGE);

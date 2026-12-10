@@ -89,12 +89,53 @@ function toErrorMessage(err: unknown): string {
   return "Something went wrong. Please try again.";
 }
 
-/** Request OTP via email (Supabase). Enable Email in Supabase Dashboard; use 8-digit OTP template. */
-export async function requestEmailOTP(email: string): Promise<AuthResponse> {
+/**
+ * Registration: have the server make sure this email's account exists and is
+ * confirmed, so Supabase sends the 8-digit code email (the one existing users get)
+ * instead of the link-only "Confirm signup" mail. Never blocks the OTP request:
+ * on any failure the caller still asks Supabase for the code.
+ */
+async function prepareRegistrationEmailOtp(email: string): Promise<"ok" | "rate_limited" | "failed"> {
   try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const res = await fetch("/api/auth/prepare-email-otp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email }),
+        signal: controller.signal,
+        cache: "no-store",
+      });
+      if (res.status === 429) return "rate_limited";
+      return res.ok ? "ok" : "failed";
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return "failed";
+  }
+}
+
+/** Request OTP via email (Supabase). Enable Email in Supabase Dashboard; use 8-digit OTP template. */
+export async function requestEmailOTP(
+  email: string,
+  opts: { forRegistration?: boolean } = {}
+): Promise<AuthResponse> {
+  try {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (opts.forRegistration) {
+      const prepared = await prepareRegistrationEmailOtp(normalizedEmail);
+      if (prepared === "rate_limited") {
+        return { success: false, error: "EMAIL_RATE_LIMIT_EXCEEDED" };
+      }
+      if (prepared === "failed") {
+        console.warn("[requestEmailOTP] account prepare failed; requesting OTP anyway");
+      }
+    }
     const supabase = createClient();
     const { data, error } = await supabase.auth.signInWithOtp({
-      email: email.trim().toLowerCase(),
+      email: normalizedEmail,
       options: {
         shouldCreateUser: true,
       },
