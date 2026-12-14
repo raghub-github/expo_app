@@ -14,6 +14,7 @@ import * as Application from "expo-application";
 import { NativeModules, Platform } from "react-native";
 
 import { buildAppHealthPayload, type NativePendingReports } from "@/lib/appHealthPayload";
+import { jsErrorQueue } from "@/lib/jsErrorQueueStore";
 import { api } from "@/services/api";
 
 type GmAppHealthNative = {
@@ -59,17 +60,29 @@ async function readLastSentTs(): Promise<number> {
  * authenticated); unsent reports stay on the device for the next launch.
  */
 export async function reportPendingAppHealth(): Promise<void> {
-  const mod = nativeModule();
-  if (!mod?.getPendingReports || reportInFlight) return;
+  if (reportInFlight) return;
   reportInFlight = true;
   try {
+    const mod = nativeModule();
     const since = await readLastSentTs();
-    const pending = await mod.getPendingReports(since);
-    const built = buildAppHealthPayload(pending, {
-      appVersion: Application.nativeApplicationVersion ?? undefined,
-      buildVersion: Application.nativeBuildVersion ?? undefined,
-      osVersion: String(Platform.Version ?? ""),
-    });
+    let pending: NativePendingReports | null = null;
+    if (mod?.getPendingReports) {
+      try {
+        pending = await mod.getPendingReports(since);
+      } catch {
+        pending = null;
+      }
+    }
+    const queuedJsErrors = await jsErrorQueue.snapshot();
+    const built = buildAppHealthPayload(
+      pending,
+      {
+        appVersion: Application.nativeApplicationVersion ?? undefined,
+        buildVersion: Application.nativeBuildVersion ?? undefined,
+        osVersion: String(Platform.Version ?? ""),
+      },
+      queuedJsErrors
+    );
     if (!built) return;
 
     await api.post("/v1/me/app-health/reports", built.body, {
@@ -86,11 +99,14 @@ export async function reportPendingAppHealth(): Promise<void> {
     }
     if (built.body.javaCrash) {
       try {
-        mod.clearJavaCrash?.();
+        mod?.clearJavaCrash?.();
       } catch {
         // ignore
       }
     }
+    // Drop exactly what was uploaded (the queue holds at most 10, all sent);
+    // errors queued during the upload stay for next launch.
+    await jsErrorQueue.ack(queuedJsErrors);
   } catch {
     // not signed in / offline / server error: keep the evidence for next launch
   } finally {

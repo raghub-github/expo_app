@@ -50,6 +50,14 @@ export type AppHealthExitReason = {
   trace?: string;
 };
 
+export type AppHealthJsError = {
+  timestamp: number;
+  source: string;
+  message: string;
+  stack?: string;
+  fatal?: boolean;
+};
+
 export type AppHealthBody = {
   app: "customer";
   appVersion?: string;
@@ -58,9 +66,11 @@ export type AppHealthBody = {
   device?: string;
   javaCrash: AppHealthJavaCrash | null;
   exitReasons: AppHealthExitReason[];
+  jsErrors: AppHealthJsError[];
 };
 
 const MAX_EXIT_REASONS = 10;
+const MAX_JS_ERRORS = 10;
 
 function clip(v: unknown, max: number): string | undefined {
   if (typeof v !== "string") return undefined;
@@ -122,24 +132,45 @@ export function normalizeExitReason(raw: NativeExitReason | null | undefined): A
   };
 }
 
+export function normalizeJsErrorForUpload(raw: unknown): AppHealthJsError | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const timestamp = finiteNonNeg(r.timestamp);
+  if (timestamp == null) return null;
+  const out: AppHealthJsError = {
+    timestamp,
+    source: clip(r.source, 80) || "unknown",
+    message: clip(r.message, 2_000) || "(no message)",
+  };
+  const stack = clip(r.stack, 8_000);
+  if (stack) out.stack = stack;
+  if (r.fatal === true) out.fatal = true;
+  return out;
+}
+
 /**
  * Returns null when there is nothing to send. `maxExitTs` is the newest exit
  * timestamp included, so the caller only asks for newer ones next launch.
  */
 export function buildAppHealthPayload(
   pending: NativePendingReports | null | undefined,
-  meta: { appVersion?: string; buildVersion?: string; osVersion?: string }
+  meta: { appVersion?: string; buildVersion?: string; osVersion?: string },
+  rawJsErrors: unknown[] = []
 ): { body: AppHealthBody; maxExitTs: number } | null {
-  if (!pending || typeof pending !== "object") return null;
-  const javaCrash = parseJavaCrash(pending.javaCrash);
-  const exitReasons = (Array.isArray(pending.exitReasons) ? pending.exitReasons : [])
+  const native: NativePendingReports = pending && typeof pending === "object" ? pending : {};
+  const javaCrash = parseJavaCrash(native.javaCrash);
+  const jsErrors = (Array.isArray(rawJsErrors) ? rawJsErrors : [])
+    .map(normalizeJsErrorForUpload)
+    .filter((e): e is AppHealthJsError => e != null)
+    .slice(-MAX_JS_ERRORS);
+  const exitReasons = (Array.isArray(native.exitReasons) ? native.exitReasons : [])
     .map(normalizeExitReason)
     .filter((e): e is AppHealthExitReason => e != null)
     .sort((a, b) => b.timestamp - a.timestamp)
     .slice(0, MAX_EXIT_REASONS);
-  if (!javaCrash && exitReasons.length === 0) return null;
+  if (!javaCrash && exitReasons.length === 0 && jsErrors.length === 0) return null;
 
-  const device = [pending.manufacturer, pending.model]
+  const device = [native.manufacturer, native.model]
     .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
     .join(" ")
     .trim();
@@ -153,6 +184,7 @@ export function buildAppHealthPayload(
       device: clip(device, 160) || undefined,
       javaCrash,
       exitReasons,
+      jsErrors,
     },
     maxExitTs,
   };
