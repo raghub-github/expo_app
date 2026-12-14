@@ -151,6 +151,7 @@ import {
 } from "@/lib/device-permissions";
 import { GatiMitraColors } from "@/constants/gatimitra";
 import { HOME_COLD_START_BG, HOME_DARK } from "@/constants/homeDarkTheme";
+import { releaseNativeLaunchBackground, reportPendingAppHealth } from "@/lib/appHealthReporter";
 import { applyHomeStatusBarChrome } from "@/lib/applyHomeStatusBar";
 import { DiscoveryColors } from "@/features/discovery-home/discoveryTheme";
 import { useDiscoveryLayout } from "@/hooks/useDiscoveryLayout";
@@ -415,6 +416,14 @@ export default function RootLayout() {
     endStartupApiGate();
     // Non-blocking map asset warm — must not sit on the dismiss path.
     void resolveMapImageDataUri(resolveNearbyRiderMarkerImage("bike")).catch(() => {});
+    // Android: free the full-screen splash bitmap that otherwise stays behind every
+    // screen for the whole session (~14 MB). The root view paints its own bg by now.
+    setTimeout(() => releaseNativeLaunchBackground(HOME_COLD_START_BG), 1500);
+    // Upload why the previous process died (crash / ANR / low-memory kill), well
+    // after startup so it never competes with Home's first requests.
+    setTimeout(() => {
+      void reportPendingAppHealth();
+    }, 8000);
   }, []);
 
   useEffect(() => {
