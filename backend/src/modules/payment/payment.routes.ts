@@ -12,6 +12,7 @@ import {
   createRazorpayOrder,
   verifyRazorpaySignature,
   verifyRazorpayWebhookSignature,
+  resolveRazorpayWebhookSignedBody,
   getPaymentDetails,
   fetchRazorpayAccountMethods,
   createRazorpayUpiIntent,
@@ -60,6 +61,10 @@ export async function paymentRoutes(app: FastifyInstance) {
         // handler). It has no JWT to present. The auth plugin honors this flag
         // and returns immediately — see backend/src/plugins/auth.ts.
         skipAuth: true,
+        // Razorpay signs the raw bytes — capture them (fastify-raw-body, opt-in
+        // per route). See resolveRazorpayWebhookSignedBody for why the parsed
+        // body cannot be re-serialised for the HMAC.
+        rawBody: true,
       },
     },
     async (req, reply) => {
@@ -69,7 +74,10 @@ export async function paymentRoutes(app: FastifyInstance) {
       const startedAtMs = Date.now();
       const signature = String(req.headers["x-razorpay-signature"] ?? "");
       const payloadObject = (req.body ?? {}) as Record<string, unknown>;
-      const payload = JSON.stringify(payloadObject);
+      const payload = resolveRazorpayWebhookSignedBody(
+        (req as { rawBody?: unknown }).rawBody,
+        payloadObject
+      );
       const event = String(payloadObject.event ?? "");
       const headerEventId = String(req.headers["x-razorpay-event-id"] ?? "");
       const bodyEventId = String(payloadObject.id ?? "");

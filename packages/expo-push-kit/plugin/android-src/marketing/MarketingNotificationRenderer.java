@@ -166,8 +166,18 @@ public final class MarketingNotificationRenderer {
     if (nm == null) return;
     Notification notification = builder.build();
     String tag = nid != null && nid.length() > 0 ? ("gm_mkt_" + nid.replace("-", "").substring(0, Math.min(16, nid.replace("-", "").length()))) : "gm_mkt";
+    // Runs on the main thread, outside handleRemoteMessage's try/catch: an uncaught
+    // throw here (e.g. TransactionTooLargeException for big RemoteViews bitmaps)
+    // would kill the app while the customer is using it.
     new Handler(Looper.getMainLooper())
-        .post(() -> nm.notify(tag, notifId, notification));
+        .post(
+            () -> {
+              try {
+                nm.notify(tag, notifId, notification);
+              } catch (Throwable t) {
+                Log.w(TAG, "notify failed: " + t.getMessage(), t);
+              }
+            });
   }
 
   private static RemoteViews buildCollapsed(

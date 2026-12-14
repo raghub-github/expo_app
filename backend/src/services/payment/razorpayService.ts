@@ -107,6 +107,26 @@ export function verifyRazorpaySignature(
 }
 
 /**
+ * The exact body Razorpay signed. Razorpay HMACs the raw request bytes, so the
+ * webhook route must verify against the raw body captured by fastify-raw-body.
+ *
+ * Re-serialising the parsed body (`JSON.stringify(req.body)`) is NOT equivalent:
+ * Razorpay's encoder escapes `/` as `\/` and non-ASCII (₹, emoji, Hindi store
+ * names) as `\uXXXX`, so any payload containing those never round-trips and the
+ * signature check fails. Prod lost every retry of four captured payments to
+ * this (15 redeliveries each, WEBHOOK_REJECTED_INVALID_SIGNATURE).
+ *
+ * The re-serialised fallback only exists for callers that never registered the
+ * raw-body hook (unit tests injecting a parsed body); it is never used when the
+ * raw body is present.
+ */
+export function resolveRazorpayWebhookSignedBody(rawBody: unknown, parsedBody: unknown): string {
+  if (typeof rawBody === "string" && rawBody.length > 0) return rawBody;
+  if (Buffer.isBuffer(rawBody) && rawBody.length > 0) return rawBody.toString("utf8");
+  return JSON.stringify(parsedBody ?? {});
+}
+
+/**
  * Verify Razorpay webhook signature
  */
 export function verifyRazorpayWebhookSignature(
@@ -121,10 +141,13 @@ export function verifyRazorpayWebhookSignature(
 
   const generatedSignature = crypto
     .createHmac("sha256", env.RAZORPAY_WEBHOOK_SECRET)
-    .update(payload)
+    .update(payload, "utf8")
     .digest("hex");
 
-  return generatedSignature === signature;
+  const expected = Buffer.from(generatedSignature, "utf8");
+  const received = Buffer.from(String(signature ?? ""), "utf8");
+  if (expected.length !== received.length) return false;
+  return crypto.timingSafeEqual(expected, received);
 }
 
 export async function verifyRazorpayPaymentDetails(

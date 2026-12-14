@@ -21,6 +21,7 @@ import { storageRoutes } from "./modules/storage/storage.routes.js";
 import { paymentRoutes } from "./modules/payment/payment.routes.js";
 import { meRoutes } from "./modules/me/me.routes.js";
 import { meWalletRoutes } from "./modules/me/me.wallet.routes.js";
+import { meAppHealthRoutes } from "./modules/me/me.app-health.routes.js";
 import { meLegalConsentRoutes } from "./modules/me/me.legal-consent.routes.js";
 import { supportRoutes } from "./modules/support/support.routes.js";
 import { customerSupportRoutes } from "./modules/customer-support/customer-support.routes.js";
@@ -852,6 +853,7 @@ await app.register(paymentRoutes, { prefix: "/v1/payment" });
 await app.register(meRoutes, { prefix: "/v1/me" });
 await app.register(meLegalConsentRoutes, { prefix: "/v1/me" });
 await app.register(meWalletRoutes, { prefix: "/v1/me" });
+await app.register(meAppHealthRoutes, { prefix: "/v1/me" });
 await app.register(addressRoutes, { prefix: "/v1/me" });
 await app.register(savedPlacesRoutes, { prefix: "/v1/me" });
 const { addressShareMeRoutes, addressSharePublicRoutes } = await import(

@@ -194,9 +194,13 @@ module.exports = {
       // LAST: full-bleed brand windowBackground + immediate A12 splash release.
       // Must run after other style plugins so AppTheme.windowBackground is not overwritten.
       "./plugins/withBrandedNativeSplash.js",
+      // Crash-safe Razorpay native bridge (GmRazorpayCheckout), crash/exit-reason
+      // recorder and splash-bitmap release. See plugins/withGmNativeCore.js.
+      "./plugins/withGmNativeCore.js",
       // Razorpay Native SDK (Standard Checkout — UPI, cards, wallets, netbanking).
-      // react-native-razorpay uses the classic React Native autolinking mechanism —
-      // no dedicated Expo config plugin required. Expo SDK 54 already ships with
+      // react-native-razorpay stays autolinked (CheckoutActivity + manifest); JS
+      // talks to GmRazorpayCheckout first and only falls back to its
+      // RNRazorpayCheckout module on older binaries. Expo SDK 54 already ships with
       // Kotlin 1.9+ and Android minSdk 24 by default, both of which satisfy the
       // Razorpay SDK's build requirements. No expo-build-properties override
       // needed. Earlier attempt with `kotlinVersion: "1.9.25"` here caused the

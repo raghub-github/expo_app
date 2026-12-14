@@ -20,26 +20,25 @@
  * ────────────────────────────────────────────────────────────────────────
  * ALGORITHM: DEFENSE-IN-DEPTH TWO-TIER
  * ────────────────────────────────────────────────────────────────────────
- * Tier 1 — Native SDK (react-native-razorpay@2.3.1)
+ * Tier 1 — Native SDK (Android: GmRazorpayCheckout, the crash-safe bridge
+ *          injected by plugins/withGmNativeCore.js; react-native-razorpay's
+ *          RNRazorpayCheckout only on older binaries. iOS: react-native-razorpay)
  *   • Native bottom-sheet UX (same look as Zomato / Swiggy / any other RN app)
  *   • Handles UPI Intent → GPay/PhonePe/Paytm launch directly, no extra taps
  *   • Handles 3DS card auth in the native web view
- *   • Zero network round-trip for HTML shell (checkout.js loads inside SDK)
- *   • Preferred path — attempted FIRST
+ *   • ALWAYS used when the native module exists — on every payment page.
+ *
+ * Outcome handling (lib/razorpayNativeOutcome.ts):
+ *   success → onSuccess · cancel → onCancel · gateway failure → onFailure
+ *   ("Payment failed" + retry) · method lock rejected → reopen the native sheet
+ *   with all methods · sheet not launchable → one retry, then onFailure ·
+ *   payment id without signature → onUpiAppOpened (confirm via backend).
  *
  * Tier 2 — In-app WebView (react-native-webview + inline HTML shell)
  *   • Runs Razorpay's checkout.js from CDN inside a full-screen react-native-webview
- *   • Result bridge: `window.ReactNativeWebView.postMessage(JSON.stringify(...))`
- *   • Same in-app feel — user never sees Chrome Custom Tab or system browser
- *   • Handles UPI Intent by intercepting `intent://` in onShouldStartLoadWithRequest
- *     and calling Linking.openURL — matches the WIMM reference pattern
- *   • Only activates if the native module fails to load OR RazorpayCheckout.open()
- *     throws a "not registered" / "undefined" error
- *
- * The `useNativeSdk` state starts undefined (untested), becomes true on successful
- * dynamic import, becomes false on ImportError or run-time RN linker error. Once
- * decided, we stay on that tier for the lifetime of the component instance —
- * we never bounce between tiers mid-payment because that would corrupt the UX.
+ *   • ONLY when the native module is genuinely absent (Expo Go). A gateway error
+ *     is never a reason to switch to the web checkout (8d442d39 did that, which
+ *     is why customers saw the web payment page instead of the Android sheet).
  *
  * ────────────────────────────────────────────────────────────────────────
  * WHY LAZY DYNAMIC IMPORT
@@ -86,6 +85,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Constants from "expo-constants";
 import { openUpiApp, upiAppDisplayName } from "@/lib/openUpiApp";
+import { classifyNativeCheckoutResult, type NativeCheckoutOutcome } from "@/lib/razorpayNativeOutcome";
 
 /* -------------------------------------------------------------------- */
 /* Public types (same shape as before — checkout/index.tsx unchanged)   */
@@ -336,39 +336,21 @@ function ensureQrAndUpiId(options: Record<string, unknown>): void {
   options.config = OPEN_CHECKOUT_CONFIG;
 }
 
-function isRazorpayNoMethodError(err: unknown): boolean {
-  const errAny = err as { description?: string; error?: { description?: string } };
-  const desc = String(errAny?.description ?? errAny?.error?.description ?? err ?? "").toLowerCase();
-  return desc.includes("no appropriate payment method") || desc.includes("no payment method");
-}
-
 /* -------------------------------------------------------------------- */
 /* Tier 1 — Native SDK invocation                                       */
 /* -------------------------------------------------------------------- */
 
 /**
- * Try to open the native Razorpay bottom sheet. Returns the payment result on
- * success. Throws a distinguishable error the caller can inspect to decide
- * whether to fall back to WebView or bubble up as a real failure.
- *
- * Error taxonomy (as thrown by react-native-razorpay):
- *   • error.code === 0            → user cancelled (do NOT fall back — user chose)
- *   • error.code === 2            → payment failure at gateway (do NOT fall back)
- *   • error.description contains  → module not linked / not on New Arch
- *       "unregistered" | "undefined method"
- *
- * We only fall back on the "module not available" case. Cancels and gateway
- * failures propagate as their true nature.
+ * Build Standard Checkout options for the native sheet. `checkoutMethod: null`
+ * = open checkout (UPI Intent first, then every enabled method).
  */
-async function openNativeSdk(args: {
+function buildNativeCheckoutOptions(args: {
   orderParams: RazorpayOrderParams;
   prefill: RazorpayPrefill | undefined;
   themeColor: string;
   checkoutMethod?: RazorpayCheckoutMethod | null;
   description?: string;
-  /** Called right before the native sheet is presented, so the RN overlay behind it can update. */
-  onSheetOpening?: () => void;
-}): Promise<RazorpayPaymentResult> {
+}): Record<string, unknown> {
   const options: Record<string, unknown> = {
     key: args.orderParams.keyId,
     order_id: args.orderParams.orderId,
@@ -390,177 +372,132 @@ async function openNativeSdk(args: {
   if (args.checkoutMethod?.method === "upi" && args.checkoutMethod.upiFlow === "qr") {
     throw Object.assign(new Error("UPI QR is handled in-app, not by Razorpay Standard Checkout"), {
       code: "ERR_UPI_QR_IN_APP_ONLY",
-      description: "No appropriate payment method found.",
     });
   }
   applyCheckoutMethod(options, args.checkoutMethod);
   ensureQrAndUpiId(options);
-  if (__DEV__ && args.checkoutMethod?.method) {
+  if (__DEV__) {
     // eslint-disable-next-line no-console
     console.log("[payment] razorpay_checkout_open", {
-      method: args.checkoutMethod.method,
-      upiApp: args.checkoutMethod.upiApp ?? null,
-      wallet: args.checkoutMethod.wallet ?? null,
-      upiFlow: args.checkoutMethod.upiFlow ?? null,
+      method: args.checkoutMethod?.method ?? "open",
+      upiApp: args.checkoutMethod?.upiApp ?? null,
+      wallet: args.checkoutMethod?.wallet ?? null,
+      upiFlow: args.checkoutMethod?.upiFlow ?? null,
       razorpayOrderId: args.orderParams.orderId,
     });
   }
+  return options;
+}
 
-  args.onSheetOpening?.();
+/** Thrown only when the native module is genuinely absent from this binary. */
+type BridgeMissingError = Error & { fallback: true };
 
-  const openOnce = async (opts: Record<string, unknown>) =>
-    Platform.OS === "android" ? openAndroidRazorpay(opts) : openPackagedRazorpay(opts);
+function bridgeMissing(message: string): BridgeMissingError {
+  return Object.assign(new Error(message), { fallback: true as const });
+}
 
-  let data: Record<string, unknown>;
-  try {
-    data = await openOnce(options);
-  } catch (e) {
-    // Collect disabled on account → retry as Intent so user can still pay.
-    if (
-      isRazorpayNoMethodError(e) &&
-      args.checkoutMethod?.method === "upi" &&
-      args.checkoutMethod.upiFlow === "collect"
-    ) {
-      const retryOpts = { ...options };
-      delete retryOpts.config;
-      applyCheckoutMethod(retryOpts, { method: "upi", upiFlow: "intent" });
-      // Locked Intent retry — keep method=upi; do not wipe via open-checkout helper.
-      data = await openOnce(retryOpts);
-    } else {
-      throw e;
+type NativeCheckoutBridge = {
+  kind: "gm" | "legacy" | "package";
+  /** Resolves with the raw gateway result (success OR error). Throws BridgeMissingError only. */
+  open: (options: Record<string, unknown>) => Promise<unknown>;
+};
+
+/**
+ * Android: GmRazorpayCheckout (crash-safe bridge from plugins/withGmNativeCore.js)
+ * first; react-native-razorpay's RNRazorpayCheckout only on binaries built
+ * before that plugin. iOS: the packaged module.
+ */
+function resolveNativeCheckoutBridge(): NativeCheckoutBridge | null {
+  if (Platform.OS === "android") {
+    const gm = NativeModules.GmRazorpayCheckout as
+      | { open?: (opts: Record<string, unknown>) => Promise<unknown> }
+      | undefined;
+    if (gm && typeof gm.open === "function") {
+      return { kind: "gm", open: (opts) => gm.open!(opts) };
     }
+    const legacy = NativeModules.RNRazorpayCheckout as { open?: unknown } | undefined;
+    if (legacy && typeof legacy.open === "function") {
+      return { kind: "legacy", open: openAndroidRazorpayLegacy };
+    }
+    return null;
   }
-
-  return {
-    razorpayPaymentId: String(data.razorpay_payment_id ?? ""),
-    razorpayOrderId: String(data.razorpay_order_id ?? ""),
-    razorpaySignature: String(data.razorpay_signature ?? ""),
-  };
+  return { kind: "package", open: openPackagedRazorpay };
 }
 
 /**
- * Android's react-native-razorpay entry file constructs
- * NativeEventEmitter(NativeModules.RazorpayEventEmitter). That iOS-only module
- * is null on Android, so the import throws and checkout used to fall through
- * to the in-app WebView. The Android activity still emits on the device
- * event emitter, so call the native module directly.
+ * Legacy Android path (react-native-razorpay 2.3.1). Its JS entry constructs
+ * NativeEventEmitter(NativeModules.RazorpayEventEmitter), an iOS-only module, so
+ * call the native module directly and listen on the device event emitter.
+ * Resolves with the success OR error payload; classification happens upstream.
  */
-function openAndroidRazorpay(options: Record<string, unknown>): Promise<{
-  razorpay_payment_id: string;
-  razorpay_order_id: string;
-  razorpay_signature: string;
-}> {
+function openAndroidRazorpayLegacy(options: Record<string, unknown>): Promise<unknown> {
   const native = NativeModules.RNRazorpayCheckout as { open?: (opts: Record<string, unknown>) => void } | undefined;
   if (!native || typeof native.open !== "function") {
-    const err = new Error("razorpay_module_missing");
-    (err as Error & { fallback?: boolean }).fallback = true;
-    throw err;
+    return Promise.reject(bridgeMissing("razorpay_module_missing"));
   }
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     let settled = false;
-    const finish = (fn: () => void) => {
+    const finish = (value: unknown) => {
       if (settled) return;
       settled = true;
       successSub.remove();
       errorSub.remove();
-      fn();
+      resolve(value);
     };
-    const successSub = DeviceEventEmitter.addListener("Razorpay::PAYMENT_SUCCESS", (payload: Record<string, unknown>) => {
-      finish(() =>
-        resolve({
-          razorpay_payment_id: String(payload?.razorpay_payment_id ?? ""),
-          razorpay_order_id: String(payload?.razorpay_order_id ?? ""),
-          razorpay_signature: String(payload?.razorpay_signature ?? ""),
-        })
-      );
+    const successSub = DeviceEventEmitter.addListener("Razorpay::PAYMENT_SUCCESS", (payload: unknown) => {
+      finish(payload);
     });
     const errorSub = DeviceEventEmitter.addListener("Razorpay::PAYMENT_ERROR", (payload: unknown) => {
-      finish(() => reject(payload));
+      finish(payload);
     });
     try {
       native.open!(options);
     } catch (openErr) {
-      finish(() => {
-        const err = new Error("razorpay_module_runtime");
-        (err as Error & { fallback?: boolean; cause?: unknown }).fallback = true;
-        (err as Error & { cause?: unknown }).cause = openErr;
-        reject(err);
+      finish({
+        status: "error",
+        code: -1,
+        reason: "open_failed",
+        description: String((openErr as Error)?.message ?? openErr ?? ""),
       });
     }
   });
 }
 
-function openPackagedRazorpay(options: Record<string, unknown>): Promise<{
-  razorpay_payment_id: string;
-  razorpay_order_id: string;
-  razorpay_signature: string;
-}> {
+async function openPackagedRazorpay(options: Record<string, unknown>): Promise<unknown> {
   let RazorpayCheckoutModule: {
-    open: (opts: Record<string, unknown>) => Promise<{
-      razorpay_payment_id: string;
-      razorpay_order_id: string;
-      razorpay_signature: string;
-    }>;
+    open: (opts: Record<string, unknown>) => Promise<unknown>;
   };
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     RazorpayCheckoutModule = require("react-native-razorpay").default ?? require("react-native-razorpay");
   } catch {
-    const err = new Error("razorpay_module_missing");
-    (err as Error & { fallback?: boolean }).fallback = true;
-    throw err;
+    throw bridgeMissing("razorpay_module_missing");
   }
   if (!RazorpayCheckoutModule || typeof RazorpayCheckoutModule.open !== "function") {
-    const err = new Error("razorpay_module_invalid");
-    (err as Error & { fallback?: boolean }).fallback = true;
-    throw err;
+    throw bridgeMissing("razorpay_module_invalid");
   }
-  return RazorpayCheckoutModule.open(options).catch((rzpErr: unknown) => {
+  try {
+    return await RazorpayCheckoutModule.open(options);
+  } catch (rzpErr) {
     const errAny = rzpErr as {
       code?: number | string;
       description?: string;
       error?: { code?: number | string; description?: string };
     };
-    const desc = String(errAny.description ?? errAny.error?.description ?? rzpErr ?? "").toLowerCase();
-    const codeRaw = errAny.code ?? errAny.error?.code;
-    const code = typeof codeRaw === "string" ? Number(codeRaw) : codeRaw;
-    if (code === 0 || isExplicitUserCancel(rzpErr)) throw rzpErr;
+    const desc = String(errAny?.description ?? errAny?.error?.description ?? rzpErr ?? "").toLowerCase();
+    const codeRaw = errAny?.code ?? errAny?.error?.code;
     const looksLikeLinkerError =
-      desc.includes("unregistered") ||
-      desc.includes("undefined method") ||
-      desc.includes("null is not an object") ||
-      desc.includes("cannot read property") ||
-      desc.includes("native module") ||
-      desc.includes("not linked") ||
-      desc.includes("activity") ||
-      code == null ||
-      Number.isNaN(code as number);
-    if (looksLikeLinkerError) {
-      const err = new Error("razorpay_module_runtime");
-      (err as Error & { fallback?: boolean }).fallback = true;
-      throw err;
-    }
-    throw rzpErr;
-  });
-}
-
-/** Razorpay code 0 = user dismissed the sheet. Anything else may be recoverable via WebView. */
-function isExplicitUserCancel(err: unknown): boolean {
-  const errAny = err as {
-    code?: number | string;
-    description?: string;
-    error?: { code?: number | string; description?: string };
-  };
-  const codeRaw = errAny?.code ?? errAny?.error?.code;
-  const code = typeof codeRaw === "string" ? Number(codeRaw) : codeRaw;
-  if (code === 0) return true;
-  const desc = String(errAny?.description ?? errAny?.error?.description ?? "").toLowerCase();
-  return (
-    desc.includes("user closed") ||
-    desc.includes("user cancelled") ||
-    desc.includes("payment cancelled by user") ||
-    desc.includes("backpressed")
-  );
+      codeRaw == null &&
+      (desc.includes("unregistered") ||
+        desc.includes("undefined method") ||
+        desc.includes("null is not an object") ||
+        desc.includes("cannot read property") ||
+        desc.includes("native module") ||
+        desc.includes("not linked"));
+    if (looksLikeLinkerError) throw bridgeMissing("razorpay_module_runtime");
+    // A real gateway result (cancel / failure) — classified by the caller.
+    return rzpErr;
+  }
 }
 
 /* -------------------------------------------------------------------- */
@@ -1008,44 +945,118 @@ export function RazorpayCheckoutModal({
         })();
       };
 
+      const isStale = () => cancelled || launchGen !== launchGenRef.current;
+
+      const bridge = resolveNativeCheckoutBridge();
+      if (!bridge) {
+        // The native Razorpay module is genuinely not in this binary.
+        await goWebview(checkoutMethod ?? null);
+        return;
+      }
+
+      let primaryOptions: Record<string, unknown>;
       try {
-        const result = await openNativeSdk({
+        primaryOptions = buildNativeCheckoutOptions({
           orderParams,
           prefill,
           themeColor: theme,
           checkoutMethod,
           description,
-          onSheetOpening: () => {
-            if (!nativeOnly) setNativeSheetOpen(true);
-            onNativeSheetOpening?.();
-            startServerConfirmPoll();
-          },
         });
-        if (cancelled || completedRef.current || launchGen !== launchGenRef.current) return;
-        if (!result.razorpayPaymentId || !result.razorpayOrderId || !result.razorpaySignature) {
-          await goWebview(checkoutMethod ?? null);
-          return;
-        }
+      } catch {
+        // Scan-QR is in-app only; the parent never routes it here.
         completedRef.current = true;
-        onSuccess(result);
-      } catch (e) {
-        if (cancelled || launchGen !== launchGenRef.current) return;
-        const errObj = e as Error & {
-          fallback?: boolean;
-          code?: number | string;
-          error?: { code?: number | string };
-        };
-        if (isExplicitUserCancel(e)) {
+        inFlightRef.current = false;
+        failOrCancel();
+        return;
+      }
+
+      let sheetAnnounced = false;
+      const runNative = async (
+        options: Record<string, unknown>
+      ): Promise<NativeCheckoutOutcome | "bridge_missing"> => {
+        if (!sheetAnnounced) {
+          sheetAnnounced = true;
+          if (!nativeOnly) setNativeSheetOpen(true);
+          onNativeSheetOpening?.();
+          startServerConfirmPoll();
+        }
+        try {
+          return classifyNativeCheckoutResult(await bridge.open(options));
+        } catch (e) {
+          if ((e as { fallback?: boolean })?.fallback === true) return "bridge_missing";
+          return classifyNativeCheckoutResult(e);
+        }
+      };
+
+      let outcome = await runNative(primaryOptions);
+      if (isStale()) return;
+
+      // Sheet could not be launched (activity not resumed yet) — one quiet retry.
+      if (outcome !== "bridge_missing" && outcome.kind === "unavailable") {
+        await new Promise((r) => setTimeout(r, 500));
+        if (isStale()) return;
+        outcome = await runNative(primaryOptions);
+        if (isStale()) return;
+      }
+
+      // Checkout rejected the PhonePe / wallet / collect lock on this account or
+      // device: reopen the SAME native sheet with every enabled method.
+      if (outcome !== "bridge_missing" && outcome.kind === "no_method" && checkoutMethod?.method) {
+        outcome = await runNative(
+          buildNativeCheckoutOptions({
+            orderParams,
+            prefill,
+            themeColor: theme,
+            checkoutMethod: null,
+            description,
+          })
+        );
+        if (isStale()) return;
+      }
+
+      if (outcome === "bridge_missing") {
+        await goWebview(checkoutMethod ?? null);
+        return;
+      }
+      inFlightRef.current = false;
+      // The fast-confirm poll may already have finished this attempt.
+      if (completedRef.current) return;
+
+      switch (outcome.kind) {
+        case "success":
+          completedRef.current = true;
+          onSuccess({
+            razorpayPaymentId: outcome.paymentId,
+            razorpayOrderId: outcome.orderId,
+            razorpaySignature: outcome.signature,
+          });
+          return;
+        case "confirm_with_server":
+          // Payment id but no signature: money may have moved. Let the backend
+          // (webhook / reconciler) confirm instead of failing or charging again.
+          if (onUpiAppOpened) {
+            markUpiOpened();
+          } else {
+            completedRef.current = true;
+            failOrCancel();
+          }
+          return;
+        case "cancelled":
           completedRef.current = true;
           schedulePaymentFailure(onCancel);
           return;
-        }
-        // Any recoverable gateway / method error → Standard Checkout WebView.
-        // Loosen hard PhonePe/wallet locks so the customer can still pay.
-        const loosen =
-          isRazorpayNoMethodError(e) &&
-          (checkoutMethod?.upiApp != null || checkoutMethod?.wallet != null);
-        await goWebview(loosen ? { method: "upi", upiFlow: "intent" } : checkoutMethod ?? null);
+        case "superseded":
+          return;
+        default:
+          // Gateway / network / invalid-options failure: "Payment failed" with
+          // retry — never a silent switch to the web checkout.
+          if (__DEV__) {
+            // eslint-disable-next-line no-console
+            console.warn("[payment] native checkout failed", outcome);
+          }
+          completedRef.current = true;
+          failOrCancel();
       }
     })();
 
