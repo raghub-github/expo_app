@@ -47,8 +47,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Failed to fetch stores' }, { status: 500 });
     }
 
-    // Check for pending onboarding progress for this parent
-    const { data: progress, error: progressError } = await supabase
+    // Check for pending onboarding progress for this parent.
+    // Service role: registration progress holds merchant draft data and is
+    // not readable with the public anon key (RLS on, no client policy — 0656).
+    const admin = getSupabaseAdmin();
+    const { data: progress, error: progressError } = await admin
       .from('merchant_store_registration_progress')
       .select('*')
       .eq('parent_id', parent.id)
@@ -61,7 +64,6 @@ export async function POST(req: NextRequest) {
     const internalIds = storeListRaw
       .map((s) => (typeof s.id === 'number' ? s.id : parseInt(String(s.id), 10)))
       .filter((id) => Number.isFinite(id) && id > 0);
-    const admin = getSupabaseAdmin();
     const rejectionByStore =
       internalIds.length > 0
         ? await fetchVerificationRejectionsByStoreIds(admin, internalIds)
