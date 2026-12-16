@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSql } from "@/lib/db/client";
+import { authenticateMerchantStoreForId } from "@/lib/merchant-store-route-auth";
 import { uploadWithKey } from "@/lib/services/r2";
 
 function sanitizeFileName(name: string): string {
@@ -34,6 +35,9 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    const storeAuth = await authenticateMerchantStoreForId(req, storeInternalId);
+    if (!storeAuth.ok) return storeAuth.response;
 
     const formData = await req.formData();
     const file = formData.get("file") as File | null;

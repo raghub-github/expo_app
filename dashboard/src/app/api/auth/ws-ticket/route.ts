@@ -6,9 +6,9 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import {
-  getAuthenticatedApiUser,
-  authFailureResponse,
-} from "@/lib/auth/api-session";
+  orderAuthFailureResponse,
+  requireOrderApiAuth,
+} from "@/lib/auth/require-order-api-auth";
 import { fetchBackendInternal } from "@/lib/backend-internal";
 
 export const dynamic = "force-dynamic";
@@ -21,8 +21,10 @@ type TicketBody = {
 };
 
 export async function POST(request: NextRequest) {
-  const auth = await getAuthenticatedApiUser(request);
-  if (!auth.ok) return authFailureResponse(auth);
+  // Staff with Orders access only: the backend mints this ticket with the admin
+  // role, which streams live rider locations for any order / rider / zone.
+  const auth = await requireOrderApiAuth(request);
+  if (!auth.ok) return orderAuthFailureResponse(auth);
 
   let body: TicketBody = {};
   try {

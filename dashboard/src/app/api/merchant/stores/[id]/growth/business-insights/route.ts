@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSql } from "@/lib/db/client";
+import { authenticateMerchantStoreForId } from "@/lib/merchant-store-route-auth";
 import { buildGrowthBusinessInsights } from "@/lib/merchant-growth/growth-business-insights";
 
 export const runtime = "nodejs";
@@ -15,6 +16,9 @@ export async function GET(req: NextRequest, ctx: RouteCtx) {
     if (!Number.isFinite(storeId) || storeId <= 0) {
       return NextResponse.json({ error: "Invalid store id" }, { status: 400 });
     }
+
+    const storeAuth = await authenticateMerchantStoreForId(req, storeId);
+    if (!storeAuth.ok) return storeAuth.response;
 
     const raw = req.nextUrl.searchParams.get("period")?.toLowerCase() ?? "week";
     const period = ["today", "yesterday", "week", "month", "alltime"].includes(raw) ? raw : "week";
