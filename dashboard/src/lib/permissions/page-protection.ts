@@ -11,13 +11,8 @@
  */
 
 import { redirect } from "next/navigation";
-import { cookies } from "next/headers";
 import { resolveSupabaseUser } from "@/lib/auth/resolve-supabase-user";
-import {
-  peekDashboardIdentity,
-  rememberDashboardIdentity,
-  DASHBOARD_IDENTITY_EMAIL_COOKIE,
-} from "../auth/auth-identity-cache";
+import { peekDashboardIdentity } from "../auth/auth-identity-cache";
 import {
   isNetworkOrTransientError,
   isRefreshTokenAlreadyUsed,
@@ -53,25 +48,10 @@ async function getAuthenticatedUser() {
     if (typeof user.email === "string" && user.email.includes("@")) {
       return { user, error };
     }
-    const cached = peekDashboardIdentity(user.id);
-    let email = cached?.email;
-    if (!email) {
-      try {
-        const store = await cookies();
-        const v = store.get(DASHBOARD_IDENTITY_EMAIL_COOKIE)?.value?.trim().toLowerCase();
-        if (v?.includes("@")) email = v;
-      } catch {
-        /* cookies() can throw outside a request */
-      }
-    }
+    // Server-side identity cache only. The gm_auth_email cookie is client-settable
+    // and must never supply the email (identity) of a verified email-less account.
+    const email = peekDashboardIdentity(user.id)?.email;
     if (!email) return { user, error };
-    if (!cached?.email) {
-      rememberDashboardIdentity(user.id, {
-        email,
-        systemUserNumericId: 0,
-        primaryRole: "",
-      });
-    }
     return { user: { ...user, email }, error };
   } catch (err) {
     rethrowIfNextControlFlow(err);

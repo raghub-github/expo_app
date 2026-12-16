@@ -11,6 +11,7 @@ import {
   signOutIfSessionDead,
 } from "@/lib/auth/session-errors";
 import { readCookieAccessSession } from "@/lib/auth/read-cookie-access-session";
+import { checkCookieSession } from "@/lib/auth/verify-access-token";
 
 const maxGetUserAttempts = 3;
 const retryDelaysMs = [800, 1600];
@@ -24,13 +25,20 @@ export async function GET(request: NextRequest) {
       getAll: () => cookieStore.getAll(),
     });
 
-    let user: { id: string; email?: string; [key: string]: unknown } | null = cookieSession?.user?.id
-      ? {
-          ...cookieSession.user,
-          id: cookieSession.user.id,
-          email: cookieSession.user.email,
-        }
-      : null;
+    // Identity only from a signature-verified cookie token — never the cookie's
+    // `user` JSON. A token this project did not sign is rejected locally (not
+    // forwarded to Supabase Auth).
+    const cookieCheck = await checkCookieSession(cookieSession);
+    if (cookieCheck?.status === "invalid") {
+      return NextResponse.json(
+        { success: false, error: "Not authenticated", code: "SESSION_REQUIRED" },
+        { status: 401 }
+      );
+    }
+    let user: { id: string; email?: string; [key: string]: unknown } | null =
+      cookieCheck?.status === "valid"
+        ? { ...cookieCheck.user, id: cookieCheck.user.id, email: cookieCheck.user.email }
+        : null;
     let userError: unknown = null;
 
     if (!user) {

@@ -12,13 +12,9 @@ import {
 import {
   hasSupabaseAuthCookies,
   parseCookieHeaderPairs,
-  readCookieAccessSession,
 } from "@/lib/auth/read-cookie-access-session";
-import {
-  peekDashboardIdentity,
-  rememberDashboardIdentity,
-  DASHBOARD_IDENTITY_EMAIL_COOKIE,
-} from "@/lib/auth/auth-identity-cache";
+import { readVerifiedCookieUser } from "@/lib/auth/verify-access-token";
+import { peekDashboardIdentity } from "@/lib/auth/auth-identity-cache";
 
 export type ApiAuthFailure =
   | { ok: false; status: 401; body: { success: false; error: string; code: string } }
@@ -32,28 +28,17 @@ export type ApiAuthSuccess = {
   supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>;
 };
 
-function identityEmailFromCookies(
-  reader: { get: (name: string) => { value: string } | undefined } | null | undefined
-): string | undefined {
-  const raw = reader?.get(DASHBOARD_IDENTITY_EMAIL_COOKIE)?.value?.trim().toLowerCase();
-  return raw?.includes("@") ? raw : undefined;
-}
-
-function withDashboardEmail(user: User, cookieEmail?: string): User {
+/**
+ * Fill a missing email from the SERVER-side identity cache only (written after a
+ * DB-resolved login). The gm_auth_email cookie is client-settable: pairing it
+ * with any verified email-less account would otherwise impersonate an admin.
+ */
+function withDashboardEmail(user: User): User {
   if (typeof user.email === "string" && user.email.includes("@")) {
     return user;
   }
-  const cached = peekDashboardIdentity(user.id);
-  const email = cached?.email || cookieEmail;
-  if (!email) return user;
-  if (!cached?.email) {
-    rememberDashboardIdentity(user.id, {
-      email,
-      systemUserNumericId: 0,
-      primaryRole: "",
-    });
-  }
-  return { ...user, email };
+  const email = peekDashboardIdentity(user.id)?.email;
+  return email ? { ...user, email } : user;
 }
 export type ApiAuthRequest = Pick<NextRequest, "signal"> &
   Partial<Pick<NextRequest, "cookies" | "headers">>;
@@ -101,13 +86,13 @@ function cookieReaderFromRequest(request?: ApiAuthRequest) {
   }
 }
 
-function userFromCookieReader(
+async function userFromCookieReader(
   cookieReader: ReturnType<typeof cookieReaderFromRequest>
-): User | null {
+): Promise<User | null> {
   if (!cookieReader) return null;
-  // Identity comes ONLY from this request's own cookie — never a shared cache.
-  const session = readCookieAccessSession(cookieReader);
-  return session?.user?.id ? session.user : null;
+  // Identity comes ONLY from this request's own cookie — never a shared cache —
+  // and only once its access token's signature is verified.
+  return readVerifiedCookieUser(cookieReader);
 }
 
 function serviceUnavailableFailure(): ApiAuthFailure {
@@ -136,13 +121,12 @@ async function recoverUserFromCookieRace(
     if (!reader || !hasSupabaseAuthCookies(reader)) {
       reader = (await cookieReaderFromNextHeaders()) ?? reader;
     }
-    const cookieEmail = identityEmailFromCookies(reader);
-    const fromCookie = userFromCookieReader(reader);
+    const fromCookie = await userFromCookieReader(reader);
     if (fromCookie?.id) {
       const supabase = await createServerSupabaseClient();
       return {
         ok: true,
-        user: withDashboardEmail(fromCookie, cookieEmail),
+        user: withDashboardEmail(fromCookie),
         supabase,
       };
     }
@@ -198,13 +182,12 @@ export async function getAuthenticatedApiUser(
     cookieReader = (await cookieReaderFromNextHeaders()) ?? cookieReader;
   }
 
-  const cookieEmailEarly = identityEmailFromCookies(cookieReader);
-  const earlyCookieUser = userFromCookieReader(cookieReader);
+  const earlyCookieUser = await userFromCookieReader(cookieReader);
   if (earlyCookieUser?.id) {
     const supabase = await createServerSupabaseClient();
     return {
       ok: true,
-      user: withDashboardEmail(earlyCookieUser, cookieEmailEarly),
+      user: withDashboardEmail(earlyCookieUser),
       supabase,
     };
   }
@@ -224,23 +207,22 @@ export async function getAuthenticatedApiUser(
   }
 
   const { user, error: userError, supabase } = resolved;
-  const cookieEmail = identityEmailFromCookies(cookieReader);
 
   // Cookie/JWT may omit email while still identifying the user — prefer id.
   // Requiring email alone caused intermittent 401s under parallel store loads.
   if (user?.id) {
-    return { ok: true, user: withDashboardEmail(user, cookieEmail), supabase };
+    return { ok: true, user: withDashboardEmail(user), supabase };
   }
 
   const hasSbCookies = cookieReader ? hasSupabaseAuthCookies(cookieReader) : false;
-  // ONLY this request's own cookie identity is a valid fallback — never a
-  // process-global "last resolved user" (that leaked identity across admins).
-  const cookieFallbackUser = userFromCookieReader(cookieReader);
+  // ONLY this request's own VERIFIED cookie identity is a valid fallback — never
+  // a process-global "last resolved user" (that leaked identity across admins).
+  const cookieFallbackUser = await userFromCookieReader(cookieReader);
 
   const succeedWithFallback = (fallbackUser: User) =>
     ({
       ok: true as const,
-      user: withDashboardEmail(fallbackUser, cookieEmail),
+      user: withDashboardEmail(fallbackUser),
       supabase,
     });
 

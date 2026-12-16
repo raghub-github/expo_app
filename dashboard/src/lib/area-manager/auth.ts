@@ -12,16 +12,12 @@ import { isSuperAdmin } from "@/lib/permissions/engine";
 import type { NextRequest } from "next/server";
 import { getAuthenticatedApiUser, authFailureResponse } from "@/lib/auth/api-session";
 import { getAuthUserSafe } from "@/lib/auth/resolve-supabase-user";
-import {
-  DASHBOARD_IDENTITY_EMAIL_COOKIE,
-  peekDashboardIdentity,
-  rememberDashboardIdentity,
-} from "@/lib/auth/auth-identity-cache";
+import { peekDashboardIdentity } from "@/lib/auth/auth-identity-cache";
 import {
   isNetworkOrTransientError,
   isTimeoutOrAbortError,
 } from "@/lib/auth/session-errors";
-import { cookies, headers } from "next/headers";
+import { headers } from "next/headers";
 
 export type ManagerType = "MERCHANT" | "RIDER";
 
@@ -73,36 +69,10 @@ async function resolveDashboardEmail(user: {
 }): Promise<string | undefined> {
   const direct = user.email?.trim();
   if (direct?.includes("@")) return direct;
+  // Server-side identity cache only. The gm_auth_email cookie is client-settable
+  // and must never supply the email (identity) of a verified email-less account.
   const cached = peekDashboardIdentity(user.id)?.email?.trim();
   if (cached?.includes("@")) return cached;
-  let fromCookie = "";
-  try {
-    fromCookie =
-      (await cookies()).get(DASHBOARD_IDENTITY_EMAIL_COOKIE)?.value?.trim().toLowerCase() ?? "";
-  } catch {
-    fromCookie = "";
-  }
-  if (!fromCookie.includes("@")) {
-    try {
-      const header = (await headers()).get("cookie") ?? "";
-      const match = header.match(
-        new RegExp(`(?:^|;\\s*)${DASHBOARD_IDENTITY_EMAIL_COOKIE}=([^;]+)`, "i")
-      );
-      if (match?.[1]) {
-        fromCookie = decodeURIComponent(match[1]).trim().toLowerCase();
-      }
-    } catch {
-      fromCookie = "";
-    }
-  }
-  if (fromCookie.includes("@")) {
-    rememberDashboardIdentity(user.id, {
-      email: fromCookie,
-      systemUserNumericId: 0,
-      primaryRole: "",
-    });
-    return fromCookie;
-  }
   return undefined;
 }
 
