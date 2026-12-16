@@ -21,6 +21,7 @@ import {
   isNetworkOrTransientError,
   isRefreshTokenAlreadyUsed,
 } from "@/lib/auth/session-errors";
+import { verifyPartnerAccessToken } from "@/lib/auth/verify-access-token";
 
 export type PartnerAuthUser = {
   id: string;
@@ -48,18 +49,23 @@ function fromUserLike(u: {
   };
 }
 
+/**
+ * Identity from the session cookie — only after the access token's signature is
+ * verified. The cookie's `user` JSON and unverified JWT claims are attacker
+ * controlled, so they are never used for identity.
+ */
 async function readCookieUser(reader?: CookieReader | null): Promise<PartnerAuthUser | null> {
   if (reader) {
-    const fromRequest = fromUserLike(readCookieAccessSession(reader)?.user);
-    if (fromRequest) return fromRequest;
+    const verified = await verifyPartnerAccessToken(readCookieAccessSession(reader)?.accessToken);
+    if (verified) return verified;
   }
   try {
     const store = await cookies();
-    return fromUserLike(
+    return await verifyPartnerAccessToken(
       readCookieAccessSession({
         get: (name) => store.get(name),
         getAll: () => store.getAll(),
-      })?.user
+      })?.accessToken
     );
   } catch {
     return null;
