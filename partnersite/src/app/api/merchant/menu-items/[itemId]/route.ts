@@ -5,6 +5,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { assertStoreAccess } from "@/lib/auth/assert-store-access";
+import { assertStorePermission } from "@/lib/auth/assert-store-permission";
+import { partnerCanEditMenuDetails } from "@/lib/auth/merchant-staff-permissions";
+import { deleteFromR2 } from "@/lib/r2";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co";
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "placeholder-service-role-key";
@@ -66,4 +69,89 @@ export async function GET(
     ...item,
     images: deduped,
   });
+}
+
+/**
+ * DELETE /api/merchant/menu-items/[itemId]?storeId=XXX
+ * [itemId] is the numeric id or the public item_id (never numeric).
+ * Same rule as the backend (merchant-menu.service deleteItem):
+ *   - APPROVED item → soft delete (is_deleted = true, images kept for history)
+ *   - otherwise     → hard delete the item + its image rows; R2 objects best-effort
+ * Replaces a browser-side delete that RLS silently turned into a no-op.
+ */
+export async function DELETE(
+  req: NextRequest,
+  { params }: { params: Promise<{ itemId: string }> },
+) {
+  try {
+    const storeId = req.nextUrl.searchParams.get("storeId");
+    const access = await assertStorePermission(
+      storeId,
+      partnerCanEditMenuDetails,
+      "Staff can mark items in or out of stock, but cannot delete menu items.",
+    );
+    if (!access.ok) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
+    }
+
+    const rawId = decodeURIComponent((await params).itemId ?? "").trim();
+    if (!rawId) return NextResponse.json({ error: "Invalid item id" }, { status: 400 });
+    const lookup = supabase
+      .from("merchant_menu_items")
+      .select("id, approval_status")
+      .eq("store_id", access.storeIdNum);
+    const { data: item, error: itemErr } = await (/^\d+$/.test(rawId)
+      ? lookup.eq("id", Number(rawId))
+      : lookup.eq("item_id", rawId)
+    ).maybeSingle();
+    if (itemErr) {
+      console.error("[menu-items DELETE] lookup", itemErr.message);
+      return NextResponse.json({ error: "Could not delete item" }, { status: 500 });
+    }
+    if (!item) return NextResponse.json({ error: "Item not found" }, { status: 404 });
+
+    const menuItemId = Number(item.id);
+    if (String(item.approval_status ?? "").toUpperCase() === "APPROVED") {
+      const { error } = await supabase
+        .from("merchant_menu_items")
+        .update({ is_deleted: true, updated_at: new Date().toISOString() })
+        .eq("id", menuItemId)
+        .eq("store_id", access.storeIdNum);
+      if (error) {
+        console.error("[menu-items DELETE] soft", error.message);
+        return NextResponse.json({ error: "Could not delete item" }, { status: 500 });
+      }
+      return NextResponse.json({ ok: true, mode: "soft" });
+    }
+
+    const { data: images } = await supabase
+      .from("merchant_menu_item_images")
+      .select("id, r2_key")
+      .eq("menu_item_id", menuItemId);
+    const { error: imgDelErr } = await supabase
+      .from("merchant_menu_item_images")
+      .delete()
+      .eq("menu_item_id", menuItemId);
+    if (imgDelErr) {
+      console.error("[menu-items DELETE] images", imgDelErr.message);
+      return NextResponse.json({ error: "Could not delete item" }, { status: 500 });
+    }
+    const { error: delErr } = await supabase
+      .from("merchant_menu_items")
+      .delete()
+      .eq("id", menuItemId)
+      .eq("store_id", access.storeIdNum);
+    if (delErr) {
+      console.error("[menu-items DELETE] hard", delErr.message);
+      return NextResponse.json({ error: "Could not delete item" }, { status: 500 });
+    }
+    const keys = (images ?? [])
+      .map((img: { r2_key?: string | null }) => img.r2_key)
+      .filter((k): k is string => typeof k === "string" && k.length > 0);
+    await Promise.all(keys.map((k) => deleteFromR2(k).catch(() => undefined)));
+    return NextResponse.json({ ok: true, mode: "hard" });
+  } catch (e) {
+    console.error("[menu-items DELETE]", e);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
 }

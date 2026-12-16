@@ -52,37 +52,30 @@ export const fetchMenuCategories = async (storeId: string) => {
   }
 };
 
+// Category writes go through /api/merchant/menu-categories (store access + menu-edit
+// permission checked server-side). The browser never writes merchant_menu_categories.
+async function menuCategoryApi(method: 'POST' | 'PATCH' | 'DELETE', init: { query?: string; body?: unknown }) {
+  const res = await fetch(`/api/merchant/menu-categories${init.query ?? ''}`, {
+    method,
+    credentials: 'include',
+    headers: init.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+  });
+  const json = (await res.json().catch(() => null)) as { category?: unknown; error?: string } | null;
+  return { ok: res.ok, status: res.status, json };
+}
+
 // Create a new menu category
 export const createMenuCategory = async (storeId: string, category: any) => {
   try {
-    // Get store's internal ID (bigint) from store_id (text)
-    const { data: storeData, error: storeError } = await supabase
-      .from('merchant_stores')
-      .select('id')
-      .eq('store_id', storeId)
-      .single();
-    if (storeError || !storeData) {
-      throw new Error('Store not found');
+    const { ok, json } = await menuCategoryApi('POST', { body: { ...category, storeId } });
+    if (!ok) {
+      console.error('Error creating menu category:', json?.error);
+      return null;
     }
-    const payload = {
-      ...category,
-      store_id: storeData.id,
-    };
-    const { data, error } = await supabase
-      .from('merchant_menu_categories')
-      .insert([payload])
-      .select()
-      .single();
-    if (error) {
-      console.error('Error creating menu category:', {
-        error,
-        payload,
-      });
-      throw error;
-    }
-    return data;
+    return (json?.category as any) ?? null;
   } catch (error) {
-    console.error('Error creating menu category (outer catch):', error);
+    console.error('Error creating menu category:', error);
     return null;
   }
 };
@@ -90,55 +83,24 @@ export const createMenuCategory = async (storeId: string, category: any) => {
 // Update a menu category by id
 export const updateMenuCategory = async (categoryId: number, updates: any) => {
   try {
-    const { data, error } = await supabase
-      .from('merchant_menu_categories')
-      .update({ ...updates, updated_at: new Date().toISOString() })
-      .eq('id', categoryId)
-      .select()
-      .single();
-    if (error) throw error;
-    return data;
+    const { ok, json } = await menuCategoryApi('PATCH', { body: { ...updates, id: categoryId } });
+    if (!ok) {
+      console.error('Error updating menu category:', json?.error);
+      return null;
+    }
+    return (json?.category as any) ?? null;
   } catch (error) {
     console.error('Error updating menu category:', error);
     return null;
   }
 };
 
-// Soft-delete a menu category (aligns with backend: block if items or live subcategories exist)
+// Soft-delete a menu category (server blocks it while live subcategories or items exist)
 export const deleteMenuCategory = async (categoryId: number) => {
   try {
-    const { data: cat, error: catErr } = await supabaseAdmin
-      .from('merchant_menu_categories')
-      .select('id, store_id')
-      .eq('id', categoryId)
-      .maybeSingle();
-    if (catErr || !cat) return false;
-
-    const { count: subCount, error: subErr } = await supabaseAdmin
-      .from('merchant_menu_categories')
-      .select('id', { count: 'exact', head: true })
-      .eq('parent_category_id', categoryId)
-      .eq('store_id', cat.store_id)
-      .or('is_deleted.is.null,is_deleted.eq.false');
-    if (subErr) throw subErr;
-    if ((subCount ?? 0) > 0) return false;
-
-    const { count: itemCount, error: itemErr } = await supabaseAdmin
-      .from('merchant_menu_items')
-      .select('id', { count: 'exact', head: true })
-      .eq('category_id', categoryId)
-      .eq('store_id', cat.store_id)
-      .or('is_deleted.is.null,is_deleted.eq.false');
-    if (itemErr) throw itemErr;
-    if ((itemCount ?? 0) > 0) return false;
-
-    const { error } = await supabaseAdmin
-      .from('merchant_menu_categories')
-      .update({ is_deleted: true, updated_at: new Date().toISOString() })
-      .eq('id', categoryId)
-      .eq('store_id', cat.store_id);
-    if (error) throw error;
-    return true;
+    const { ok, json } = await menuCategoryApi('DELETE', { query: `?id=${encodeURIComponent(String(categoryId))}` });
+    if (!ok) console.error('Error deleting menu category:', json?.error);
+    return ok;
   } catch (error) {
     console.error('Error deleting menu category:', error);
     return false;
@@ -339,45 +301,29 @@ export const registerStore = async (store: Partial<MerchantStore>): Promise<{ da
   }
 }
 
+/**
+ * Save merchant-editable store profile fields via PATCH /api/merchant/store-info
+ * (session + store access + role + field allowlist enforced server-side).
+ */
 export const updateStoreInfo = async (storeId: string, updates: Partial<MerchantStore>): Promise<boolean> => {
   try {
-    // Only allow fields that exist in the DB schema
-    const allowedFields = [
-      'store_name', 'store_display_name', 'store_description', 'store_email', 'store_phones',
-      'full_address', 'landmark', 'city', 'state', 'postal_code', 'country', 'latitude', 'longitude',
-      'logo_url', 'banner_url', 'gallery_images', 'cuisine_types', 'food_categories',
-      'avg_preparation_time_minutes', 'min_order_amount', 'delivery_radius_km', 'is_pure_veg',
-      'accepts_online_payment', 'accepts_cash', 'status', 'approval_status', 'approval_reason',
-      'approved_by', 'approved_at', 'rejected_reason', 'current_onboarding_step', 'onboarding_completed',
-      'onboarding_completed_at', 'is_active', 'is_accepting_orders', 'is_available', 'last_activity_at',
-      'deleted_at', 'deleted_by', 'delist_reason', 'delisted_at', 'created_by', 'updated_by',
-      'store_type', 'operational_status', 'parent_merchant_id', 'am_name', 'am_mobile', 'am_email', 'owner_name',
-      'gst_number', 'pan_number', 'aadhar_number', 'fssai_number', 'bank_account_holder', 'bank_account_number', 'bank_ifsc', 'bank_name'
-    ];
-    const sanitized: Record<string, any> = {};
-    const updatesObj = updates as Record<string, any>;
-    for (const key of allowedFields) {
-      if (Object.prototype.hasOwnProperty.call(updatesObj, key)) {
-        // Remove undefined values, but allow null for nullable fields
-        if (updatesObj[key] !== undefined) {
-          sanitized[key] = updatesObj[key];
-        }
-      }
+    const res = await fetch('/api/merchant/store-info', {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ storeId, updates }),
+    });
+    if (!res.ok) {
+      const json = (await res.json().catch(() => null)) as { error?: string } | null;
+      console.error('Error updating store info:', json?.error ?? res.status);
+      return false;
     }
-    sanitized.updated_at = new Date().toISOString();
-    const { error } = await supabaseAdmin
-      .from('merchant_stores')
-      .update(sanitized)
-      .eq('store_id', storeId);
-    if (error) throw error;
     return true;
-  } catch (error: any) {
-    const msg = error?.message ?? (typeof error === 'string' ? error : 'Unknown error');
-    const code = error?.code ?? error?.details;
-    console.error('Error updating store:', msg, code ? String(code) : '', error?.details ?? '');
+  } catch (error) {
+    console.error('Error updating store info:', error);
     return false;
   }
-}
+};
 
 const OPERATING_DAY_KEYS = [
   { key: 'monday', label: 'Monday' },
@@ -1030,25 +976,19 @@ export const updateMenuItemStock = async (itemId: string, inStock: boolean) => {
   }
 }
 
-export const deleteMenuItem = async (itemId: string) => {
-  try {
-    // No image_url to fetch/delete
-
-    // Delete from database
-    const { error } = await supabase
-      .from('merchant_menu_items')
-      .delete()
-      .eq('item_id', itemId);
-
-    if (error) {
-      throw new Error(error.message || 'Failed to delete item');
-    }
-
-    return true;
-  } catch (error: any) {
-    console.error('Error deleting menu item:', error.message);
-    throw error;
+/** Delete via the server (store access + menu-edit permission; soft delete for approved items). */
+export const deleteMenuItem = async (itemId: string, storeId: string) => {
+  const res = await fetch(
+    `/api/merchant/menu-items/${encodeURIComponent(itemId)}?storeId=${encodeURIComponent(storeId)}`,
+    { method: 'DELETE', credentials: 'include' }
+  );
+  if (!res.ok) {
+    const json = (await res.json().catch(() => null)) as { error?: string } | null;
+    const message = json?.error || 'Failed to delete item';
+    console.error('Error deleting menu item:', message);
+    throw new Error(message);
   }
+  return true;
 }
 
 /** Fetch all menu items for a store (management view – includes inactive) */
@@ -1754,32 +1694,25 @@ export const fetchStoreDocuments = async (storeId: number) => {
   return data?.[0] || null; // Return single document record
 };
 
-// Fetch bank accounts for a store
-export const fetchStoreBankAccounts = async (storeId: number) => {
+// Fetch bank accounts for a store (server route: store access is checked there;
+// account rows are not readable from the browser).
+export const fetchStoreBankAccounts = async (publicStoreId: string) => {
   try {
-    if (!storeId || isNaN(storeId)) {
-      console.error('Invalid store_id:', storeId);
+    const sid = String(publicStoreId || '').trim();
+    if (!sid) return [];
+    const res = await fetch(`/api/merchant/bank-accounts?storeId=${encodeURIComponent(sid)}`, {
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const json = (await res.json().catch(() => null)) as { accounts?: any[]; error?: string } | null;
+    if (!res.ok || !Array.isArray(json?.accounts)) {
+      console.error('Error fetching bank accounts:', json?.error || res.status);
       return [];
     }
-
-    // First try with is_active filter
-    let query = supabase
-      .from('merchant_store_bank_accounts')
-      .select('*')
-      .eq('store_id', storeId)
-      .order('is_primary', { ascending: false })
-      .order('created_at', { ascending: false });
-
-    const { data, error } = await query;
-
-    if (error) {
-      console.error('Error fetching bank accounts:', error);
-      return [];
-    }
-
-    // Filter active accounts in memory (more reliable)
-    const activeAccounts = (data || []).filter(acc => acc.is_active !== false);
-    return activeAccounts.length > 0 ? activeAccounts : (data || []);
+    const data = json.accounts;
+    // Prefer active accounts; fall back to all rows (same as before).
+    const activeAccounts = data.filter((acc) => acc.is_active !== false);
+    return activeAccounts.length > 0 ? activeAccounts : data;
   } catch (err) {
     console.error('Exception fetching bank accounts:', err);
     return [];
