@@ -1,3 +1,4 @@
+import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
@@ -60,6 +61,8 @@ export async function POST(req: NextRequest) {
   if (!store_id) {
     return NextResponse.json({ error: 'store_id is required' }, { status: 400 });
   }
+  const storeAccess = await assertStoreAccess(String(store_id));
+  if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
   let userEmail = updated_by_email;
   if (!userEmail) {

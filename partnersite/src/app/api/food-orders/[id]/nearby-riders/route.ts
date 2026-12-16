@@ -1,3 +1,4 @@
+import { assertFoodOrderAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { fetchNearbyDispatchRidersForOrderCore } from '@/lib/fetch-nearby-dispatch-riders';
@@ -22,6 +23,8 @@ export async function GET(
     if (Number.isNaN(ordersFoodId)) {
       return NextResponse.json({ error: 'Invalid order id' }, { status: 400 });
     }
+    const storeAccess = await assertFoodOrderAccess(ordersFoodId);
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
     const db = getSupabase();
     const { data: foodOrder, error: foodErr } = await db

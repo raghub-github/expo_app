@@ -12,6 +12,7 @@ import { isValidPartnerStoreId } from '@/lib/partner-store-id-shared'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { client as pgClient } from '@/lib/drizzle'
 import { cookies } from 'next/headers'
+import { NextResponse } from 'next/server'
 
 // Lazy singleton — building this at module load fails during `next build`'s
 // "Collecting page data" pass because process.env.NEXT_PUBLIC_SUPABASE_URL is
@@ -108,7 +109,7 @@ async function findSystemUserOverride(
   }
 }
 
-async function resolveAuthenticatedUser(): Promise<
+export async function resolveAuthenticatedUser(): Promise<
   | { ok: true; user: { id: string; email?: string | null; phone?: string | null } }
   | { ok: false; error: string; status: number }
 > {
@@ -126,6 +127,62 @@ async function resolveAuthenticatedUser(): Promise<
     resolved.error,
   );
   return { ok: false, error: mapped.error, status: mapped.status };
+}
+
+/**
+ * Same as assertStoreAccess, but also accepts the internal merchant_stores.id
+ * (some legacy routes take either). Public codes are never purely numeric.
+ */
+export async function assertStoreAccessByAnyId(
+  storeParam: string | number | null | undefined
+): Promise<AssertStoreResult> {
+  const raw = String(storeParam ?? '').trim()
+  if (/^\d+$/.test(raw)) {
+    const { data, error } = await getSupabase()
+      .from('merchant_stores')
+      .select('store_id')
+      .eq('id', Number(raw))
+      .maybeSingle()
+    if (error) return { ok: false, error: 'Store lookup failed', status: 500 }
+    if (!data?.store_id) return { ok: false, error: 'Store not found', status: 404 }
+    return assertStoreAccess(String(data.store_id))
+  }
+  return assertStoreAccess(raw || null)
+}
+
+/** Access to the store that owns orders_food.id = ordersFoodId. */
+export async function assertFoodOrderAccess(ordersFoodId: number): Promise<AssertStoreResult> {
+  if (!Number.isFinite(ordersFoodId) || ordersFoodId < 1) {
+    return { ok: false, error: 'Invalid order id', status: 400 }
+  }
+  const { data, error } = await getSupabase()
+    .from('orders_food')
+    .select('merchant_store_id')
+    .eq('id', ordersFoodId)
+    .maybeSingle()
+  if (error) return { ok: false, error: 'Order lookup failed', status: 500 }
+  if (data?.merchant_store_id == null) return { ok: false, error: 'Order not found', status: 404 }
+  return assertStoreAccessByAnyId(Number(data.merchant_store_id))
+}
+
+/** Access to the store that owns orders_core.id = coreOrderId. */
+export async function assertCoreOrderAccess(coreOrderId: number): Promise<AssertStoreResult> {
+  if (!Number.isFinite(coreOrderId) || coreOrderId < 1) {
+    return { ok: false, error: 'Invalid order id', status: 400 }
+  }
+  const { data, error } = await getSupabase()
+    .from('orders_core')
+    .select('merchant_store_id')
+    .eq('id', coreOrderId)
+    .maybeSingle()
+  if (error) return { ok: false, error: 'Order lookup failed', status: 500 }
+  if (data?.merchant_store_id == null) return { ok: false, error: 'Order not found', status: 404 }
+  return assertStoreAccessByAnyId(Number(data.merchant_store_id))
+}
+
+/** JSON error response for a failed store-access check. */
+export function storeAccessDeniedResponse(result: { error: string; status: number }): NextResponse {
+  return NextResponse.json({ success: false, error: result.error }, { status: result.status })
 }
 
 export async function assertStoreAccess(storeIdParam: string | null): Promise<AssertStoreResult> {

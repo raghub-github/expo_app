@@ -25,7 +25,9 @@ export async function POST(request: NextRequest) {
 }
 
 async function runReset(request: NextRequest) {
-  if (cronSecret && request.headers.get("authorization") !== `Bearer ${cronSecret}`) {
+  // Fail closed: without a configured secret anyone could reset the paid
+  // bank/UPI verification attempt limits.
+  if (!cronSecret || request.headers.get("authorization") !== `Bearer ${cronSecret}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   try {

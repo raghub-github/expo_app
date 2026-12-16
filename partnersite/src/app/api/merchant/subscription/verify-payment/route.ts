@@ -1,3 +1,4 @@
+import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import crypto from "crypto";
@@ -57,6 +58,8 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+    const storeAccess = await assertStoreAccess(String(storeId));
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
     // Verify signature
     const expectedSignature = crypto

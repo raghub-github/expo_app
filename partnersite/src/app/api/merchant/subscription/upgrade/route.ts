@@ -1,3 +1,4 @@
+import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import crypto from 'crypto'
@@ -65,6 +66,8 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       )
     }
+    const storeAccess = await assertStoreAccess(String(storeId))
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess)
 
     const hasPayment = razorpay_order_id && razorpay_payment_id && razorpay_signature
     if (!skipPayment && !hasPayment) {

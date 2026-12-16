@@ -1,3 +1,4 @@
+import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import {
@@ -32,6 +33,11 @@ export async function GET(req: NextRequest) {
     if (isNaN(orderIdNum)) {
       return NextResponse.json({ error: 'Invalid orderId' }, { status: 400 });
     }
+    if (!storeId?.trim()) {
+      return NextResponse.json({ error: 'storeId is required' }, { status: 400 });
+    }
+    const storeAccess = await assertStoreAccess(storeId.trim());
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
     const db = getDb();
 
@@ -132,7 +138,7 @@ export async function GET(req: NextRequest) {
     // 2) Fallback: order_items + order_rider_assignments (unified schema, order_id = orders.id)
     if (storeInternalId != null) {
       const { data: ord } = await db.from('orders').select('merchant_store_id').eq('id', orderIdNum).single();
-      if (ord && (ord.merchant_store_id as number) !== storeInternalId) {
+      if (!ord || (ord.merchant_store_id as number) !== storeInternalId) {
         return NextResponse.json({ error: 'Order not found for this store' }, { status: 404 });
       }
     }

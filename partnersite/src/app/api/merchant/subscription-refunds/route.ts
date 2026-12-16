@@ -1,3 +1,4 @@
+import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 /**
  * GET /api/merchant/subscription-refunds?storeId=GMMC1015&limit=20&offset=0
  *
@@ -42,6 +43,8 @@ export async function GET(req: NextRequest) {
       if (!storeIdParam?.trim()) {
         return NextResponse.json({ error: "storeId is required" }, { status: 400 });
       }
+      const storeAccess = await assertStoreAccess(storeIdParam.trim());
+      if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
       const limitParam = Number(req.nextUrl.searchParams.get("limit") ?? "20");
       const offsetParam = Number(req.nextUrl.searchParams.get("offset") ?? "0");

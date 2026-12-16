@@ -1,3 +1,4 @@
+import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
@@ -67,6 +68,8 @@ export async function POST(req: NextRequest) {
     if (!storeIdParam) {
       return NextResponse.json({ error: 'storeId is required' }, { status: 400 });
     }
+    const storeAccess = await assertStoreAccess(storeIdParam.trim());
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
     const { data: store } = await db
       .from('merchant_stores')
@@ -102,6 +105,8 @@ export async function GET(req: NextRequest) {
   if (!storeIdParam) {
     return NextResponse.json({ error: 'storeId is required' }, { status: 400 });
   }
+  const storeAccess = await assertStoreAccess(storeIdParam.trim());
+  if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
   const supabaseServer = await createServerSupabaseClient();
   const { data: { user }, error: userError } = await supabaseServer.auth.getUser();

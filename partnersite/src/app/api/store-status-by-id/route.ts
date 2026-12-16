@@ -1,3 +1,4 @@
+import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
@@ -20,6 +21,8 @@ export async function GET(req: NextRequest) {
         { status: 400 }
       );
     }
+    const storeAccess = await assertStoreAccess(storePublicId);
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
     const db = getSupabaseAdmin();
 
