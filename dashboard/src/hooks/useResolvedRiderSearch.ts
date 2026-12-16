@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAppSearchParams } from "@/hooks/useAppSearchParams";
-import { supabase } from "@/lib/rider-dashboard/supabaseClient";
+import { lookupRiders, type RiderLookupSummaryRow } from "@/lib/riders/rider-lookup-client";
 import { useRiderDashboardOptional } from "@/context/RiderDashboardContext";
 import { riderSearchMatchesLoadedRider } from "@/lib/riders/resolve-rider-search";
 
@@ -64,30 +64,12 @@ export function useResolvedRiderSearch() {
     setResolveLoading(true);
     setError(null);
     try {
-      if (!supabase) throw new Error("Database not available");
-
-      let query = supabase
-        .from("riders")
-        .select(
-          "id, name, mobile, city, state, status, onboarding_stage, kyc_status"
-        );
-
-      const isRiderId = /^GMR(\d+)$/i.test(value);
-      const isNumeric = /^\d{1,9}$/.test(value);
-      const isPhone = /^\d{10,}$/.test(value.replace(/^\+?91/, ""));
-
-      if (isRiderId) {
-        query = query.eq("id", parseInt(value.replace(/^GMR/i, ""), 10));
-      } else if (isNumeric) {
-        query = query.eq("id", parseInt(value, 10));
-      } else if (isPhone) {
-        query = query.eq("mobile", value.replace(/^\+?91/, ""));
-      } else {
-        query = query.ilike("mobile", `%${value}%`);
-      }
-
-      const { data, error: supabaseError } = await query.limit(1).maybeSingle();
-      if (supabaseError) throw supabaseError;
+      const { data: found, error: lookupError } = await lookupRiders<RiderLookupSummaryRow>(value, {
+        mode: "simple",
+        fields: "summary",
+      });
+      if (lookupError) throw new Error(lookupError.message);
+      const data = found?.[0] ?? null;
       if (!data) {
         setRider(null);
         setError("No rider found");

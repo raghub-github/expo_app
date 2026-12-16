@@ -6,7 +6,7 @@ import dynamic from 'next/dynamic';
 import { useAppSearchParams } from "@/hooks/useAppSearchParams";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from '@tanstack/react-query';
-import { supabase } from '@/lib/rider-dashboard/supabaseClient';
+import { lookupRiders } from '@/lib/riders/rider-lookup-client';
 import { useDashboardAccessQuery } from '@/hooks/queries/useDashboardAccessQuery';
 import { usePermissionsQuery } from '@/hooks/queries/usePermissionsQuery';
 import { useRiderDashboard } from '@/context/RiderDashboardContext';
@@ -27,7 +27,6 @@ import {
 import {
   classifyRiderDashboardSearch,
   riderSearchMatchesLoadedRider,
-  supabaseRiderMobileOrFilter,
 } from '@/lib/riders/resolve-rider-search';
 import type { RiderSummaryParams } from '@/lib/queryKeys';
 import Link from 'next/link';
@@ -753,13 +752,6 @@ export default function RidersPage() {
     }, 300);
 
     try {
-      // Check if supabase is properly initialized
-      if (!supabase) {
-        setError("Database connection not available. Please check your configuration.");
-        return;
-      }
-      
-      let query = supabase.from("riders").select("*");
 
       const classified = classifyRiderDashboardSearch(searchValue);
       if (!classified) {
@@ -768,17 +760,11 @@ export default function RidersPage() {
         return;
       }
 
-      if (classified.kind === "id") {
-        query = query.eq("id", classified.id);
-      } else if (classified.kind === "phone") {
-        query = query.or(
-          supabaseRiderMobileOrFilter(classified.last10, classified.variants),
-        );
-      } else {
-        query = query.ilike("mobile", `%${classified.term}%`);
-      }
-
-      const { data, error: supabaseError } = await query;
+      const { data, error: supabaseError } = await lookupRiders<RiderListEntry>(searchValue, {
+        mode: "dashboard",
+        fields: "full",
+        limit: 100,
+      });
 
       if (supabaseError && supabaseError.message && supabaseError.message.includes('out of range')) {
         setRiders([]);

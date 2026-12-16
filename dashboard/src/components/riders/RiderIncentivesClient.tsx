@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useAppSearchParams } from "@/hooks/useAppSearchParams";
-import { supabase } from "@/lib/rider-dashboard/supabaseClient";
+import { lookupRiders, type RiderLookupBasicRow } from "@/lib/riders/rider-lookup-client";
 import { useRiderDashboardOptional } from "@/context/RiderDashboardContext";
 import {
   parseNumericRiderIdFromSearch,
@@ -172,16 +172,11 @@ export function RiderIncentivesClient() {
     setResolveLoading(true);
     setError(null);
     try {
-      if (!supabase) throw new Error("Database not available");
-      let query = supabase.from("riders").select("id, name, mobile");
-      const isPhone = /^\d{10,}$/.test(value.replace(/^\+?91/, ""));
-      const isRiderId = /^GMR(\d+)$/i.test(value);
-      const isNumeric = /^\d{1,9}$/.test(value);
-      if (isRiderId) query = query.eq("id", parseInt(value.replace(/^GMR/i, ""), 10));
-      else if (isNumeric) query = query.eq("id", parseInt(value, 10));
-      else if (isPhone) query = query.eq("mobile", value.replace(/^\+?91/, ""));
-      else query = query.ilike("mobile", `%${value}%`);
-      const { data: row, error: e } = await query.limit(1).single();
+      const { data: found, error: e } = await lookupRiders<RiderLookupBasicRow>(value, {
+        mode: "simple",
+        fields: "basic",
+      });
+      const row = found?.[0] ?? null;
       if (e || !row) {
         setRider(null);
         setError("No rider found");
