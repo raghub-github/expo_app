@@ -38,7 +38,7 @@ export class AppErrorBoundary extends React.Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
-    reportHandledError(this.props.source ?? "render", error);
+    reportHandledError(this.props.source ?? "render", error, { persist: true });
     if (__DEV__) console.error("[error-boundary] componentStack:", info.componentStack);
   }
 

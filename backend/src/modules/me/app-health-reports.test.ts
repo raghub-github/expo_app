@@ -80,4 +80,37 @@ describe("buildAppHealthRows", () => {
   it("empty report stores nothing", () => {
     assert.deepEqual(buildAppHealthRows("u", appHealthReportBodySchema.parse({})), []);
   });
+
+  it("JS errors become js_error rows; fatal flag sets the reason; keys are stable per error", () => {
+    const body = appHealthReportBodySchema.parse({
+      jsErrors: [
+        { timestamp: T, source: "uncaught", message: "undefined is not a function", stack: "at Checkout (x.js:1)", fatal: true },
+        { timestamp: T + 5, source: "app-root", message: "Cannot read property 'id' of null" },
+      ],
+    });
+    const rows = buildAppHealthRows("user-1", body);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].kind, "js_error");
+    assert.equal(rows[0].reason, "JS_FATAL");
+    assert.equal(rows[0].summary, "uncaught: undefined is not a function");
+    assert.equal(rows[0].detail, "at Checkout (x.js:1)");
+    assert.equal(rows[1].reason, "JS_ERROR");
+    assert.match(rows[0].dedupeKey, new RegExp(`^customer:user-1:js:${T}:[0-9a-f]{12}$`));
+    assert.notEqual(rows[0].dedupeKey, rows[1].dedupeKey);
+    assert.deepEqual(
+      buildAppHealthRows("user-1", body).map((r) => r.dedupeKey),
+      rows.map((r) => r.dedupeKey)
+    );
+  });
+
+  it("reports from builds without jsErrors still parse (field is optional)", () => {
+    const parsed = appHealthReportBodySchema.parse({ exitReasons: [] });
+    assert.deepEqual(parsed.jsErrors, []);
+    assert.equal(
+      appHealthReportBodySchema.safeParse({
+        jsErrors: Array.from({ length: 11 }, (_, i) => ({ timestamp: T + i, source: "uncaught", message: "x" })),
+      }).success,
+      false
+    );
+  });
 });

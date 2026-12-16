@@ -3,8 +3,11 @@
  *
  * The app uploads, on its next launch, why the previous process died: Android
  * exit reasons (CRASH / CRASH_NATIVE / ANR / LOW_MEMORY / ...) and the last Java
- * crash stack. Pure row building lives here so it is testable without a DB.
+ * crash stack, plus recent JS errors (release builds contain JS fatals instead of
+ * exiting, but they can still leave a broken screen). Pure row building lives
+ * here so it is testable without a DB.
  */
+import { createHash } from "node:crypto";
 import { z } from "zod";
 
 const MAX_DETAIL = 16_000;
@@ -37,6 +40,14 @@ export const appHealthJavaCrashSchema = z.object({
   sdkInt: z.number().int().optional(),
 });
 
+export const appHealthJsErrorSchema = z.object({
+  timestamp: z.number().finite().nonnegative(),
+  source: z.string().max(80),
+  message: z.string().max(2_000),
+  stack: z.string().max(8_000).optional(),
+  fatal: z.boolean().optional(),
+});
+
 export const appHealthReportBodySchema = z.object({
   app: z.enum(["customer"]).default("customer"),
   appVersion: z.string().max(40).optional(),
@@ -45,6 +56,7 @@ export const appHealthReportBodySchema = z.object({
   device: z.string().max(160).optional(),
   javaCrash: appHealthJavaCrashSchema.nullable().optional(),
   exitReasons: z.array(appHealthExitReasonSchema).max(10).default([]),
+  jsErrors: z.array(appHealthJsErrorSchema).max(10).default([]),
 });
 
 export type AppHealthReportBody = z.infer<typeof appHealthReportBodySchema>;
@@ -52,7 +64,7 @@ export type AppHealthReportBody = z.infer<typeof appHealthReportBodySchema>;
 export type AppHealthRow = {
   app: string;
   userId: string | null;
-  kind: "java_crash" | "exit_reason";
+  kind: "java_crash" | "exit_reason" | "js_error";
   reason: string;
   importance: number | null;
   occurredAt: string;
@@ -120,6 +132,22 @@ export function buildAppHealthRows(userId: string | null, body: AppHealthReportB
       pssKb: e.pssKb != null ? Math.trunc(e.pssKb) : null,
       rssKb: e.rssKb != null ? Math.trunc(e.rssKb) : null,
       dedupeKey: `${base.app}:${who}:exit:${Math.trunc(e.timestamp)}:${e.reason}`,
+    });
+  }
+
+  for (const j of body.jsErrors ?? []) {
+    const fingerprint = createHash("sha1").update(`${j.source}\n${j.message}`).digest("hex").slice(0, 12);
+    rows.push({
+      ...base,
+      kind: "js_error",
+      reason: j.fatal ? "JS_FATAL" : "JS_ERROR",
+      importance: null,
+      occurredAt: isoFromMs(j.timestamp),
+      summary: clip(`${j.source}: ${j.message}`, MAX_SUMMARY),
+      detail: clip(j.stack, MAX_DETAIL),
+      pssKb: null,
+      rssKb: null,
+      dedupeKey: `${base.app}:${who}:js:${Math.trunc(j.timestamp)}:${fingerprint}`,
     });
   }
   return rows;

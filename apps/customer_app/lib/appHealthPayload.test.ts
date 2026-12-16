@@ -95,6 +95,40 @@ describe("buildAppHealthPayload", () => {
     assert.equal(built.maxExitTs, 14);
   });
 
+  it("JS errors alone are enough to send (works without the native module)", () => {
+    const built = buildAppHealthPayload(null, META, [
+      { timestamp: 10, source: "uncaught", message: "boom", stack: "at x", fatal: true },
+      { timestamp: 11, source: "app-root", message: "render failed" },
+      { nope: true },
+      null,
+    ]);
+    assert.ok(built);
+    assert.equal(built.maxExitTs, 0);
+    assert.deepEqual(built.body.exitReasons, []);
+    assert.equal(built.body.javaCrash, null);
+    assert.deepEqual(built.body.jsErrors, [
+      { timestamp: 10, source: "uncaught", message: "boom", stack: "at x", fatal: true },
+      { timestamp: 11, source: "app-root", message: "render failed" },
+    ]);
+    assert.equal(buildAppHealthPayload(null, META, []), null);
+  });
+
+  it("JS errors are clipped to the backend limits and capped at 10", () => {
+    const many = Array.from({ length: 13 }, (_, i) => ({
+      timestamp: i + 1,
+      source: "s".repeat(120),
+      message: "m".repeat(3_000),
+      stack: "k".repeat(9_000),
+    }));
+    const built = buildAppHealthPayload(null, META, many);
+    assert.ok(built);
+    assert.equal(built.body.jsErrors.length, 10);
+    assert.equal(built.body.jsErrors[0].timestamp, 4);
+    assert.equal(built.body.jsErrors[0].source.length, 80);
+    assert.equal(built.body.jsErrors[0].message.length, 2_000);
+    assert.equal(built.body.jsErrors[0].stack?.length, 8_000);
+  });
+
   it("only a java crash → maxExitTs 0 (exit cursor does not move)", () => {
     const built = buildAppHealthPayload({ javaCrash: crashJson(), exitReasons: [] }, META);
     assert.ok(built);

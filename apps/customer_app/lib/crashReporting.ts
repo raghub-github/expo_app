@@ -8,10 +8,12 @@
  * a non-fatal error is logged and swallowed instead of terminating the app, and
  * a genuinely fatal one is recorded before the process goes down.
  *
- * `reportHandledError` is the single funnel — point it at Sentry/Crashlytics
- * when one is wired up; today it keeps a bounded in-memory ring buffer that
- * `getRecentCrashBreadcrumbs()` can surface from a debug screen.
+ * `reportHandledError` is the single funnel. It keeps a bounded in-memory ring
+ * buffer (`getRecentCrashBreadcrumbs()`), and entries reported with
+ * `persist: true` (uncaught errors, error-boundary catches) are also queued on
+ * disk and uploaded on the next launch by lib/appHealthReporter.ts.
  */
+import { jsErrorQueue } from "@/lib/jsErrorQueueStore";
 
 const MAX_BREADCRUMBS = 25;
 
@@ -43,7 +45,7 @@ function toStack(error: unknown): string | undefined {
 export function reportHandledError(
   source: string,
   error: unknown,
-  { fatal = false }: { fatal?: boolean } = {}
+  { fatal = false, persist = false }: { fatal?: boolean; persist?: boolean } = {}
 ): void {
   try {
     const entry: CrashBreadcrumb = {
@@ -55,6 +57,15 @@ export function reportHandledError(
     };
     breadcrumbs.push(entry);
     if (breadcrumbs.length > MAX_BREADCRUMBS) breadcrumbs.shift();
+    if (persist) {
+      void jsErrorQueue.enqueue({
+        timestamp: entry.at,
+        source,
+        message: entry.message,
+        stack: entry.stack,
+        fatal,
+      });
+    }
 
     if (__DEV__) {
       console.error(`[crash:${source}]${fatal ? " FATAL" : ""}`, entry.message, entry.stack ?? "");
@@ -89,7 +100,7 @@ export function installGlobalErrorHandlers(): void {
   if (errorUtils) {
     const previous = errorUtils.getGlobalHandler();
     errorUtils.setGlobalHandler((error, isFatal) => {
-      reportHandledError("uncaught", error, { fatal: Boolean(isFatal) });
+      reportHandledError("uncaught", error, { fatal: Boolean(isFatal), persist: true });
       // Dev: keep the red box. Release: never hand back to RN — its default
       // fatal path exits the process ("app closed by itself").
       if (__DEV__) previous?.(error, isFatal);

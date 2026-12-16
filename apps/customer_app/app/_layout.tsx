@@ -986,7 +986,7 @@ export default function RootLayout() {
  */
 export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
   useEffect(() => {
-    reportHandledError("expo-router-route", error);
+    reportHandledError("expo-router-route", error, { persist: true });
   }, [error]);
   return <AppErrorFallback error={error} retry={retry} />;
 }
