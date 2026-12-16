@@ -13,6 +13,11 @@ import {
 } from '@/lib/menuEffectiveStock'
 
 import { lookupMerchantStoreRow } from '@/lib/server/lookupMerchantStoreRow'
+import {
+  customerVisibleItemImage,
+  resolveMenuItemImages,
+  type MenuImageRow,
+} from '@/lib/server/searchMenuDishes'
 import { getGatimitraBackendUrl } from '@/lib/server/gatimitraBackendUrl'
 
 type EngineMenuRow = {
@@ -196,55 +201,13 @@ export async function GET(
     const itemIds = rawItems
       .map((row) => Number(row.id))
       .filter((id) => Number.isFinite(id))
-    const approvedImageByItemId = new Map<number, string>()
-    const pendingOrRejectedPrimary = new Set<number>()
+    let itemImages = resolveMenuItemImages([])
     if (itemIds.length > 0) {
       const { data: imageRows } = await db
         .from('merchant_menu_item_images')
         .select('menu_item_id, image_url, is_primary, created_at, moderation_status')
         .in('menu_item_id', itemIds)
-      const grouped = new Map<
-        number,
-        Array<{
-          menu_item_id: number
-          image_url: string
-          is_primary?: boolean | null
-          created_at?: string | null
-          moderation_status?: string | null
-        }>
-      >()
-      for (const img of imageRows ?? []) {
-        const menuItemId = Number((img as { menu_item_id: number }).menu_item_id)
-        if (!Number.isFinite(menuItemId)) continue
-        const list = grouped.get(menuItemId) ?? []
-        list.push(
-          img as {
-            menu_item_id: number
-            image_url: string
-            is_primary?: boolean | null
-            created_at?: string | null
-            moderation_status?: string | null
-          }
-        )
-        grouped.set(menuItemId, list)
-      }
-      for (const [menuItemId, imgs] of grouped) {
-        const primary = imgs.find((i) => i.is_primary)
-        const primaryMod = String(primary?.moderation_status ?? 'PENDING').trim().toUpperCase()
-        if (primaryMod === 'PENDING' || primaryMod === 'REJECTED') {
-          pendingOrRejectedPrimary.add(menuItemId)
-        }
-        const approved = imgs.filter(
-          (i) => String(i.moderation_status ?? '').trim().toUpperCase() === 'APPROVED'
-        )
-        const sorted = [...approved].sort((a, b) => {
-          if (a.is_primary && !b.is_primary) return -1
-          if (!a.is_primary && b.is_primary) return 1
-          return String(b.created_at ?? '').localeCompare(String(a.created_at ?? ''))
-        })
-        const url = sorted[0]?.image_url
-        if (url) approvedImageByItemId.set(menuItemId, url)
-      }
+      itemImages = resolveMenuItemImages((imageRows ?? []) as MenuImageRow[])
     }
 
     const COMMISSION_TIMEOUT_MS = 4_000
@@ -283,11 +246,11 @@ export async function GET(
           offer_kind: null as MenuOfferKind | null,
           offer_label: null as string | null,
         }
-        const approvedImage =
-          approvedImageByItemId.get(menuItemId) ??
-          (pendingOrRejectedPrimary.has(menuItemId)
-            ? null
-            : ((row.item_image_url as string | null | undefined) ?? null))
+        const approvedImage = customerVisibleItemImage(
+          menuItemId,
+          row.item_image_url as string | null | undefined,
+          itemImages
+        )
         return {
           id: String(row.id),
           item_id: row.item_id,

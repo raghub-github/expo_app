@@ -1,5 +1,12 @@
 import { NextResponse } from 'next/server';
-import supabase from '@/lib/supabase';
+import publicSupabase from '@/lib/supabase';
+import { getSupabaseServiceRole } from '@/lib/supabaseServiceRole';
+
+// job_applications holds applicant PII: never readable/writable with the public key (RLS, 0657).
+// Server-side only, with the service role.
+function getDb() {
+  return getSupabaseServiceRole() ?? publicSupabase;
+}
 
 // Disable all caching for this route
 export const dynamic = 'force-dynamic';
@@ -7,6 +14,7 @@ export const revalidate = 0;
 
 export async function GET(request) {
   try {
+    const supabase = getDb();
     // Get request URL and add cache-busting parameter
     const url = new URL(request.url);
     const cacheBuster = url.searchParams.get('cb') || Date.now();
