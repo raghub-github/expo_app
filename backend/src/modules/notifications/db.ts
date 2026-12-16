@@ -440,7 +440,13 @@ export async function syncCampaignCountsFromLogs(campaignId: number): Promise<vo
             AND coalesce(error_code, '') <> 'IN_APP_INBOX'
         )::int AS delivered_count,
         COUNT(*) FILTER (WHERE status = 'clicked')::int AS clicked_count,
-        COUNT(*) FILTER (WHERE status = 'failed')::int AS failed_count
+        -- Real delivery failures only. Recipients with no push token
+        -- (NO_PUSH_TOKEN / IN_APP_ONLY — push never attempted) are skipped,
+        -- not failed; counting them made healthy campaigns look broken.
+        COUNT(*) FILTER (
+          WHERE status = 'failed'
+            AND coalesce(error_code, '') NOT IN ('NO_PUSH_TOKEN', 'IN_APP_ONLY', 'IN_APP_INBOX')
+        )::int AS failed_count
       FROM public.notification_dispatch_logs
       WHERE campaign_id = ${campaignId}
     ) stats
