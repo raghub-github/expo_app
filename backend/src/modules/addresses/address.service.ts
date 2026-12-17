@@ -12,6 +12,7 @@ import { forwardGeocodeAddress, reverseGeocodeCoords } from "../../services/mapb
 import { attachmentsProxyUrlFromKeyForApi } from "../../utils/attachments-proxy-url.js";
 import { getEnv } from "../../config/env.js";
 import { haversineMeters } from "../distance/distance.service.js";
+import { BrokenPinError, isCollapsedPin, isDeliverablePin } from "../../lib/map-pin.js";
 
 /** Treat em-dash, dashes, and "no value" tokens as missing so they're not persisted as state/city/pincode. */
 
@@ -177,6 +178,12 @@ function toLabelAndCustom(label?: string | null): { label: "HOME" | "WORK" | "HO
   return { label: "OTHER", customLabel: label && label.trim() ? label.trim() : null };
 }
 
+/** Throws when coordinates were sent and they are not a place an address can be. */
+function assertDeliverablePin(pin: { latitude?: number | null; longitude?: number | null }): void {
+  if (pin.latitude == null || pin.longitude == null) return;
+  if (!isDeliverablePin(Number(pin.latitude), Number(pin.longitude))) throw new BrokenPinError();
+}
+
 const LOCATION_TOLERANCE = 0.0001; // ~11m; same coordinates = reuse existing address
 
 export async function addAddress(
@@ -196,6 +203,7 @@ export async function addAddress(
     contactMobile?: string | null;
   }
 ): Promise<AddressRow> {
+  assertDeliverablePin(data);
   const db = getDb();
   const { label: addressType, customLabel } = toLabelAndCustom(data.label);
   let latitude = data.latitude;
@@ -216,6 +224,7 @@ export async function addAddress(
   if (!Number.isFinite(Number(latitude)) || !Number.isFinite(Number(longitude))) {
     throw new Error("Invalid address coordinates. Please select the location on map and try again.");
   }
+  assertDeliverablePin({ latitude, longitude });
 
   // If still missing after the above, reverse-geocode lat/lng to fill state/city/pincode.
   // Without this, geo-bound platform offers and per-state delivery slabs won't resolve.
@@ -363,6 +372,8 @@ export async function updateAddress(
     deliveryInstructionsList: string[];
   }>
 ): Promise<AddressRow | null> {
+  // Before the first write below, so a refused pin changes nothing.
+  assertDeliverablePin(data);
   const db = getDb();
   if (data.isDefault) {
     // Demote only OTHER current defaults — never the target (which this call is about
@@ -668,6 +679,7 @@ export async function setActiveLocation(
     capturedAt?: Date | null;
   }
 ): Promise<boolean> {
+  if (isCollapsedPin(data.latitude, data.longitude)) throw new BrokenPinError();
   const db = getDb();
   const existing = await getActiveLocation(customerId);
   if (existing?.lockedForOrder) return false;

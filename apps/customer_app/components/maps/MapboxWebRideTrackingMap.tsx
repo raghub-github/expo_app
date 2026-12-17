@@ -37,6 +37,7 @@ import {
   NAV_ROUTE_WIDTH,
   normalizeBearing,
   offsetPoint,
+  openingCameraProps,
   shouldSkipStationaryCamera,
   shouldThrottleNavigationCamera,
 } from "@gatimitra/map-tracking-engine";
@@ -106,7 +107,7 @@ const MapboxWebRideTrackingMapInner = forwardRef<CustomerMapRef, Props>(
       options: { edgePadding: MapEdgePadding; maxZoom?: number };
     } | null>(null);
     const [mapReady, setMapReady] = useState(false);
-    const initialCenterRef = useRef(center);
+    const [openingCamera] = useState(() => openingCameraProps({ ...center, zoomLevel: 14.5 }));
 
     const routeLine = latLngsToLine(routeCoordinates);
     const pickupZone =
@@ -257,10 +258,7 @@ const MapboxWebRideTrackingMapInner = forwardRef<CustomerMapRef, Props>(
         >
           <Mapbox.Camera
             ref={cameraRef}
-            defaultSettings={{
-              centerCoordinate: [initialCenterRef.current.longitude, initialCenterRef.current.latitude],
-              zoomLevel: 14.5,
-            }}
+            {...openingCamera}
           />
           {pickupZone ? (
             <Mapbox.ShapeSource id="ride-pickup-zone" shape={pickupZone}>

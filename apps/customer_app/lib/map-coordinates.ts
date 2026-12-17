@@ -1,8 +1,13 @@
-/** Valid lat/lng for map display (rejects null island / missing coords). */
+import { isCollapsedCoordinate } from "@gatimitra/map-tracking-engine";
+
+/**
+ * Valid lat/lng for map display. Rejects missing coords and a zero on either axis: a camera that
+ * lost its latitude sits at (0, 85.5), which a "both are zero" check lets through.
+ */
 export function isValidMapCoordinate(lat: number, lng: number): boolean {
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
   if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return false;
-  return Math.abs(lat) > 1e-4 || Math.abs(lng) > 1e-4;
+  return !isCollapsedCoordinate(lat, lng);
 }
 
 export function parseMapCoordParam(

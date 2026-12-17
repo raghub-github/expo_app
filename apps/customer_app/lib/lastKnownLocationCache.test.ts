@@ -15,8 +15,19 @@ mock.module("@react-native-async-storage/async-storage", {
   },
 });
 
+// "web" keeps fastKv on its memory + AsyncStorage path, with no native MMKV module.
+mock.module("react-native", { namedExports: { Platform: { OS: "web" } } });
+
 async function load() {
   return import("./lastKnownLocationCache");
+}
+
+/** Replace what is on disk and drop the in-memory copy, as a cold start does. */
+async function coldStartWith(disk: Record<string, string>) {
+  const { fastRemove } = await import("./fastKv");
+  fastRemove(KEY);
+  await new Promise((r) => setTimeout(r, 0));
+  store = disk;
 }
 
 const KEY = "@gatimitra/last_device_location_v1";
@@ -35,7 +46,7 @@ test("classifyFreshness buckets (§8)", async () => {
 
 test("loadLastKnownLocation returns a valid recent entry", async () => {
   const { loadLastKnownLocation, saveLastKnownLocation } = await load();
-  store = {};
+  await coldStartWith({});
   const now = Date.now();
   saveLastKnownLocation({
     lat: 29.68,
@@ -57,31 +68,32 @@ test("loadLastKnownLocation returns a valid recent entry", async () => {
 test("loadLastKnownLocation rejects an entry older than the max age", async () => {
   const { loadLastKnownLocation } = await load();
   const old = 1_000_000_000_000;
-  store = {
+  await coldStartWith({
     [KEY]: JSON.stringify({ lat: 29.68, lon: 76.99, accuracy: 10, updatedAt: old, source: "watch", address: null }),
-  };
+  });
   const now = old + 25 * 60 * 60_000; // 25 h later (> 24 h cap)
   assert.equal(await loadLastKnownLocation(now), null);
 });
 
 test("loadLastKnownLocation rejects corrupt / incomplete data", async () => {
   const { loadLastKnownLocation } = await load();
-  store = { [KEY]: JSON.stringify({ lon: 76.99, updatedAt: Date.now() }) }; // no lat
+  await coldStartWith({ [KEY]: JSON.stringify({ lon: 76.99, updatedAt: Date.now() }) }); // no lat
   assert.equal(await loadLastKnownLocation(), null);
 
-  store = { [KEY]: "{not json" };
+  await coldStartWith({ [KEY]: "{not json" });
   assert.equal(await loadLastKnownLocation(), null);
 });
 
 test("loadLastKnownLocation returns null when nothing stored", async () => {
   const { loadLastKnownLocation } = await load();
-  store = {};
+  await coldStartWith({});
   assert.equal(await loadLastKnownLocation(), null);
 });
 
 test("clearLastKnownLocation removes the entry", async () => {
   const { clearLastKnownLocation, loadLastKnownLocation } = await load();
-  store = { [KEY]: JSON.stringify({ lat: 1, lon: 1, accuracy: 1, updatedAt: Date.now(), source: "watch", address: null }) };
+  await coldStartWith({ [KEY]: JSON.stringify({ lat: 1, lon: 1, accuracy: 1, updatedAt: Date.now(), source: "watch", address: null }) });
+  assert.ok(await loadLastKnownLocation());
   clearLastKnownLocation();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(await loadLastKnownLocation(), null);

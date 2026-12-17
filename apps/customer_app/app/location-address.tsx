@@ -700,6 +700,8 @@ export default function LocationAddressScreen() {
     }
     setGeocodeLoading(false);
     setError("");
+    // An address saved with a broken pin stays unset until the user places it.
+    if (!isValidMapCoordinate(addr.latitude, addr.longitude)) return;
     requestAnimationFrame(() => {
       mapRef.current?.animateToRegion?.(
         {
@@ -1025,8 +1027,8 @@ export default function LocationAddressScreen() {
       setError("Please enter flat / house / building details.");
       return;
     }
-    if (Number.isNaN(selectedLat) || Number.isNaN(selectedLon)) {
-      setError("Location is missing. Please try again.");
+    if (!isValidMapCoordinate(selectedLat, selectedLon)) {
+      setError("The map pin is not set. Move the map to your exact location, then save.");
       return;
     }
     const cityVal = city.trim() || "—";

@@ -25,6 +25,7 @@ import {
   NAV_ROUTE_GLOW,
   NAV_ROUTE_GLOW_WIDTH,
   NAV_ROUTE_WIDTH,
+  openingCameraProps,
   shouldSkipStationaryCamera,
   shouldThrottleNavigationCamera,
 } from "@gatimitra/map-tracking-engine";
@@ -60,6 +61,7 @@ function MapboxWebDeliveryMapInner({
 }: Props) {
   const Mapbox = useCustomerNativeMapbox();
   const cameraRef = useRef(null);
+  const [openingCamera] = useState(() => openingCameraProps({ ...center, zoomLevel: 14.5 }));
   const followRiderRef = useRef(false);
   const lastFollowCameraRef = useRef(null);
   const [mapReady, setMapReady] = useState(false);
@@ -228,10 +230,7 @@ function MapboxWebDeliveryMapInner({
       >
         <Mapbox.Camera
           ref={cameraRef}
-          defaultSettings={{
-            centerCoordinate: [center.longitude, center.latitude],
-            zoomLevel: 14.5,
-          }}
+          {...openingCamera}
         />
 
         {pickupZone ? (

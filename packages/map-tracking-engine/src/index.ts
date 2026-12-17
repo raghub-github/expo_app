@@ -10,6 +10,7 @@
  */
 
 export * from "./geo";
+export * from "./camera-seed";
 export * from "./gps-filter";
 export * from "./route-visibility";
 export * from "./route-geometry";

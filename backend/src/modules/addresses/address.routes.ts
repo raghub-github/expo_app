@@ -22,6 +22,7 @@ import {
   reconcileActiveLocationWithGps,
   doorImageProxyUrlFromR2Key,
 } from "./address.service.js";
+import { BrokenPinError } from "../../lib/map-pin.js";
 
 async function resolveCustomerPk(authCtx: AuthContext): Promise<number | null> {
   return resolveCustomerPkForRequest(authCtx);
@@ -455,6 +456,7 @@ export async function addressRoutes(app: FastifyInstance) {
         body: activeLocationBodySchema,
         response: {
           200: z.object({ ok: z.boolean() }),
+          400: z.object({ error: z.string(), message: z.string().optional() }),
           403: z.object({ error: z.string() }),
           404: z.object({ error: z.string() }),
           423: z.object({ error: z.string(), lockedForOrder: z.boolean() }),
@@ -486,6 +488,9 @@ export async function addressRoutes(app: FastifyInstance) {
         }
         return reply.send({ ok: true });
       } catch (err: unknown) {
+        if (err instanceof BrokenPinError) {
+          return reply.status(400).send({ error: err.code, message: err.message });
+        }
         const msg = err instanceof Error ? err.message : String(err);
         if (msg === "Address not found") {
           return reply.status(404).send({ error: "Address not found" });

@@ -70,6 +70,7 @@ import {
 } from "@/src/hooks/useSmoothedRiderPosition";
 import { resolveDisplayRiderPosition } from "@/src/lib/navigation-route-progress";
 import { mapLog } from "@/src/lib/map-debug";
+import { openingCameraProps } from "@gatimitra/map-tracking-engine";
 import {
   isUsableMapCoordinate,
   readLastMapCameraCenter,
@@ -294,6 +295,11 @@ export const ActiveRideNavigationMap = memo(
               longitude: readLastMapCameraCenter()!.lng,
             }
           : null;
+    const [openingCamera] = useState(() =>
+      cameraSeed && isUsableMapCoordinate(cameraSeed.latitude, cameraSeed.longitude)
+        ? openingCameraProps({ ...cameraSeed, zoomLevel: NAV_MAP_ZOOM })
+        : {}
+    );
 
     const routeLineCoordinates = useMemo(
       () => resolveRoadRouteCoordinates(remainingCoordinates, fullRouteCoordinates),
@@ -543,10 +549,13 @@ export const ActiveRideNavigationMap = memo(
         lat: seed.latitude,
         lng: seed.longitude,
       });
+      const zoomLevel = showRemaining ? NAV_FOLLOW_ZOOM : NAV_MAP_ZOOM;
       try {
+        // Zoom first: a map that had no seed is still at zoom 0, where Android drops the latitude.
+        cameraRef.current.setCamera({ zoomLevel, animationDuration: 0, animationMode: "none" });
         cameraRef.current.setCamera({
           centerCoordinate: [seed.longitude, seed.latitude],
-          zoomLevel: showRemaining ? NAV_FOLLOW_ZOOM : NAV_MAP_ZOOM,
+          zoomLevel,
           pitch: navigationFollowMode ? NAV_FOLLOW_PITCH : 0,
           animationDuration: 0,
           animationMode: "none",
@@ -756,14 +765,7 @@ export const ActiveRideNavigationMap = memo(
             ref={cameraRef}
             animationMode="none"
             animationDuration={0}
-            {...(cameraSeed && isUsableMapCoordinate(cameraSeed.latitude, cameraSeed.longitude)
-              ? {
-                  defaultSettings: {
-                    centerCoordinate: [cameraSeed.longitude, cameraSeed.latitude] as [number, number],
-                    zoomLevel: NAV_MAP_ZOOM,
-                  },
-                }
-              : {})}
+            {...openingCamera}
           />
 
           {!hideRouteLine &&

@@ -4,6 +4,7 @@ import { Animated, StyleSheet, Text, View } from "react-native";
 import { getConfig } from "@/config/env";
 import type { NearbySupplyRider } from "@/services/rideAvailability.service";
 import { isValidMapCoordinate } from "@/lib/map-coordinates";
+import { openingCameraProps } from "@gatimitra/map-tracking-engine";
 import {
   NATIVE_MAP_STYLE,
   NativeMapUnavailable,
@@ -93,7 +94,13 @@ export function RideSearchingMap({
   const cameraRef = useRef(null);
   const [mapReady, setMapReady] = useState(false);
   const markerSource = useRiderMarkerSource(riderMarkerImageKey);
-  const initialCenterRef = useRef(center);
+  const [openingCamera] = useState(() =>
+    openingCameraProps({
+      ...center,
+      zoomLevel: 14.8,
+      padding: { paddingBottom: Math.max(180, bottomMapPadding) * 0.35 },
+    })
+  );
   const token = getConfig().mapboxAccessToken?.trim() ?? "";
 
   const mapRiders = useMemo(() => {
@@ -157,11 +164,7 @@ export function RideSearchingMap({
       >
         <Mapbox.Camera
           ref={cameraRef}
-          defaultSettings={{
-            centerCoordinate: [initialCenterRef.current.longitude, initialCenterRef.current.latitude],
-            zoomLevel: 14.8,
-            padding: { paddingBottom: Math.max(180, bottomMapPadding) * 0.35 },
-          }}
+          {...openingCamera}
         />
         {mapReady
           ? renderNativeMarker(

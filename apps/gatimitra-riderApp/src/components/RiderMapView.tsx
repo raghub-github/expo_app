@@ -17,6 +17,7 @@ import {
 } from "@/src/lib/demand-zones";
 import { hotZonesToGeoJson, type HotZoneCell } from "@/src/lib/hot-zones";
 import { mapLog } from "@/src/lib/map-debug";
+import { openingCameraProps } from "@gatimitra/map-tracking-engine";
 import {
   isUsableMapCoordinate,
   readLastMapCameraCenter,
@@ -40,6 +41,9 @@ const STORE_COLOR = "#EA580C";
 const STORE_CLOSED_COLOR = "#9CA3AF";
 const DEMAND_FILL = "rgba(239, 68, 68, 0.22)";
 const DEMAND_STROKE = "#DC2626";
+/** Two thresholds, so a zoom resting on the edge does not mount and unmount the store pins. */
+const STORE_PINS_SHOW_ZOOM = 12.5;
+const STORE_PINS_HIDE_ZOOM = 12.2;
 
 interface Location {
   lat: number;
@@ -92,9 +96,8 @@ function riderMapPropsAreEqual(prev: RiderMapViewProps, next: RiderMapViewProps)
   if (prev.style !== next.style || prev.onOrderPress !== next.onOrderPress) return false;
   const a = prev.riderLocation;
   const b = next.riderLocation;
-  if (a?.lat !== b?.lat || a?.lng !== b?.lng || a?.heading !== b?.heading || a?.speedMps !== b?.speedMps) {
-    return false;
-  }
+  // Heading and speed are not drawn here, so a turn on the spot must not redraw the map.
+  if (a?.lat !== b?.lat || a?.lng !== b?.lng) return false;
   if (prev.orders.length !== next.orders.length) return false;
   for (let i = 0; i < prev.orders.length; i++) {
     const po = prev.orders[i];
@@ -166,7 +169,9 @@ const RiderMapViewInner = forwardRef(function RiderMapViewInner(
 ) {
   const cameraRef = useRef<{ setCamera: (opts: object) => void } | null>(null);
   const [mapReady, setMapReady] = useState(false);
-  const [mapZoom, setMapZoom] = useState(HOME_MAP_ZOOM);
+  const [zoomedInForStorePins, setZoomedInForStorePins] = useState(
+    HOME_MAP_ZOOM >= STORE_PINS_SHOW_ZOOM
+  );
 
   const Mapbox = useMemo(() => {
     if (Platform.OS === "web") return null;
@@ -185,6 +190,14 @@ const RiderMapViewInner = forwardRef(function RiderMapViewInner(
   const lat = formatCoordinate(cameraSeed?.lat ?? 0);
   const lng = formatCoordinate(cameraSeed?.lng ?? 0);
   const hasCameraSeed = !!(cameraSeed && isUsableMapCoordinate(cameraSeed.lat, cameraSeed.lng));
+  // Fixed for the life of one native map. `paused` destroys the map, so the next one opens fresh.
+  const openingCameraRef = useRef<object | null>(null);
+  if (paused) openingCameraRef.current = null;
+  else if (!openingCameraRef.current) {
+    openingCameraRef.current = hasCameraSeed
+      ? openingCameraProps({ latitude: lat, longitude: lng, zoomLevel: HOME_MAP_ZOOM })
+      : {};
+  }
 
   const visibleOrders = useMemo(
     () =>
@@ -217,7 +230,7 @@ const RiderMapViewInner = forwardRef(function RiderMapViewInner(
   );
 
   /** Banner pins only when zoomed in — keep clusters light when zoomed out. */
-  const showStoreBannerPins = mapZoom >= 12.5 && nearbyStores.length > 0;
+  const showStoreBannerPins = zoomedInForStorePins && nearbyStores.length > 0;
   const storePinRows = useMemo(
     () =>
       showStoreBannerPins
@@ -260,6 +273,12 @@ const RiderMapViewInner = forwardRef(function RiderMapViewInner(
   // props below) fought the user's manual zoom/pan — the root cause of the zoom-reset
   // bug. The Locate Me FAB still recenters on demand via the exposed recenter() ref.
   const didInitialCenterRef = useRef(false);
+  useEffect(() => {
+    if (!paused) return;
+    // Coming back to this tab builds a new native map, which needs its own first centring.
+    didInitialCenterRef.current = false;
+    setMapReady(false);
+  }, [paused]);
   useEffect(() => {
     if (didInitialCenterRef.current) return;
     if (!Mapbox || !hasCameraSeed || !cameraRef.current || !mapReady) return;
@@ -340,7 +359,9 @@ const RiderMapViewInner = forwardRef(function RiderMapViewInner(
         onCameraChanged={(e: { properties?: { zoom?: number } }) => {
           const z = e?.properties?.zoom;
           if (typeof z === "number" && Number.isFinite(z)) {
-            setMapZoom((prev) => (Math.abs(prev - z) < 0.15 ? prev : z));
+            setZoomedInForStorePins((prev) =>
+              z >= (prev ? STORE_PINS_HIDE_ZOOM : STORE_PINS_SHOW_ZOOM)
+            );
           }
         }}
         onDidFinishLoadingMap={() => {
@@ -350,26 +371,12 @@ const RiderMapViewInner = forwardRef(function RiderMapViewInner(
       >
         <Mapbox.Camera
           ref={cameraRef}
-          // INITIAL-ONLY positioning via defaultSettings (applied once on mount).
-          // Controlled `zoomLevel` / `centerCoordinate` props re-apply on every
-          // re-render — and cameraSeed changes on every GPS tick — so they
-          // continuously overrode the user's manual zoom/pan (the zoom-reset bug).
-          // defaultSettings positions the map once when a fix/last-known center is
-          // available at mount; if the first fix arrives later, the one-time effect
-          // above calls recenter(). After that the camera stays user-controlled.
-          {...(hasCameraSeed && cameraSeed
-            ? {
-                defaultSettings: {
-                  centerCoordinate: [
-                    formatCoordinate(cameraSeed.lng),
-                    formatCoordinate(cameraSeed.lat),
-                  ] as [number, number],
-                  zoomLevel: HOME_MAP_ZOOM,
-                },
-              }
-            : {})}
+          // INITIAL-ONLY positioning, held in a ref: a camera prop rebuilt from GPS on
+          // every render would override the user's own zoom and pan. If the first fix
+          // arrives after mount, the one-time effect above calls recenter() instead.
           animationMode="none"
           animationDuration={0}
+          {...openingCameraRef.current}
         />
 
         {demandGeoJson ? (

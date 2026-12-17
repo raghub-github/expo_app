@@ -28,6 +28,7 @@ import {
   parseMapCoordParam,
   resolveMapCenter,
 } from "@/lib/map-coordinates";
+import { createPinAddressLookup } from "@/lib/pinAddressLookup";
 import { invalidateFoodHomeLocationQueries } from "@/lib/invalidateFoodHomeLocationQueries";
 import { useQueryClient } from "@tanstack/react-query";
 // Full address is collected on a separate screen after map confirm.
@@ -41,21 +42,8 @@ const BORDER = "#E5E7EB";
 const DEFAULT_LAT = 20.5937;
 const DEFAULT_LNG = 78.9629;
 
-const GEOCODE_DEBOUNCE_MS = 250;
 const PIN_RANGE_RADIUS_METERS = 120;
-/** Ignore map settle events within this distance of the last geocoded pin. */
-const GEOCODE_MIN_MOVE_METERS = 25;
-
-function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371000;
-  const toRad = (d: number) => (d * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
+const NO_ADDRESS_HINT = "No address found here. You can add the details on the next step.";
 
 function AddressRowSkeleton() {
   return (
@@ -97,15 +85,8 @@ export default function LocationMapScreen() {
   });
   const [loading, setLoading] = useState(false);
   const [geocoding, setGeocoding] = useState(false);
-  const geocodeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const geocodeSeqRef = useRef(0);
   const coordRafRef = useRef<number | null>(null);
-  const initialCoordsRef = useRef({ latitude: lat, longitude: lng });
-  const lastGeocodedRef = useRef<{ latitude: number; longitude: number } | null>(null);
-  const [userHasMovedMap, setUserHasMovedMap] = useState(false);
-  // Read when a drag settles. The state above is one render behind at that moment, which
-  // left the old address on screen after the first drag.
-  const userHasMovedMapRef = useRef(false);
+  const lookupRef = useRef<ReturnType<typeof createPinAddressLookup> | null>(null);
   const leavingConfirmedRef = useRef(false);
   const locationSnapshotRef = useRef(useLocationStore.getState());
 
@@ -117,39 +98,6 @@ export default function LocationMapScreen() {
       longitudeDelta: 0.008,
     }),
     [lat, lng]
-  );
-
-  const updateAddressFromCoords = useCallback(async (latitude: number, longitude: number) => {
-    const seq = ++geocodeSeqRef.current;
-    setGeocoding(true);
-    const result = await reverseGeocode(longitude, latitude);
-    if (seq !== geocodeSeqRef.current) return;
-    // No answer: keep the last name on screen, and leave the pin eligible for a retry.
-    if (!isUnresolvedReverseResult(result)) {
-      setAddress(result);
-      lastGeocodedRef.current = { latitude, longitude };
-    }
-    setGeocoding(false);
-  }, []);
-
-  const shouldGeocodeCoords = useCallback((latitude: number, longitude: number) => {
-    if (!userHasMovedMapRef.current) return false;
-    const last = lastGeocodedRef.current;
-    if (!last) return true;
-    return haversineMeters(last.latitude, last.longitude, latitude, longitude) >= GEOCODE_MIN_MOVE_METERS;
-  }, []);
-
-  const scheduleGeocode = useCallback(
-    (latitude: number, longitude: number) => {
-      if (!shouldGeocodeCoords(latitude, longitude)) return;
-      if (geocodeTimeoutRef.current) clearTimeout(geocodeTimeoutRef.current);
-      geocodeTimeoutRef.current = setTimeout(() => {
-        geocodeTimeoutRef.current = null;
-        if (!shouldGeocodeCoords(latitude, longitude)) return;
-        void updateAddressFromCoords(latitude, longitude);
-      }, GEOCODE_DEBOUNCE_MS);
-    },
-    [shouldGeocodeCoords, updateAddressFromCoords]
   );
 
   const applyCenterCoord = useCallback((latitude: number, longitude: number) => {
@@ -176,23 +124,10 @@ export default function LocationMapScreen() {
         cancelAnimationFrame(coordRafRef.current);
         coordRafRef.current = null;
       }
-
-      const movedFromInitial =
-        haversineMeters(
-          initialCoordsRef.current.latitude,
-          initialCoordsRef.current.longitude,
-          latitude,
-          longitude
-        ) >= GEOCODE_MIN_MOVE_METERS;
-      if (movedFromInitial) {
-        userHasMovedMapRef.current = true;
-        setUserHasMovedMap(true);
-      }
-
       applyCenterCoord(latitude, longitude);
-      scheduleGeocode(latitude, longitude);
+      lookupRef.current?.settle({ latitude, longitude });
     },
-    [applyCenterCoord, scheduleGeocode]
+    [applyCenterCoord]
   );
 
   useFocusEffect(
@@ -203,13 +138,23 @@ export default function LocationMapScreen() {
   );
 
   useEffect(() => {
-    if (hasPassedAddress) {
-      lastGeocodedRef.current = { latitude: lat, longitude: lng };
-    }
+    const lookup = createPinAddressLookup({
+      lookup: (latitude, longitude) => reverseGeocode(longitude, latitude),
+      isUnresolved: isUnresolvedReverseResult,
+      onBusy: setGeocoding,
+      onResolved: (result) => setAddress(result),
+      // The old name belongs to another place. Showing it here would mislabel the pin.
+      onUnresolved: () =>
+        setAddress({ primary: "Pinned location", secondary: NO_ADDRESS_HINT, fullAddress: "" }),
+    });
+    lookupRef.current = lookup;
+    const opening = { latitude: lat, longitude: lng };
+    if (hasPassedAddress) lookup.seed(opening);
+    else lookup.settle(opening, { immediate: true });
     return () => {
-      if (geocodeTimeoutRef.current) clearTimeout(geocodeTimeoutRef.current);
+      lookup.dispose();
+      if (lookupRef.current === lookup) lookupRef.current = null;
       if (coordRafRef.current != null) cancelAnimationFrame(coordRafRef.current);
-      geocodeSeqRef.current += 1;
       if (!leavingConfirmedRef.current) {
         const snap = locationSnapshotRef.current;
         if (snap.coords && snap.address) {
@@ -236,10 +181,7 @@ export default function LocationMapScreen() {
     setLoading(true);
     const { latitude, longitude } = centerCoordRef.current;
     try {
-      const last = lastGeocodedRef.current;
-      const addressMatchesPin =
-        !!last &&
-        haversineMeters(last.latitude, last.longitude, latitude, longitude) < GEOCODE_MIN_MOVE_METERS;
+      const addressMatchesPin = lookupRef.current?.matches({ latitude, longitude }) ?? false;
       let result: { primary: string; secondary?: string; fullAddress: string } = {
         primary: address.primary,
         secondary: address.secondary,
@@ -279,19 +221,16 @@ export default function LocationMapScreen() {
   }, [
     addRecentLocation,
     address,
-    hasPassedAddress,
+    queryClient,
     router,
     params.fromOnboarding,
     params.afterSaveReturn,
-    userHasMovedMap,
   ]);
 
   const handleBack = useCallback(() => {
     restoreSnapshotLocation();
     router.back();
   }, [restoreSnapshotLocation, router]);
-
-  const showAddressSkeleton = geocoding && userHasMovedMap;
 
   return (
     <>
@@ -339,18 +278,19 @@ export default function LocationMapScreen() {
 
       {/* Address card */}
       <View style={[styles.addressCard, { paddingBottom: insets.bottom + 16 }]}>
-        {showAddressSkeleton ? (
-          <AddressRowSkeleton />
-        ) : (
-          <>
+        {/* The skeleton covers the text instead of replacing it: the panel must not change
+            height while loading, because that resizes the map above it. */}
+        <View style={styles.addressBlock}>
+          <View style={geocoding ? styles.addressTextHidden : null}>
             <AppText style={styles.addressPrimary} numberOfLines={1}>
               {address.primary}
             </AppText>
             <AppText style={styles.addressFull} numberOfLines={2}>
               {address.fullAddress || address.secondary}
             </AppText>
-          </>
-        )}
+          </View>
+          {geocoding ? <AddressRowSkeleton /> : null}
+        </View>
         <TouchableOpacity
           style={[styles.confirmBtn, loading && styles.confirmBtnDisabled]}
           onPress={handleConfirm}
@@ -444,7 +384,10 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: BORDER,
   },
-  addressSkeletonWrap: { minHeight: 44, justifyContent: "center" },
+  /** Room for a title and two address lines, so a longer address does not move the map either. */
+  addressBlock: { minHeight: 62 },
+  addressTextHidden: { opacity: 0 },
+  addressSkeletonWrap: { ...StyleSheet.absoluteFillObject, paddingTop: 4 },
   skeletonLine: {
     backgroundColor: "#E2E8F0",
     borderRadius: 6,
