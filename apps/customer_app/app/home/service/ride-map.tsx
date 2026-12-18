@@ -13,13 +13,18 @@ import { MapboxWebPannableMap } from "@/components/maps/MapboxWebPannableMap";
 import type { CustomerMapRef } from "@/lib/customer-map-handle";
 import * as Location from "expo-location";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { reverseGeocode, resolvePlaceDisplayName } from "@/services/location.service";
+import {
+  isUnresolvedReverseResult,
+  resolvePlaceDisplayName,
+  reverseGeocode,
+} from "@/services/location.service";
 import { GatiMitraColors } from "@/constants/gatimitra";
 import {
   useRideMapPickerStore,
   type RideMapPickerField,
 } from "@/store/rideMapPickerStore";
 import { parseMapCoordParam } from "@/lib/map-coordinates";
+import { createPinAddressLookup } from "@/lib/pinAddressLookup";
 
 const DEFAULT_LAT = 20.5937;
 const DEFAULT_LNG = 78.9629;
@@ -37,7 +42,7 @@ export default function RideMapPickerScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const mapRef = useRef<CustomerMapRef>(null);
-  const geocodeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lookupRef = useRef<ReturnType<typeof createPinAddressLookup> | null>(null);
   const setPendingResult = useRideMapPickerStore((s) => s.setPendingResult);
 
   const params = useLocalSearchParams<{
@@ -53,6 +58,7 @@ export default function RideMapPickerScreen() {
   const stopIndex = params.stopIndex != null ? Number(params.stopIndex) : undefined;
   const initialLat = parseMapCoordParam(params.latitude, DEFAULT_LAT);
   const initialLng = parseMapCoordParam(params.longitude, DEFAULT_LNG);
+  const hasPassedLabel = Boolean(params.primary?.trim());
 
   const [centerCoord, setCenterCoord] = useState({ latitude: initialLat, longitude: initialLng });
   const centerCoordRef = useRef({ latitude: initialLat, longitude: initialLng });
@@ -64,7 +70,6 @@ export default function RideMapPickerScreen() {
   const [geocoding, setGeocoding] = useState(false);
   const [locating, setLocating] = useState(false);
   const [sheetHeight, setSheetHeight] = useState(DEFAULT_SHEET_HEIGHT);
-  const lastGeocodedRef = useRef({ latitude: initialLat, longitude: initialLng });
   const sheetHeightRef = useRef(DEFAULT_SHEET_HEIGHT);
 
   const fabBottom = sheetHeight + FAB_SHEET_GAP;
@@ -76,68 +81,52 @@ export default function RideMapPickerScreen() {
     longitudeDelta: 0.012,
   };
 
-  const updateAddressFromCoords = useCallback(async (latitude: number, longitude: number) => {
-    lastGeocodedRef.current = { latitude, longitude };
-    setGeocoding(true);
-    try {
-      const result = await reverseGeocode(longitude, latitude);
-      const primary = result.primary?.trim() || "Selected location";
-      const fullAddress = (result.fullAddress || primary).trim();
-      setAddress({ primary, fullAddress });
-    } catch {
-      const fullAddress = `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
-      setAddress({ primary: "Selected location", fullAddress });
-    } finally {
-      setGeocoding(false);
-    }
-  }, []);
-
-  const scheduleGeocode = useCallback(
-    (latitude: number, longitude: number) => {
-      const last = lastGeocodedRef.current;
-      const dLat = (latitude - last.latitude) * 111_320;
-      const dLng = (longitude - last.longitude) * 111_320 * Math.cos((latitude * Math.PI) / 180);
-      if (Math.hypot(dLat, dLng) < 8) return;
-      if (geocodeTimeoutRef.current) clearTimeout(geocodeTimeoutRef.current);
-      geocodeTimeoutRef.current = setTimeout(() => {
-        geocodeTimeoutRef.current = null;
-        void updateAddressFromCoords(latitude, longitude);
-      }, 280);
-    },
-    [updateAddressFromCoords]
-  );
-
   useEffect(() => {
+    const lookup = createPinAddressLookup({
+      lookup: (latitude, longitude) => reverseGeocode(longitude, latitude),
+      isUnresolved: isUnresolvedReverseResult,
+      onBusy: setGeocoding,
+      onResolved: (result) => {
+        const primary = result.primary?.trim() || "Selected location";
+        setAddress({ primary, fullAddress: (result.fullAddress || primary).trim() });
+      },
+      onUnresolved: ({ latitude, longitude }) => {
+        // The place the rider came in with keeps its name until the pin leaves it.
+        const atOpening = latitude === initialLat && longitude === initialLng;
+        if (atOpening && hasPassedLabel) return;
+        setAddress({
+          primary: "Selected location",
+          fullAddress: `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`,
+        });
+      },
+      sameSpotMeters: 8,
+      debounceMs: 280,
+    });
+    lookupRef.current = lookup;
+    lookup.settle({ latitude: initialLat, longitude: initialLng }, { immediate: true });
     return () => {
-      if (geocodeTimeoutRef.current) clearTimeout(geocodeTimeoutRef.current);
+      lookup.dispose();
+      if (lookupRef.current === lookup) lookupRef.current = null;
     };
-  }, []);
-
-  useEffect(() => {
-    void updateAddressFromCoords(initialLat, initialLng);
-  }, [initialLat, initialLng, updateAddressFromCoords]);
+  }, [initialLat, initialLng, hasPassedLabel]);
 
   const handleRegionChangeComplete = useCallback(
     (region: { latitude: number; longitude: number }) => {
       const { latitude, longitude } = region;
       centerCoordRef.current = { latitude, longitude };
       setCenterCoord({ latitude, longitude });
-      if (geocodeTimeoutRef.current) {
-        clearTimeout(geocodeTimeoutRef.current);
-        geocodeTimeoutRef.current = null;
-      }
-      void updateAddressFromCoords(latitude, longitude);
+      lookupRef.current?.settle({ latitude, longitude }, { immediate: true });
     },
-    [updateAddressFromCoords]
+    []
   );
 
   const handleRegionChange = useCallback(
     (region: { latitude: number; longitude: number }) => {
       centerCoordRef.current = { latitude: region.latitude, longitude: region.longitude };
       setCenterCoord({ latitude: region.latitude, longitude: region.longitude });
-      scheduleGeocode(region.latitude, region.longitude);
+      lookupRef.current?.settle({ latitude: region.latitude, longitude: region.longitude });
     },
-    [scheduleGeocode]
+    []
   );
 
   const handleMyLocation = useCallback(async () => {
@@ -147,10 +136,6 @@ export default function RideMapPickerScreen() {
       if (status !== "granted") {
         Alert.alert("Location permission", "Please enable location access to use Locate me.");
         return;
-      }
-      if (geocodeTimeoutRef.current) {
-        clearTimeout(geocodeTimeoutRef.current);
-        geocodeTimeoutRef.current = null;
       }
       const pos = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.High,
@@ -168,13 +153,13 @@ export default function RideMapPickerScreen() {
         latitudeDelta: 0.012,
         longitudeDelta: 0.012,
       });
-      await updateAddressFromCoords(latitude, longitude);
+      lookupRef.current?.settle({ latitude, longitude }, { immediate: true });
     } catch {
       Alert.alert("Location not found", "Could not fetch your current location. Try again.");
     } finally {
       setLocating(false);
     }
-  }, [updateAddressFromCoords]);
+  }, []);
 
   const handleConfirm = useCallback(() => {
     const displayPrimary = resolvePlaceDisplayName(address);

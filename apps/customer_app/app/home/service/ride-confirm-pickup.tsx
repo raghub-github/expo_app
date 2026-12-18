@@ -14,7 +14,11 @@ import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
 import { MapboxWebPannableMap } from "@/components/maps/MapboxWebPannableMap";
 import type { CustomerMapRef } from "@/lib/customer-map-handle";
-import { reverseGeocode, resolvePlaceDisplayName } from "@/services/location.service";
+import {
+  isUnresolvedReverseResult,
+  resolvePlaceDisplayName,
+  reverseGeocode,
+} from "@/services/location.service";
 import { GatiMitraColors } from "@/constants/gatimitra";
 import { resolveBottomSafeInset } from "@/constants/layout";
 import {
@@ -129,6 +133,7 @@ export default function RideConfirmPickupScreen() {
   const [selectedSnapId, setSelectedSnapId] = useState<string | null>(null);
   const selectedSnapIdRef = useRef<string | null>(null);
   const lastGeocodedRef = useRef({ latitude: initialLat, longitude: initialLng });
+  const geocodeSeqRef = useRef(0);
   selectedSnapIdRef.current = selectedSnapId;
 
   // Person Ride: only service-eligible DB pickup points (none fabricated).
@@ -160,10 +165,18 @@ export default function RideConfirmPickupScreen() {
 
   const updateAddressFromCoords = useCallback(
     async (latitude: number, longitude: number, quiet = false) => {
+      const seq = ++geocodeSeqRef.current;
       lastGeocodedRef.current = { latitude, longitude };
-      if (!quiet) setGeocoding(true);
+      setGeocoding(!quiet);
       try {
         const result = await reverseGeocode(longitude, latitude);
+        // The pin has moved on: an older answer must not rename it.
+        if (seq !== geocodeSeqRef.current) return;
+        if (isUnresolvedReverseResult(result)) {
+          // Quiet means the label came from the rider's own choice. Keep it.
+          if (quiet) return;
+          throw new Error("no address for this pin");
+        }
         const primary = resolvePlaceDisplayName(result);
         const fullAddress = result.fullAddress || primary;
         setAddress((prev) =>
@@ -172,6 +185,7 @@ export default function RideConfirmPickupScreen() {
             : { primary, fullAddress }
         );
       } catch {
+        if (seq !== geocodeSeqRef.current) return;
         const fullAddress = `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
         setAddress((prev) =>
           prev.primary === "Pickup point" && prev.fullAddress === fullAddress
@@ -179,7 +193,7 @@ export default function RideConfirmPickupScreen() {
             : { primary: "Pickup point", fullAddress }
         );
       } finally {
-        if (!quiet) setGeocoding(false);
+        if (seq === geocodeSeqRef.current) setGeocoding(false);
       }
     },
     []

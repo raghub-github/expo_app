@@ -25,6 +25,7 @@ import {
   useRiderMarkerSource,
 } from "@/components/maps/native-map-shared";
 import { isValidMapCoordinate } from "@/lib/map-coordinates";
+import { openingCameraProps } from "@gatimitra/map-tracking-engine";
 
 type FitOptions = {
   edgePadding: MapEdgePadding;
@@ -73,6 +74,9 @@ export const MapboxWebRideBookMap = forwardRef<CustomerMapRef, Props>(function M
     isValidMapCoordinate(center.latitude, center.longitude)
       ? center
       : { latitude: 20.5937, longitude: 78.9629 }
+  );
+  const [openingCamera] = useState(() =>
+    openingCameraProps({ ...initialCenterRef.current, zoomLevel: 14.2 })
   );
 
   const routeLine = showRoadPolyline ? latLngsToLine(routeCoordinates) : null;
@@ -156,10 +160,7 @@ export const MapboxWebRideBookMap = forwardRef<CustomerMapRef, Props>(function M
       >
         <Mapbox.Camera
           ref={cameraRef}
-          defaultSettings={{
-            centerCoordinate: [initialCenterRef.current.longitude, initialCenterRef.current.latitude],
-            zoomLevel: 14.2,
-          }}
+          {...openingCamera}
         />
         {routeLine ? (
           <Mapbox.ShapeSource id="ride-book-route" shape={routeLine}>

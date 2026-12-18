@@ -102,10 +102,11 @@ test("TEST 10: logout / no store removes the tray and clears the session (no lea
   assert.deepEqual(noStore.action, { type: "REMOVE", reason: "NO_STORE" });
 });
 
-test("first run (prev=null) while idle posts once; a restored idle session stays silent (§7)", () => {
+test("opening the app (prev=null) while idle is a restore, not a new idle session (§7)", () => {
   const fresh = reduceStoreStatusSession(createInitialSessionState(), inputs({ newIdleSessionId: "S1" }));
-  assert.deepEqual(fresh.action, { type: "POST_IDLE", idleSessionId: "S1" });
-  // Restored session already notified → silent on the next evaluate.
+  assert.deepEqual(fresh.action, { type: "NONE", reason: "RESTORE_IDLE" });
+  assert.equal(fresh.next.idleNotifiedSessionId, "S1");
+  // Silent on the next evaluate as well.
   const restored = reduceStoreStatusSession(fresh.next, inputs({ newIdleSessionId: "S2" }));
   assert.deepEqual(restored.action, { type: "NONE", reason: "SAME_IDLE_SESSION" });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "../test-support/expect.js";
 import {
   BULK_ORDER_GRAND_TOTAL_THRESHOLD_INR,
   resolveBulkOrderPlacement,

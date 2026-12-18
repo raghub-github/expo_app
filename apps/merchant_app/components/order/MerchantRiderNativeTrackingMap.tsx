@@ -12,6 +12,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { AppText as Text } from "@/components/AppText";
 import type { MerchantRiderTrackingPayload } from "@/services/riderTrackingApi";
 import { GatiMitraMerchant } from "@/constants/theme";
+import { openingCameraProps } from "@gatimitra/map-tracking-engine";
 import {
   getMerchantMapboxModule,
   initializeMerchantMapbox,
@@ -93,6 +94,9 @@ export function MerchantRiderNativeTrackingMap({ payload, mapboxToken, bikeUri }
     (!storeLL || dropLL[0] !== storeLL[0] || dropLL[1] !== storeLL[1]);
 
   const center = riderLL ?? storeLL ?? destLL ?? ([78.9629, 20.5937] as LngLat);
+  const [openingCamera] = useState(() =>
+    openingCameraProps({ latitude: center[1], longitude: center[0], zoomLevel: 14 })
+  );
 
   useEffect(() => {
     if (!mapboxToken || !riderLL || !destLL) return;
@@ -226,10 +230,7 @@ export function MerchantRiderNativeTrackingMap({ payload, mapboxToken, bikeUri }
       >
         <Mapbox.Camera
           ref={cameraRef}
-          defaultSettings={{
-            centerCoordinate: center,
-            zoomLevel: 14,
-          }}
+          {...openingCamera}
         />
         {routeGeoJson ? (
           <Mapbox.ShapeSource id="merchant-rider-route" shape={routeGeoJson}>

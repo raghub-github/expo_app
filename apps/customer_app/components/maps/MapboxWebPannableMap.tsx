@@ -17,6 +17,11 @@ import { CustomerMapUnavailable } from "@/components/maps/CustomerMapUnavailable
 import type { CustomerMapRef } from "@/lib/customer-map-handle";
 import { isValidMapCoordinate } from "@/lib/map-coordinates";
 import {
+  createPinCameraTracker,
+  openingCameraProps,
+  type PinCameraPhase,
+} from "@gatimitra/map-tracking-engine";
+import {
   NATIVE_MAP_STYLE,
   SnapDot,
   circlePolygon,
@@ -36,6 +41,9 @@ function safeMapRegion(region: MapRegion): MapRegion {
   if (isValidMapCoordinate(region.latitude, region.longitude)) return region;
   return FALLBACK_REGION;
 }
+
+/** How soon to look again after putting a stray camera back on its target. */
+const REAIM_VERIFY_MS = 200;
 
 export type MapRegion = {
   latitude: number;
@@ -83,7 +91,6 @@ const MapboxWebPannableMapWebFallback = forwardRef<CustomerMapRef, Props>(
       new Map<number, (value: { x: number; y: number } | null) => void>()
     );
     const pointSeq = useRef(0);
-    const ignoreUntilMsRef = useRef(0);
 
     const token = getConfig().mapboxAccessToken?.trim() ?? "";
     const origin = safeMapRegion(initialRegion);
@@ -92,6 +99,7 @@ const MapboxWebPannableMapWebFallback = forwardRef<CustomerMapRef, Props>(
       longitude: origin.longitude,
       latitudeDelta: origin.latitudeDelta ?? 0.01,
     });
+    const [tracker] = useState(() => createPinCameraTracker(originRef.current));
 
     const html = useMemo(() => {
       if (!token) return "";
@@ -140,16 +148,15 @@ const MapboxWebPannableMapWebFallback = forwardRef<CustomerMapRef, Props>(
           /* not used on pannable maps */
         },
         animateToRegion: (region: MapRegion) => {
-          if (!readyRef.current) return;
           const next = safeMapRegion(region);
-          ignoreUntilMsRef.current = Date.now() + 420;
+          tracker.moveTo(next, Date.now());
           const zoom = latitudeDeltaToZoom(next.latitudeDelta ?? 0.01);
           webRef.current?.injectJavaScript(
             `window.flyToCenter && window.flyToCenter(${next.latitude}, ${next.longitude}, ${zoom}); true;`
           );
         },
       }),
-      []
+      [tracker]
     );
 
     useEffect(() => {
@@ -182,14 +189,20 @@ const MapboxWebPannableMapWebFallback = forwardRef<CustomerMapRef, Props>(
           }
 
           if (msg.type === "region" && msg.latitude != null && msg.longitude != null) {
-            if (!isValidMapCoordinate(msg.latitude, msg.longitude)) return;
-            if (Date.now() < ignoreUntilMsRef.current && msg.phase !== "complete") return;
-            const region: MapRegion = {
-              latitude: msg.latitude,
-              longitude: msg.longitude,
-            };
-            if (msg.phase === "complete") onRegionChangeComplete?.(region);
-            else onRegionChange?.(region);
+            const decision = tracker.observe(
+              { latitude: msg.latitude, longitude: msg.longitude },
+              msg.phase === "complete" ? "complete" : "change",
+              Date.now()
+            );
+            if (decision.type === "reaim") {
+              const zoom = latitudeDeltaToZoom(originRef.current.latitudeDelta);
+              webRef.current?.injectJavaScript(
+                `window.flyToCenter && window.flyToCenter(${decision.target.latitude}, ${decision.target.longitude}, ${zoom}); true;`
+              );
+            } else if (decision.type === "report") {
+              if (decision.phase === "complete") onRegionChangeComplete?.(decision.center);
+              else onRegionChange?.(decision.center);
+            }
             return;
           }
 
@@ -207,7 +220,14 @@ const MapboxWebPannableMapWebFallback = forwardRef<CustomerMapRef, Props>(
           /* ignore */
         }
       },
-      [injectSnapPoints, onMapReady, onRegionChange, onRegionChangeComplete, onSnapPointPress]
+      [
+        injectSnapPoints,
+        onMapReady,
+        onRegionChange,
+        onRegionChangeComplete,
+        onSnapPointPress,
+        tracker,
+      ]
     );
 
     if (!token || !html) {
@@ -251,33 +271,73 @@ const MapboxWebPannableMapNative = forwardRef<CustomerMapRef, Props>(
     const Mapbox = useCustomerNativeMapbox();
     const mapRef = useRef(null);
     const cameraRef = useRef(null);
-    const readyRef = useRef(false);
+    const verifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [mapReady, setMapReady] = useState(false);
-    const lastPostedRef = useRef<{ lat: number; lng: number } | null>(null);
-    const ignoreUntilMsRef = useRef(0);
     const origin = safeMapRegion(initialRegion);
     const originRef = useRef({
       latitude: origin.latitude,
       longitude: origin.longitude,
       zoom: latitudeDeltaToZoom(origin.latitudeDelta ?? 0.01),
     });
+    const targetZoomRef = useRef(originRef.current.zoom);
+    // Built once: a new centerCoordinate array would move the camera under the user's finger.
+    const [openingCamera] = useState(() =>
+      openingCameraProps({
+        latitude: originRef.current.latitude,
+        longitude: originRef.current.longitude,
+        zoomLevel: originRef.current.zoom,
+      })
+    );
+    const [tracker] = useState(() => createPinCameraTracker(originRef.current));
 
-    const postRegion = useCallback(
-      (phase: "change" | "complete", lat: number, lng: number) => {
-        if (!readyRef.current) return;
-        if (!isValidMapCoordinate(lat, lng)) return;
-        if (Date.now() < ignoreUntilMsRef.current) return;
-        if (phase === "change" && lastPostedRef.current) {
-          const dLat = Math.abs(lat - lastPostedRef.current.lat);
-          const dLng = Math.abs(lng - lastPostedRef.current.lng);
-          if (dLat < 4e-5 && dLng < 4e-5) return;
+    const handleCamera = useCallback(
+      (phase: PinCameraPhase, lat: number, lng: number, gestureActive = false) => {
+        const decision = tracker.observe(
+          { latitude: lat, longitude: lng, gestureActive },
+          phase,
+          Date.now()
+        );
+        if (decision.type === "report") {
+          if (decision.phase === "complete") onRegionChangeComplete?.(decision.center);
+          else onRegionChange?.(decision.center);
+          return;
         }
-        lastPostedRef.current = { lat, lng };
-        const region: MapRegion = { latitude: lat, longitude: lng };
-        if (phase === "complete") onRegionChangeComplete?.(region);
-        else onRegionChange?.(region);
+        if (decision.type !== "reaim") return;
+        cameraRef.current?.setCamera?.({
+          centerCoordinate: [decision.target.longitude, decision.target.latitude],
+          zoomLevel: targetZoomRef.current,
+          animationDuration: 0,
+          animationMode: "none",
+        });
+        // The map may have nothing more to say (or the command may have been lost), so ask it.
+        if (verifyTimerRef.current) clearTimeout(verifyTimerRef.current);
+        verifyTimerRef.current = setTimeout(() => {
+          verifyTimerRef.current = null;
+          verifyCameraRef.current();
+        }, REAIM_VERIFY_MS);
       },
-      [onRegionChange, onRegionChangeComplete]
+      [onRegionChange, onRegionChangeComplete, tracker]
+    );
+
+    const verifyCameraRef = useRef(() => {});
+    verifyCameraRef.current = () => {
+      void (async () => {
+        try {
+          const cam = await mapRef.current?.getCenter?.();
+          if (Array.isArray(cam) && cam.length >= 2) {
+            handleCamera("complete", Number(cam[1]), Number(cam[0]));
+          }
+        } catch {
+          /* the next camera event checks again */
+        }
+      })();
+    };
+
+    useEffect(
+      () => () => {
+        if (verifyTimerRef.current) clearTimeout(verifyTimerRef.current);
+      },
+      []
     );
 
     const readMapCenter = (e: {
@@ -314,11 +374,12 @@ const MapboxWebPannableMapNative = forwardRef<CustomerMapRef, Props>(
           /* not used on pannable maps */
         },
         animateToRegion: (region: MapRegion) => {
-          if (!readyRef.current) return;
+          // Also before the map has loaded: if this call is lost, the tracker sees the camera
+          // off target on its first event and puts it here.
           const next = safeMapRegion(region);
-          ignoreUntilMsRef.current = Date.now() + 420;
-          lastPostedRef.current = { lat: next.latitude, lng: next.longitude };
           const zoom = latitudeDeltaToZoom(next.latitudeDelta ?? 0.01);
+          targetZoomRef.current = zoom;
+          tracker.moveTo(next, Date.now());
           cameraRef.current?.setCamera?.({
             centerCoordinate: [next.longitude, next.latitude],
             zoomLevel: zoom,
@@ -327,7 +388,7 @@ const MapboxWebPannableMapNative = forwardRef<CustomerMapRef, Props>(
           });
         },
       }),
-      []
+      [tracker]
     );
 
     const rangeCircle =
@@ -357,46 +418,24 @@ const MapboxWebPannableMapNative = forwardRef<CustomerMapRef, Props>(
           rotateEnabled
           surfaceView={false}
           onDidFinishLoadingMap={() => {
-            readyRef.current = true;
-            lastPostedRef.current = {
-              lat: originRef.current.latitude,
-              lng: originRef.current.longitude,
-            };
             setMapReady(true);
+            if (!tracker.isSettled()) verifyCameraRef.current();
             onMapReady?.();
           }}
           onCameraChanged={(e) => {
             const center = readMapCenter(e);
             if (!center) return;
-            postRegion("change", center.lat, center.lng);
+            handleCamera("change", center.lat, center.lng, e?.gestures?.isGestureActive === true);
           }}
           onMapIdle={(e) => {
             const center = readMapCenter(e);
-            if (center) {
-              postRegion("complete", center.lat, center.lng);
-              return;
-            }
-            void (async () => {
-              try {
-                const cam = await mapRef.current?.getCenter?.();
-                if (Array.isArray(cam) && cam.length >= 2) {
-                  postRegion("complete", Number(cam[1]), Number(cam[0]));
-                  return;
-                }
-              } catch {
-                /* ignore */
-              }
-              const last = lastPostedRef.current;
-              if (last) postRegion("complete", last.lat, last.lng);
-            })();
+            if (center) handleCamera("complete", center.lat, center.lng);
+            else verifyCameraRef.current();
           }}
         >
           <Mapbox.Camera
             ref={cameraRef}
-            defaultSettings={{
-              centerCoordinate: [originRef.current.longitude, originRef.current.latitude],
-              zoomLevel: originRef.current.zoom,
-            }}
+            {...openingCamera}
             minZoomLevel={8}
             maxZoomLevel={20}
           />
