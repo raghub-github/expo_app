@@ -33,11 +33,22 @@ test("merchantStoresRowHasStaleOnlineFlags detects orphan online booleans", () =
   assert.equal(
     merchantStoresRowHasStaleOnlineFlags({
       operational_status: "CLOSED",
+      is_active: false,
+      is_accepting_orders: true,
+      is_available: false,
+    }),
+    true
+  );
+  // is_active alone is not "online": old rows keep it TRUE on closed stores, and counting it
+  // made every schedule tick force-close the store and wipe a manual close.
+  assert.equal(
+    merchantStoresRowHasStaleOnlineFlags({
+      operational_status: "CLOSED",
       is_active: true,
       is_accepting_orders: false,
       is_available: false,
     }),
-    true
+    false
   );
   assert.equal(
     merchantStoresRowHasStaleOnlineFlags({
