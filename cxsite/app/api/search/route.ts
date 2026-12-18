@@ -15,6 +15,9 @@ import {
   type SearchStoreRow,
 } from '@/lib/server/searchMenuDishes'
 
+// Answers depend on the query string. Without this, `next build` tries to prerender the route once.
+export const dynamic = 'force-dynamic'
+
 const MAX_ITEMS = 20
 const MAX_RESTAURANTS = 10
 const MAX_RADIUS_KM = 50
