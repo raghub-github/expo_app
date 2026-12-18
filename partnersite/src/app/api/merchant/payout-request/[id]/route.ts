@@ -1,3 +1,4 @@
+import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
@@ -25,6 +26,11 @@ export async function GET(
       return NextResponse.json({ error: 'Invalid payout request id' }, { status: 400 });
     }
     const storeId = req.nextUrl.searchParams.get('storeId') ?? req.nextUrl.searchParams.get('store_id');
+    if (!storeId?.trim()) {
+      return NextResponse.json({ error: 'storeId is required' }, { status: 400 });
+    }
+    const storeAccess = await assertStoreAccess(storeId.trim());
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
     const db = getDb();
 

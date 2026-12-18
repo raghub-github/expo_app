@@ -1,4 +1,4 @@
-import { getAuthenticatedApiUser, authFailureResponse } from "@/lib/auth/api-session";
+import { orderAuthFailureResponse, requireOrderApiAuth } from "@/lib/auth/require-order-api-auth";
 /**
  * POST /api/orders/[orderId]/refunds/preview — simulate Financial Rule Engine outcome.
  */
@@ -27,9 +27,11 @@ export async function POST(
       return NextResponse.json({ success: false, error: "Invalid order id" }, { status: 400 });
     }
 
-    const auth = await getAuthenticatedApiUser(request);
+    // Staff with Orders dashboard access (or super admin) — not merely any
+    // signed-in account of the shared Supabase project.
+    const auth = await requireOrderApiAuth(request);
     if (!auth.ok) {
-      return authFailureResponse(auth);
+      return orderAuthFailureResponse(auth);
     }
     const { user } = auth;
 

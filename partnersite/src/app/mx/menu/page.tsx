@@ -2869,6 +2869,8 @@ function MenuContent() {
         if (selectedCategoryId === id) setSelectedCategoryId(null);
         await refetchImageCount();
         toast.success('Category deleted successfully');
+      } else {
+        toast.error('Could not delete this category. Remove its items and subcategories first.');
       }
     } catch {
       toast.error('Error deleting category');
@@ -3893,7 +3895,8 @@ function MenuContent() {
     
     setIsDeleting(true);
     try {
-      const result = await deleteMenuItem(deleteItemId);
+      if (!storeId) throw new Error('Store not selected');
+      const result = await deleteMenuItem(deleteItemId, storeId);
       if (result) {
         setMenuItems(prev => prev.filter(item => item.item_id !== deleteItemId));
         setShowDeleteModal(false);

@@ -2,10 +2,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAppSearchParams } from "@/hooks/useAppSearchParams";
 import { useRouter } from "next/navigation";
-import { supabase } from '@/lib/rider-dashboard/supabaseClient';
+import { lookupRiders } from '@/lib/riders/rider-lookup-client';
 import {
   classifyRiderDashboardSearch,
-  supabaseRiderMobileOrFilter,
 } from '@/lib/riders/resolve-rider-search';
 
 type Rider = {
@@ -72,25 +71,17 @@ export default function RiderDashboardPage() {
 
     try {
 
-      let query = supabase.from("riders").select("*");
       const classified = classifyRiderDashboardSearch(searchValue);
       if (!classified) {
         setRiders([]);
         setError(null);
         return;
       }
-      if (classified.kind === "id") {
-        query = query.eq("id", classified.id);
-      } else if (classified.kind === "phone") {
-        query = query.or(
-          supabaseRiderMobileOrFilter(classified.last10, classified.variants),
-        );
-      } else {
-        query = query.ilike("mobile", `%${classified.term}%`);
-      }
-
-      const { data, error: supabaseError } = await query;
-      console.log('Supabase result:', data, 'Supabase error:', supabaseError);
+      const { data, error: supabaseError } = await lookupRiders<Rider>(searchValue, {
+        mode: "dashboard",
+        fields: "full",
+        limit: 100,
+      });
 
       if (supabaseError && supabaseError.message && supabaseError.message.includes('out of range')) {
         setRiders([]);

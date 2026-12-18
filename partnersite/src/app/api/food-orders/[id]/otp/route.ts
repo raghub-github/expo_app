@@ -1,3 +1,4 @@
+import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
@@ -64,6 +65,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const storeId = req.nextUrl.searchParams.get('store_id');
     const otpTypeFilter = req.nextUrl.searchParams.get('otp_type')?.toUpperCase();
     if (!storeId) return NextResponse.json({ error: 'store_id required' }, { status: 400 });
+    const storeAccess = await assertStoreAccess(storeId);
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
     const db = getSupabase();
     const storeInternalId = await resolveStoreId(db, storeId);

@@ -1,3 +1,4 @@
+import { assertCoreOrderAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
@@ -30,6 +31,8 @@ export async function POST(req: NextRequest) {
     if (!Number.isFinite(orderId) || orderId < 1) {
       return NextResponse.json({ error: 'invalid_order_id' }, { status: 400 });
     }
+    const storeAccess = await assertCoreOrderAccess(orderId);
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
     const db = getServiceClient();
     const printedBy = (body.printed_by ?? 'partner_site').slice(0, 64);

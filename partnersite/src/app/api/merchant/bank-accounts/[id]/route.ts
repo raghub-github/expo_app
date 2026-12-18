@@ -1,3 +1,6 @@
+import { storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
+import { assertStorePermission } from '@/lib/auth/assert-store-permission';
+import { partnerSessionHasPermission } from '@/lib/auth/merchant-staff-permissions';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getAuditActor, logMerchantAudit } from '@/lib/audit-merchant';
@@ -44,6 +47,8 @@ export async function PATCH(
     if (!storeId?.trim()) {
       return NextResponse.json({ error: 'storeId is required' }, { status: 400 });
     }
+    const storeAccess = await assertStorePermission(storeId.trim(), (v) => partnerSessionHasPermission(v, 'payouts'), 'Only the owner or a manager can change payout accounts.');
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
     const db = getDb();
     const storeInternalId = await resolveStoreInternalId(db, storeId);

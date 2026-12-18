@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAppSearchParams } from "@/hooks/useAppSearchParams";
 import { useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/lib/rider-dashboard/supabaseClient";
+import { lookupRiders, type RiderLookupSummaryRow } from "@/lib/riders/rider-lookup-client";
 import { invalidateRiderSummary } from "@/lib/cache-invalidation";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { RiderSectionHeader } from "./RiderSectionHeader";
@@ -17,7 +17,6 @@ import { useRiderDashboardOptional } from "@/context/RiderDashboardContext";
 import {
   riderSearchMatchesLoadedRider,
   classifyRiderDashboardSearch,
-  supabaseRiderMobileOrFilter,
 } from "@/lib/riders/resolve-rider-search";
 import { formatRiderOrderDisplayId } from "@/lib/riders/format-rider-order-display-id";
 import Link from "next/link";
@@ -204,34 +203,18 @@ export function RiderPenaltiesClient() {
         setResolvingRider(true);
         setResolveError(null);
 
-        if (!supabase) {
-          throw new Error("Database connection not available.");
-        }
-
-        let query = supabase
-          .from("riders")
-          .select(
-            "id, name, mobile, city, state, status, onboarding_stage, kyc_status"
-          );
-
         const classified = classifyRiderDashboardSearch(value);
         if (!classified) {
           setRider(null);
           return;
         }
-        if (classified.kind === "id") {
-          query = query.eq("id", classified.id);
-        } else if (classified.kind === "phone") {
-          query = query.or(
-            supabaseRiderMobileOrFilter(classified.last10, classified.variants),
-          );
-        } else {
-          query = query.ilike("mobile", `%${classified.term}%`);
-        }
 
-        const { data, error: supabaseError } = await query.limit(1);
-        if (supabaseError) {
-          throw supabaseError;
+        const { data, error: lookupError } = await lookupRiders<RiderLookupSummaryRow>(value, {
+          mode: "dashboard",
+          fields: "summary",
+        });
+        if (lookupError) {
+          throw new Error(lookupError.message);
         }
 
         if (!data || data.length === 0) {

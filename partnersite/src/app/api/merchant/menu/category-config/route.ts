@@ -1,3 +1,4 @@
+import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 /**
  * GET /api/merchant/menu/category-config?storeId=...
  * Store-type cuisine + item-form profile (aligned with dashboard / backend category-config).
@@ -37,6 +38,8 @@ export async function GET(request: NextRequest) {
     if (!storeId) {
       return NextResponse.json({ error: "storeId required" }, { status: 400 });
     }
+    const storeAccess = await assertStoreAccess(storeId);
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
     const db = getAdmin();
     const { data: store, error: storeErr } = await db

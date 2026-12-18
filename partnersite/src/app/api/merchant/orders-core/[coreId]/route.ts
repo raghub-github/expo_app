@@ -1,3 +1,4 @@
+import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { mapPartnerUiToCoreStatus } from '@/lib/partner-orders-unify';
@@ -55,6 +56,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ co
     if (!storeId || !newStatusUi) {
       return NextResponse.json({ error: 'store_id and status are required' }, { status: 400 });
     }
+    const storeAccess = await assertStoreAccess(storeId);
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
     const db = getSupabase();
     const storeInternalId = await resolveStoreId(db, storeId);

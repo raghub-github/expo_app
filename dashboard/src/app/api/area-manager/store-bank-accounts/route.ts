@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSql } from "@/lib/db/client";
+import { authenticateMerchantStoreForId } from "@/lib/merchant-store-route-auth";
 
 // AM-dashboard-only endpoint to read + create/update bank / UPI accounts for a store using internal store id.
 // Table: merchant_store_bank_accounts
@@ -16,6 +17,9 @@ export async function GET(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    const storeAuth = await authenticateMerchantStoreForId(req, storeInternalId);
+    if (!storeAuth.ok) return storeAuth.response;
 
     const sql = getSql() as {
       unsafe: (q: string, v?: unknown[]) => Promise<unknown[]>;
@@ -75,6 +79,9 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    const storeAuth = await authenticateMerchantStoreForId(req, storeInternalId);
+    if (!storeAuth.ok) return storeAuth.response;
 
     const payoutMethod = String(body.payout_method || "bank")
       .toLowerCase()

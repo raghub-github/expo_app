@@ -1,3 +1,4 @@
+import { assertStoreAccessByAnyId, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createClient } from "@supabase/supabase-js";
@@ -33,6 +34,8 @@ export async function POST(req: NextRequest) {
     if (!storeDbId) {
       return NextResponse.json({ error: "storeDbId is required" }, { status: 400 });
     }
+    const storeAccess = await assertStoreAccessByAnyId(storeDbId);
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
     const db = getSupabaseAdmin();
 

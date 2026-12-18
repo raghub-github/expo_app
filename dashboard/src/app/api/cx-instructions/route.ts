@@ -1,8 +1,11 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { authFailureResponse, getAuthenticatedApiUser } from "@/lib/auth/api-session";
 import { promises as fs } from "fs";
 import path from "path";
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
+  const auth = await getAuthenticatedApiUser(req);
+  if (!auth.ok) return authFailureResponse(auth);
   try {
     const url = new URL(req.url);
     const context = url.searchParams.get("context") ?? "all";

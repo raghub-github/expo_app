@@ -592,12 +592,10 @@ export default function ProfilePage() {
                   console.error('Error fetching documents:', err);
                   return null;
                 }),
-                internalId
-                  ? mod.fetchStoreBankAccounts(internalId).catch((err) => {
-                      console.error('Error fetching bank accounts:', err);
-                      return [];
-                    })
-                  : Promise.resolve([]),
+                mod.fetchStoreBankAccounts(storeId).catch((err) => {
+                  console.error('Error fetching bank accounts:', err);
+                  return [];
+                }),
               ]);
               return { docs: docsResult, banks: banksResult };
             } catch {
@@ -661,17 +659,17 @@ export default function ProfilePage() {
 
   /* ===== REFRESH BANK ACCOUNTS WHEN STORE CHANGES ===== */
   useEffect(() => {
-    if (!store?.id) return;
+    if (!store?.store_id) return;
     import("@/lib/database").then(async (mod) => {
       try {
-        const banks = await mod.fetchStoreBankAccounts(store.id);
+        const banks = await mod.fetchStoreBankAccounts(store.store_id);
         setBankAccounts(Array.isArray(banks) ? banks : []);
       } catch (error) {
         console.error('Error refreshing bank accounts:', error);
         setBankAccounts([]);
       }
     });
-  }, [store?.id]);
+  }, [store?.store_id]);
 
   /* ===== STORE NAME LOGIC ===== */
   const storeInitial = store?.store_name?.charAt(0).toUpperCase() || "R";
@@ -1798,10 +1796,10 @@ export default function ProfilePage() {
                             <div className="flex items-center gap-1">
                               <button
                               onClick={async () => {
-                                if (!store?.id) return;
+                                if (!store?.store_id) return;
                                 try {
                                   const mod = await import("@/lib/database");
-                                  const banks = await mod.fetchStoreBankAccounts(store.id);
+                                  const banks = await mod.fetchStoreBankAccounts(store.store_id);
                                   const bankAccountsArray = Array.isArray(banks) ? banks : [];
                                   setBankAccounts(bankAccountsArray);
                                   if (bankAccountsArray.length > 0) {

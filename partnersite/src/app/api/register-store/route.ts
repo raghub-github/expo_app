@@ -1,3 +1,10 @@
+import {
+  assertStoreAccess,
+  isPlatformStaffEmail,
+  resolveAuthenticatedUser,
+  storeAccessDeniedResponse,
+} from '@/lib/auth/assert-store-access';
+import { validateMerchantFromSessionPreferParent } from '@/lib/auth/validate-merchant';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
@@ -392,6 +399,27 @@ export async function POST(req: NextRequest) {
     const parentId = parentInfo?.id;
     const parentMerchantId = parentInfo?.parent_merchant_id || step1.parent_merchant_id;
     if (!parentId || !parentMerchantId) throw new Error('Parent info missing');
+
+    // The parent (and an existing store, when resubmitting) come from the request
+    // body, so they must belong to the signed-in partner (or platform staff).
+    const regAuth = await resolveAuthenticatedUser();
+    if (!regAuth.ok) {
+      return NextResponse.json({ error: regAuth.error }, { status: regAuth.status });
+    }
+    if (!(await isPlatformStaffEmail(regAuth.user.email))) {
+      const parentCheck = await validateMerchantFromSessionPreferParent(
+        { id: regAuth.user.id, email: regAuth.user.email ?? null, phone: regAuth.user.phone ?? null },
+        parentId,
+        { requirePreferred: true }
+      );
+      if (!parentCheck.isValid || Number(parentCheck.merchantParentId) !== Number(parentId)) {
+        return NextResponse.json({ error: 'This merchant account is not yours.' }, { status: 403 });
+      }
+    }
+    if (step1?.__storePublicId) {
+      const storeAccess = await assertStoreAccess(String(step1.__storePublicId));
+      if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
+    }
 
     const db = getSupabaseAdmin();
 

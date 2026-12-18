@@ -1,3 +1,4 @@
+import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { WALLET_CONSTANTS } from '@/lib/wallet-types';
@@ -39,6 +40,8 @@ export async function GET(req: NextRequest) {
     if (!storeId?.trim()) {
       return NextResponse.json({ error: 'storeId is required' }, { status: 400 });
     }
+    const storeAccess = await assertStoreAccess(storeId.trim());
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
     const db = getDb();
     const merchantStoreId = await resolveStoreInternalId(db, storeId.trim());

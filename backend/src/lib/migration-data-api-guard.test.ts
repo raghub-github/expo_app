@@ -14,6 +14,11 @@
  *                               -> REVOKE EXECUTE ON FUNCTION x ... anon in the same file
  *   - CREATE VIEW / MATERIALIZED VIEW x
  *                               -> REVOKE ... ON x FROM ... anon, or WITH (security_invoker...)
+ *   - CREATE POLICY ... FOR INSERT/UPDATE/DELETE/ALL to public/anon/authenticated
+ *     with USING (true) / WITH CHECK (true)
+ *                               -> never: that lets anyone with the anon key (or any
+ *                                  signed-up user) write the table. 0657 removed the
+ *                                  last of these; route client writes through a server.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -45,7 +50,8 @@ export function findDataApiHoles(sqlText: string): string[] {
   const problems: string[] = [];
 
   for (const m of sql.matchAll(
-    /create\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?((?:"?public"?\.)?"?[a-z_][a-z0-9_]*"?)/gi,
+    // The lookahead skips dynamic SQL such as format('CREATE TABLE public.%I ...').
+    /create\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?((?:"?public"?\.)?"?[a-z_][a-z0-9_]*"?)(?![\w."%])/gi,
   )) {
     const name = bareName(m[1]);
     const rls = new RegExp(
@@ -83,6 +89,22 @@ export function findDataApiHoles(sqlText: string): string[] {
       "i",
     );
     if (!revoke.test(sql)) problems.push(`view ${name}: readable by anon (REVOKE ... FROM anon, or security_invoker)`);
+  }
+
+  for (const m of sql.matchAll(
+    /create\s+policy\s+("[^"]+"|[a-z_][a-z0-9_]*)\s+on\s+((?:"?public"?\.)?"?[a-z_][a-z0-9_]*"?)([^;]*)/gi,
+  )) {
+    const body = m[3];
+    const cmd = (/\bfor\s+(all|select|insert|update|delete)\b/i.exec(body)?.[1] ?? "all").toLowerCase();
+    if (cmd === "select") continue;
+    const rolesRaw = /\bto\s+([\s\S]*?)(?=\busing\b|\bwith\s+check\b|$)/i.exec(body)?.[1] ?? "public";
+    const clientRole = /\b(public|anon|authenticated)\b/i.test(rolesRaw);
+    const openPredicate = /\b(?:using|with\s+check)\s*\(\s*true\s*\)/i.test(body);
+    if (clientRole && openPredicate) {
+      problems.push(
+        `policy ${m[1].replace(/"/g, "")} on ${bareName(m[2])}: open ${cmd.toUpperCase()} for client roles (USING/WITH CHECK true)`,
+      );
+    }
   }
 
   return problems;
@@ -130,14 +152,49 @@ test("findDataApiHoles flags each kind of hole and accepts the fixed form", () =
   );
   assert.deepEqual(findDataApiHoles("CREATE VIEW v WITH (security_invoker = true) AS SELECT 1;"), []);
   assert.deepEqual(findDataApiHoles("-- CREATE TABLE commented_out (id int);"), []);
+  assert.deepEqual(
+    findDataApiHoles("EXECUTE format('CREATE TABLE public.%I PARTITION OF public.x', n);"),
+    [],
+    "dynamic partition DDL is not a literal table",
+  );
+  assert.deepEqual(
+    findDataApiHoles('CREATE POLICY "Allow all update" ON public.riders FOR UPDATE USING (true);'),
+    ["policy Allow all update on riders: open UPDATE for client roles (USING/WITH CHECK true)"],
+    "no TO clause means PUBLIC",
+  );
+  assert.deepEqual(
+    findDataApiHoles("CREATE POLICY p ON t FOR INSERT TO authenticated WITH CHECK (true);"),
+    ["policy p on t: open INSERT for client roles (USING/WITH CHECK true)"],
+  );
+  assert.deepEqual(
+    findDataApiHoles("CREATE POLICY p ON t TO anon USING ( true );"),
+    ["policy p on t: open ALL for client roles (USING/WITH CHECK true)"],
+  );
+  assert.deepEqual(
+    findDataApiHoles("CREATE POLICY p ON t FOR SELECT TO anon, authenticated USING (true);"),
+    [],
+    "public reads are a deliberate choice, not flagged",
+  );
+  assert.deepEqual(
+    findDataApiHoles("CREATE POLICY p ON t FOR UPDATE TO authenticated USING (owner_id = auth.uid());"),
+    [],
+  );
+  assert.deepEqual(
+    findDataApiHoles("CREATE POLICY p ON t FOR ALL TO service_role USING (true) WITH CHECK (true);"),
+    [],
+  );
 });
 
-test("0656 itself passes the guard and closes all three kinds of hole", () => {
+test("0656 closes all three kinds of hole (its compat writes are dropped by 0657)", () => {
   const sql = fs.readFileSync(
     path.join(repoRoot, "backend", "drizzle", "0656_lock_data_api_to_server_roles.sql"),
     "utf8",
   );
-  assert.deepEqual(findDataApiHoles(sql), []);
+  // Its two compat write policies are the only finding — 0657 drops them.
+  assert.deepEqual(findDataApiHoles(sql), [
+    "policy compat_merchant_portal_insert on merchant_menu_categories: open INSERT for client roles (USING/WITH CHECK true)",
+    "policy compat_merchant_portal_update on merchant_menu_categories: open UPDATE for client roles (USING/WITH CHECK true)",
+  ]);
   assert.match(sql, /ENABLE ROW LEVEL SECURITY/);
   assert.match(sql, /REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon, authenticated/);
   assert.match(sql, /REVOKE ALL ON %s FROM anon, authenticated/);
@@ -157,4 +214,28 @@ test("migrations after 0656 do not re-open the Data API", () => {
     }
   }
   assert.deepEqual(offenders, [], offenders.join("\n"));
+});
+
+test("0657 drops every open client write policy it targets and opens nothing", () => {
+  const sql = fs.readFileSync(
+    path.join(repoRoot, "backend", "drizzle", "0657_tighten_client_rls_policies.sql"),
+    "utf8",
+  );
+  assert.deepEqual(findDataApiHoles(sql), []);
+  for (const [policy, table] of [
+    ["compat_merchant_portal_insert", "merchant_menu_categories"],
+    ["compat_merchant_portal_update", "merchant_menu_categories"],
+    ['"Allow all update access"', "merchant_stores"],
+    ['"Allow all update access"', "riders"],
+    ['"Allow read for all"', "riders"],
+    ['"Allow read system users for area managers"', "system_users"],
+    ['"Allow all read access"', "merchant_store_bank_accounts"],
+    ['"Allow read access to all"', "merchant_parents"],
+  ]) {
+    assert.ok(
+      sql.includes(`DROP POLICY IF EXISTS ${policy} ON public.${table};`),
+      `0657 must drop ${policy} on ${table}`,
+    );
+  }
+  assert.match(sql, /RAISE EXCEPTION '0657: open client policies remain/);
 });

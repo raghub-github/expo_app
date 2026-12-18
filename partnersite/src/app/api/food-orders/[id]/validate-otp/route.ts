@@ -1,3 +1,4 @@
+import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { appendHandoverTimeline } from '@/lib/orderFoodStatusTimeline';
@@ -34,6 +35,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!storeId || !inputOtp) {
       return NextResponse.json({ error: 'store_id and otp required' }, { status: 400 });
     }
+    const storeAccess = await assertStoreAccess(String(storeId));
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
     if (otpType !== 'PICKUP' && otpType !== 'RTO') {
       return NextResponse.json({ error: 'otp_type must be PICKUP or RTO' }, { status: 400 });
     }

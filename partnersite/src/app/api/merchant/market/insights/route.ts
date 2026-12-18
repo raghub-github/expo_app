@@ -1,3 +1,4 @@
+import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { loadMerchantMarketInsights } from "@/lib/merchant-store-competitors";
@@ -32,6 +33,8 @@ export async function GET(req: NextRequest) {
     if (!storeId?.trim()) {
       return NextResponse.json({ error: "storeId is required" }, { status: 400 });
     }
+    const storeAccess = await assertStoreAccess(storeId.trim());
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
     const storePk = await resolveStoreInternalId(storeId);
     if (storePk == null) {
       return NextResponse.json({ error: "Store not found" }, { status: 404 });

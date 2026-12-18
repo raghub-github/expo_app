@@ -47,7 +47,7 @@ export default function Search({
     fetch(`/api/search?q=${encodeURIComponent(debouncedQuery)}${searchGeoQs ? `&${searchGeoQs}` : ''}`)
       .then(res => res.json())
       .then(data => {
-        setResults(data || [])
+        setResults(Array.isArray(data) ? data : [])
         setLoading(false)
       })
       .catch(() => {
@@ -125,8 +125,8 @@ export default function Search({
                   {item.price && (
                     <div className="text-xs text-gray-500 mt-1">₹{item.price}</div>
                   )}
-                  {typeof item.score !== 'undefined' && (
-                    <div className="text-xs text-green-600 mt-1">Score: {item.score}</div>
+                  {item.restaurant_name && (
+                    <div className="text-xs text-gray-400">{item.restaurant_name}</div>
                   )}
                 </div>
                 {item.score === 100 && (

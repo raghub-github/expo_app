@@ -1,9 +1,17 @@
 import { NextResponse } from 'next/server';
-import supabase from '@/lib/supabase';
+import publicSupabase from '@/lib/supabase';
+import { getSupabaseServiceRole } from '@/lib/supabaseServiceRole';
+
+// job_applications holds applicant PII: never readable/writable with the public key (RLS, 0657).
+// Server-side only, with the service role.
+function getDb() {
+  return getSupabaseServiceRole() ?? publicSupabase;
+}
 
 // POST: Save job application data to Supabase after resume is uploaded to R2 and signed URL is generated
 export async function POST(req) {
   try {
+    const supabase = getDb();
     const body = await req.json();
     // Destructure all fields from the request body
     const {

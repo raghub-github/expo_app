@@ -1,3 +1,4 @@
+import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 /**
  * Store operations API (Partner Site).
  *
@@ -221,6 +222,8 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const storeId = searchParams.get('store_id');
     if (!storeId) return NextResponse.json({ error: 'store_id is required' }, { status: 400 });
+    const storeAccess = await assertStoreAccess(storeId);
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
     if (!isValidPartnerStoreId(storeId)) {
       return NextResponse.json({ error: 'Invalid store_id' }, { status: 400 });
     }
@@ -764,6 +767,8 @@ export async function POST(req: NextRequest) {
     if (!storeId || !action) {
       return NextResponse.json({ error: 'store_id and action are required' }, { status: 400 });
     }
+    const storeAccess = await assertStoreAccess(String(storeId));
+    if (!storeAccess.ok) return storeAccessDeniedResponse(storeAccess);
 
     let toggledByEmail: string | null = null;
     let toggledByName: string | null = null;

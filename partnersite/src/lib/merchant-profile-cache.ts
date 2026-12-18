@@ -150,7 +150,7 @@ export async function prefetchMerchantProfile(storeId: string): Promise<void> {
     const [hoursData, docs, banks] = await Promise.all([
       mod.fetchStoreOperatingHoursViaApi(internalId).catch(() => []),
       fetchStoreDocumentsViaApi(storeId).catch(() => null),
-      mod.fetchStoreBankAccounts(internalId).catch(() => []),
+      mod.fetchStoreBankAccounts(storeId).catch(() => []),
     ]);
 
     writeCachedMerchantProfile(storeId, {

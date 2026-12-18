@@ -1,10 +1,13 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requireSuperAdminApi } from "@/lib/super-admin-api";
 import {
   getDeliveryFallbackConfig,
   updateDeliveryFallbackConfig,
 } from "@/lib/db/operations/delivery-fallback-config";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const gate = await requireSuperAdminApi(req);
+  if (!gate.ok) return gate.response;
   try {
     const config = await getDeliveryFallbackConfig();
     return NextResponse.json({ ok: true, config });
@@ -14,7 +17,9 @@ export async function GET() {
   }
 }
 
-export async function PUT(req: Request) {
+export async function PUT(req: NextRequest) {
+  const gate = await requireSuperAdminApi(req);
+  if (!gate.ok) return gate.response;
   try {
     const body = (await req.json()) as {
       fallbackBaseInr?: unknown;

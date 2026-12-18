@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getSql } from "@/lib/db/client";
+import { authenticateMerchantStoreForId } from "@/lib/merchant-store-route-auth";
 
 // Minimal reimplementation of partnersite bank-accounts API for the dashboard app.
 
@@ -56,6 +57,9 @@ export async function GET(req: NextRequest) {
     if (internalId == null) {
       return NextResponse.json({ error: "Store not found" }, { status: 404 });
     }
+
+    const storeAuth = await authenticateMerchantStoreForId(req, internalId);
+    if (!storeAuth.ok) return storeAuth.response;
 
     const db = getSupabaseAdmin();
     const { data: rows, error } = await db
@@ -161,6 +165,9 @@ export async function POST(req: NextRequest) {
     if (internalId == null) {
       return NextResponse.json({ error: "Store not found" }, { status: 404 });
     }
+
+    const storeAuth = await authenticateMerchantStoreForId(req, internalId);
+    if (!storeAuth.ok) return storeAuth.response;
 
     const db = getSupabaseAdmin();
     const { count } = await db

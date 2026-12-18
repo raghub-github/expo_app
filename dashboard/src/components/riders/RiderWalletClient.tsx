@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, type ReactNode } from "react";
 import { useAppSearchParams } from "@/hooks/useAppSearchParams";
-import { supabase } from "@/lib/rider-dashboard/supabaseClient";
+import { lookupRiders, type RiderLookupBasicRow } from "@/lib/riders/rider-lookup-client";
 import { useRiderDashboardOptional } from "@/context/RiderDashboardContext";
 import { RiderSectionHeader } from "./RiderSectionHeader";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
@@ -15,7 +15,6 @@ import {
   parseNumericRiderIdFromSearch,
   riderSearchNeedsSupabaseResolve,
   classifyRiderDashboardSearch,
-  supabaseRiderMobileOrFilter,
 } from "@/lib/riders/resolve-rider-search";
 import Link from "next/link";
 import {
@@ -199,24 +198,17 @@ export function RiderWalletClient() {
     setResolveLoading(true);
     setError(null);
     try {
-      if (!supabase) throw new Error("Database not available");
-      let query = supabase.from("riders").select("id, name, mobile");
       const classified = classifyRiderDashboardSearch(value);
       if (!classified) {
         setRider(null);
         setError("No rider found");
         return;
       }
-      if (classified.kind === "id") {
-        query = query.eq("id", classified.id);
-      } else if (classified.kind === "phone") {
-        query = query.or(
-          supabaseRiderMobileOrFilter(classified.last10, classified.variants),
-        );
-      } else {
-        query = query.ilike("mobile", `%${classified.term}%`);
-      }
-      const { data, error: e } = await query.limit(1).maybeSingle();
+      const { data: found, error: e } = await lookupRiders<RiderLookupBasicRow>(value, {
+        mode: "dashboard",
+        fields: "basic",
+      });
+      const data = found?.[0] ?? null;
       if (e || !data) {
         setRider(null);
         setError("No rider found");
