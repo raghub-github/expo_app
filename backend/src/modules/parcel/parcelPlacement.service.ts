@@ -14,6 +14,7 @@ import { customerOrderRefWhere } from "../../lib/order-ref-resolve.js";
 import { resolveOrderPaidAmountForAutoRefund } from "../../lib/auto-refund-on-cancellation.js";
 import { queueCustomerShownRefundAfterCancel } from "../../lib/trigger-order-auto-refund.js";
 import { quoteParcelVehicleFare } from "./parcelQuote.service.js";
+import { resolveAuthoritativeTripKm } from "../distance/authoritative-trip-distance.js";
 import { computeBillForParcel } from "../billing/parcelBilling.service.js";
 import type { RideVehiclePricingType } from "../rider-payout-pricing/types.js";
 import {
@@ -74,6 +75,8 @@ export type PlaceParcelOrderInput = {
   dropLng: number;
   vehicleCategory: string;
   estimatedFare: number;
+  /** Reject when the server charge exceeds `estimatedFare` (sent by builds that quote on the server route). */
+  strictFareCheck?: boolean;
   tripKm?: number | null;
   payAt?: "pickup" | "drop";
   receiverName: string;
@@ -89,6 +92,19 @@ export type PlaceParcelOrderInput = {
   widthCm?: number | null;
   heightCm?: number | null;
 };
+
+/** ₹ tolerance for rounding between the shown (whole-rupee) fare and the 2-dp bill. */
+export const PARCEL_FARE_TOLERANCE_INR = 2;
+
+/**
+ * Never charge more than the customer was shown. A lower charge is fine: booking may apply
+ * an offer the display quote left out.
+ */
+export function parcelChargeExceedsShownFare(args: { grandTotal: number; shownFare: number }): boolean {
+  const shown = Math.max(0, Math.round(Number(args.shownFare) || 0));
+  const charge = Math.round(Number(args.grandTotal) || 0);
+  return charge > shown + PARCEL_FARE_TOLERANCE_INR;
+}
 
 export type PlaceParcelOrderResult = {
   orderId: string;
@@ -116,17 +132,6 @@ function firstRow<T extends Record<string, unknown>>(result: unknown): T | null 
     return rows[0] as T;
   }
   return null;
-}
-
-function haversineKm(aLat: number, aLng: number, bLat: number, bLng: number): number {
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const R = 6371;
-  const dLat = toRad(bLat - aLat);
-  const dLon = toRad(bLng - aLng);
-  const x =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  return Math.round(R * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x)) * 100) / 100;
 }
 
 function toIso(value: Date | string | null | undefined, fallback: Date): string {
@@ -166,10 +171,31 @@ export async function placeParcelOrder(input: PlaceParcelOrderInput): Promise<Pl
     category === "3_wheeler" || category === "4_wheeler_non_ac" ? category : "2_wheeler"
   ) as RideVehiclePricingType;
 
-  const distanceKm =
-    input.tripKm != null && Number.isFinite(input.tripKm) && input.tripKm > 0
-      ? Math.round(input.tripKm * 100) / 100
-      : haversineKm(input.pickupLat, input.pickupLng, input.dropLat, input.dropLng);
+  // Price on the server's own road route; the app's km can only nudge it up within a cap.
+  const routed = await resolveAuthoritativeTripKm({
+    pickup: { lat: input.pickupLat, lng: input.pickupLng },
+    drop: { lat: input.dropLat, lng: input.dropLng },
+    clientKm: input.tripKm ?? null,
+    purpose: "booking",
+  });
+  if (!routed.ok) {
+    throw Object.assign(new Error(routed.message), {
+      statusCode: routed.code === "ROUTE_UNAVAILABLE" ? 503 : 400,
+      code: routed.code,
+    });
+  }
+  const distanceKm = routed.km;
+  // eslint-disable-next-line no-console
+  console.log(
+    "[parcel-placement] distance",
+    JSON.stringify({
+      source: routed.source,
+      routeProvider: routed.routeProvider,
+      fareKm: routed.km,
+      serverKm: routed.serverKm,
+      clientKm: input.tripKm ?? null,
+    })
+  );
 
   if (!(distanceKm > 0)) {
     throw Object.assign(new Error("Valid trip distance is required to price this parcel"), {
@@ -248,7 +274,8 @@ export async function placeParcelOrder(input: PlaceParcelOrderInput): Promise<Pl
   // surge, GST, and geo-mapped platform offers/coupons). The offer discount is computed
   // server-side here — never trusted from the client.
   let grandTotal = fare;
-  let backendOfferDiscount = appliedOfferDiscount;
+  // Only a discount the server's own bill applied is recorded (never the app's claim).
+  let backendOfferDiscount = 0;
   let billingSnapshot: Record<string, unknown> | null = null;
   try {
     const bill = await computeBillForParcel(db, {
@@ -278,6 +305,16 @@ export async function placeParcelOrder(input: PlaceParcelOrderInput): Promise<Pl
     }
   } catch {
     /* fail-open: keep the slab fare as the total if the billing pipeline errors */
+  }
+
+  if (
+    input.strictFareCheck === true &&
+    parcelChargeExceedsShownFare({ grandTotal, shownFare: input.estimatedFare })
+  ) {
+    throw Object.assign(
+      new Error("Fare has changed. Please go back and refresh the parcel fares."),
+      { statusCode: 400, code: "FARE_MISMATCH" }
+    );
   }
 
   const [customerRow] = await db

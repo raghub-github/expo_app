@@ -133,6 +133,40 @@ export function merchantOfferEligibilityReason(
   return null;
 }
 
+/**
+ * Checkout "missed offer" unlock: is this store offer held back ONLY by its minimum order?
+ * Usage cap, time window, segment, item scope and coupon-code gates must all pass.
+ * Returns the rupee shortfall on the offer's own eligible subtotal.
+ */
+export function merchantOfferMinOrderOnlyLock(
+  offer: MerchantOfferRow,
+  ctx: BillContext,
+  grossCart: number
+): { ok: true; minOrderAmount: number; shortfallInr: number } | { ok: false; reason: string } {
+  if (usageCapExceeded(offer, ctx)) return { ok: false, reason: "usage_cap" };
+  if (!timeEligible(offer, ctx.now)) return { ok: false, reason: "time_window" };
+  if (!segmentEligible(offer, ctx)) return { ok: false, reason: "new_users_only" };
+
+  const meta = offer.metadata ?? {};
+  const rawIds = meta.menu_item_ids ?? meta.menuItemIds;
+  if (Array.isArray(rawIds) && rawIds.length > 0) {
+    const allow = new Set(rawIds.map(normalizeMenuId));
+    const hasLine = (ctx.orderLines ?? []).some((l) => allow.has(normalizeMenuId(l.menuItemId)));
+    if (!hasLine) return { ok: false, reason: "item_scope" };
+  }
+  // A code-gated offer cannot be unlocked without the code (same gate as apply time).
+  if (offer.offerType.toUpperCase() === "COUPON") {
+    return { ok: false, reason: "coupon_code_required" };
+  }
+
+  const minOrderAmount = num(offer.minOrderAmount);
+  if (!(minOrderAmount > 0)) return { ok: false, reason: "no_min_order" };
+  const base = eligibleSubtotal(ctx, offer, grossCart);
+  const shortPaise = Math.round(minOrderAmount * 100) - Math.round(base * 100);
+  if (shortPaise <= 0) return { ok: false, reason: "min_order_met" };
+  return { ok: true, minOrderAmount, shortfallInr: Math.ceil(shortPaise / 100) };
+}
+
 export function listMerchantOffersForCheckout(
   ctx: BillContext,
   dataset: BillingDataset,

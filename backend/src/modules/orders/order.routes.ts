@@ -2596,6 +2596,18 @@ export async function orderRoutes(app: FastifyInstance) {
         return reply.status(403).send({ error: "Customer only" });
       }
 
+      // Older single-call placement. Current apps place every order through
+      // POST /pending → payment → finalize; this endpoint is kept only for already
+      // paid legacy checkouts and is logged so it can be retired (see ROLLBACK_PLAN).
+      const legacyHasPayment = Boolean(razorpayOrderId || razorpayPaymentId || razorpaySignature);
+      req.log.warn({ legacyOrderPost: true, paid: legacyHasPayment }, "legacy order placement endpoint used");
+      if (!legacyHasPayment) {
+        return reply.status(400).send({
+          error: "PAYMENT_REQUIRED",
+          message: "Please update the app to place this order.",
+        });
+      }
+
       const db = getDb();
 
       const [customerRow] = await db

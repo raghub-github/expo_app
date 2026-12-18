@@ -29,7 +29,13 @@ import {
 import { getEnv } from "../../config/env.js";
 import { getStoreByStoreId, getStoreByIdForOrder } from "../merchants/merchant.service.js";
 import { verifyRazorpayPaymentDetails, verifyRazorpaySignature } from "../../services/payment/razorpayService.js";
-import { computeBillForOrder } from "../billing/billing.service.js";
+import { computeBillForOrder, listCheckoutBillOffers } from "../billing/billing.service.js";
+import {
+  parseCheckoutFinancialMetadata,
+  resolveServerMissedOfferCompensation,
+  type MissedOfferRequest,
+  type ResolveMissedOfferResult,
+} from "../../lib/missed-offer-verification.js";
 import { resolveStoreDeliveryQuote } from "../distance/storeQuote.service.js";
 import { normalizeOrderItems } from "./orderNormalizer.js";
 import { resolveCheckoutFulfillmentAddress } from "./fulfillment-address.js";
@@ -656,6 +662,40 @@ async function persistOfferSnapshots(
       }
     }
   }
+
+  // A server-verified missed-offer unlock is a real redemption of that platform offer:
+  // count it so per-customer / daily / total / budget limits apply to it as well.
+  const adjustments = (snap.checkoutAdjustments ?? null) as Record<string, unknown> | null;
+  const unlock = (adjustments?.missedOfferCompensation ?? null) as Record<string, unknown> | null;
+  if (
+    unlock &&
+    unlock.serverVerified === true &&
+    unlock.offerSource === "platform" &&
+    customerId > 0
+  ) {
+    const unlockOfferId = Number(unlock.offerId);
+    const unlockDiscount = asNumber(adjustments?.missedOfferDiscount ?? unlock.discountInr ?? 0);
+    if (Number.isFinite(unlockOfferId) && unlockOfferId > 0 && unlockDiscount > 0) {
+      try {
+        const { recordPlatformOfferUsageAtPlacement } = await import(
+          "../billing/platformOfferUsage.service.js"
+        );
+        // Savepoint: a failure here must not abort the finalize transaction.
+        await tx.transaction(async (sp) => {
+          await recordPlatformOfferUsageAtPlacement(sp, {
+            platformOfferId: unlockOfferId,
+            customerId,
+            orderId,
+            orderPk,
+            discountAmount: unlockDiscount,
+            orderSaleAmount: asNumber(pending.grandTotal ?? 0),
+          });
+        });
+      } catch (err) {
+        console.warn("[order-placement] missed-offer usage not recorded:", err);
+      }
+    }
+  }
 }
 
 const PAYMENT_METHOD_MAP = ["upi", "card", "wallet", "online", "cod", "netbanking"] as const;
@@ -884,6 +924,71 @@ async function resolveStoreForPendingOrder(merchantId: string): Promise<
     storeType,
     billingServiceType: checkoutBillingServiceType(storeType),
   };
+}
+
+/** Item tokens for the checkout offer listing: base menu id repeated per unit (as the app sends). */
+function missedOfferMenuItemTokens(items: Array<{ menuItemId: number; quantity: number }>): string[] {
+  const out: string[] = [];
+  for (const it of items) {
+    const id = Number(it.menuItemId);
+    if (!Number.isFinite(id) || id <= 0) continue;
+    const qty = Math.min(200, Math.max(1, Math.floor(Number(it.quantity) || 1)));
+    for (let i = 0; i < qty; i++) out.push(String(id));
+  }
+  return out;
+}
+
+/**
+ * Re-derive a checkout missed-offer unlock on the server: the named offer must be held
+ * back only by its minimum cart value for THIS cart, and the wallet add / discount come
+ * from the server's evaluation (see lib/missed-offer-verification.ts).
+ */
+async function resolveMissedOfferUnlockForPlacement(
+  db: PostgresJsDatabase<Record<string, unknown>>,
+  args: {
+    request: MissedOfferRequest;
+    customerId: number;
+    merchantId: string;
+    addressId: number | null;
+    isSelfPickup: boolean;
+    billingServiceType: string;
+    items: Array<{ menuItemId: number; quantity: number }>;
+    bill: { itemTotal: number; addonTotal: number; deliveryFeeQuotedInr: number } | null;
+  }
+): Promise<ResolveMissedOfferResult> {
+  const changed = (reason: string): ResolveMissedOfferResult => ({
+    ok: false,
+    code: "CHECKOUT_OFFER_CHANGED",
+    reason,
+    message:
+      "This offer has changed or is no longer available. Please review your bill and try again.",
+  });
+  if (args.isSelfPickup) return changed("self_pickup");
+  if (!args.bill || !Number.isFinite(args.bill.itemTotal)) return changed("no_server_bill");
+  const cartSubtotal =
+    Math.max(0, args.bill.itemTotal) +
+    (Number.isFinite(args.bill.addonTotal) ? Math.max(0, args.bill.addonTotal) : 0);
+  const listing = await listCheckoutBillOffers(db, {
+    customerId: args.customerId,
+    merchantId: args.merchantId,
+    addressId: args.addressId,
+    cartSubtotal,
+    serviceType: args.billingServiceType,
+    menuItemIds: missedOfferMenuItemTokens(args.items),
+    missedOfferProbe: {
+      source: args.request.offerSource,
+      offerId: args.request.offerId,
+      deliveryFeeQuotedInr: Number.isFinite(args.bill.deliveryFeeQuotedInr)
+        ? args.bill.deliveryFeeQuotedInr
+        : null,
+    },
+  });
+  if (!listing.ok || !listing.missedOfferProbe) return changed("listing_unavailable");
+  return resolveServerMissedOfferCompensation({
+    request: args.request,
+    probe: listing.missedOfferProbe,
+    isSelfPickup: args.isSelfPickup,
+  });
 }
 
 export async function createPendingOrder(
@@ -1183,10 +1288,45 @@ export async function createPendingOrder(
     billingRulesetVersion = billRes.billing.ruleset_version;
   }
 
-  const checkoutMetadataEarly =
-    input.checkoutMetadata && typeof input.checkoutMetadata === "object"
-      ? (input.checkoutMetadata as Record<string, unknown>)
-      : {};
+  // Money fields in checkout metadata are validated, and a missed-offer unlock is
+  // recomputed from the server's own offer evaluation — the client only names the offer.
+  const financialMeta = parseCheckoutFinancialMetadata(input.checkoutMetadata ?? null);
+  if (!financialMeta.ok) {
+    return { ok: false, code: financialMeta.code, message: financialMeta.message };
+  }
+  const checkoutMetadataEarly: Record<string, unknown> = financialMeta.metadata;
+  if (financialMeta.missedOffer) {
+    const unlock = await resolveMissedOfferUnlockForPlacement(db, {
+      request: financialMeta.missedOffer,
+      customerId,
+      merchantId: input.merchantId,
+      addressId: addressId ?? null,
+      isSelfPickup,
+      billingServiceType,
+      items,
+      bill: billingSnapshot
+        ? {
+            itemTotal: Number(billingSnapshot.item_total ?? NaN),
+            addonTotal: Number(billingSnapshot.addon_total ?? NaN),
+            deliveryFeeQuotedInr: Number(billingSnapshot.deliveryFeeQuotedInr ?? NaN),
+          }
+        : null,
+    });
+    if (!unlock.ok) {
+      console.warn(
+        "[order-placement] missed-offer unlock rejected",
+        JSON.stringify({
+          customerId,
+          merchantId: input.merchantId,
+          offerSource: financialMeta.missedOffer.offerSource,
+          offerId: financialMeta.missedOffer.offerId,
+          reason: unlock.reason,
+        })
+      );
+      return { ok: false, code: unlock.code, message: unlock.message };
+    }
+    checkoutMetadataEarly.missedOfferCompensation = unlock.compensation;
+  }
   const checkoutAdj = parseCheckoutGatiCashAdjustments(checkoutMetadataEarly, grandTotal);
   if (checkoutAdj.gatiCashApplied > 0.005) {
     const { getSql } = await import("../../db/client.js");
@@ -1333,10 +1473,9 @@ export async function createPendingOrder(
     }
   }
 
-  const checkoutMetadataBase =
-    input.checkoutMetadata && typeof input.checkoutMetadata === "object"
-      ? { ...(input.checkoutMetadata as Record<string, unknown>) }
-      : {};
+  // Stored copy carries the server-verified unlock, never the client's amounts — finalize
+  // and the payment webhook re-read these fields to credit/debit GatiCash.
+  const checkoutMetadataBase: Record<string, unknown> = { ...checkoutMetadataEarly };
   const checkoutMetadata = {
     ...checkoutMetadataBase,
     ...(subscriptionOptIn && subscriptionPlanId

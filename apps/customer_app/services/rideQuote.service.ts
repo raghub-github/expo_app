@@ -58,18 +58,24 @@ function mapQuotePayload(data: {
   };
 }
 
+/** Trip stops in order. Sending them lets the server route the exact trip it will charge. */
+export type RideQuoteStop = { lat: number; lng: number };
+
 export async function getRideFareQuote(params: {
   pickupLat: number;
   pickupLng: number;
   dropLat: number;
   dropLng: number;
+  /** The app's own route km — a hint; the server prices its own route. */
   tripKm: number;
+  stops?: RideQuoteStop[];
   catalogCode: string;
   pickupPincode?: string;
   pickupState?: string;
   signal?: AbortSignal;
 }): Promise<RideFareQuoteResult> {
   try {
+    const { signal, ...body } = params;
     const { data } = await api.post<{
       ok: true;
       eligible: boolean;
@@ -82,7 +88,7 @@ export async function getRideFareQuote(params: {
       rateCardSummary: string | null;
       waitingChargeNote: string | null;
       billing?: RideFareQuoteBilling | null;
-    }>(`${RIDES_PREFIX}/quote`, params, { signal: params.signal });
+    }>(`${RIDES_PREFIX}/quote`, body, { signal });
     if (!data?.ok) return { ok: false, error: "Quote unavailable" };
     return { ok: true, quote: mapQuotePayload(data) };
   } catch (err: unknown) {
@@ -127,7 +133,10 @@ export async function getRideFareQuoteBatch(params: {
   pickupLng: number;
   dropLat: number;
   dropLng: number;
+  /** The app's own route km — a hint; the server prices its own route. */
   tripKm: number;
+  /** Omit only when the caller does not know the trip's stops. */
+  stops?: RideQuoteStop[];
   catalogCodes: string[];
   pickupPincode?: string;
   pickupState?: string;

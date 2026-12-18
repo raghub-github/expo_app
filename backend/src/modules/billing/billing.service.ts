@@ -47,6 +47,8 @@ import {
   isPlatformOfferHardVisibilityRejection,
   platformOfferLocationVisible,
   platformOfferServiceMatches,
+  platformOfferMinCartOnlyLock,
+  computePlatformDeliveryCut,
 } from "./platformOffersApply.js";
 import { platformOfferCheckoutDisplayName } from "./platformOfferDisplayName.js";
 import { platformOfferRequiresFirstRideOnly } from "./platformOfferFirstRide.js";
@@ -61,7 +63,14 @@ import {
   countDeliveredOrdersForCustomer,
   userSegmentFromOrderCount,
 } from "./customerOrderSegment.js";
-import { listMerchantOffersForCheckout } from "./merchantOffersCheckout.js";
+import {
+  listMerchantOffersForCheckout,
+  merchantOfferMinOrderOnlyLock,
+} from "./merchantOffersCheckout.js";
+import {
+  isMerchantPrecisionOfferBlockedFromGatiCash,
+  type MissedOfferProbe,
+} from "../../lib/missed-offer-verification.js";
 import {
   resolveOfferDisplaySurface,
   parseMenuItemIdsFromMeta,
@@ -1337,6 +1346,16 @@ export async function listCheckoutBillOffers(
     qualifyingCartTotal?: number | null;
     /** Cart menu item ids — item-scoped Boost/BOGO eligibility for the offers sheet. */
     menuItemIds?: string[] | null;
+    /**
+     * Server-only (order placement): evaluate one offer for the checkout "missed offer"
+     * unlock with this listing's own context. Never set from an HTTP request.
+     */
+    missedOfferProbe?: {
+      source: "platform" | "merchant";
+      offerId: number;
+      /** Pipeline delivery fee before benefits, for FREE_DELIVERY unlocks. */
+      deliveryFeeQuotedInr?: number | null;
+    } | null;
   }
 ): Promise<
   | {
@@ -1356,6 +1375,8 @@ export async function listCheckoutBillOffers(
         isDiscountEligible: boolean;
         ineligibilityReason: "ITEM_PROMO" | "MRP" | null;
       }>;
+      /** Present only when input.missedOfferProbe was set. */
+      missedOfferProbe?: MissedOfferProbe;
     }
   | { ok: false; code: string; message: string }
 > {
@@ -1850,6 +1871,91 @@ export async function listCheckoutBillOffers(
         };
       });
 
+  let missedOfferProbe: MissedOfferProbe | undefined;
+  if (input.missedOfferProbe) {
+    const want = input.missedOfferProbe;
+    if (want.source === "platform") {
+      const o = dataset.platformOffers.find((p) => p.id === want.offerId);
+      if (!o) {
+        missedOfferProbe = { found: false, source: "platform", offerId: want.offerId };
+      } else {
+        const lock = platformOfferMinCartOnlyLock(ctx, o, itemPlusAddon);
+        const kind = String(o.offerKind ?? "DISCOUNT").toUpperCase();
+        const fee = Number(want.deliveryFeeQuotedInr ?? 0);
+        missedOfferProbe = {
+          found: true,
+          source: "platform",
+          offerId: o.id,
+          offerKind: kind,
+          title: platformOfferCheckoutDisplayName(o) || o.name?.trim() || "Platform offer",
+          lockedOnlyByMinCart: lock.ok,
+          blockedReason: lock.ok ? null : lock.reason,
+          shortfallInr: lock.ok ? lock.shortfallInr : 0,
+          estimatedSavingsInr: estimatePlatformOfferSavingsInr(o, grossCart),
+          deliveryCutInr:
+            kind === "FREE_DELIVERY" && Number.isFinite(fee) && fee > 0
+              ? Math.round(computePlatformDeliveryCut(o, fee) * 100) / 100
+              : null,
+        };
+      }
+    } else {
+      const m = dataset.merchantOffers.find((x) => x.id === want.offerId);
+      if (!m) {
+        missedOfferProbe = { found: false, source: "merchant", offerId: want.offerId };
+      } else {
+        const conditionsMode = parseConditionsModeFromMeta(m.metadata);
+        const displaySurface = resolveOfferDisplaySurface({
+          offerType: m.offerType,
+          offerSubType: m.offerSubType,
+          menuItemIds: parseMenuItemIdsFromMeta(m.metadata),
+          conditionsMode,
+        });
+        const title = buildCheckoutOfferDisplayTitle({
+          type: m.offerType,
+          offerTitle: m.title,
+          discountPct: m.discountPercentage,
+          discountVal: m.discountValue,
+          maxDiscount: m.maxDiscountAmount,
+          buyQty: m.buyQuantity,
+          getQty: m.getQuantity,
+          conditionsMode,
+        });
+        const precisionBlocked = isMerchantPrecisionOfferBlockedFromGatiCash({
+          conditionsMode,
+          displaySurface,
+          offerType: m.offerType,
+          title,
+          summary: describeMerchantOfferRow(m),
+        });
+        const lock = precisionBlocked
+          ? ({ ok: false, reason: "store_precision_offer" } as const)
+          : merchantOfferMinOrderOnlyLock(m, ctx, grossCart);
+        const kind = String(m.offerType ?? "DISCOUNT").toUpperCase();
+        missedOfferProbe = {
+          found: true,
+          source: "merchant",
+          offerId: m.id,
+          offerKind: kind,
+          title: title || m.title?.trim() || "Store offer",
+          lockedOnlyByMinCart: lock.ok,
+          blockedReason: lock.ok ? null : lock.reason,
+          shortfallInr: lock.ok ? lock.shortfallInr : 0,
+          estimatedSavingsInr: estimateMerchantOfferSavingsInr(m, grossCart),
+          // Store free-delivery value is its fixed discount (no delivery-cut engine here).
+          deliveryCutInr:
+            kind === "FREE_DELIVERY"
+              ? (() => {
+                  const fee = Number(want.deliveryFeeQuotedInr ?? 0);
+                  const fixed = estimateMerchantOfferSavingsInr(m, grossCart) ?? 0;
+                  if (!(fee > 0) || !(fixed > 0)) return null;
+                  return Math.min(fee, fixed);
+                })()
+              : null,
+        };
+      }
+    }
+  }
+
   // Diagnostic logging — helps debug "no offers showing" issues by showing each filter step.
   // Logs are tagged so they're easy to grep: `grep checkout-offers` in server output.
   // eslint-disable-next-line no-console
@@ -1899,6 +2005,7 @@ export async function listCheckoutBillOffers(
       isDiscountEligible: l.discountEligible !== false,
       ineligibilityReason: l.ineligibilityReason ?? null,
     })),
+    ...(missedOfferProbe ? { missedOfferProbe } : {}),
   };
 }
 

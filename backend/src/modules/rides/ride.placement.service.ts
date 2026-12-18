@@ -13,7 +13,7 @@ import { recordOrderCancellation } from "../../lib/record-order-cancellation.js"
 import { customerOrderRefWhere } from "../../lib/order-ref-resolve.js";
 import { resolveOrderPaidAmountForAutoRefund } from "../../lib/auto-refund-on-cancellation.js";
 import { queueCustomerShownRefundAfterCancel } from "../../lib/trigger-order-auto-refund.js";
-import { getRoute } from "../distance/distance.service.js";
+import { resolveAuthoritativeTripKm } from "../distance/authoritative-trip-distance.js";
 import { getEnv } from "../../config/env.js";
 import { RIDE_TIP_AMOUNTS } from "./ride.tip-boost.service.js";
 import {
@@ -133,53 +133,42 @@ function paymentMethodToEnum(
   return "cod";
 }
 
-async function resolveDistanceKm(
-  pickupLat: number,
-  pickupLng: number,
-  dropLat: number,
-  dropLng: number,
-  tripKm?: number | null
+/**
+ * Price a ride on the server's own road route (pickup → stops → drop). The app's km can
+ * only raise the fare slightly (rounding drift), never lower it. Routing outage → 503.
+ */
+async function resolveRideFareKm(
+  input: PlaceRideOrderInput,
+  stops: RideIntermediateStop[]
 ): Promise<number> {
-  if (tripKm != null && Number.isFinite(tripKm) && tripKm > 0) {
-    const km = Math.round(tripKm * 100) / 100;
-    // eslint-disable-next-line no-console
-    console.log(
-      "[ride-placement] distance",
-      JSON.stringify({
-        source: "client_route",
-        routeDistanceKm: km,
-        pickupLat,
-        pickupLng,
-        dropLat,
-        dropLng,
-      })
-    );
-    return km;
-  }
-  try {
-    const env = getEnv();
-    const route = await getRoute({
-      origin: { lat: pickupLat, lng: pickupLng },
-      destination: { lat: dropLat, lng: dropLng },
-      profile: "driving",
-      mapboxToken: env.MAPBOX_ACCESS_TOKEN || undefined,
-      osrmBaseUrl: env.OSRM_BASE_URL || undefined,
+  const resolved = await resolveAuthoritativeTripKm({
+    pickup: { lat: input.pickupLat, lng: input.pickupLng },
+    drop: { lat: input.dropLat, lng: input.dropLng },
+    stops: stops
+      .filter((s) => s.latitude != null && s.longitude != null)
+      .map((s) => ({ lat: s.latitude as number, lng: s.longitude as number })),
+    clientKm: input.tripKm ?? null,
+    purpose: "booking",
+  });
+  if (!resolved.ok) {
+    throw Object.assign(new Error(resolved.message), {
+      statusCode: resolved.code === "ROUTE_UNAVAILABLE" ? 503 : 400,
+      code: resolved.code,
     });
-    return route.distanceKm;
-  } catch {
-    const toRad = (deg: number) => (deg * Math.PI) / 180;
-    const R = 6371;
-    const dLat = toRad(dropLat - pickupLat);
-    const dLon = toRad(dropLng - pickupLng);
-    const a =
-      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-      Math.cos(toRad(pickupLat)) *
-        Math.cos(toRad(dropLat)) *
-        Math.sin(dLon / 2) *
-        Math.sin(dLon / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return Math.round(R * c * 100) / 100;
   }
+  // eslint-disable-next-line no-console
+  console.log(
+    "[ride-placement] distance",
+    JSON.stringify({
+      source: resolved.source,
+      routeProvider: resolved.routeProvider,
+      fareKm: resolved.km,
+      serverKm: resolved.serverKm,
+      clientKm: input.tripKm ?? null,
+      stops: stops.length,
+    })
+  );
+  return resolved.km;
 }
 
 function firstRow<T extends Record<string, unknown>>(result: unknown): T | null {
@@ -357,19 +346,8 @@ export async function placeRideOrder(input: PlaceRideOrderInput): Promise<PlaceR
   if (!RIDE_TIP_AMOUNTS.has(customerTipAmount)) {
     throw Object.assign(new Error("Invalid tip amount"), { statusCode: 400 });
   }
-  if (input.tripKm == null || !Number.isFinite(input.tripKm) || input.tripKm <= 0) {
-    throw Object.assign(
-      new Error("Trip route distance is required — refresh ride options and try again"),
-      { statusCode: 400, code: "TRIP_DISTANCE_REQUIRED" }
-    );
-  }
-  const distanceKm = await resolveDistanceKm(
-    input.pickupLat,
-    input.pickupLng,
-    input.dropLat,
-    input.dropLng,
-    input.tripKm
-  );
+  const stops = normalizeIntermediateStops(input.intermediateStops ?? []);
+  const distanceKm = await resolveRideFareKm(input, stops);
 
   const fareQuote = await quoteCustomerRideFare({
     pickupLat: input.pickupLat,
@@ -502,7 +480,6 @@ export async function placeRideOrder(input: PlaceRideOrderInput): Promise<PlaceR
     input.vehicleTypeRequired?.trim() ||
     VEHICLE_TYPE_BY_RIDE[input.rideType] ||
     input.rideType;
-  const stops = normalizeIntermediateStops(input.intermediateStops ?? []);
   const stopCols = rideStopColumns(stops);
   const passengerContact = await resolvePassengerContact(
     db,

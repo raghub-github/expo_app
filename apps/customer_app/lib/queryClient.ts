@@ -34,12 +34,14 @@ export const queryClient = new QueryClient({
       throwOnError: false,
     },
     mutations: {
-      retry: (failureCount, error) => {
-        if (failureCount >= 2) return false;
-        const status = (error as { status?: number })?.status;
-        return status === 503 || isNetworkError(error);
-      },
-      retryDelay: (attempt) => 2000 * (attempt + 1),
+      /**
+       * Never auto-retry a write. A request that timed out or dropped may already have
+       * succeeded on the server, so a blind retry can place a second order, pay twice,
+       * send a chat message / ticket / email twice. Writes that are safe to repeat
+       * retry themselves with an idempotency key (createPendingOrderWithRetry,
+       * finalizeOrderWithRetry); everything else surfaces the error so the user decides.
+       */
+      retry: false,
       throwOnError: false,
     },
   },

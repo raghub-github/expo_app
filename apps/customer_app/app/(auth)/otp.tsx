@@ -318,7 +318,14 @@ export default function OtpScreen() {
     };
   }, [applyAutoCode]);
 
-  /** 2) Clipboard paste detect (Expo Go + production). */
+  /**
+   * 2) Clipboard paste detect (Expo Go + production) — event driven, never polled.
+   * Reading the clipboard on a timer showed Android's "pasted from your clipboard"
+   * notice on every read and could trigger iOS paste prompts. Reads happen only when
+   * the clipboard changes, when the user returns to the app (e.g. after copying the
+   * code in Messages) and — on Android — once when the screen opens. iOS fills the
+   * code from Messages through the keyboard (one-time-code autofill) instead.
+   */
   useEffect(() => {
     let cancelled = false;
     const startedAt = Date.now();
@@ -339,8 +346,7 @@ export default function OtpScreen() {
       }
     };
 
-    void tryClipboard();
-    const interval = setInterval(() => void tryClipboard(), 800);
+    if (Platform.OS !== "ios") void tryClipboard();
 
     const onAppState = (state: AppStateStatus) => {
       if (state !== "active") return;
@@ -366,7 +372,6 @@ export default function OtpScreen() {
 
     return () => {
       cancelled = true;
-      clearInterval(interval);
       sub.remove();
       clipSub?.remove();
     };

@@ -5645,56 +5645,10 @@ function CheckoutScreen() {
     ]
   );
 
-  const placeOrder = useMutation({
-    mutationFn: (razorpay?: RazorpayPaymentResult) => {
-      const payload = baseOrderPayload;
-      if (!payload) return Promise.reject(new Error("Address or store missing"));
-      return orderService.createOrder({
-        ...payload,
-        ...(razorpay && {
-          razorpayOrderId: razorpay.razorpayOrderId,
-          razorpayPaymentId: razorpay.razorpayPaymentId,
-          razorpaySignature: razorpay.razorpaySignature,
-        }),
-      });
-    },
-    onSuccess: (order) => {
-      setRazorpayModalVisible(false);
-      setRazorpayOrderParams(null);
-      goToOrderPlacedSuccess(order.orderId);
-    },
-    onError: (err: Error & { response?: { data?: { message?: string; error?: string; code?: string; title?: string } } }) => {
-      setRazorpayModalVisible(false);
-      setRazorpayOrderParams(null);
-      const data = err?.response?.data;
-      if (isFlashSaleCheckoutError(data)) {
-        Alert.alert("Flash Sale unavailable", flashSaleCheckoutMessage(data), [{ text: "OK" }]);
-        void queryClient.invalidateQueries({ queryKey: ["merchant"] });
-        void billingQuery.refetch();
-        return;
-      }
-      const blocked =
-        data?.code === "SERVICE_BLOCKED_IN_LOCATION" || data?.error === "SERVICE_BLOCKED_IN_LOCATION";
-      const msg = blocked
-        ? data?.message ??
-          "This service is temporarily unavailable in your current location. Please try again later or choose another nearby location."
-        : data?.message ?? err?.message ?? "Could not place order.";
-      if (blocked) {
-        Alert.alert(data?.title ?? "Checkout unavailable", msg, [{ text: "OK" }]);
-        presentCheckoutPaymentFailure({
-          amountInr: typeof toPayAmount === "number" ? toPayAmount : null,
-          methodLabel: "UPI / Cards",
-        });
-        return;
-      }
-      showPaymentFailedSheet();
-    },
-  });
-
   // [PERF][CHECKOUT] payment-init timing — create-order → Razorpay params ready (dev only).
   const perfPaymentStartRef = useRef<number | null>(null);
   useEffect(() => {
-    if (placeOrder.isPending) {
+    if (razorpayCreating) {
       if (perfPaymentStartRef.current == null) {
         perfPaymentStartRef.current = perfNow();
         checkoutPerfLog("payment:createOrder:start");
@@ -5703,7 +5657,7 @@ function CheckoutScreen() {
       checkoutPerfLog("payment:createOrder:end", perfNow() - perfPaymentStartRef.current);
       perfPaymentStartRef.current = null;
     }
-  }, [placeOrder.isPending]);
+  }, [razorpayCreating]);
 
   const finalizeArgsRef = useRef<{
     pendingId: string;
@@ -5930,7 +5884,6 @@ function CheckoutScreen() {
     if (
       placeOrderInFlightRef.current ||
       !canPlaceOrder ||
-      placeOrder.isPending ||
       finalizeOrder.isPending ||
       razorpayCreating ||
       paymentReturnBusy
@@ -6214,19 +6167,45 @@ function CheckoutScreen() {
         openGatewayAfterProgressRef.current = false;
         console.warn("Create pending or Razorpay order failed", e);
         const msg = (e as Error)?.message ?? "Could not start payment. Try again.";
+        const errCode = (e as { response?: { data?: { code?: string; error?: string; message?: string } } })
+          ?.response?.data;
+        if (isFlashSaleCheckoutError(errCode as { code?: string; error?: string; message?: string })) {
+          idempotencyKeyRef.current = null;
+          Alert.alert("Flash Sale unavailable", flashSaleCheckoutMessage(errCode as { message?: string }), [
+            { text: "OK" },
+          ]);
+          void queryClient.invalidateQueries({ queryKey: ["merchant"] });
+          void billingQuery.refetch();
+          return;
+        }
+        const offerChanged =
+          errCode?.code === "CHECKOUT_OFFER_CHANGED" ||
+          errCode?.error === "CHECKOUT_OFFER_CHANGED" ||
+          errCode?.code === "INVALID_CHECKOUT_METADATA";
+        if (offerChanged) {
+          // The server re-checked the GatiCash unlock and it no longer applies (cart, offer
+          // or limits changed). Drop it and show the fresh bill instead of a dead end.
+          handleRemoveMissedOfferWallet();
+          idempotencyKeyRef.current = null;
+          void billingQuery.refetch();
+          void checkoutOffersQuery.refetch();
+          Alert.alert("Offer updated", msg, [{ text: "Review bill" }]);
+          return;
+        }
         const displayMsg = isNetworkError(e) ? getNetworkErrorMessage(e) : msg;
         Alert.alert("Checkout failed", displayMsg, [{ text: "OK" }]);
       } finally {
         setRazorpayCreating(false);
       }
     } else {
-      placeOrder.mutate(undefined);
+      // Every order goes through pending → payment → finalize. Without a payable
+      // instrument there is nothing to place: ask for one (never a direct, unpaid order).
+      setPayMethodsVisible(true);
     }
   }, [
     deliveryType,
     canPlaceOrder,
     baseOrderPayload,
-    placeOrder,
     finalizeOrder,
     razorpayCreating,
     paymentReturnBusy,
@@ -6242,6 +6221,10 @@ function CheckoutScreen() {
     checkoutMethod,
     fullyPaidByGatiCash,
     abandonCheckoutPayment,
+    handleRemoveMissedOfferWallet,
+    billingQuery.refetch,
+    checkoutOffersQuery.refetch,
+    queryClient,
   ]);
 
   const handlePlaceOrderPress = useCallback(async () => {
@@ -6249,7 +6232,6 @@ function CheckoutScreen() {
       if (
         placeOrderInFlightRef.current ||
         !canPlaceOrder ||
-        placeOrder.isPending ||
         finalizeOrder.isPending ||
         razorpayCreating ||
         paymentReturnBusy
@@ -6263,7 +6245,6 @@ function CheckoutScreen() {
   }, [
     deliveryType,
     canPlaceOrder,
-    placeOrder.isPending,
     finalizeOrder.isPending,
     razorpayCreating,
     paymentReturnBusy,
@@ -6323,13 +6304,23 @@ function CheckoutScreen() {
         });
         finalizeOrder.mutate({ pendingId, result });
       } else {
-        placeOrder.mutate(result);
+        // No checkout session to finalize against. Never create a second, separate order
+        // from a payment: the server reconciles captured payments to their checkout.
+        console.warn("[checkout] payment success without a pending checkout id");
+        setRazorpayModalVisible(false);
+        setRazorpayOrderParams(null);
+        void queryClient.invalidateQueries({ queryKey: ["my-orders"] });
+        Alert.alert(
+          "Confirming your payment",
+          "We received your payment and are confirming the order. It will appear in Orders shortly; if it doesn't, the amount is refunded automatically.",
+          [{ text: "OK" }]
+        );
       }
     },
     [
       finalizeOrder,
       merchantName,
-      placeOrder,
+      queryClient,
       razorpayOrderParams?.pendingId,
       selectedPayInstrument?.label,
       simulatedPaymentOrder?.pendingId,
@@ -8061,7 +8052,6 @@ function CheckoutScreen() {
                 }}
                 disabled={
                   needsDeliveryAddress ||
-                  placeOrder.isPending ||
                   finalizeOrder.isPending ||
                   razorpayCreating ||
                   paymentReturnBusy
@@ -8119,8 +8109,7 @@ function CheckoutScreen() {
                 disabled={
                   riderBlocksPlaceOrder ||
                   (canPlaceOrder &&
-                    (placeOrder.isPending ||
-                      finalizeOrder.isPending ||
+                    (finalizeOrder.isPending ||
                       razorpayCreating ||
                       paymentReturnBusy))
                 }
@@ -8205,8 +8194,7 @@ function CheckoutScreen() {
                   <View style={styles.ctaSolidRight}>
                     {canPlaceOrder &&
                     !riderBlocksPlaceOrder &&
-                    (placeOrder.isPending ||
-                      finalizeOrder.isPending ||
+                    (finalizeOrder.isPending ||
                       razorpayCreating ||
                       paymentReturnBusy) ? (
                       <ActivityIndicator color="#FFFFFF" size="small" />

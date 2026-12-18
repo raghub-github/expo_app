@@ -329,13 +329,8 @@ export type PendingOrderStatusResponse = {
 };
 
 export const orderService = {
-  /** Legacy: single-call create (payment params optional). Prefer createPending + finalize for reliability. */
-  async createOrder(payload: CreateOrderPayload): Promise<OrderDetail> {
-    const { data } = await api.post<OrderDetail>(ORDERS_PREFIX, payload, {
-      timeout: ORDER_PLACEMENT_TIMEOUT_MS,
-    });
-    return data;
-  },
+  // Orders are placed only through createPending → payment → finalize (one path,
+  // idempotent via Idempotency-Key). The older single-call create was removed.
 
   async createPendingOrder(
     payload: CreatePendingPayload,

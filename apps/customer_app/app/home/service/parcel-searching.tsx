@@ -290,6 +290,7 @@ export default function ParcelSearchingScreen() {
       dropLng: drop.longitude,
       vehicleCategory,
       estimatedFare: fare,
+      strictFareCheck: true,
       tripKm,
       payAt: (paramStr(params.payAt) === "drop" ? "drop" : "pickup") as "pickup" | "drop",
       receiverName: receiver.name,

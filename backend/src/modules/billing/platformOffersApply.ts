@@ -567,6 +567,65 @@ function pickPlatformOfferWinner(
 }
 
 /** Platform promos that pass geo / merchant / min-cart gates (for checkout UI listing). */
+/**
+ * Checkout "missed offer" unlock: is this platform offer held back ONLY by its minimum
+ * cart value? Every other customer gate (audience, service, time window, segment, geo,
+ * conditions, first-order/first-ride rules, budget and usage limits) must pass, exactly as
+ * {@link listEligiblePlatformOffersForCheckout} applies them.
+ *
+ * Returns the rupee shortfall measured on the offer's own min-order base.
+ */
+export function platformOfferMinCartOnlyLock(
+  ctx: BillContext,
+  o: PlatformOfferRow,
+  /** Full items+addons; the min-order base is derived per offer kind. */
+  itemPlusAddon: number
+): { ok: true; minOrderAmount: number; minOrderBase: number; shortfallInr: number } | { ok: false; reason: string } {
+  if (!isCustomerCheckoutOffer(o)) return { ok: false, reason: "audience" };
+  if (!platformOfferServiceMatches(ctx.serviceType, o.serviceType)) {
+    return { ok: false, reason: "service_type" };
+  }
+  if (!nowInWindow(new Date(), o.startsAt, o.endsAt)) return { ok: false, reason: "time_window" };
+  if (isFoodFlashSale(o)) return { ok: false, reason: "flash_sale" };
+  const k = kindUpper(o);
+  // Membership-only benefits are never unlocked with GatiCash (the app hides them too).
+  if (k === "SUBSCRIPTION_BENEFIT") return { ok: false, reason: "subscription_benefit" };
+  const cohort = effectiveCustomerSegment(o);
+  const skipGenericSegment = platformOfferRequiresFirstOrderFreeDelivery(o);
+  if (
+    !skipGenericSegment &&
+    ((cohort === "NEW" && ctx.userSegment !== "NEW") ||
+      (cohort === "EXISTING" && ctx.userSegment === "NEW"))
+  ) {
+    return { ok: false, reason: "segment" };
+  }
+  if (platformOfferConflictsWithSubscriptionFreeDelivery(ctx, o)) {
+    return { ok: false, reason: "subscription_free_delivery" };
+  }
+
+  const minOrderAmount = effectiveMinOrderAmount(o);
+  if (!(minOrderAmount > 0)) return { ok: false, reason: "no_min_cart" };
+  const minOrderBase = platformOfferMinOrderBase(o, ctx, itemPlusAddon);
+  const shortPaise = Math.round(minOrderAmount * 100) - Math.round(minOrderBase * 100);
+  if (shortPaise <= 0) return { ok: false, reason: "min_cart_met" };
+
+  // Every remaining gate, with only the min-cart check waived for this one offer.
+  const waived: BillContext = {
+    ...ctx,
+    selectedPlatformOfferId: o.id,
+    waiveMinCartForSelectedPlatformOffer: true,
+  };
+  if (!platformOfferEligible(waived, o, itemPlusAddon)) {
+    return { ok: false, reason: "other_gate" };
+  }
+  return {
+    ok: true,
+    minOrderAmount,
+    minOrderBase,
+    shortfallInr: Math.ceil(shortPaise / 100),
+  };
+}
+
 export function listEligiblePlatformOffersForCheckout(
   ctx: BillContext,
   dataset: BillingDataset,

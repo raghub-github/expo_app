@@ -31,6 +31,10 @@ function isAbortError(err: unknown): boolean {
 export async function getParcelFareQuoteBatch(params: {
   pickupLat: number;
   pickupLng: number;
+  /** Drop point — lets the server route the exact trip it will charge. */
+  dropLat?: number;
+  dropLng?: number;
+  /** The app's own route km — a hint; the server prices its own route when drop is sent. */
   tripKm: number;
   vehicleTypes: ParcelVehicleCategoryCode[];
   pickupPincode?: string;

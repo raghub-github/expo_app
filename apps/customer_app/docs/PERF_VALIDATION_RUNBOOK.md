@@ -216,6 +216,27 @@ The performance pass touched behaviour-adjacent code. Confirm each explicitly:
 
 ---
 
+## 10. Optimisation programme — Phase 01 functional checks
+
+Programme tracking lives in `docs/customer-app-optimization/`. Run on a release build
+against the deployed Phase 01 backend. **Use test merchants / small amounts and cancel
+immediately; never leave a live order with a real merchant or rider.**
+
+| # | Flow | Expected | Pass? |
+|---|---|---|---|
+| 10.1 | Food checkout → pay (UPI/card) | One order placed; payment sheet opens once; no duplicate order after a slow network | |
+| 10.2 | Food checkout with a "unlock with GatiCash" offer → pay | Order placed with the same discount the bill showed | |
+| 10.3 | Same as 10.2, then change the cart in another device/session before paying | "Offer updated" alert, bill refreshes, no payment taken | |
+| 10.4 | Ride: pickup → drop, note the fare, book | Charged total = shown total (±₹2) | |
+| 10.5 | Ride with 1–2 stops | Shown fare includes stops; booking succeeds; charged = shown | |
+| 10.6 | Parcel: note the fare, book | Charged total ≤ shown total (+₹2) | |
+| 10.7 | Airplane mode during ride/parcel booking | Clear error, no duplicate booking after reconnect | |
+| 10.8 | OTP screen on Android: copy the code from Messages, return to the app | Code fills; no repeated "pasted from clipboard" notices while waiting | |
+| 10.9 | OTP screen on iOS | Keyboard offers the code from Messages; no paste prompts on open | |
+| 10.10 | Rider app: complete a test ride | Rider earning uses the same trip km as the customer fare | |
+
+---
+
 ## Results
 
 | Gate | Baseline | After | Pass? |
@@ -230,3 +251,4 @@ The performance pass touched behaviour-adjacent code. Confirm each explicitly:
 | §6 drain over 30 min | | | |
 | §7 skin temp, 30 min | | | |
 | §8 crashes / ANRs | | | |
+| §10 Phase 01 functional checks (10.1–10.10) | | | |
