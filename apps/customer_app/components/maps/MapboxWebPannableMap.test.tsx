@@ -1,7 +1,13 @@
 import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import React, { act, createRef, forwardRef, useEffect, useImperativeHandle } from "react";
-import TestRenderer from "react-test-renderer";
+type TestRoot = {
+  update(el: React.ReactElement): void;
+  unmount(): void;
+  root: { findAllByType(t: unknown): unknown[] };
+};
+/** react-test-renderer ships no types and @types/react-test-renderer is not a dependency. */
+let TestRenderer: { create(el: React.ReactElement): TestRoot };
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as unknown as { __DEV__: boolean }).__DEV__ = false;
@@ -86,6 +92,9 @@ const Nothing = () => null;
 let MapboxWebPannableMap: typeof import("./MapboxWebPannableMap").MapboxWebPannableMap;
 
 before(async () => {
+  ({ default: TestRenderer } = (await import("react-test-renderer" as string)) as {
+    default: typeof TestRenderer;
+  });
   mock.module("react-native", {
     namedExports: {
       StyleSheet: { create: (s: unknown) => s },
