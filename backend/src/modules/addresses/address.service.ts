@@ -499,7 +499,8 @@ export async function deleteAddress(customerId: number, addressId: number): Prom
   // Soft-delete does not fire FK ON DELETE SET NULL — pick next valid Saved Address (MRU),
   // otherwise clear the binding so the client falls back to Current Location / reconcile.
   const remaining = (await listAddresses(customerId)).filter((a) => a.id !== addressId);
-  const next = remaining[0] ?? null;
+  // Older rows can hold a pin that lost its latitude; never make one of those the active location.
+  const next = remaining.find((a) => !isCollapsedPin(Number(a.latitude), Number(a.longitude))) ?? null;
   if (next) {
     const lat = parseFloat(next.latitude) || 0;
     const lng = parseFloat(next.longitude) || 0;

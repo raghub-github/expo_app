@@ -5,6 +5,7 @@
 
 import { create } from "zustand";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { isValidMapCoordinate } from "@/lib/map-coordinates";
 import { savedPlacesService } from "@/services/savedPlaces.service";
 
 const MAX_RECENT = 20;
@@ -89,13 +90,13 @@ export function placeCode(primary: string): string {
   return parts.slice(0, 2).join("").slice(0, 3).toUpperCase() || "LOC";
 }
 
+/** Older versions could store a pin whose latitude was lost (0, 85.5). Such a place is not usable. */
+function hasRealPin(place: RecentLocationItem | null | undefined): place is RecentLocationItem {
+  return !!place && isValidMapCoordinate(place.latitude, place.longitude);
+}
+
 function isValidPlace(place: RecentLocationItem | null | undefined): place is RecentLocationItem {
-  return (
-    !!place &&
-    Number.isFinite(place.latitude) &&
-    Number.isFinite(place.longitude) &&
-    String(place.primary ?? "").trim().length > 0
-  );
+  return hasRealPin(place) && String(place.primary ?? "").trim().length > 0;
 }
 
 type RecentLocationState = {
@@ -222,6 +223,7 @@ export const useRecentLocationStore = create<RecentLocationState>((set, get) => 
   hydrated: false,
 
   addRecentLocation: (place) => {
+    if (!hasRealPin(place)) return;
     const key = locationKey(place.latitude, place.longitude, place.primary);
     set((state) => {
       const next = [
@@ -234,6 +236,7 @@ export const useRecentLocationStore = create<RecentLocationState>((set, get) => 
   },
 
   setLastRidePickup: (place) => {
+    if (!hasRealPin(place)) return;
     set((state) => {
       const item = { ...place, kind: "pickup" as const };
       void persistPlaces({ items: state.items, lastPickup: item, lastDrop: state.lastDrop });
@@ -243,6 +246,7 @@ export const useRecentLocationStore = create<RecentLocationState>((set, get) => 
   },
 
   setLastRideDrop: (place) => {
+    if (!hasRealPin(place)) return;
     set((state) => {
       const item = { ...place, kind: "drop" as const };
       void persistPlaces({ items: state.items, lastPickup: state.lastPickup, lastDrop: item });
@@ -409,9 +413,9 @@ export const useRecentLocationStore = create<RecentLocationState>((set, get) => 
           lastPickup?: RecentLocationItem | null;
           lastDrop?: RecentLocationItem | null;
         };
-        items = Array.isArray(parsed.items) ? parsed.items.slice(0, MAX_RECENT) : [];
-        lastPickup = parsed.lastPickup ?? null;
-        lastDrop = parsed.lastDrop ?? null;
+        items = Array.isArray(parsed.items) ? parsed.items.filter(hasRealPin).slice(0, MAX_RECENT) : [];
+        lastPickup = hasRealPin(parsed.lastPickup) ? parsed.lastPickup : null;
+        lastDrop = hasRealPin(parsed.lastDrop) ? parsed.lastDrop : null;
       }
       const now = Date.now();
       const rideAll = parseJourneys(journeysRaw, "ride");
