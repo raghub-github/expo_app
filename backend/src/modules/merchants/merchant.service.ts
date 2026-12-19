@@ -20,7 +20,7 @@ import {
   canonicalStoreToCustomerRouteArgs,
   getRoute,
   haversineDistanceKm,
-  getMatrixDistances,
+  getMatrixDistancesDetailed,
 } from "../distance/distance.service.js";
 import { toAbsoluteClientMediaUrl } from "../../utils/publicAttachmentUrl.js";
 import { foodTypeIsListedAsVeg } from "../../lib/food-order-veg.js";
@@ -40,6 +40,12 @@ import {
   customerOperationalFromStoreRow,
 } from "../../lib/store-surface-online.js";
 import { getScheduleTimesForStores } from "./merchant-store-schedule-times.js";
+import {
+  callNearbyMerchantStoresSql,
+  memoStoreRow,
+  selectActiveStoresInBoxSql,
+  selectStoreRowByPublicIdSql,
+} from "./merchant-store-sql.js";
 import { buildPartnerStoreStatusSnapshot } from "../merchant-partner/partner-store-status-snapshot.js";
 import { resolveStoreCommission } from "../commission/commission.resolver.js";
 import { markupRupeesPaise } from "../commission/pricing.js";
@@ -84,8 +90,11 @@ async function applyCanonicalCustomerMenuPrices<
   },
 >(storePk: number, items: T[], customerId?: number | null): Promise<T[]> {
   if (items.length === 0) return items;
+  // One after another on purpose: keeps this path to one database connection at a time
+  // (see DB-01 in docs/customer-app-optimization). Commission is usually a cache hit.
   const commission = await resolveStoreCommission(storePk);
   const offers = await loadMerchantOffersForPricing(storePk);
+  const flashOffers = await loadActiveFoodFlashSalesForStore(storePk, customerId);
   for (const it of items) {
     const netRupees = parseFloat(it.selling_price);
     if (!Number.isFinite(netRupees) || netRupees <= 0) continue;
@@ -108,7 +117,6 @@ async function applyCanonicalCustomerMenuPrices<
       it.base_price = markupRupeesPaise(baseNet, commission.percent).toFixed(2) as T["base_price"] & string;
     }
   }
-  const flashOffers = await loadActiveFoodFlashSalesForStore(storePk, customerId);
   overlayFlashSaleOnMenuRows(items as T[], flashOffers);
   return items;
 }
@@ -301,6 +309,40 @@ async function mapWithConcurrency<T, R>(
  *     back via `mapboxFailures` so the caller can log/alert.
  *   - No candidates in bbox: returns an empty list, no Mapbox call made.
  */
+/** Previous REST stage-1 read — fallback when the SQL box query fails. */
+async function selectActiveStoresInBoxRest(box: {
+  minLat: number;
+  maxLat: number;
+  minLng: number;
+  maxLng: number;
+  limit: number;
+}): Promise<NearbyStoreBase[]> {
+  const { data, error } = await getSupabase()
+    .from("merchant_stores")
+    .select(
+      // Trailing columns are written by the backend store-schedule-engine tick (migration 0381).
+      "id, store_id, store_name, store_display_name, full_address, latitude, longitude, delivery_radius_km, status, is_active, is_available, is_accepting_orders, operational_status, live_schedule_phase, next_open_at, next_close_at, manual_override_active, live_status_updated_at",
+    )
+    .eq("status", "ACTIVE")
+    .eq("is_active", true)
+    .gte("latitude", box.minLat)
+    .lte("latitude", box.maxLat)
+    .gte("longitude", box.minLng)
+    .lte("longitude", box.maxLng)
+    .limit(box.limit);
+  if (error) throw error;
+  return (data ?? []) as NearbyStoreBase[];
+}
+
+/**
+ * Store lists wait at most this long for Mapbox road distances. Road km is display/ETA/sort
+ * only (visibility is the air radius), so a slow or cold Mapbox call must not hold the list:
+ * the call keeps running in the background and fills the pair cache for the next request.
+ */
+export const LISTING_MATRIX_BUDGET_MS = 1200;
+/** Road distances for lists are cached per ~110 m user cell (display only, never fares). */
+const LISTING_MATRIX_ORIGIN_DECIMALS = 3;
+
 export async function listNearbyStoresByRoadDistance(params: {
   lat: number;
   lng: number;
@@ -347,27 +389,19 @@ export async function listNearbyStoresByRoadDistance(params: {
   const cosLat = Math.max(Math.cos((user.lat * Math.PI) / 180), 0.1); // clamp for poles
   const lngDelta = globalCap / (111.32 * cosLat);
 
-  const supabase = getSupabase();
-  const { data, error } = await supabase
-    .from("merchant_stores")
-    .select(
-      // Trailing columns are written by the backend store-schedule-engine
-      // tick (migration 0381). Customer mobile app uses formatStoreStatusLabel
-      // from @gatimitra/store-status to render the same label the merchant
-      // app + partnersite render.
-      // No `timezone` column on merchant_stores — engine assumes Asia/Kolkata.
-      "id, store_id, store_name, store_display_name, full_address, latitude, longitude, delivery_radius_km, status, is_active, is_available, is_accepting_orders, operational_status, live_schedule_phase, next_open_at, next_close_at, manual_override_active, live_status_updated_at",
-    )
-    .eq("status", "ACTIVE")
-    .eq("is_active", true)
-    .gte("latitude", user.lat - latDelta)
-    .lte("latitude", user.lat + latDelta)
-    .gte("longitude", user.lng - lngDelta)
-    .lte("longitude", user.lng + lngDelta)
-    .limit(500); // safety cap — bbox should already keep this small
-
-  if (error) throw error;
-  const baseRows = (data ?? []) as NearbyStoreBase[];
+  const box = {
+    minLat: user.lat - latDelta,
+    maxLat: user.lat + latDelta,
+    minLng: user.lng - lngDelta,
+    maxLng: user.lng + lngDelta,
+    limit: 500, // safety cap — bbox should already keep this small
+  };
+  let baseRows: NearbyStoreBase[];
+  try {
+    baseRows = (await selectActiveStoresInBoxSql(box)) as unknown as NearbyStoreBase[];
+  } catch {
+    baseRows = await selectActiveStoresInBoxRest(box);
+  }
 
   // --- Stage 2: Haversine (AIR) serviceability gate + sort ---
   // A store's delivery_radius_km is a COVERAGE CIRCLE measured as-the-crow-flies, so
@@ -412,34 +446,44 @@ export async function listNearbyStoresByRoadDistance(params: {
   let mapboxFailures = 0;
   let matrixResults: Array<{ distanceKm: number; durationMin: number | null } | null>;
 
-  if (!mapboxToken) {
+  const candidateInternalIds = roughCandidates
+    .map((c) => Number(c.row.id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+  // Road distances (Mapbox, budgeted + cached) and schedule times are independent — run together.
+  const [matrix, scheduleByStore] = await Promise.all([
+    mapboxToken
+      ? getMatrixDistancesDetailed({
+          origin: user,
+          destinations: roughCandidates.map((c) => ({ lat: c.lat, lng: c.lng })),
+          mapboxToken,
+          profile: "driving",
+          budgetMs: LISTING_MATRIX_BUDGET_MS,
+          cacheOriginDecimals: LISTING_MATRIX_ORIGIN_DECIMALS,
+        })
+      : Promise.resolve(null),
+    getScheduleTimesForStores(candidateInternalIds),
+  ]);
+
+  if (!matrix) {
     // No token configured (dev / preview) — every candidate falls back
     // to haversine. We still honour per-store radius.
     matrixResults = roughCandidates.map(() => null);
     mapboxFailures = roughCandidates.length;
   } else {
-    const destinations = roughCandidates.map((c) => ({ lat: c.lat, lng: c.lng }));
-    const matrix = await getMatrixDistances({
-      origin: user,
-      destinations,
-      mapboxToken,
-      profile: "driving",
-    });
-    matrixResults = matrix.map((m) => {
+    const mapped = matrix.results.map((m) => {
       if (!m) return null;
       return {
         distanceKm: m.distanceMeters / 1000,
         durationMin: m.durationSeconds != null ? m.durationSeconds / 60 : null,
       };
     });
-    mapboxFailures = matrixResults.filter((r) => r === null).length;
+    mapboxFailures = mapped.filter((r) => r === null).length;
+    // One distance type per list: if any candidate lacks a road distance (slow/failed Mapbox),
+    // show and sort ALL by air distance rather than mixing road and air km in one sort.
+    matrixResults = mapboxFailures > 0 ? roughCandidates.map(() => null) : mapped;
   }
 
   // --- Stage 4: Per-store radius gate + live-status filter + sort ---
-  const candidateInternalIds = roughCandidates
-    .map((c) => Number(c.row.id))
-    .filter((id) => Number.isFinite(id) && id > 0);
-  const scheduleByStore = await getScheduleTimesForStores(candidateInternalIds);
 
   const items: NearbyStoreListingItem[] = roughCandidates
     .map((c, i) => {
@@ -516,7 +560,10 @@ export async function listNearbyStoresByRoadDistance(params: {
 
   if (!params.bypassCache) {
     evictResultCacheIfFull();
-    nearbyResultCache.set(cacheKey, { items, expiresAt: Date.now() + RESULT_CACHE_TTL_MS });
+    // Air-distance fallback lists are cached briefly so the next request picks up the road
+    // distances the background Mapbox call is filling in.
+    const ttl = mapboxFailures > 0 ? 5_000 : RESULT_CACHE_TTL_MS;
+    nearbyResultCache.set(cacheKey, { items, expiresAt: Date.now() + ttl });
   }
 
   return { items, mapboxFailures, cacheHit: false };
@@ -644,6 +691,20 @@ export async function listStoresNearby(params: {
     return missingFunction || removedLogoColumn || networkFailure;
   };
 
+  // Same RPC on the warm Postgres pool (no REST hop). Any failure falls through to the
+  // previous REST call below, which keeps its own fallbacks.
+  try {
+    const rows = await callNearbyMerchantStoresSql({
+      lat: params.lat,
+      lng: params.lng,
+      radiusKm: radius_km,
+      maxLimit: limit,
+    });
+    return { items: await applyVegFilter(rows as unknown as NearbyStoreRow[]) };
+  } catch {
+    /* fall back to REST */
+  }
+
   let data: unknown = null;
   let error: { code?: string; message?: string } | null = null;
   try {
@@ -698,6 +759,12 @@ export async function listStores(params: {
       limit: params.limit ?? DEFAULT_LIMIT,
       veg_mode: params.veg_mode,
     });
+    // Keep the straight-line distance: store VISIBILITY is decided on it (the store's air
+    // coverage circle); road km below is for display, ETA and sorting only.
+    const withAir = items.map((row) => ({
+      ...row,
+      air_distance_km: typeof row.distance_km === "number" ? row.distance_km : null,
+    }));
     const mode = params.distanceMode ?? "road";
     if (mode === "road") {
       try {
@@ -705,16 +772,16 @@ export async function listStores(params: {
         const withRoad = await enrichNearbyWithRoadDistance({
           userLat: params.lat,
           userLng: params.lng,
-          items,
+          items: withAir,
           mapboxToken: env.MAPBOX_ACCESS_TOKEN ?? undefined,
           osrmBaseUrl: env.OSRM_BASE_URL ?? undefined,
         });
         return { items: withRoad };
       } catch {
-        return { items };
+        return { items: withAir };
       }
     }
-    return { items };
+    return { items: withAir };
   }
 
   return { items: [] };
@@ -726,6 +793,8 @@ async function enrichNearbyWithRoadDistance(params: {
   items: NearbyStoreRow[];
   mapboxToken?: string;
   osrmBaseUrl?: string;
+  /** Override LISTING_MATRIX_BUDGET_MS (tests). */
+  budgetMs?: number;
 }): Promise<NearbyStoreRow[]> {
   if (!validCoord(params.userLat, params.userLng)) return params.items;
   const token = params.mapboxToken?.trim();
@@ -745,26 +814,33 @@ async function enrichNearbyWithRoadDistance(params: {
     );
     if (routable.length > 0) {
       try {
-        const matrix = await getMatrixDistances({
+        const matrix = await getMatrixDistancesDetailed({
           origin: { lat: params.userLat, lng: params.userLng },
           destinations: routable.map((r) => ({ lat: r.lat, lng: r.lng })),
           mapboxToken: token,
+          budgetMs: params.budgetMs ?? LISTING_MATRIX_BUDGET_MS,
+          cacheOriginDecimals: LISTING_MATRIX_ORIGIN_DECIMALS,
         });
         const distanceByIndex = new Map<number, number>();
         for (let i = 0; i < routable.length; i++) {
-          const cell = matrix[i];
+          const cell = matrix.results[i];
           if (!cell) continue;
           distanceByIndex.set(
             routable[i].index,
             Number((cell.distanceMeters / 1000).toFixed(2))
           );
         }
-        if (distanceByIndex.size > 0) {
+        if (distanceByIndex.size === routable.length) {
           const enriched = params.items.map((s, index) => {
             const km = distanceByIndex.get(index);
             return km != null ? { ...s, distance_km: km } : s;
           });
           return [...enriched].sort((a, b) => (a.distance_km ?? 0) - (b.distance_km ?? 0));
+        }
+        if (distanceByIndex.size > 0 || matrix.timedOut) {
+          // Some road distances missing (slow or partial Mapbox): keep ONE distance type for
+          // the whole list — the air distance the list already carries — instead of mixing.
+          return params.items;
         }
       } catch {
         // fall through to per-store getRoute
@@ -803,12 +879,72 @@ async function enrichNearbyWithRoadDistance(params: {
 export const __test__enrichNearbyWithRoadDistance = enrichNearbyWithRoadDistance;
 
 /**
+ * The distance a list row's VISIBILITY is decided on: its straight-line km (the store's air
+ * coverage circle). Falls back to `distance_km` only for rows that never had an air distance.
+ */
+export function listRowServiceabilityKm(row: {
+  air_distance_km?: number | null;
+  distance_km?: number | null;
+}): number | null {
+  if (typeof row.air_distance_km === "number" && Number.isFinite(row.air_distance_km)) {
+    return row.air_distance_km;
+  }
+  if (typeof row.distance_km === "number" && Number.isFinite(row.distance_km)) {
+    return row.distance_km;
+  }
+  return null;
+}
+
+/**
+ * Road-distance enrichment for rows returned by `listStores({ distanceMode: "air" })`, so a
+ * caller can run it alongside other reads. Never throws: on failure the air rows are returned.
+ */
+export async function enrichStoresWithRoadDistance(params: {
+  userLat: number;
+  userLng: number;
+  items: NearbyStoreRow[];
+}): Promise<NearbyStoreRow[]> {
+  try {
+    const env = getEnv();
+    return await enrichNearbyWithRoadDistance({
+      userLat: params.userLat,
+      userLng: params.userLng,
+      items: params.items,
+      mapboxToken: env.MAPBOX_ACCESS_TOKEN ?? undefined,
+      osrmBaseUrl: env.OSRM_BASE_URL ?? undefined,
+    });
+  } catch {
+    return params.items;
+  }
+}
+
+/**
  * Get store by string store_id (public id). Includes banner fields and operational data.
  */
 export async function getStoreByStoreId(storeId: string): Promise<MerchantStoreRow | null> {
-  const supabase = getSupabase();
   const id = storeId.trim();
   if (!id) return null;
+  try {
+    // One indexed query on the warm pool (store_id, then public_slug) — see merchant-store-sql.ts.
+    return (await selectStoreRowByPublicIdSql(id)) as MerchantStoreRow | null;
+  } catch {
+    return getStoreByStoreIdRest(id);
+  }
+}
+
+/**
+ * Same as getStoreByStoreId, memoised for 2 s per id. For read paths that look the store up
+ * several times while building one response (menu). Not for order placement or billing.
+ */
+export function getStoreByStoreIdMemo(storeId: string): Promise<MerchantStoreRow | null> {
+  const id = storeId.trim();
+  if (!id) return Promise.resolve(null);
+  return memoStoreRow(id, () => getStoreByStoreId(id)) as Promise<MerchantStoreRow | null>;
+}
+
+/** Previous REST implementation — fallback when the SQL read fails. */
+async function getStoreByStoreIdRest(id: string): Promise<MerchantStoreRow | null> {
+  const supabase = getSupabase();
   const columns =
     "id, store_id, store_name, store_display_name, store_description, full_address, postal_code, banner_url, banner_video_url, gallery_images, cuisine_types, city, latitude, longitude, operational_status, avg_preparation_time_minutes, is_active, is_available, is_accepting_orders, status, created_at, parent_id, packaging_charge_amount, delivery_charge_per_km, delivery_radius_km, store_phones, has_customer_visible_menu, store_type, public_slug";
   const byPublicId = await supabase.from("merchant_stores").select(columns).eq("store_id", id).maybeSingle();
@@ -845,14 +981,16 @@ export async function assertStoreHasCustomerVisibleMenu(
 export async function getStoreFssaiLicenseNumber(storeInternalId: number): Promise<string | null> {
   if (!Number.isFinite(storeInternalId) || storeInternalId <= 0) return null;
   try {
-    const supabase = getSupabase();
-    const { data } = await supabase
-      .from("merchant_store_documents")
-      .select("fssai_document_number")
-      .eq("store_id", storeInternalId)
-      .maybeSingle();
-    const n = (data as { fssai_document_number?: string | null } | null)?.fssai_document_number;
-    const trimmed = (n ?? "").trim();
+    // Warm-pool read (was Supabase REST). `maybeSingle` semantics kept: anything but exactly one
+    // document row → no number shown.
+    const rows = await getSql()<Array<{ fssai_document_number: string | null }>>`
+      SELECT fssai_document_number
+      FROM merchant_store_documents
+      WHERE store_id = ${storeInternalId}
+      LIMIT 2
+    `;
+    if (rows.length !== 1) return null;
+    const trimmed = (rows[0].fssai_document_number ?? "").trim();
     return trimmed.length > 0 ? trimmed : null;
   } catch {
     return null;
@@ -1121,7 +1259,8 @@ export async function getStoreSurfaceLiveStatus(
   nextCloseAt: string | null;
   activeRush: StoreActiveRush | null;
 } | null> {
-  const store = await getStoreByStoreId(storeId);
+  // Only the internal id is read from the row; live status comes from the snapshot below.
+  const store = await getStoreByStoreIdMemo(storeId);
   if (!store) return null;
   const internalId = Number(store.id);
   if (!Number.isFinite(internalId) || internalId < 1) return null;
@@ -1167,8 +1306,7 @@ export async function getMenuByStoreId(
   store: MerchantStoreRow | null;
   items: (MerchantMenuItemRow & { category_name: string | null })[];
 }> {
-  const supabase = getSupabase();
-  const store = await getStoreByStoreId(storeId);
+  const store = await getStoreByStoreIdMemo(storeId);
   if (!store) return { store: null, items: [] };
 
   const storePk = Number(store.id);
@@ -1178,8 +1316,9 @@ export async function getMenuByStoreId(
   const customerImage = getCustomerVisibleItemImageExpr(pg, "m");
   const customerApproval = getCustomerVisibleApprovalExpr(pg, "m");
 
+  // Categories stay on the REST API so this parallel pair holds one DB-pool connection, not two.
   const [categoriesRes, itemRows] = await Promise.all([
-    supabase
+    getSupabase()
       .from("merchant_menu_categories")
       .select("id, category_name, display_order, category_image_url")
       .eq("store_id", store.id)
@@ -1351,9 +1490,7 @@ export async function getMenuByStoreId(
     };
   });
 
-  const commission = await resolveStoreCommission(store.id);
   await applyCanonicalCustomerMenuPrices(store.id, itemsWithCategory, customerId);
-  void commission;
 
   return { store, items: itemsWithCategory };
 }
@@ -1362,7 +1499,7 @@ export async function getMenuByStoreId(
 export async function getMenuVersion(
   storeId: string
 ): Promise<{ menuVersion: number; etag: string } | null> {
-  const store = await getStoreByStoreId(storeId);
+  const store = await getStoreByStoreIdMemo(storeId);
   if (!store) return null;
 
   const storePk = Number(store.id);
@@ -2235,7 +2372,9 @@ export async function getMenuItemFullConfig(
   customerId?: number | null
 ): Promise<MenuItemFullConfig | null> {
   const supabase = getSupabase();
-  const store = await getStoreByStoreId(storeId);
+  // Opening a store warms options for every customisable item at once, so these
+  // requests arrive in a burst for the same store: share one store lookup.
+  const store = await getStoreByStoreIdMemo(storeId);
   if (!store) return null;
 
   const itemSelect =
@@ -2407,6 +2546,8 @@ export async function getMenuItemFullConfig(
       effective_in_stock: (item as { effective_in_stock?: boolean | null }).effective_in_stock,
     },
   ];
+  // Kept after the parallel group on purpose, to limit concurrent database connections
+  // (see DB-01 in docs/customer-app-optimization).
   const flashOffers = await loadActiveFoodFlashSalesForStore(Number(store.id), customerId);
   overlayFlashSaleOnMenuRows(flashRows, flashOffers);
   const customerItemUnit = parseFloat(flashRows[0]!.selling_price);

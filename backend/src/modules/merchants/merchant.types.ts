@@ -131,6 +131,11 @@ export function computeLiveStatus(row: {
 /** display_image from RPC; live_status from DB (single source of truth). */
 export type NearbyStoreRow = MerchantStoreRow & {
   distance_km: number;
+  /**
+   * Straight-line km from the user (set by listStores before any road enrichment). Store
+   * visibility is decided on this; `distance_km` may be road km for display/ETA/sort.
+   */
+  air_distance_km?: number | null;
   display_image?: string | null;
   avg_preparation_time_minutes?: number | null;
   live_status?: string | null;
