@@ -36,6 +36,7 @@ import { resolveParcelTrackingNavigation } from "@/lib/parcel-orders";
 import { checkReorderStoreEligibility } from "@/hooks/useReorderStoreEligibility";
 import { resolveCheckoutDeliveryAddress } from "@/lib/deliveryDropResolution";
 import { useLocationStore } from "@/store/locationStore";
+import { useOrderStore } from "@/store/orderStore";
 import { useAddresses, useActiveLocation } from "@/hooks/useAddresses";
 import { useScreenChromeStore } from "@/store/screenChromeStore";
 import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
@@ -729,6 +730,7 @@ export default function OrdersScreen() {
     }, [queryClient])
   );
 
+  const hasTrackedActiveOrders = useOrderStore((s) => s.activeOrders.length > 0);
   const { data, isPending, isFetching, isError, refetch, error } = useQuery({
     queryKey: ["my-orders"],
     queryFn: async () => {
@@ -746,9 +748,14 @@ export default function OrdersScreen() {
     refetchOnWindowFocus: "always",
     refetchInterval: (query) => {
       if (!isScreenFocused) return false;
+      // Orders the app already tracks are refreshed by the app-wide list poll (8 s) and the
+      // per-order status poll (4 s, which also patches this list). Polling the full list here
+      // too only duplicated those requests; keep a poll just for live orders the tracker
+      // does not know yet (e.g. placed on another device).
+      if (hasTrackedActiveOrders) return false;
       const list = query.state.data as OrderSummary[] | undefined;
       if (!list?.some((o) => isActiveOrderStatus(o.status))) return false;
-      return 4_000;
+      return 8_000;
     },
     refetchIntervalInBackground: false,
     initialData: cachedOrders,

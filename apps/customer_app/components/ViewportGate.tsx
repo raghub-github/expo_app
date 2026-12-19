@@ -11,6 +11,41 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Dimensions, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from "react-native";
 
+/** How often pending (not yet visible) gates re-check their position. */
+export const VIEWPORT_GATE_POLL_MS = 400;
+
+/**
+ * One shared ticker for every pending gate. A menu or home feed can hold dozens of
+ * gates at once; one interval per gate meant dozens of native timers firing every
+ * 400ms. The checks are identical, only the timer is shared, and it stops as soon
+ * as the last pending gate mounts or unmounts.
+ */
+const pendingViewportChecks = new Set<() => void>();
+let viewportTicker: ReturnType<typeof setInterval> | null = null;
+
+function runPendingViewportChecks(): void {
+  for (const check of Array.from(pendingViewportChecks)) check();
+}
+
+export function subscribeViewportCheck(check: () => void): () => void {
+  pendingViewportChecks.add(check);
+  if (viewportTicker == null) {
+    viewportTicker = setInterval(runPendingViewportChecks, VIEWPORT_GATE_POLL_MS);
+  }
+  return () => {
+    pendingViewportChecks.delete(check);
+    if (pendingViewportChecks.size === 0 && viewportTicker != null) {
+      clearInterval(viewportTicker);
+      viewportTicker = null;
+    }
+  };
+}
+
+/** Test hook: number of gates still waiting to become visible. */
+export function __pendingViewportCheckCount(): number {
+  return pendingViewportChecks.size;
+}
+
 type Props = {
   children: ReactNode;
   /** Reserve space before mount to avoid scroll jump. */
@@ -96,8 +131,7 @@ export function ViewportGate({
     if (mounted) return;
     check();
     // 400ms is enough for below-fold mount; 180ms × many cells hammered measureInWindow in release.
-    const id = setInterval(check, 400);
-    return () => clearInterval(id);
+    return subscribeViewportCheck(check);
   }, [check, eager, markMounted, mounted]);
 
   useEffect(() => {
