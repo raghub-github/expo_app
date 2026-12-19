@@ -7,7 +7,8 @@
 - **Branch:** `fix/customer-phase01-server-authority` (from `6abc4683`).
 - **Next steps:**
   1. Owner: decide SEC-06 (token storage) — options in UNRESOLVED_ISSUES.
-  2. Owner: approve opening a PR for Phase 01 and, after review, merge + backend deploy.
+  2. PR for Phase 01 approved by the owner (2026-12-19): push, PR, merge; backend deploys
+     from main.
   3. Owner: EAS build of the customer app, then the device checks in
      `apps/customer_app/docs/PERF_VALIDATION_RUNBOOK.md` §10.
   4. Start Phase 02 (response compression, startup request cleanup, images).
@@ -44,3 +45,9 @@
 - Mapbox profiles fetched in parallel on a route-cache miss (same selection rule).
 - Results: backend 1,757/1,757 tests, app 412/412, both typechecks clean, Android bundle
   export OK. See reports/PHASE_01.md.
+
+### 2026-12-19 — Phase 01 re-check (owner asked: check every page, test again, merge)
+
+- Per-screen impact check over all 100 route files (SCREEN_COVERAGE.md).
+- Fixed: intercity fare list on the old quote rule; silent saved-address delete failure.
+- Re-ran everything: backend 1,757/1,757, app 412/412, typechecks clean, export OK.

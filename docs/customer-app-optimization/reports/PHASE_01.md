@@ -29,6 +29,27 @@ gone. One item (SEC-06, token storage) needs an owner decision.
 - Not done: device checks (runbook §10), integration against a real database, production
   verification after deploy.
 
+## Re-check before merge (2026-12-19)
+
+- **Every route file checked:** the import graph of all 100 route files (86 screens + 14
+  layout/entry files) was walked; every screen that can reach code or endpoints changed in
+  this phase was reviewed. Results per screen are in SCREEN_COVERAGE.md.
+- **Found and fixed:**
+  - Intercity fare list still used the older quote rule; it now sends `stops: []`.
+  - Saved-addresses delete had no error handler; before this phase a network drop was
+    retried, now it would have failed silently. It now shows an alert. The other 12 write
+    actions in the app already surface errors.
+- **Confirmed, no change needed:**
+  - The remaining client-side retries of money writes (create pending order, finalize,
+    wallet finalize) reuse one idempotency key / pending id, so they cannot double-charge.
+  - Parcel placement retries only after a 409 id conflict, when nothing was created.
+  - Ride and parcel error screens show the server's message and send the user back to
+    booking for a fresh quote.
+  - The server-only offer probe never appears in HTTP requests or responses.
+  - No other client (rider, merchant, websites, dashboards) calls a changed endpoint.
+- **Results after the fixes:** backend typecheck clean, 1,757/1,757 tests; app typecheck
+  clean, 412/412 tests; Android bundle export OK (12.9 MB).
+
 ## Risk report
 
 | Risk | Likelihood | Mitigation |

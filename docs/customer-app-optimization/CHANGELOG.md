@@ -28,6 +28,10 @@
 - React Query: writes are never auto-retried.
 - Ride book: quotes send the trip's stops. Parcel book: quotes send the drop point; booking
   opts in to the shown-fare guard.
+- Intercity fare list: quotes send `stops: []` so the listed fares follow the same route rule
+  as the booking (re-check, 2026-12-19).
+- Saved addresses: a failed delete now shows an alert (writes are no longer auto-retried, so a
+  silent failure was possible) (re-check, 2026-12-19).
 - OTP: clipboard checked on change / app foreground (and once on open on Android), not every 0.8 s.
 - Removed the unused `orderService.createOrder`.
 
