@@ -201,32 +201,38 @@ async function fetchMapboxRoute(
   const timeoutMs = limits?.timeoutMs ?? 7000;
   const profiles = mapboxProfilesForRide(profile).slice(0, limits?.maxProfiles ?? 99);
 
-  for (const mapboxProfile of profiles) {
-    const url = new URL(`https://api.mapbox.com/directions/v5/mapbox/${mapboxProfile}/${coords}`);
-    url.searchParams.set("access_token", mapboxToken);
-    url.searchParams.set("alternatives", "true");
-    url.searchParams.set("overview", "full");
-    url.searchParams.set("geometries", "polyline");
-    url.searchParams.set("steps", "false");
-    try {
-      const res = await fetch(url.toString(), { signal: AbortSignal.timeout(timeoutMs) });
-      if (!res.ok) continue;
-      const data = (await res.json()) as {
-        routes?: Array<{ distance?: number; duration?: number; geometry?: string }>;
-      };
-      const route = pickBestRoute(data.routes ?? [], profile);
-      if (!route) continue;
-      // Across profiles (driving-traffic / driving) keep the shortest-distance result;
-      // tie-break by the faster duration. Same shortest-route policy as pickBestRoute.
-      if (
-        !best ||
-        route.distance < best.distance ||
-        (route.distance === best.distance && route.duration < best.duration)
-      ) {
-        best = route;
+  // Profiles are fetched in parallel (one round-trip of latency instead of one per profile);
+  // results are compared in profile order, so the choice is identical to a sequential loop.
+  const perProfile = await Promise.all(
+    profiles.map(async (mapboxProfile) => {
+      const url = new URL(`https://api.mapbox.com/directions/v5/mapbox/${mapboxProfile}/${coords}`);
+      url.searchParams.set("access_token", mapboxToken);
+      url.searchParams.set("alternatives", "true");
+      url.searchParams.set("overview", "full");
+      url.searchParams.set("geometries", "polyline");
+      url.searchParams.set("steps", "false");
+      try {
+        const res = await fetch(url.toString(), { signal: AbortSignal.timeout(timeoutMs) });
+        if (!res.ok) return null;
+        const data = (await res.json()) as {
+          routes?: Array<{ distance?: number; duration?: number; geometry?: string }>;
+        };
+        return pickBestRoute(data.routes ?? [], profile);
+      } catch {
+        return null; // the other profile may still answer
       }
-    } catch {
-      // try fallback profile
+    })
+  );
+  for (const route of perProfile) {
+    if (!route) continue;
+    // Across profiles (driving-traffic / driving) keep the shortest-distance result;
+    // tie-break by the faster duration. Same shortest-route policy as pickBestRoute.
+    if (
+      !best ||
+      route.distance < best.distance ||
+      (route.distance === best.distance && route.duration < best.duration)
+    ) {
+      best = route;
     }
   }
 

@@ -71,6 +71,9 @@ export function IntercityServicesList({
         dropLat: dlat,
         dropLng: dlng,
         tripKm,
+        // Intercity trips have no intermediate stops; sending [] tells the server so it
+        // prices these fares on the same route rule as the booking.
+        stops: [],
         catalogCodes,
         signal: abort.signal,
       });

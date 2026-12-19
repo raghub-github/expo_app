@@ -18,19 +18,32 @@ import {
   resolveParcelBillingGeo,
 } from "../billing/parcelBilling.service.js";
 import type { ParcelFareQuoteResult } from "./parcelQuote.service.js";
+import { resolveQuoteTripKm } from "../distance/authoritative-trip-distance.js";
 
 const vehicleSchema = z.enum(["2_wheeler", "3_wheeler", "4_wheeler_non_ac"]);
 
-const batchBodySchema = z.object({
+const batchBodySchema = z
+  .object({
   pickupLat: z.coerce.number(),
   pickupLng: z.coerce.number(),
-  tripKm: z.coerce.number().nonnegative(),
+  /** Drop point — app builds that send it get a server-routed fare (same as booking). */
+  dropLat: z.coerce.number().optional(),
+  dropLng: z.coerce.number().optional(),
+  /** The app's own route km — a hint when drop is sent; the only distance for older builds. */
+  tripKm: z.coerce.number().nonnegative().max(10_000).optional(),
   pickupPincode: z.string().optional().nullable(),
   pickupState: z.string().optional().nullable(),
   vehicleTypes: z.array(vehicleSchema).optional(),
   /** Cash / online — used for payment-mode billing charge rules. */
   paymentMode: z.enum(["cash", "cod", "online"]).optional().nullable(),
-});
+  })
+  .refine((b) => (b.dropLat != null && b.dropLng != null) || b.tripKm != null, {
+    message: "Drop location or trip distance is required",
+    path: ["tripKm"],
+  });
+
+/** Per-IP cap on the public fare quote (it may route the trip); headroom for carrier-grade NAT. */
+const QUOTE_RATE_LIMIT = { max: 240, timeWindow: "1 minute" } as const;
 
 const placeBodySchema = z.object({
   pickupAddress: z.string().min(1),
@@ -43,6 +56,8 @@ const placeBodySchema = z.object({
   dropLng: z.coerce.number(),
   vehicleCategory: vehicleSchema,
   estimatedFare: z.coerce.number().positive(),
+  /** App builds that quote on the server route: reject if the charge would exceed the shown fare. */
+  strictFareCheck: z.boolean().optional(),
   tripKm: z.coerce.number().nonnegative().optional().nullable(),
   payAt: z.enum(["pickup", "drop"]).optional(),
   receiverName: z.string().min(1),
@@ -74,14 +89,36 @@ function delayMs(ms: number): Promise<void> {
 
 export const parcelRoutes: FastifyPluginAsync = async (app) => {
   // Public like /v1/rides/quote-batch — book UI must show fares without auth races.
-  app.post("/quote-batch", async (req, reply) => {
-    const parsed = batchBodySchema.safeParse(req.body);
-    if (!parsed.success) {
+  app.post("/quote-batch", { config: { rateLimit: QUOTE_RATE_LIMIT } }, async (req, reply) => {
+    const validated = batchBodySchema.safeParse(req.body);
+    if (!validated.success) {
       return reply.status(400).send({
         error: "Validation failed",
-        details: parsed.error.flatten(),
+        details: validated.error.flatten(),
       });
     }
+
+    let tripKm: number;
+    let kmSource: string;
+    const v = validated.data;
+    if (v.dropLat != null && v.dropLng != null) {
+      const routed = await resolveQuoteTripKm({
+        pickup: { lat: v.pickupLat, lng: v.pickupLng },
+        drop: { lat: v.dropLat, lng: v.dropLng },
+        stops: [],
+        clientKm: v.tripKm ?? null,
+      });
+      if (!routed.ok) {
+        return reply.status(routed.statusCode).send({ error: routed.message, code: routed.code });
+      }
+      tripKm = routed.km;
+      kmSource = routed.source;
+    } else {
+      // Older builds send only pickup + km: display-only; booking re-routes the trip.
+      tripKm = v.tripKm as number;
+      kmSource = "client_legacy";
+    }
+    const parsed = { data: { ...v, tripKm } };
 
     try {
       const { quotes } = await quoteParcelVehicleFareBatch(parsed.data);
@@ -170,7 +207,7 @@ export const parcelRoutes: FastifyPluginAsync = async (app) => {
         ])
       );
       req.log.info(
-        { tripKm: parsed.data.tripKm, paymentMode: parsed.data.paymentMode ?? null, summary },
+        { tripKm: parsed.data.tripKm, kmSource, paymentMode: parsed.data.paymentMode ?? null, summary },
         "parcel quote-batch ok"
       );
       return reply.send({ ok: true, quotes });
@@ -234,20 +271,21 @@ export const parcelRoutes: FastifyPluginAsync = async (app) => {
           pgCode === "23505" ||
           /duplicate key|unique constraint/i.test(String(cause?.message || err.message));
         const status = err.statusCode ?? (isUnique ? 409 : 500);
+        // Intentional rejections carry a readable message; unexpected failures (DB, etc.)
+        // keep their details in the server log only.
         const message = isUnique
           ? "Could not place parcel — please try again"
-          : cause?.detail ||
-            cause?.message ||
-            err.message ||
-            "Failed to place parcel order";
+          : err.statusCode != null
+            ? err.message || "Failed to place parcel order"
+            : "Could not place the parcel order. Please try again.";
         req.log.error(
           { err: e, pgCode, constraint: cause?.constraint, detail: cause?.detail },
           "parcel place failed"
         );
         return reply.status(status as 400).send({
-          error: isUnique ? "ORDER_ID_CONFLICT" : err.code || message,
+          error: isUnique ? "ORDER_ID_CONFLICT" : err.statusCode != null ? message : "PARCEL_PLACE_FAILED",
           message,
-          code: isUnique ? "ORDER_ID_CONFLICT" : err.code || pgCode,
+          code: isUnique ? "ORDER_ID_CONFLICT" : err.statusCode != null ? err.code : "PARCEL_PLACE_FAILED",
         });
       }
     });

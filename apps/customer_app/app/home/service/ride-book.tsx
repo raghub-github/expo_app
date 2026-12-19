@@ -513,6 +513,15 @@ export default function RideBookScreen() {
   );
 
   const stopCoords = useMemo(() => parseRideStopsParam(params.stops), [params.stops]);
+  /** Same stops, in order, for the server-routed fare quote (shown fare = charged fare). */
+  const quoteStops = useMemo(
+    () => stopCoords.map((s) => ({ lat: s.latitude, lng: s.longitude })),
+    [stopCoords]
+  );
+  const quoteStopsKey = useMemo(
+    () => quoteStops.map((s) => `${s.lat},${s.lng}`).join(";"),
+    [quoteStops]
+  );
 
   const {
     snapshot: rideRouteSnapshot,
@@ -841,6 +850,7 @@ export default function RideBookScreen() {
       dropLat,
       dropLng,
       fareTripKm,
+      quoteStopsKey,
       fareCatalogCodesKey,
       pickupPincode ?? "",
       pickupState ?? "",
@@ -881,6 +891,7 @@ export default function RideBookScreen() {
               dropLat,
               dropLng,
               tripKm: fareTripKm,
+              stops: quoteStops,
               catalogCodes,
               pickupPincode,
               pickupState,
@@ -953,6 +964,8 @@ export default function RideBookScreen() {
     dropLat,
     dropLng,
     fareTripKm,
+    quoteStops,
+    quoteStopsKey,
     fareCatalogCodesKey,
     pickupPincode,
     pickupState,

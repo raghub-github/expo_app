@@ -22,6 +22,10 @@ import { getDb } from "../../db/client.js";
 import { computeBillForRide, resolveRideBillingGeo } from "../billing/rideBilling.service.js";
 import type { ComputeBillResult } from "../billing/billing.service.js";
 import { buildRideComponentBreakdown } from "./pricing/rideFareComponents.js";
+import {
+  MAX_TRIP_STOPS,
+  resolveQuoteTripKm,
+} from "../distance/authoritative-trip-distance.js";
 
 const rideStopSchema = z.object({
   sequence: z.number().int().min(1).max(2),
@@ -108,27 +112,56 @@ const availabilityQuerySchema = z.object({
   pickupState: z.string().optional(),
 });
 
+/** Stops in trip order; sent by app builds that route quotes on the server (optional for older builds). */
+const quoteStopsSchema = z
+  .array(z.object({ lat: z.number().finite(), lng: z.number().finite() }))
+  .max(MAX_TRIP_STOPS)
+  .optional();
+
 const rideQuoteBodySchema = z.object({
-  pickupLat: z.number(),
-  pickupLng: z.number(),
-  dropLat: z.number(),
-  dropLng: z.number(),
-  tripKm: z.number().nonnegative(),
+  pickupLat: z.number().finite(),
+  pickupLng: z.number().finite(),
+  dropLat: z.number().finite(),
+  dropLng: z.number().finite(),
+  /** The app's own route km — a hint only; the server routes the trip itself. */
+  tripKm: z.number().nonnegative().max(10_000).optional(),
+  stops: quoteStopsSchema,
   catalogCode: z.string().min(1),
   pickupPincode: z.string().optional().nullable(),
   pickupState: z.string().optional().nullable(),
 });
 
 const rideQuoteBatchBodySchema = z.object({
-  pickupLat: z.number(),
-  pickupLng: z.number(),
-  dropLat: z.number(),
-  dropLng: z.number(),
-  tripKm: z.number().nonnegative(),
+  pickupLat: z.number().finite(),
+  pickupLng: z.number().finite(),
+  dropLat: z.number().finite(),
+  dropLng: z.number().finite(),
+  tripKm: z.number().nonnegative().max(10_000).optional(),
+  stops: quoteStopsSchema,
   catalogCodes: z.array(z.string().min(1)).min(1).max(20),
   pickupPincode: z.string().optional().nullable(),
   pickupState: z.string().optional().nullable(),
 });
+
+/** Per-IP cap on public fare quotes (each may route the trip); headroom for carrier-grade NAT. */
+const QUOTE_RATE_LIMIT = { max: 240, timeWindow: "1 minute" } as const;
+
+/** Server-routed km for a display quote (see authoritative-trip-distance). */
+async function resolveRideQuoteKm(body: {
+  pickupLat: number;
+  pickupLng: number;
+  dropLat: number;
+  dropLng: number;
+  tripKm?: number;
+  stops?: Array<{ lat: number; lng: number }>;
+}) {
+  return resolveQuoteTripKm({
+    pickup: { lat: body.pickupLat, lng: body.pickupLng },
+    drop: { lat: body.dropLat, lng: body.dropLng },
+    stops: body.stops,
+    clientKm: body.tripKm ?? null,
+  });
+}
 
 /** Cap extra billing so the list always returns slab fares quickly. */
 const QUOTE_BATCH_BILLING_BUDGET_MS = 2800;
@@ -290,16 +323,23 @@ export async function rideRoutes(app: FastifyInstance) {
   app.post(
     "/quote",
     {
+      config: { rateLimit: QUOTE_RATE_LIMIT },
       schema: {
         body: rideQuoteBodySchema,
         response: {
           200: z.object(rideQuoteOkFields),
           400: z.object({ error: z.string(), code: z.string().optional() }),
+          503: z.object({ error: z.string(), code: z.string().optional() }),
         },
       },
     },
     async (req, reply) => {
-      const body = req.body as z.infer<typeof rideQuoteBodySchema>;
+      const raw = req.body as z.infer<typeof rideQuoteBodySchema>;
+      const routed = await resolveRideQuoteKm(raw);
+      if (!routed.ok) {
+        return reply.status(routed.statusCode).send({ error: routed.message, code: routed.code });
+      }
+      const body = { ...raw, tripKm: routed.km };
       const result = await quoteCustomerRideFare(body);
       if (!result.ok) {
         return reply.status(400).send({ error: result.message, code: result.code });
@@ -351,6 +391,7 @@ export async function rideRoutes(app: FastifyInstance) {
   app.post(
     "/quote-batch",
     {
+      config: { rateLimit: QUOTE_RATE_LIMIT },
       schema: {
         body: rideQuoteBatchBodySchema,
         response: {
@@ -378,16 +419,23 @@ export async function rideRoutes(app: FastifyInstance) {
               .optional(),
           }),
           400: z.object({ error: z.string(), code: z.string().optional() }),
+          503: z.object({ error: z.string(), code: z.string().optional() }),
         },
       },
     },
     async (req, reply) => {
-      const body = req.body as z.infer<typeof rideQuoteBatchBodySchema>;
-      if (!Number.isFinite(body.pickupLat) || !Number.isFinite(body.pickupLng)) {
+      const raw = req.body as z.infer<typeof rideQuoteBatchBodySchema>;
+      if (!Number.isFinite(raw.pickupLat) || !Number.isFinite(raw.pickupLng)) {
         return reply.status(400).send({ error: "Invalid pickup coordinates", code: "BAD_COORDS" });
       }
 
       const batchStarted = Date.now();
+      const routed = await resolveRideQuoteKm(raw);
+      if (!routed.ok) {
+        return reply.status(routed.statusCode).send({ error: routed.message, code: routed.code });
+      }
+      const routeMs = Date.now() - batchStarted;
+      const body = { ...raw, tripKm: routed.km };
       const { ctx, quotes, totalMs: quoteTotalMs } = await quoteCustomerRideFareBatch(body);
 
       const db = getDb();
@@ -479,7 +527,13 @@ export async function rideRoutes(app: FastifyInstance) {
         // eslint-disable-next-line no-console
         console.log(
           "[ride-quote-batch] route",
-          JSON.stringify({ ...timings, quoteTotalMs, vehicleCount: Object.keys(out).length })
+          JSON.stringify({
+            ...timings,
+            routeMs,
+            kmSource: routed.source,
+            quoteTotalMs,
+            vehicleCount: Object.keys(out).length,
+          })
         );
       }
 
@@ -520,8 +574,8 @@ export async function rideRoutes(app: FastifyInstance) {
               createdAt: z.string(),
               pickupOtp: z.string(),
             }),
-            400: z.object({ error: z.string(), message: z.string().optional() }),
-            403: z.object({ error: z.string(), message: z.string().optional() }),
+            400: z.object({ error: z.string(), message: z.string().optional(), code: z.string().optional() }),
+            403: z.object({ error: z.string(), message: z.string().optional(), code: z.string().optional() }),
           },
         },
       },
@@ -573,10 +627,20 @@ export async function rideRoutes(app: FastifyInstance) {
           return result;
         } catch (e) {
           const err = e as Error & { statusCode?: number; code?: string };
-          const status = err.statusCode ?? 500;
-          return reply.status(status as 400).send({
-            error: err.code || err.message || "Failed to place ride order",
-            message: err.message || "Failed to place ride order",
+          if (err.statusCode == null) {
+            // Unexpected failure: details stay in the server log, never in the response.
+            req.log.error({ err: e }, "ride place failed");
+            return reply.status(500 as 400).send({
+              error: "Could not place the ride. Please try again.",
+              message: "Could not place the ride. Please try again.",
+            });
+          }
+          // Intentional rejection: `error` is the readable message (installed apps display it);
+          // the machine-readable reason is `code`.
+          const message = err.message || "Failed to place ride order";
+          return reply.status(err.statusCode as 400).send({
+            error: message,
+            message,
             code: err.code,
           });
         }

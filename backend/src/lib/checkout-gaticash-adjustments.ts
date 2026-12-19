@@ -1,10 +1,15 @@
 /**
  * Checkout GatiCash + missed-offer wallet adjustments applied on top of billing final_amount.
  *
- * Client sends in checkout_metadata:
- * - gatiCashAmount: wallet applied toward this order (deducted from to-pay)
+ * Fields read from checkout_metadata:
+ * - gatiCashAmount: wallet applied toward this order (deducted from to-pay; checked against
+ *   the wallet balance at pending creation, and never more than the amount due)
  * - missedOfferCompensation.amountInr: gap added to to-pay; credited to wallet after order
  * - missedOfferCompensation.discountInr: offer savings subtracted from to-pay
+ *
+ * Trust: at pending-order creation the missed-offer values are recomputed by the server
+ * (lib/missed-offer-verification.ts) and written back into the stored metadata before this
+ * parser runs. Finalize / webhook paths re-read that stored, server-written copy.
  */
 
 export type MissedOfferCompensationMeta = {
@@ -15,6 +20,8 @@ export type MissedOfferCompensationMeta = {
   offerSource?: "platform" | "merchant" | null;
   offerKind?: string;
   offerTitle?: string;
+  /** True when the values were recomputed by the server at pending creation. */
+  serverVerified?: boolean;
 };
 
 export type CheckoutGatiCashAdjustments = {
@@ -53,9 +60,12 @@ function parseMissedOfferCompensation(
     o.offerSource === "platform" || o.offerSource === "merchant" ? o.offerSource : null;
   const offerKind = typeof o.offerKind === "string" ? o.offerKind : undefined;
   const offerTitle = typeof o.offerTitle === "string" ? o.offerTitle : undefined;
+  // Written only by the server at pending creation (client copies are replaced there).
+  const serverVerified = o.serverVerified === true;
 
   // Merchant store precision / cart offers cannot be unlocked via GatiCash — platform only.
-  if (offerSource === "merchant") {
+  // A server-verified unlock was already checked against the full offer row.
+  if (offerSource === "merchant" && !serverVerified) {
     const kind = String(offerKind ?? "").toUpperCase().replace(/[-\s]+/g, "_");
     const title = String(offerTitle ?? "").toLowerCase();
     const isPrecisionLike =
@@ -79,6 +89,7 @@ function parseMissedOfferCompensation(
     offerSource,
     offerKind,
     offerTitle,
+    ...(serverVerified ? { serverVerified: true } : {}),
   };
 }
 
@@ -91,11 +102,18 @@ export function parseCheckoutGatiCashAdjustments(
   const meta = checkoutMetadata && typeof checkoutMetadata === "object" ? checkoutMetadata : {};
   const fromMeta = parsePositiveInr(meta.gatiCashAmount, 0);
   const fromTop = parsePositiveInr(topLevelGatiCashAmount, 0);
-  const gatiCashApplied = fromMeta > 0 ? fromMeta : fromTop;
+  const gatiCashRequested = fromMeta > 0 ? fromMeta : fromTop;
 
   const missedOfferCompensation = parseMissedOfferCompensation(meta.missedOfferCompensation);
   const missedOfferDiscount = missedOfferCompensation?.discountInr ?? 0;
   const missedOfferWalletAdd = missedOfferCompensation?.amountInr ?? 0;
+
+  // Never debit more GatiCash than the amount due (an over-ask used to drain the wallet
+  // beyond the order value while the payable floored at ₹0).
+  const dueBeforeWallet = roundInr(
+    Math.max(0, baseGrandTotal - missedOfferDiscount + missedOfferWalletAdd)
+  );
+  const gatiCashApplied = roundInr(Math.min(gatiCashRequested, dueBeforeWallet));
 
   // Floors at 0, not 0.01: when GatiCash covers the whole bill the payable really is ₹0 and
   // the order settles off the wallet ledger. A 1-paise floor used to force a gateway charge

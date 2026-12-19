@@ -17,7 +17,10 @@ export type PlaceParcelOrderPayload = {
   dropLat: number;
   dropLng: number;
   vehicleCategory: string;
+  /** The fare the customer was shown. */
   estimatedFare: number;
+  /** Ask the server to refuse a charge above `estimatedFare` (quotes are server-routed). */
+  strictFareCheck?: boolean;
   tripKm?: number;
   payAt?: "pickup" | "drop";
   receiverName: string;

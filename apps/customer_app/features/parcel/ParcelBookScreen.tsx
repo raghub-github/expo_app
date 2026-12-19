@@ -395,6 +395,8 @@ export function ParcelBookScreen() {
     const quoteKey = [
       pickupPoint.latitude.toFixed(5),
       pickupPoint.longitude.toFixed(5),
+      dropPoint?.latitude.toFixed(5) ?? "",
+      dropPoint?.longitude.toFixed(5) ?? "",
       fareTripKm,
       vehicleCodesKey,
       paymentMode,
@@ -434,6 +436,7 @@ export function ParcelBookScreen() {
           const result = await getParcelFareQuoteBatch({
             pickupLat: pickupPoint.latitude,
             pickupLng: pickupPoint.longitude,
+            ...(dropPoint ? { dropLat: dropPoint.latitude, dropLng: dropPoint.longitude } : {}),
             tripKm: fareTripKm,
             vehicleTypes: codes,
             pickupPincode: pickupGeoHints.pickupPincode,
@@ -509,6 +512,8 @@ export function ParcelBookScreen() {
   }, [
     pickupPoint?.latitude,
     pickupPoint?.longitude,
+    dropPoint?.latitude,
+    dropPoint?.longitude,
     fareTripKm,
     vehicleCodesKey,
     paymentMode,

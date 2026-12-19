@@ -82,6 +82,13 @@ export default function AddressesScreen() {
       );
       void promptCartIfLocationBrokeServiceability(queryClient);
     },
+    // Writes are not auto-retried (lib/queryClient.ts), so tell the user it failed.
+    onError: () => {
+      Alert.alert(
+        t("addresses.deleteFailedTitle", "Could not delete"),
+        t("addresses.deleteFailedMessage", "Please try again.")
+      );
+    },
   });
 
   const handleAddNewAddress = () =>
