@@ -437,7 +437,7 @@ export function OrdersListScreen({ mode }: { mode: OrdersListMode }) {
     setFilterKey(resolveInitialFilterKey("", orders));
   }, [isHistory, loading, initialTabParam, orders]);
 
-  const liveListRef = useRef<FlatList<OrderRecord> | null>(null);
+  const liveListRef = useRef<FlatList<OrderRecord | LiveListRow> | null>(null);
 
   const handleFilterChange = useCallback((key: LiveFilterKey) => {
     userSelectedTabRef.current = true;
