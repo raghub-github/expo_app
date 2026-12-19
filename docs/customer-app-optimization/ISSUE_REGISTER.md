@@ -18,7 +18,7 @@ are deployed; the private audit holds the detail.
 | OFF-01 | Offers | Medium | GatiCash-unlocked platform offers count toward usage limits | 01 | Implemented | Recorded at placement (savepoint, failure logged) for server-verified unlocks; needs a PGlite placement test (Phase 08) |
 | OFF-02 | Offers | Low | Concurrent pending checkouts can both pass an offer usage gate | 05/08 | Confirmed | Same semantics as existing offers; residual |
 | OFF-03 | Offers | Low | Display-only waiver flag accepted by the bill preview endpoint | 08 | Confirmed | Not used by placement (display only) |
-| NET-01 | Network | High | Response compression | 02 | Automated tests passed — production check after deploy | gzip/br in the backend (`plugins/responseCompression.ts`, 6 tests); menu 118,707 → 7,671 B |
+| NET-01 | Network | High | Response compression | 02 | Automated tests passed — production check passed (br/gzip live) | gzip/br in the backend (`plugins/responseCompression.ts`, 6 tests); menu 118,707 → 7,671 B |
 | PERF-02a | Home feed | High | Store list waits on Mapbox when its cache is cold | 02 | Automated tests passed | 1.2 s budget, air distance for all rows on timeout, 6 h pair cache, parallel batches (12 tests) |
 | PERF-02b | Home/menu | High | Sequential REST reads on the store, nearby and menu paths | 02 | Automated tests passed | One SQL read each with REST fallback; shared store lookup; responses verified identical on production data |
 | COR-01 | Store list | High | Store list gated on road km instead of the agreed air-distance rule | 02 | Automated tests passed | Air gate restored per the 2026-09-05 rule; sabotage run fails 3 tests |

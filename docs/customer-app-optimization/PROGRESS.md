@@ -2,9 +2,9 @@
 
 ## Current position
 
-- **Phase:** 02 complete in code (automated tests passed); production after-numbers are
-  measured after deploy; device verification pending.
-- **Branch:** `perf/customer-phase02-latency` (from `9794f90f`).
+- **Phase:** 02 merged (#369, `625dbe33`) and backend deployed 2026-12-19; production
+  after-numbers recorded (PERFORMANCE_RESULTS); device verification pending (EAS build).
+- **Phase 01:** merged (#368, `9794f90f`) and backend deployed 2026-12-19.
 - **Next steps:**
   1. Owner: decide DB-01 (database client change) and PERF-ETAG-01 (menu caching rule).
   2. Owner: decide SEC-06 (token storage) — options in UNRESOLVED_ISSUES.
