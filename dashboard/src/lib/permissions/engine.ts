@@ -472,6 +472,23 @@ async function dashboardAccessSatisfiesModuleAction(
 }
 
 /**
+ * Role-based super-admin fallback for when the permissions lookup returned nothing
+ * (e.g. a transient miss). Never for a deactivated, deleted or locked account:
+ * getUserPermissions returns null for those on purpose, and the role column alone
+ * must not bring their access back.
+ */
+async function isActiveSuperAdminAccount(
+  supabaseAuthId: string,
+  email?: string | null
+): Promise<boolean> {
+  const resolved = await resolveSystemUserForSupabaseAuth(supabaseAuthId, email);
+  if (!resolved) return false;
+  const role = String(resolved.primary_role ?? "").trim().toUpperCase();
+  if (role !== "SUPER_ADMIN" && role !== "SUPERADMIN") return false;
+  return isUserAccountActive(resolved.id);
+}
+
+/**
  * Check if user has a specific permission
  */
 export async function checkPermission(
@@ -486,10 +503,7 @@ export async function checkPermission(
     const userPerms = await getUserPermissions(supabaseAuthId, email);
     
     if (!userPerms) {
-      const resolved = await resolveSystemUserForSupabaseAuth(supabaseAuthId, email);
-      const role = String(resolved?.primary_role ?? "").trim().toUpperCase();
-      if (role === "SUPER_ADMIN" || role === "SUPERADMIN") return true;
-      return false;
+      return await isActiveSuperAdminAccount(supabaseAuthId, email);
     }
     
     // 2. Super admin bypass
@@ -600,9 +614,7 @@ export async function isSuperAdmin(
   try {
     const userPerms = await getSuperAdminPermissions(supabaseAuthId, email);
     if (userPerms?.isSuperAdmin) return true;
-    const resolved = await resolveSystemUserForSupabaseAuth(supabaseAuthId, email);
-    const role = String(resolved?.primary_role ?? "").trim().toUpperCase();
-    return role === "SUPER_ADMIN" || role === "SUPERADMIN";
+    return await isActiveSuperAdminAccount(supabaseAuthId, email);
   } catch (error) {
     console.error("Error checking super admin status:", error);
     if (isRetryablePgError(error)) throw error;

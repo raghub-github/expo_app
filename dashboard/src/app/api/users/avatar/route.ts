@@ -13,36 +13,54 @@ import { getSql } from "@/lib/db/client";
 export const runtime = "nodejs";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const ALLOWED_HOST_SUFFIXES = [
-  "googleusercontent.com",
-  "google.com",
-  "gstatic.com",
-  "gravatar.com",
-  "supabase.co",
-];
+const ALLOWED_HOST_SUFFIXES = ["googleusercontent.com", "gstatic.com", "gravatar.com"];
+
+/** Only our own Supabase project; any *.supabase.co host could be anyone's storage. */
+function ownSupabaseHost(): string | null {
+  try {
+    const raw = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || "";
+    return raw ? new URL(raw).hostname.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
 
 function isAllowedPhotoUrl(value: string): boolean {
   try {
     const url = new URL(value);
     if (url.protocol !== "https:") return false;
     const host = url.hostname.toLowerCase();
+    if (host === ownSupabaseHost()) return true;
     return ALLOWED_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
   } catch {
     return false;
   }
 }
 
+/**
+ * Raster formats only. The photo URL comes from user-editable auth metadata, and an
+ * SVG served from this origin could run script when the URL is opened directly.
+ */
+const RASTER_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"]);
+
+/** Responses from this route are images only: no script, no sniffing. */
+const SAFE_IMAGE_HEADERS = {
+  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  "X-Content-Type-Options": "nosniff",
+};
+
 async function imageResponse(upstream: Response): Promise<NextResponse | null> {
   if (!upstream.ok) return null;
-  const contentType = upstream.headers.get("content-type") || "image/jpeg";
-  if (!contentType.startsWith("image/")) return null;
+  const contentType = (upstream.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (!RASTER_TYPES.has(contentType)) return null;
   const body = await upstream.arrayBuffer();
   if (body.byteLength === 0 || body.byteLength > 2_000_000) return null;
   return new NextResponse(body, {
     status: 200,
     headers: {
       "Content-Type": contentType,
-        "Cache-Control": "private, max-age=3600",
+      "Cache-Control": "private, max-age=3600",
+      ...SAFE_IMAGE_HEADERS,
     },
   });
 }
@@ -66,6 +84,7 @@ function initialsImage(email: string, name: string, size: number): NextResponse 
       "Content-Type": "image/svg+xml; charset=utf-8",
       "Cache-Control": "private, max-age=3600",
       "X-Avatar-Fallback": "1",
+      ...SAFE_IMAGE_HEADERS,
     },
   });
 }
@@ -115,14 +134,19 @@ export async function GET(request: NextRequest) {
 
     const stored = await storedPhotoUrl(email);
     if (stored) {
-      const photo = await fetch(stored, {
-        signal: AbortSignal.timeout(4000),
-        headers: { Accept: "image/*" },
-        redirect: "follow",
-        cache: "force-cache",
-      });
-      const response = await imageResponse(photo);
-      if (response) return response;
+      try {
+        const photo = await fetch(stored, {
+          signal: AbortSignal.timeout(4000),
+          headers: { Accept: "image/*" },
+          // A redirect could leave the allowed hosts; treat it as "no photo".
+          redirect: "error",
+          cache: "force-cache",
+        });
+        const response = await imageResponse(photo);
+        if (response) return response;
+      } catch {
+        // Unreachable, redirected or not an image: fall back to Gravatar / initials.
+      }
     }
 
     const hash = createHash("md5").update(email).digest("hex");

@@ -235,6 +235,11 @@ export async function POST(request: NextRequest) {
     if (!Number.isInteger(riderId) || riderId <= 0) {
       return NextResponse.json({ success: false, error: "Rider is not created yet" }, { status: 400 });
     }
+    // Every step below acts on an existing rider: an area manager may only touch riders
+    // assigned to them (super admin: any rider). Payment steps rely on this check.
+    if (!(await getRiderByIdScoped(riderId, scopeId))) {
+      return NextResponse.json({ success: false, error: "Rider not found" }, { status: 404 });
+    }
 
     if (step === "location") {
       const stateId = typeof body?.stateId === "string" ? body.stateId.trim() : "";

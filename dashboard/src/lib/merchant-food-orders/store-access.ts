@@ -98,11 +98,9 @@ async function loadStoreViaSupabase(
     .maybeSingle();
   if (error || !data) return null;
   const row = data as MerchantStoreRow & { deleted_at?: string | null };
-  if (
-    areaManagerId != null &&
-    row.area_manager_id != null &&
-    Number(row.area_manager_id) !== Number(areaManagerId)
-  ) {
+  // Same rule as getMerchantStoreById: a scoped viewer sees only stores assigned to
+  // them (unassigned stores included in that "not theirs").
+  if (areaManagerId != null && Number(row.area_manager_id) !== Number(areaManagerId)) {
     return null;
   }
   return row;

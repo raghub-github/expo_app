@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { ulid } from "ulid";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "../db/client.js";
@@ -14,11 +15,20 @@ import {
 } from "../services/payment/razorpayService.js";
 import { logPaymentEvent } from "../modules/orders/order.placement.service.js";
 
+function sameSecret(given: string, expected: string | undefined): boolean {
+  if (!given || !expected) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** Server-to-server only (dashboard fee desk). Fails closed when no secret is configured. */
 export function internalFeeSecretOk(header: string | undefined): boolean {
   const value = String(header ?? "");
-  const internal = process.env.INTERNAL_API_TOKEN;
-  const tick = process.env.BACKEND_SCHEDULE_TICK_SECRET;
-  return Boolean(value && (value === internal || value === tick));
+  return (
+    sameSecret(value, process.env.INTERNAL_API_TOKEN) ||
+    sameSecret(value, process.env.BACKEND_SCHEDULE_TICK_SECRET)
+  );
 }
 
 async function feeCheckout(riderId: number) {
