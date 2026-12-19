@@ -14,7 +14,7 @@ import {
   seedMerchantsListQueryIfCached,
   merchantsGeoBucket,
 } from "@/lib/merchantsListCache";
-import { extractCustomerGeoHints } from "@/lib/customer-geo-hints";
+import { layoutHintsForCurrentPin } from "@/lib/layoutHintsForCurrentPin";
 import { prefetchGridFirstHeroMedia } from "@/lib/prefetchGridFirstHeroMedia";
 import { prefetchMealsUnder250HeroMedia } from "@/lib/prefetchMealsUnder250HeroMedia";
 import { prefetchFoodHomeVisibleImages, prefetchMerchantCardImages } from "@/lib/imageEngine";
@@ -44,8 +44,8 @@ export function FoodHomeLayoutPrefetch() {
 
   // Instant: sync layout + CTA/hero URLs from MMKV (no 500ms wait).
   useEffect(() => {
-    if (!locationHydrated) return;
-    const hints = extractCustomerGeoHints(address, coords);
+    if (!coords && !locationHydrated) return;
+    const hints = layoutHintsForCurrentPin(address, coords);
     const sync =
       getSyncFoodHomeLayoutFromQueryClient(queryClient, hints) ?? readSyncFoodHomeLayout(hints);
     if (sync?.layoutKey) {
@@ -91,7 +91,7 @@ export function FoodHomeLayoutPrefetch() {
   ]);
 
   useEffect(() => {
-    if (!locationHydrated || coords?.latitude == null || coords?.longitude == null) return;
+    if (coords?.latitude == null || coords?.longitude == null) return;
     const lat = coords.latitude;
     const lng = coords.longitude;
 
@@ -133,7 +133,7 @@ export function FoodHomeLayoutPrefetch() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [locationHydrated, merchantsGeoKey, vegOnly, queryClient]);
+  }, [merchantsGeoKey, vegOnly, queryClient, coords?.latitude, coords?.longitude]);
 
   return null;
 }

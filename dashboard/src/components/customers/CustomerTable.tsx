@@ -70,7 +70,7 @@ export function CustomerTable({
     fromOrderSource: urlSearchParams,
   });
 
-  const colCount = 10;
+  const colCount = 11;
   const total = totalCount ?? customers.length;
   const safeTotalPages = Math.max(1, totalPages);
   const page = Math.min(Math.max(1, currentPage), safeTotalPages);
@@ -97,6 +97,7 @@ export function CustomerTable({
       orderType: type,
       totalOrders: 0,
       totalSpent: 0,
+      totalRefunded: 0,
       lastOrderAt: null,
     };
 
@@ -110,6 +111,9 @@ export function CustomerTable({
 
   const getTotalSpent = (stats: CustomerWithStats["orderStats"]) =>
     stats.reduce((sum, s) => sum + s.totalSpent, 0);
+
+  const getTotalRefunded = (stats: CustomerWithStats["orderStats"]) =>
+    stats.reduce((sum, s) => sum + (s.totalRefunded ?? 0), 0);
 
   const statusLabel = (status: string) => {
     const s = (status || "").toUpperCase();
@@ -168,7 +172,7 @@ export function CustomerTable({
       {/* Transactions-style scrollable table shell — fills height, no bottom whitespace */}
       <div className={`flex min-h-0 flex-1 flex-col overflow-hidden bg-white ${outerBorder}`}>
         <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full min-w-[980px] border-collapse text-left text-sm">
+        <table className="w-full min-w-[1100px] border-collapse text-left text-sm">
           <thead className="text-[10px] font-semibold uppercase tracking-wide text-[#121212]/45">
             <tr>
               <th className={`sticky top-0 z-10 bg-[#F7F7F7] px-3 py-2.5 ${rowBorder}`}>
@@ -187,6 +191,9 @@ export function CustomerTable({
                   <th className={`sticky top-0 z-10 bg-[#F7F7F7] px-3 py-2.5 ${rowBorder}`}>
                     Spent
                   </th>
+                  <th className={`sticky top-0 z-10 bg-[#F7F7F7] px-3 py-2.5 ${rowBorder}`}>
+                    Refunded
+                  </th>
                 </>
               )}
               {pageType === "food" && (
@@ -196,6 +203,9 @@ export function CustomerTable({
                   </th>
                   <th className={`sticky top-0 z-10 bg-[#F7F7F7] px-3 py-2.5 ${rowBorder}`}>
                     Spent
+                  </th>
+                  <th className={`sticky top-0 z-10 bg-[#F7F7F7] px-3 py-2.5 ${rowBorder}`}>
+                    Refunded
                   </th>
                   <th className={`sticky top-0 z-10 bg-[#F7F7F7] px-3 py-2.5 ${rowBorder}`}>
                     Last order
@@ -211,6 +221,9 @@ export function CustomerTable({
                     Spent
                   </th>
                   <th className={`sticky top-0 z-10 bg-[#F7F7F7] px-3 py-2.5 ${rowBorder}`}>
+                    Refunded
+                  </th>
+                  <th className={`sticky top-0 z-10 bg-[#F7F7F7] px-3 py-2.5 ${rowBorder}`}>
                     Last order
                   </th>
                 </>
@@ -222,6 +235,9 @@ export function CustomerTable({
                   </th>
                   <th className={`sticky top-0 z-10 bg-[#F7F7F7] px-3 py-2.5 ${rowBorder}`}>
                     Spent
+                  </th>
+                  <th className={`sticky top-0 z-10 bg-[#F7F7F7] px-3 py-2.5 ${rowBorder}`}>
+                    Refunded
                   </th>
                   <th className={`sticky top-0 z-10 bg-[#F7F7F7] px-3 py-2.5 ${rowBorder}`}>
                     Last ride
@@ -309,6 +325,11 @@ export function CustomerTable({
                         >
                           {formatCurrency(getTotalSpent(customer.orderStats))}
                         </td>
+                        <td
+                          className={`whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-[#121212]/80 ${rowBorder}`}
+                        >
+                          {formatCurrency(getTotalRefunded(customer.orderStats))}
+                        </td>
                       </>
                     )}
                     {pageType === "food" && (
@@ -322,6 +343,11 @@ export function CustomerTable({
                           className={`whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums text-[#121212] ${rowBorder}`}
                         >
                           {formatCurrency(foodStats.totalSpent)}
+                        </td>
+                        <td
+                          className={`whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-[#121212]/80 ${rowBorder}`}
+                        >
+                          {formatCurrency(foodStats.totalRefunded)}
                         </td>
                         <td
                           className={`whitespace-nowrap px-3 py-2.5 text-xs text-[#121212]/60 ${rowBorder}`}
@@ -343,6 +369,11 @@ export function CustomerTable({
                           {formatCurrency(parcelStats.totalSpent)}
                         </td>
                         <td
+                          className={`whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-[#121212]/80 ${rowBorder}`}
+                        >
+                          {formatCurrency(parcelStats.totalRefunded)}
+                        </td>
+                        <td
                           className={`whitespace-nowrap px-3 py-2.5 text-xs text-[#121212]/60 ${rowBorder}`}
                         >
                           {formatDate(parcelStats.lastOrderAt)}
@@ -360,6 +391,11 @@ export function CustomerTable({
                           className={`whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums text-[#121212] ${rowBorder}`}
                         >
                           {formatCurrency(rideStats.totalSpent)}
+                        </td>
+                        <td
+                          className={`whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-[#121212]/80 ${rowBorder}`}
+                        >
+                          {formatCurrency(rideStats.totalRefunded)}
                         </td>
                         <td
                           className={`whitespace-nowrap px-3 py-2.5 text-xs text-[#121212]/60 ${rowBorder}`}

@@ -55,10 +55,35 @@ export function pickPanHolderName(details: Record<string, unknown> | null | unde
 /**
  * Soft person-name match for RC owner ↔ Aadhaar (allows containment / token overlap).
  */
+function maskedPersonNameFits(masked: string, full: string): boolean {
+  if (!masked.includes("*")) return false;
+  const left = masked.trim().toUpperCase().replace(/\s+/g, " ").split(" ");
+  const right = full.trim().toUpperCase().replace(/\s+/g, " ").split(" ");
+  if (left.length !== right.length) return false;
+  return left.every((part, index) => {
+    const target = right[index] ?? "";
+    if (part.length !== target.length) return false;
+    for (let i = 0; i < part.length; i += 1) {
+      if (part[i] !== "*" && part[i] !== target[i]) return false;
+    }
+    return true;
+  });
+}
+
+function sameLetters(a: string, b: string): boolean {
+  const left = a.toLowerCase().replace(/[^a-z]/g, "");
+  const right = b.toLowerCase().replace(/[^a-z]/g, "");
+  return left.length >= 3 && left === right;
+}
+
 export function softPersonNamesMatch(
   a: string | null | undefined,
   b: string | null | undefined,
 ): boolean {
+  const rawA = String(a || "").trim();
+  const rawB = String(b || "").trim();
+  if (sameLetters(rawA, rawB)) return true;
+  if (rawA && rawB && (maskedPersonNameFits(rawA, rawB) || maskedPersonNameFits(rawB, rawA))) return true;
   const na = normalizePersonName(a);
   const nb = normalizePersonName(b);
   if (!na || !nb) return false;
@@ -75,13 +100,32 @@ export function softPersonNamesMatch(
   return overlap / denom >= 0.7;
 }
 
+export function pickDlHolderName(details: Record<string, unknown> | null | undefined): string {
+  if (!details) return "";
+  const candidates = [
+    details.name,
+    details.holder_name,
+    details.registered_name,
+    details.full_name,
+    details.dl_name,
+  ].map((value) => String(value ?? "").trim());
+  return candidates.find((value) => value && !value.includes("*")) || candidates.find(Boolean) || "";
+}
+
 export function pickRcOwnerName(details: Record<string, unknown> | null | undefined): string {
   if (!details) return "";
-  return String(
-    details.owner ||
-      details.owner_name ||
-      details.registered_name ||
-      details.name ||
-      "",
-  ).trim();
+  const nested =
+    details.verifiedDetails && typeof details.verifiedDetails === "object"
+      ? (details.verifiedDetails as Record<string, unknown>)
+      : {};
+  const candidates = [
+    nested.owner,
+    nested.owner_name,
+    nested.name,
+    details.owner,
+    details.owner_name,
+    details.registered_name,
+    details.name,
+  ].map((value) => String(value ?? "").trim());
+  return candidates.find((value) => value && !value.includes("*")) || candidates.find(Boolean) || "";
 }

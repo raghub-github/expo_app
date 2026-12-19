@@ -60,6 +60,7 @@ import { resolveDeliveryLocationLabel } from "@/lib/resolveDeliveryLocationLabel
 import { CURRENT_LOCATION_BADGE_RADIUS_M, distanceMeters } from "@/lib/addressGeo";
 import { useAddresses } from "@/hooks/useAddresses";
 import { normalizeOfferLocationParams } from "@/lib/featuredOfferGeo";
+import { layoutHintsForCurrentPin } from "@/lib/layoutHintsForCurrentPin";
 import { reloadCustomerAppAssets, useAppAssetsStore } from "@/store/appAssetsStore";
 import { useNearbyGroceryAvailability } from "@/hooks/useNearbyGroceryAvailability";
 import { prioritizeVisibleMerchantBanners } from "@/lib/prefetchMerchantBanners";
@@ -326,23 +327,25 @@ export default function HomeScreen() {
   // Layout always reserves weather height — header never uses skeleton chrome.
   const { promoCardH, serviceCardH, brandH } = useHomeScreenLayout(true);
 
-  const offerLocationParams = useMemo(
-    () =>
-      normalizeOfferLocationParams({
-        pincode: address?.pincode?.trim() || undefined,
-        state: address?.state?.trim() || undefined,
-        city: address?.city?.trim() || undefined,
-        lat: coords?.latitude,
-        lng: coords?.longitude,
-      }),
-    [
-      address?.pincode,
-      address?.state,
-      address?.city,
-      coords?.latitude,
-      coords?.longitude,
-    ]
-  );
+  const offerLocationParams = useMemo(() => {
+    const hints = layoutHintsForCurrentPin(address, coords);
+    const addressStillHere = Boolean(hints.pincode || hints.state);
+    return normalizeOfferLocationParams({
+      pincode: addressStillHere ? address?.pincode?.trim() || undefined : undefined,
+      state: addressStillHere ? address?.state?.trim() || undefined : undefined,
+      city: addressStillHere ? address?.city?.trim() || undefined : undefined,
+      lat: coords?.latitude,
+      lng: coords?.longitude,
+    });
+  }, [
+    address,
+    address?.pincode,
+    address?.state,
+    address?.city,
+    coords,
+    coords?.latitude,
+    coords?.longitude,
+  ]);
 
   // FeaturedOffersPrefetch already warms home offers; this hook only observes.
   const {
@@ -393,7 +396,9 @@ export default function HomeScreen() {
     !locationPrimaryLower.startsWith("enable");
   // Cached / already-resolved pin should paint Home immediately. Offers, weather,
   // and images fill in underneath — they must not keep the full-screen loader up.
-  const cachedPlaceReady = locationHydrated && Boolean(coords) && locationSettled;
+  // A pin is enough to open Home and start the nearby store list. The address
+  // label can finish resolving in the header without holding the loader.
+  const cachedPlaceReady = Boolean(coords);
   const homeImagesPrefetched = useAppAssetsStore((s) => s.homeImagesPrefetched);
   const contentReady =
     cachedPlaceReady ||
@@ -409,10 +414,12 @@ export default function HomeScreen() {
       setPlainLoaderDone(true);
       return;
     }
-    // Hard cap only — normal path dismisses the moment data is ready.
-    const t = setTimeout(() => setPlainLoaderDone(true), 8_000);
+    // Coords are enough to open Home. Don't hold "Almost there" on the address
+    // line — that label fills in on the header as soon as geocoding answers.
+    const cap = coords ? 1_200 : 8_000;
+    const t = setTimeout(() => setPlainLoaderDone(true), cap);
     return () => clearTimeout(t);
-  }, [splashExited, contentReady]);
+  }, [splashExited, contentReady, coords]);
   const showPlainHomeLoader = !plainLoaderDone && !contentReady;
 
   useEffect(() => {

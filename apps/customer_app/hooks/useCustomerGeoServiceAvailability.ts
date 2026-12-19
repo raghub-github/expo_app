@@ -1,8 +1,7 @@
 import { useMemo } from "react";
 import { useLocationStore } from "@/store/locationStore";
-import { useDebouncedCoords } from "@/hooks/useDebouncedCoords";
 import { useAddresses, useActiveLocation } from "@/hooks/useAddresses";
-import { extractCustomerGeoHints } from "@/lib/customer-geo-hints";
+import { layoutHintsForCurrentPin } from "@/lib/layoutHintsForCurrentPin";
 import { resolveMerchantListingCoords } from "@/lib/resolveMerchantListingCoords";
 import { useGeoServiceAvailability } from "@/hooks/useGeoServiceAvailability";
 
@@ -16,11 +15,10 @@ export function useCustomerGeoServiceAvailability() {
   const address = useLocationStore((s) => s.address);
   const coords = useLocationStore((s) => s.coords);
   const locationSource = useLocationStore((s) => s.locationSource);
-  const debouncedCoords = useDebouncedCoords(coords);
   const { data: addresses = [] } = useAddresses();
   const { data: activeLocation } = useActiveLocation();
 
-  const listingCoords = locationSource === "selected" ? coords : debouncedCoords;
+  const listingCoords = coords;
   const servicePin = useMemo(
     () =>
       resolveMerchantListingCoords({
@@ -40,7 +38,7 @@ export function useCustomerGeoServiceAvailability() {
       (coords && Number.isFinite(coords.latitude) && Number.isFinite(coords.longitude)
         ? coords
         : null);
-    const base = extractCustomerGeoHints(address, pin);
+    const base = layoutHintsForCurrentPin(address, pin);
     return {
       ...base,
       lat: pin?.latitude ?? base.lat,

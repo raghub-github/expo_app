@@ -2,8 +2,8 @@
  * GET /api/merchant/stores/[id]/store-operations
  * Returns store open/closed status and operating info (for Store overview).
  */
-import { NextResponse } from "next/server";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { NextRequest, NextResponse } from "next/server";
+import { authenticateMerchantStoreOperator } from "@/lib/merchant-store-route-auth";
 import { getUserPermissions, hasDashboardAccess, hasDashboardAccessByAuth, isSuperAdmin } from "@/lib/permissions/engine";
 import { assertMerchantStoreMutation } from "@/lib/permissions/merchant-access";
 import { resolveMerchantListAreaManagerId } from "@/lib/merchants/resolve-merchant-list-scope";
@@ -216,7 +216,7 @@ function getTodayContextInIST(): { todayDate: string; dayKey: DayKey } {
 }
 
 export async function GET(
-  _request: Request,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -225,11 +225,9 @@ export async function GET(
     if (!Number.isFinite(storeId)) {
       return NextResponse.json({ success: false, error: "Invalid store id" }, { status: 400 });
     }
-    const supabase = await createServerSupabaseClient();
-    const { data: { user }, error } = await supabase.auth.getUser();
-    if (error || !user?.email) {
-      return NextResponse.json({ success: false, error: "Not authenticated" }, { status: 401 });
-    }
+    const operator = await authenticateMerchantStoreOperator(request);
+    if (!operator.ok) return operator.response;
+    const user = { id: operator.user.id, email: operator.user.email ?? "" };
     const userPerms = await getUserPermissions(user.id, user.email);
     if (!userPerms) {
       return NextResponse.json({ success: false, error: "Merchant dashboard access required" }, { status: 403 });
@@ -604,7 +602,7 @@ export async function GET(
  * Updates `merchant_stores` and `merchant_store_availability` (aligned with app / Partner Site).
  */
 export async function POST(
-  request: Request,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -613,11 +611,9 @@ export async function POST(
     if (!Number.isFinite(storeId)) {
       return NextResponse.json({ success: false, error: "Invalid store id" }, { status: 400 });
     }
-    const supabase = await createServerSupabaseClient();
-    const { data: { user }, error } = await supabase.auth.getUser();
-    if (error || !user?.email) {
-      return NextResponse.json({ success: false, error: "Not authenticated" }, { status: 401 });
-    }
+    const operator = await authenticateMerchantStoreOperator(request);
+    if (!operator.ok) return operator.response;
+    const user = { id: operator.user.id, email: operator.user.email ?? "" };
     const allowed =
       (await isSuperAdmin(user.id, user.email)) ||
       (await hasDashboardAccessByAuth(user.id, user.email, "MERCHANT"));

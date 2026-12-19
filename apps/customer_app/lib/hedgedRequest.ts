@@ -30,7 +30,11 @@ export type HedgedResult<T> = { value: T; provider: string };
 
 export function runHedged<T>(
   providers: ReadonlyArray<HedgedProvider<T>>,
-  outerSignal?: AbortSignal
+  outerSignal?: AbortSignal,
+  hooks?: {
+    /** First usable-but-not-final answer, so the UI can paint before a better provider wins. */
+    onSoft?: (result: HedgedResult<T>) => void;
+  }
 ): Promise<HedgedResult<T> | null> {
   return new Promise((resolve) => {
     let settled = false;
@@ -84,7 +88,14 @@ export function runHedged<T>(
               return;
             }
             // Soft: prefer the earliest (highest-priority) soft answer as fallback.
-            if (!softFallback) softFallback = { value, provider: provider.name };
+            if (!softFallback) {
+              softFallback = { value, provider: provider.name };
+              try {
+                hooks?.onSoft?.(softFallback);
+              } catch {
+                // a failing consumer must not stop the chain
+              }
+            }
           }
           // Failed, empty, or soft: do not wait out the hedge delay for the next provider.
           if (nextIndex < providers.length) startNext();

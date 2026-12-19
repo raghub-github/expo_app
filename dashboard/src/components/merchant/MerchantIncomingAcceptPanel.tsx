@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
+import { OrderItemDetailModal, type OrderLineItem } from '@/components/orders/OrderItemDetailModal';
 import { Clock, MapPin, Minus, Plus, StickyNote, Volume2, VolumeX, X } from 'lucide-react';
 import type { OrdersFoodRow } from '@/lib/types/food-orders';
 import {
@@ -127,6 +128,7 @@ export function MerchantIncomingAcceptPanel({
     () => (Array.isArray(order.items) ? order.items : []) as NormalizedOrderLineItem[],
     [order.items]
   );
+  const [selectedItem, setSelectedItem] = useState<OrderLineItem | null>(null);
   const pricing = useMemo(() => {
     const precision = Math.max(0, Number(order.merchant_precision_discount) || 0);
     const packaging = Number(order.pricing?.packaging) || 0;
@@ -179,6 +181,7 @@ export function MerchantIncomingAcceptPanel({
   );
 
   return (
+    <>
     <div className="relative flex max-h-[min(88dvh,calc(100dvh-5rem))] w-full min-h-0 flex-col overflow-hidden rounded-t-[1.25rem] bg-[#F7F8FA] shadow-none ring-1 ring-stone-200 sm:max-h-[min(85dvh,calc(100dvh-6rem))] sm:rounded-[1.25rem]">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-stone-200/80 bg-white px-4 py-3 sm:px-5">
         <div className="min-w-0">
@@ -277,6 +280,7 @@ export function MerchantIncomingAcceptPanel({
             showUtensilsBanner={false}
             showQuantityColumn
             showOrderItemsHeader
+            onItemClick={(item) => setSelectedItem(item)}
             onViewMore={
               moreItemsCount > 0
                 ? onViewAllItems
@@ -342,5 +346,12 @@ export function MerchantIncomingAcceptPanel({
         </div>
       </div>
     </div>
+    <OrderItemDetailModal
+      open={selectedItem != null}
+      onClose={() => setSelectedItem(null)}
+      item={selectedItem}
+      storeId={order.merchant_store_id}
+    />
+    </>
   );
 }

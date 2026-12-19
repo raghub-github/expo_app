@@ -1035,9 +1035,18 @@ export async function onboardingRoutes(app: FastifyInstance) {
             );
           }
 
+          const areaManagerSkipCodes = Object.keys({
+            ...(prevMeta.areaManagerSkips && typeof prevMeta.areaManagerSkips === "object"
+              ? (prevMeta.areaManagerSkips as Record<string, unknown>)
+              : {}),
+            ...(selectionMeta.areaManagerSkips && typeof selectionMeta.areaManagerSkips === "object"
+              ? (selectionMeta.areaManagerSkips as Record<string, unknown>)
+              : {}),
+          }).filter(Boolean);
           if (Array.isArray(selectionMeta.skippedOnboardingDocs)) {
             // Soft-skips (geo/catalog) persist for onboarding payment. Always keep
             // them on submitVehicleDocs so Food can unlock while DL stays Later.
+            // Area-manager skips stay even when this rider's geo would not allow Skip.
             const soft =
               submitVehicleDocs ||
               !(choiceChanged || categoryChanged || clearVehicleChoice) ||
@@ -1045,7 +1054,7 @@ export async function onboardingRoutes(app: FastifyInstance) {
             selectionMeta.skippedOnboardingDocs = filterSkippableOnboardingDocs(
               requirementsForChoice,
               selectionMeta.skippedOnboardingDocs as string[],
-              { allowOnboardingSoftSkips: soft },
+              { allowOnboardingSoftSkips: soft, alwaysKeep: areaManagerSkipCodes },
             );
           }
 
@@ -1096,6 +1105,7 @@ export async function onboardingRoutes(app: FastifyInstance) {
               requirementsForChoice,
               riderDocs,
               skippedForValidate,
+              areaManagerSkipCodes,
             );
             if (!validation.ok) {
               return reply.code(400).send({
@@ -1986,6 +1996,22 @@ export async function onboardingRoutes(app: FastifyInstance) {
 
       // Hiring gate — never persist a NOT HIRING work location as confirmed.
       {
+        const { resolveNamedWorkLocationIds } = await import("../../lib/rider-onboarding-geo.js");
+        if (body.locationSource !== "manual_other") {
+          const named = await resolveNamedWorkLocationIds({
+            stateId: body.stateId,
+            regionId: body.regionId,
+            districtId: body.districtId,
+            stateName: body.state,
+            districtName: body.district,
+            cityName: body.city,
+          });
+          body.stateId = named.stateId;
+          body.regionId = named.regionId;
+          body.districtId = named.districtId;
+          if (named.stateName) body.state = named.stateName;
+          if (named.districtName) body.district = named.districtName;
+        }
         const { resolveRiderHiring } = await import("../../lib/rider-geo-hiring.js");
         const hiring = await resolveRiderHiring({
           stateId: body.stateId,
@@ -2139,6 +2165,23 @@ export async function onboardingRoutes(app: FastifyInstance) {
       regionName = regionName || row?.region || null;
       districtName = districtName || row?.district || null;
       if (row?.locationSource === "manual_other") manualOther = true;
+    }
+
+    if (!manualOther) {
+      const { resolveNamedWorkLocationIds } = await import("../../lib/rider-onboarding-geo.js");
+      const named = await resolveNamedWorkLocationIds({
+        stateId,
+        regionId,
+        districtId,
+        stateName,
+        districtName,
+        cityName: districtName,
+      });
+      stateId = named.stateId;
+      regionId = named.regionId;
+      districtId = named.districtId;
+      stateName = named.stateName || stateName;
+      districtName = named.districtName || districtName;
     }
 
     const { resolveRiderHiring } = await import("../../lib/rider-geo-hiring.js");

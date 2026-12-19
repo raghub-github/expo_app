@@ -14,6 +14,7 @@ export type AdminStoreRow = {
   store_type?: string | null;
   approval_status: string;
   created_at?: string | null;
+  verified_by_email?: string | null;
 };
 
 export type AdminStats = {
@@ -229,7 +230,7 @@ export function MerchantsAdminHome({
 
       {/* Table: outer border opacity .4; header sticky; only body rows scroll */}
       <div className={`min-h-0 flex-1 overflow-auto bg-white ${outerBorder}`}>
-        <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+        <table className="w-full min-w-[920px] border-collapse text-left text-sm">
           <thead className="text-xs font-medium text-[#121212]/55">
             <tr>
               <th className={`sticky top-0 z-20 bg-[#F7F7F7] px-3 py-2.5 font-medium ${rowBorder}`}>
@@ -250,6 +251,9 @@ export function MerchantsAdminHome({
               <th className={`sticky top-0 z-20 bg-[#F7F7F7] px-3 py-2.5 font-medium ${rowBorder}`}>
                 Status
               </th>
+              <th className={`sticky top-0 z-20 bg-[#F7F7F7] px-3 py-2.5 font-medium ${rowBorder}`}>
+                Verified by
+              </th>
               <th className={`sticky top-0 z-20 bg-[#F7F7F7] px-3 py-2.5 text-right font-medium ${rowBorder}`}>
                 Action
               </th>
@@ -259,14 +263,14 @@ export function MerchantsAdminHome({
             {overviewQuery.isLoading ? (
               Array.from({ length: 8 }).map((_, i) => (
                 <tr key={i}>
-                  <td colSpan={7} className={`px-3 py-3 ${rowBorder}`}>
+                  <td colSpan={8} className={`px-3 py-3 ${rowBorder}`}>
                     <div className="h-4 w-2/3 animate-pulse bg-[#121212]/08" />
                   </td>
                 </tr>
               ))
             ) : stores.length === 0 ? (
               <tr>
-                <td colSpan={7} className={`px-3 py-10 text-center text-sm text-[#121212]/50 ${rowBorder}`}>
+                <td colSpan={8} className={`px-3 py-10 text-center text-sm text-[#121212]/50 ${rowBorder}`}>
                   No merchants found.
                 </td>
               </tr>
@@ -306,6 +310,13 @@ export function MerchantsAdminHome({
                     </td>
                     <td className={`whitespace-nowrap px-3 py-2.5 text-[#121212]/70 ${rowBorder}`}>
                       {statusLabel(store.approval_status)}
+                    </td>
+                    <td className={`max-w-[220px] px-3 py-2.5 text-[#121212]/70 ${rowBorder}`}>
+                      <span className="block truncate" title={store.verified_by_email ?? undefined}>
+                        {isVerified && store.verified_by_email?.trim()
+                          ? store.verified_by_email.trim()
+                          : "—"}
+                      </span>
                     </td>
                     <td className={`px-3 py-2.5 text-right ${rowBorder}`}>
                       <button

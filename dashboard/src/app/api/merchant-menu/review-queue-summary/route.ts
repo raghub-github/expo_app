@@ -6,20 +6,25 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authFailureResponse, getAuthenticatedApiUser } from "@/lib/auth/api-session";
 import { isSuperAdmin, hasDashboardAccessByAuth } from "@/lib/permissions/engine";
-import { getSql } from "@/lib/db/client";
+import { getSql, withPgRetry } from "@/lib/db/client";
 
 export const runtime = "nodejs";
 
 async function resolveStoreIdNum(storeParam: string | null): Promise<number | null> {
   if (!storeParam?.trim()) return null;
-  const sql = getSql();
   const trimmed = storeParam.trim();
   if (/^\d+$/.test(trimmed)) {
     const id = parseInt(trimmed, 10);
-    const [row] = await sql`SELECT id FROM merchant_stores WHERE id = ${id} LIMIT 1`;
+    const [row] = await withPgRetry(() => {
+      const sql = getSql();
+      return sql`SELECT id FROM merchant_stores WHERE id = ${id} LIMIT 1`;
+    }, "review-queue-summary.store");
     return row ? Number((row as { id: number }).id) : null;
   }
-  const [row] = await sql`SELECT id FROM merchant_stores WHERE store_id = ${trimmed} LIMIT 1`;
+  const [row] = await withPgRetry(() => {
+    const sql = getSql();
+    return sql`SELECT id FROM merchant_stores WHERE store_id = ${trimmed} LIMIT 1`;
+  }, "review-queue-summary.store");
   return row ? Number((row as { id: number }).id) : null;
 }
 

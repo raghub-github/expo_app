@@ -3,14 +3,14 @@
 import React, { useState } from 'react';
 import { Check, Printer, X } from 'lucide-react';
 import type { OrdersFoodRow } from '@/lib/types/food-orders';
-import { normalizeOrderItems, type NormalizedOrderLineItem } from '@/lib/orderLineItems';
+import { normalizeOrderItems, orderItemCategoryPath, type NormalizedOrderLineItem } from '@/lib/orderLineItems';
 import {
   formatOrderRs,
   merchantBillPartsFromItems,
   merchantLineTotalForItem,
 } from '@/lib/merchant-order-item-display';
 import { historyBadgeClass, historyStatusLabel } from './orders-page-ui';
-import { OrderHistoryItemDetailsModal } from '@/components/merchant/OrderHistoryItemDetailsModal';
+import { OrderItemDetailModal, type OrderLineItem } from '@/components/orders/OrderItemDetailModal';
 
 function HistoryTimeline({ order }: { order: OrdersFoodRow }) {
   const steps = [
@@ -62,8 +62,7 @@ export function HistoryOrderDetailPanel({
   onClose: () => void;
   storeId: string;
 }) {
-  const [itemDetailModal, setItemDetailModal] =
-    useState<NormalizedOrderLineItem | null>(null);
+  const [itemDetailModal, setItemDetailModal] = useState<OrderLineItem | null>(null);
   const lineItems = normalizeOrderItems(order.items ?? []);
   const pricing = order.pricing ?? {
     subtotal: 0,
@@ -137,16 +136,23 @@ export function HistoryOrderDetailPanel({
             <ul className="space-y-2.5">
               {lineItems.map((it, i) => (
                 <li key={i} className="flex justify-between items-start gap-3 text-sm">
-                  <p className="text-gray-800 min-w-0">
-                    <span className="text-gray-600">{it.quantity} × </span>
-                    <button
-                      type="button"
-                      onClick={() => setItemDetailModal(it)}
-                      className="font-medium text-gray-900 border-b border-dashed border-gray-400 hover:border-gray-700 hover:text-gray-700 text-left"
-                    >
-                      {it.name}
-                    </button>
-                  </p>
+                  <div className="text-gray-800 min-w-0">
+                    <p>
+                      <span className="text-gray-600">{it.quantity} × </span>
+                      <button
+                        type="button"
+                        onClick={() => setItemDetailModal(it)}
+                        className="font-medium text-gray-900 border-b border-dashed border-gray-400 hover:border-gray-700 hover:text-gray-700 text-left"
+                      >
+                        {it.name}
+                      </button>
+                    </p>
+                    {orderItemCategoryPath(it) ? (
+                      <p className="mt-[3px] truncate text-[11px] font-medium leading-[14px] text-[#64748B]">
+                        {orderItemCategoryPath(it)}
+                      </p>
+                    ) : null}
+                  </div>
                   <span className="font-medium text-gray-900 shrink-0 tabular-nums pt-0.5">
                     {formatOrderRs(merchantLineTotalForItem(it), 2)}
                   </span>
@@ -170,10 +176,10 @@ export function HistoryOrderDetailPanel({
         </div>
       </div>
 
-      <OrderHistoryItemDetailsModal
+      <OrderItemDetailModal
         open={itemDetailModal != null}
         onClose={() => setItemDetailModal(null)}
-        lineItem={itemDetailModal}
+        item={itemDetailModal}
         storeId={storeId}
       />
     </div>

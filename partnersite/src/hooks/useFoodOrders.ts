@@ -47,6 +47,7 @@ export interface OrdersFoodRow {
     variantName?: string | null;
     variantTag?: string | null;
     categoryName?: string | null;
+    subcategoryName?: string | null;
     description?: string | null;
     imageUrl?: string | null;
     customizationLines?: Array<{

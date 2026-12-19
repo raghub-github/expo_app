@@ -27,6 +27,7 @@ import {
 } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider, initialWindowMetrics, useSafeAreaInsets } from "react-native-safe-area-context";
+import { AdjustedSafeAreaInsets } from "@/components/AdjustedSafeAreaInsets";
 import { QueryClientProvider, focusManager, useQueryClient } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import { useAuthStore } from "@/store/authStore";
@@ -81,6 +82,8 @@ import { LiveOrderProgressNotification } from "@/components/LiveOrderProgressNot
 import { LegalConsentGate } from "@/components/LegalConsentGate";
 import { AddressesPrefetch } from "@/components/AddressesPrefetch";
 import { FeaturedOffersPrefetch } from "@/components/FeaturedOffersPrefetch";
+import { NetworkStatusBanner } from "@/components/NetworkStatusBanner";
+import { startNetworkQualityMonitor } from "@/lib/networkQuality";
 import { WeatherPrefetch } from "@/components/WeatherPrefetch";
 import { WeatherRealtimeSync } from "@/components/WeatherRealtimeSync";
 import * as Linking from "expo-linking";
@@ -425,6 +428,10 @@ export default function RootLayout() {
   useEffect(() => {
     startupLaunchLog("ROOT_LAYOUT_READY", { blocksHome: true });
     startupMeasure("branding_visible", "process_start");
+  }, []);
+
+  useEffect(() => {
+    return startNetworkQualityMonitor();
   }, []);
 
   // Sync-returning: seed auth immediately so destination kick can leave Index.
@@ -815,8 +822,13 @@ export default function RootLayout() {
     return () => clearTimeout(t);
   }, [splashExited]);
 
-  // Stage B after splash: permission sheet UX + backend selected + reconcile.
-  // Fresh GPS itself starts earlier via kickEarlyFreshGpsIfReady (joined here).
+  // Stage B as soon as auth is restored. GPS must not wait for splash exit.
+  // Permission sheet still waits until splash has left the screen.
+  useEffect(() => {
+    if (!hydrated) return;
+    void bootstrapFreshDeviceLocation(queryClient);
+  }, [hydrated, queryClient]);
+
   useEffect(() => {
     if (!splashExited || !hydrated) return;
     void bootstrapFreshDeviceLocation(queryClient);
@@ -835,6 +847,7 @@ export default function RootLayout() {
       <AppErrorBoundary source="app-root">
       <QueryClientProvider client={queryClient}>
         <SafeAreaProvider initialMetrics={getSafeAreaInitialMetrics()}>
+          <AdjustedSafeAreaInsets>
             <View
             style={{
               flex: 1,
@@ -859,6 +872,7 @@ export default function RootLayout() {
               <FeaturedOffersPrefetch />
               <WeatherPrefetch />
             </AppErrorBoundary>
+            <NetworkStatusBanner />
             {/* Always mount Stack on first paint — gating it behind criticalReady
                 caused "Attempted to navigate before mounting the Root Layout"
                 when splash deadline / forceSplashUnblock kicked router.replace. */}
@@ -968,6 +982,7 @@ export default function RootLayout() {
               </View>
             ) : null}
           </View>
+          </AdjustedSafeAreaInsets>
         </SafeAreaProvider>
       </QueryClientProvider>
       </AppErrorBoundary>

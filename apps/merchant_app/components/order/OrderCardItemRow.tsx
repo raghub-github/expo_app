@@ -1,13 +1,85 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AppText as Text } from "@/components/AppText";
 import { View, StyleSheet, Pressable } from "react-native";
-import Svg, { Line } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import { ItemVegMark } from "@/components/order/ItemVegMark";
+import { ItemNameDashedLabel } from "@/components/order/ItemNameDashedLabel";
+import { useAuth } from "@/context/AuthContext";
+import { useSelectedStore } from "@/context/SelectedStoreContext";
 import type { LineItem } from "@/hooks/useOrders";
 import type { ApiFoodOrderItem } from "@/services/ordersApi";
-import { lineItemHasCustomizations, resolveLineItemCookingNote } from "@/lib/merchant-order-food-item-display";
+import type { MenuItemDetail } from "@/services/menuApi";
+import { fetchMenuItem } from "@/services/menuApi";
+import {
+  foodOrderVariantLabel,
+  lineItemHasCustomizations,
+  resolveLineItemCookingNote,
+} from "@/lib/merchant-order-food-item-display";
 import { formatMerchantRs, merchantFoodItemCatalogAndNet } from "@/lib/merchant-line-total";
+import { resolveMenuItemTitleAndPortion } from "@/lib/menu-size-preset";
+import { getCachedMenuItem, setCachedMenuItem } from "@/lib/menuItemCache";
+
+function readCachedMenu(
+  storeKeys: Array<string | number>,
+  menuItemIdNum: number
+): MenuItemDetail | null {
+  for (const key of storeKeys) {
+    const hit = getCachedMenuItem(key, menuItemIdNum);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function normalizeNameCompare(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[()[\],._-]+/g, " ")
+    .replace(/\bpieces?\b/g, "pc")
+    .replace(/\bpcs?\b/g, "pc")
+    .replace(/(\d+)\.0+\b/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isDistinctSizeVariant(variant: string, itemTitle: string): boolean {
+  const v = normalizeNameCompare(variant);
+  const n = normalizeNameCompare(itemTitle);
+  if (!v || !n) return false;
+  if (v === n || v.includes(n) || n.includes(v)) return false;
+  return v.length <= 24 && v.split(" ").length <= 3;
+}
+
+function resolveOrderItemTitleAndPortion(
+  item: LineItem,
+  menu: MenuItemDetail | null
+): { title: string; portion: string | null } {
+  const { title, portion } = resolveMenuItemTitleAndPortion(
+    String(item.name ?? "").trim() || "Item",
+    menu?.size_preset,
+    menu?.item_size_value,
+    menu?.item_size_unit
+  );
+
+  const variant = String(foodOrderVariantLabel(item as ApiFoodOrderItem) ?? "").trim();
+  if (!variant || !isDistinctSizeVariant(variant, title)) {
+    return { title, portion };
+  }
+
+  const portionNorm = portion ? normalizeNameCompare(portion) : "";
+  const variantNorm = normalizeNameCompare(variant);
+  if (portionNorm && (portionNorm === variantNorm || portionNorm.includes(variantNorm))) {
+    return { title, portion };
+  }
+  if (!portion) return { title, portion: variant };
+  return { title, portion: `${portion} · ${variant}` };
+}
+
+function resolveCategoryPath(menu: MenuItemDetail | null): string | null {
+  const category = menu?.category_name?.trim() || null;
+  const subcategory = menu?.subcategory_name?.trim() || null;
+  if (category && subcategory) return `${category} › ${subcategory}`;
+  return category || subcategory || null;
+}
 
 type Props = {
   item: LineItem;
@@ -17,6 +89,11 @@ type Props = {
   showPrice?: boolean;
   /** Incoming-order table presentation: Item | QTY | Amount. */
   showQuantityColumn?: boolean;
+  /**
+   * Show portion (8 Pieces) on a second gray line under the item name
+   * instead of beside it. Qty column stays when showQuantityColumn is set.
+   */
+  portionBelowName?: boolean;
   /** Chevron when item has customizations (expandable row). */
   showExpandChevron?: boolean;
   /** Tighter padding for compact sheets (incoming order). */
@@ -32,10 +109,13 @@ export function OrderCardItemRow({
   onRowPress,
   showPrice,
   showQuantityColumn = false,
+  portionBelowName = false,
   showExpandChevron = false,
   dense = false,
   index = null,
 }: Props) {
+  const { token } = useAuth();
+  const { selectedStore } = useSelectedStore();
   const hasCust = lineItemHasCustomizations(item);
   const cookingNote = resolveLineItemCookingNote(item);
   const expandable = showExpandChevron && (hasCust || !!cookingNote);
@@ -44,7 +124,51 @@ export function OrderCardItemRow({
   );
   const nth =
     index != null && Number.isFinite(index) && index > 0 ? Math.floor(index) : null;
-  const [nameWidth, setNameWidth] = useState(0);
+  const storeKeys = useMemo(() => {
+    const keys: Array<string | number> = [];
+    if (selectedStore?.store_id) keys.push(selectedStore.store_id);
+    if (selectedStore?.id != null) keys.push(selectedStore.id);
+    return keys;
+  }, [selectedStore?.store_id, selectedStore?.id]);
+  const menuItemIdNum =
+    item.menuItemId != null && Number.isFinite(Number(item.menuItemId))
+      ? Number(item.menuItemId)
+      : null;
+  const [menu, setMenu] = useState<MenuItemDetail | null>(() =>
+    menuItemIdNum != null ? readCachedMenu(storeKeys, menuItemIdNum) : null
+  );
+
+  useEffect(() => {
+    if (menuItemIdNum == null || storeKeys.length === 0) {
+      setMenu(null);
+      return;
+    }
+    const cached = readCachedMenu(storeKeys, menuItemIdNum);
+    if (cached) {
+      setMenu(cached);
+      return;
+    }
+    const storeId = selectedStore?.store_id ?? (selectedStore?.id != null ? String(selectedStore.id) : null);
+    if (!storeId || !token) return;
+    let cancelled = false;
+    void fetchMenuItem(storeId, menuItemIdNum, token)
+      .then((detail) => {
+        if (cancelled || !detail) return;
+        for (const key of storeKeys) setCachedMenuItem(key, menuItemIdNum, detail);
+        setMenu(detail);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [menuItemIdNum, storeKeys, selectedStore?.store_id, selectedStore?.id, token]);
+
+  const { title: displayName, portion: portionLabel } = useMemo(
+    () => resolveOrderItemTitleAndPortion(item, menu),
+    [item, menu]
+  );
+  const categoryPath = useMemo(() => resolveCategoryPath(menu), [menu]);
+  const showQtyColumn = showQuantityColumn;
 
   return (
     <Pressable
@@ -63,7 +187,7 @@ export function OrderCardItemRow({
       ) : null}
       <ItemVegMark
         vegNonveg={item.vegNonveg ?? (orderVeg && !/^mixed$/i.test(String(orderVeg)) ? orderVeg : null)}
-        name={item.name}
+        name={displayName}
         size={dense ? 16 : 15}
       />
       <View style={styles.body}>
@@ -87,40 +211,32 @@ export function OrderCardItemRow({
         ) : null}
         <View style={styles.titleRow}>
           <Pressable onPress={onItemNamePress} hitSlop={4} style={styles.itemNamePress}>
-            {/* SVG dashed rule = exact name width; avoids Android dashed-border crash */}
             <View style={styles.itemNameWrap}>
-              <Text
-                style={[styles.itemLabel, dense && styles.itemLabelDense]}
-                numberOfLines={2}
-                ellipsizeMode="tail"
-                maxFontSizeMultiplier={1.3}
-                onLayout={(e) => {
-                  const w = Math.ceil(e.nativeEvent.layout.width);
-                  if (w > 0 && w !== nameWidth) setNameWidth(w);
-                }}
-              >
-                {showQuantityColumn ? null : (
-                  <Text style={styles.qtyPrefix} maxFontSizeMultiplier={1.3}>
-                    {`${item.qty} x `}
-                  </Text>
-                )}
-                <Text style={[styles.itemName, dense && styles.itemLabelDense]} maxFontSizeMultiplier={1.3}>
-                  {item.name}
+              {!showQtyColumn && !portionBelowName ? (
+                <Text
+                  style={[styles.itemLabel, dense && styles.itemLabelDense, styles.qtyPrefix]}
+                  numberOfLines={2}
+                  maxFontSizeMultiplier={1.3}
+                >
+                  {`${item.qty} x ${displayName}`}
                 </Text>
-              </Text>
-              {nameWidth > 0 ? (
-                <Svg width={nameWidth} height={2} style={styles.itemNameDash}>
-                  <Line
-                    x1={0}
-                    y1={1}
-                    x2={nameWidth}
-                    y2={1}
-                    stroke="#94A3B8"
-                    strokeWidth={1.25}
-                    strokeDasharray="3.5 3"
-                    strokeLinecap="butt"
-                  />
-                </Svg>
+              ) : (
+                <ItemNameDashedLabel
+                  textStyle={[styles.itemName, dense && styles.itemLabelDense]}
+                  maxFontSizeMultiplier={1.3}
+                >
+                  {displayName}
+                </ItemNameDashedLabel>
+              )}
+              {portionBelowName && categoryPath ? (
+                <Text style={styles.portionBelow} numberOfLines={1} maxFontSizeMultiplier={1.2}>
+                  {categoryPath}
+                </Text>
+              ) : null}
+              {portionBelowName && portionLabel ? (
+                <Text style={styles.portionBelow} numberOfLines={1} maxFontSizeMultiplier={1.2}>
+                  {portionLabel}
+                </Text>
               ) : null}
             </View>
           </Pressable>
@@ -141,7 +257,7 @@ export function OrderCardItemRow({
       {expandable ? (
         <Ionicons name="chevron-down" size={dense ? 16 : 18} color="#0F766E" style={styles.chevron} />
       ) : null}
-      {showQuantityColumn ? (
+      {showQtyColumn ? (
         <View style={styles.qtyCol}>
           <View style={[styles.qtyCell, dense && styles.qtyCellDense]}>
             <Text style={[styles.qtyText, dense && styles.qtyTextDense]}>{item.qty}</Text>
@@ -149,7 +265,7 @@ export function OrderCardItemRow({
         </View>
       ) : null}
       {showPrice ? (
-        <View style={[styles.priceCol, showQuantityColumn && styles.amountCol]}>
+        <View style={[styles.priceCol, (showQtyColumn || portionBelowName) && styles.amountCol]}>
           {showStrike ? <Text style={styles.priceStrike}>{formatMerchantRs(catalog)}</Text> : null}
           <Text style={[styles.price, dense && styles.priceDense]}>{formatMerchantRs(net)}</Text>
         </View>
@@ -161,7 +277,7 @@ export function OrderCardItemRow({
 const styles = StyleSheet.create({
   row: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     gap: 8,
   },
   rowDense: {
@@ -173,6 +289,7 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.85 },
   nthLabel: {
     minWidth: 18,
+    marginTop: 2,
     fontSize: 13,
     fontWeight: "800",
     color: "#64748B",
@@ -200,8 +317,12 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
     maxWidth: "100%",
   },
-  itemNameDash: {
-    marginTop: 1,
+  portionBelow: {
+    marginTop: 3,
+    fontSize: 11,
+    fontWeight: "500",
+    color: "#64748B",
+    lineHeight: 14,
   },
   itemLabel: {
     alignSelf: "flex-start",
@@ -223,6 +344,7 @@ const styles = StyleSheet.create({
   itemName: {
     fontWeight: "800",
     fontSize: 14.5,
+    color: "#1A1A1A",
   },
   qtyPrefix: {
     fontWeight: "700",
@@ -286,6 +408,7 @@ const styles = StyleSheet.create({
     minWidth: 48,
     flexShrink: 0,
     alignItems: "center",
+    paddingTop: 1,
   },
   qtyCell: {
     minWidth: 30,
@@ -317,6 +440,7 @@ const styles = StyleSheet.create({
     width: 72,
     minWidth: 72,
     flexShrink: 0,
+    paddingTop: 2,
   },
   priceStrike: {
     fontSize: 11,

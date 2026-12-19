@@ -21,6 +21,7 @@ import {
 } from "@/services/merchant.service";
 
 import { fastGetString, fastSetString, hydrateFastKvFromAsyncStorage } from "@/lib/fastKv";
+import { getAdaptiveDiscoveryPolicy } from "@/lib/networkQuality";
 
 
 
@@ -400,9 +401,11 @@ export async function fetchAndCacheMerchantsList(
 
   // Canonical road km via the same `getRoute` engine as store-quote / checkout.
 
+  const limit = getAdaptiveDiscoveryPolicy().merchantsLimit;
+
   const items = await merchantService.getMerchants({
 
-    limit: 50,
+    limit,
 
     lat,
 

@@ -19,6 +19,7 @@ import {
   parseGridFirstUnder250Title,
 } from "@/lib/foodHomeLayout";
 import { extractCustomerGeoHints } from "@/lib/customer-geo-hints";
+import { layoutHintsForCurrentPin } from "@/lib/layoutHintsForCurrentPin";
 import {
   getFoodHomeLayout,
   type FoodHomeLayoutResult,
@@ -46,12 +47,21 @@ function normalizeStateKey(state: string): string {
   return state.trim().toLowerCase();
 }
 
+function coordsCacheKey(hints: GeoHints): string | null {
+  if (hints.lat == null || hints.lng == null) return null;
+  if (!Number.isFinite(hints.lat) || !Number.isFinite(hints.lng)) return null;
+  // ~1 km bucket so the layout can paint from cache before the address arrives.
+  return `coords:${hints.lat.toFixed(2)},${hints.lng.toFixed(2)}`;
+}
+
 function cacheKeysForHints(hints: GeoHints, result?: FoodHomeLayoutResult): string[] {
   const keys: string[] = [];
   const state = hints.state?.trim() || result?.stateName?.trim();
   if (state) keys.push(`state:${normalizeStateKey(state)}`);
   if (hints.pincode) keys.push(`pincode:${hints.pincode.trim()}`);
   if (result?.stateId) keys.push(`stateId:${result.stateId}`);
+  const coordsKey = coordsCacheKey(hints);
+  if (coordsKey) keys.push(coordsKey);
   return keys;
 }
 
@@ -77,7 +87,11 @@ hydrateMemoryFromFastKvSync();
 
 function readMemoryEntry(hints: GeoHints): CachedFoodHomeLayoutEntry | undefined {
   if (memoryByKey.size === 0) hydrateMemoryFromFastKvSync();
-  for (const key of cacheKeysForHints(hints)) {
+  // Prefer the place keys. Coords bucket is the instant fallback before geocode.
+  const keys = cacheKeysForHints(hints);
+  const placeKeys = keys.filter((key) => !key.startsWith("coords:"));
+  const coordsKeys = keys.filter((key) => key.startsWith("coords:"));
+  for (const key of [...placeKeys, ...coordsKeys]) {
     const hit = memoryByKey.get(key);
     if (hit) return hit;
   }
@@ -250,7 +264,7 @@ export async function prefetchFoodHomeLayout(
   address: ReverseGeocodeResult | null | undefined,
   coords?: { latitude: number; longitude: number } | null
 ): Promise<void> {
-  const hints = extractCustomerGeoHints(address, coords);
+  const hints = layoutHintsForCurrentPin(address, coords);
   const canQuery = !!(hints.pincode || hints.state || (hints.lat != null && hints.lng != null));
   if (!canQuery) return;
 

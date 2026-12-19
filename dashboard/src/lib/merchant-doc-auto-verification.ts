@@ -350,6 +350,7 @@ const ADMIN_VERIFIED_DETAIL_LABELS: Record<string, string> = {
   pan_status: "PAN status",
   type: "Type",
   category: "Category",
+  GSTIN: "GSTIN",
   legal_name_of_business: "Legal name of business",
   trade_name_of_business: "Trade name",
   principal_place_address: "Principal place of business",
@@ -385,6 +386,7 @@ const ADMIN_DETAIL_ORDER: Record<string, string[]> = {
     "name_match_score",
   ],
   gst: [
+    "GSTIN",
     "legal_name_of_business",
     "trade_name_of_business",
     "principal_place_address",

@@ -52,7 +52,7 @@ export async function GET(req: NextRequest) {
     const { data: item, error } = await db
       .from('merchant_menu_items')
       .select(
-        'id, item_id, item_name, item_description, item_image_url, food_type, in_stock, selling_price, base_price, category_id, preparation_time_minutes, serves, spice_level'
+        'id, item_id, item_name, item_description, item_image_url, food_type, in_stock, selling_price, base_price, category_id, preparation_time_minutes, serves, spice_level, size_preset, item_size_value, item_size_unit'
       )
       .eq('id', menuItemId)
       .eq('store_id', store.id)
@@ -67,13 +67,30 @@ export async function GET(req: NextRequest) {
     }
 
     let categoryName: string | null = null;
+    let subcategoryName: string | null = null;
     if (item.category_id != null) {
       const { data: cat } = await db
         .from('merchant_menu_categories')
-        .select('category_name')
+        .select('category_name, parent_category_id')
         .eq('id', item.category_id)
         .maybeSingle();
-      categoryName = (cat as { category_name?: string } | null)?.category_name ?? null;
+      const linked = cat as { category_name?: string; parent_category_id?: number | null } | null;
+      const linkedName = linked?.category_name?.trim() || null;
+      const parentId =
+        linked?.parent_category_id != null && Number.isFinite(Number(linked.parent_category_id))
+          ? Number(linked.parent_category_id)
+          : null;
+      if (parentId != null) {
+        subcategoryName = linkedName;
+        const { data: parent } = await db
+          .from('merchant_menu_categories')
+          .select('category_name')
+          .eq('id', parentId)
+          .maybeSingle();
+        categoryName = (parent as { category_name?: string } | null)?.category_name?.trim() || null;
+      } else {
+        categoryName = linkedName;
+      }
     }
 
     return NextResponse.json({
@@ -89,6 +106,10 @@ export async function GET(req: NextRequest) {
         selling_price: item.selling_price != null ? Number(item.selling_price) : null,
         base_price: item.base_price != null ? Number(item.base_price) : null,
         category_name: categoryName,
+        subcategory_name: subcategoryName,
+        size_preset: item.size_preset ?? null,
+        item_size_value: item.item_size_value ?? null,
+        item_size_unit: item.item_size_unit ?? null,
         preparation_time_minutes: item.preparation_time_minutes,
         serves: item.serves,
         spice_level: item.spice_level,

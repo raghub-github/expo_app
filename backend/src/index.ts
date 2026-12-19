@@ -9,7 +9,8 @@ import { serializerCompiler, validatorCompiler, ZodTypeProvider } from "fastify-
 import { ulid } from "ulid";
 import dns from "node:dns";
 import { loadEnv } from "./config/loadEnv.js";
-import { isTransientDbError } from "./lib/db/is-transient-db-error.js";
+import { isTransientDbError, hasTransientDbCause } from "./lib/db/is-transient-db-error.js";
+import { rejectionFields } from "./lib/unhandled-rejection-log.js";
 import { isDbConnectionError } from "./db/client.js";
 import { getEnv } from "./config/env.js";
 import { healthRoutes } from "./routes/health.routes.js";
@@ -1413,15 +1414,20 @@ process.on("uncaughtException", (error) => {
   gracefulShutdown("uncaughtException");
 });
 
-process.on("unhandledRejection", (reason, promise) => {
-  if (isTransientDbError(reason) || isDbConnectionError(reason)) {
-    app.log.warn({ reason }, "Transient DB rejection (ignored)");
+process.on("unhandledRejection", (reason) => {
+  if (
+    isTransientDbError(reason) ||
+    isDbConnectionError(reason) ||
+    hasTransientDbCause(reason)
+  ) {
+    app.log.warn(rejectionFields(reason), "Transient DB rejection (ignored)");
     // Do not resetDbPool() here — postgres.js idle cleanup rejects must not
     // tear down sockets still used by in-flight API requests.
     return;
   }
-  app.log.error({ reason, promise }, "Unhandled rejection");
-  gracefulShutdown("unhandledRejection");
+  // A background promise failing must not take the API down. Log the real
+  // error (Error fields are not enumerable, so `{ reason }` printed `{}`).
+  app.log.error(rejectionFields(reason), "Unhandled rejection");
 });
 
 try {

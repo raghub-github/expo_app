@@ -3,7 +3,7 @@
  * Parent–AM association is via parent_area_managers; merchant_stores has area_manager_id.
  */
 
-import { getSql } from "../client";
+import { getSql, withPgRetry } from "../client";
 import { merchantStoreResubmittedDocsPendingSql } from "./merchant-resubmitted-docs";
 
 export interface MerchantStoreRow {
@@ -856,7 +856,6 @@ export async function getMerchantStoreById(
   id: number,
   areaManagerId: number | null
 ): Promise<(MerchantStoreRow & { parent?: MerchantParentRow }) | null> {
-  const sql = getSql();
   const isMissingFoodCategoriesColumnError = (e: unknown): boolean => {
     const err = e as { code?: string; message?: string };
     return (
@@ -867,12 +866,13 @@ export async function getMerchantStoreById(
     );
   };
 
-  const selectWithFoodCategories =
-    areaManagerId != null
+  const selectWithFoodCategories = () => {
+    const sql = getSql();
+    return areaManagerId != null
       ? sql`
     SELECT id, store_id, parent_id, store_name, owner_full_name, store_display_name, store_description, store_email,
            store_phones, full_address, landmark, city, state, postal_code, country, latitude, longitude,
-           banner_url, banner_video_url, gallery_images, cuisine_types, food_categories, avg_preparation_time_minutes,
+           banner_url, banner_video_url, gallery_images, cuisine_types, NULL::text[] AS food_categories, avg_preparation_time_minutes,
            packaging_charge_amount, min_order_amount, delivery_radius_km, is_pure_veg, accepts_online_payment, accepts_cash,
            area_manager_id, status, approval_status, approval_reason, approved_by, approved_at,
            rejected_reason, current_onboarding_step, onboarding_completed, onboarding_completed_at,
@@ -886,7 +886,7 @@ export async function getMerchantStoreById(
       : sql`
     SELECT id, store_id, parent_id, store_name, owner_full_name, store_display_name, store_description, store_email,
            store_phones, full_address, landmark, city, state, postal_code, country, latitude, longitude,
-           banner_url, banner_video_url, gallery_images, cuisine_types, food_categories, avg_preparation_time_minutes,
+           banner_url, banner_video_url, gallery_images, cuisine_types, NULL::text[] AS food_categories, avg_preparation_time_minutes,
            packaging_charge_amount, min_order_amount, delivery_radius_km, is_pure_veg, accepts_online_payment, accepts_cash,
            area_manager_id, status, approval_status, approval_reason, approved_by, approved_at,
            rejected_reason, current_onboarding_step, onboarding_completed, onboarding_completed_at,
@@ -897,9 +897,11 @@ export async function getMerchantStoreById(
     WHERE id = ${id} AND deleted_at IS NULL
     LIMIT 1
   `;
+  };
 
-  const selectWithoutFoodCategories =
-    areaManagerId != null
+  const selectWithoutFoodCategories = () => {
+    const sql = getSql();
+    return areaManagerId != null
       ? sql`
     SELECT id, store_id, parent_id, store_name, owner_full_name, store_display_name, store_description, store_email,
            store_phones, full_address, landmark, city, state, postal_code, country, latitude, longitude,
@@ -928,24 +930,32 @@ export async function getMerchantStoreById(
     WHERE id = ${id} AND deleted_at IS NULL
     LIMIT 1
   `;
+  };
 
   let scope: unknown;
   try {
-    scope = await selectWithFoodCategories;
+    // food_categories was dropped from merchant_stores. Selecting it fails every
+    // lookup; the column is optional on MerchantStoreRow, so read the stable shape.
+    void selectWithFoodCategories;
+    void isMissingFoodCategoriesColumnError;
+    scope = await withPgRetry(() => selectWithoutFoodCategories(), "getMerchantStoreById");
   } catch (e) {
     if (!isMissingFoodCategoriesColumnError(e)) throw e;
-    scope = await selectWithoutFoodCategories;
+    scope = await withPgRetry(() => selectWithoutFoodCategories(), "getMerchantStoreById");
   }
   const row = Array.isArray(scope) ? scope[0] : scope;
   if (!row) return null;
   const store = row as MerchantStoreRow;
   if (store.parent_id) {
-    const parentRows = await sql`
+    const parentRows = await withPgRetry(() => {
+      const sql = getSql();
+      return sql`
       SELECT id, parent_merchant_id, parent_name, owner_name, registered_phone, city, approval_status
       FROM merchant_parents
       WHERE id = ${store.parent_id}
       LIMIT 1
     `;
+    }, "getMerchantStoreById.parent");
     const parent = Array.isArray(parentRows) ? parentRows[0] : parentRows;
     return { ...store, parent: parent as MerchantParentRow };
   }

@@ -97,6 +97,20 @@ const SLIDER_DISABLED_BG = "#E5E7EB";
 const SLIDER_LABEL_TEXT = "#FFFFFF";
 type LiveFilterKey = "preparing" | "ready" | "picked_up" | "completed" | "rto" | "scheduled";
 
+/**
+ * Live board rows:
+ * - past: sticky under search (Completed/RTO only)
+ * - ads: scroll away under past banner (or search) — not sticky
+ * - tabs: sticky under past/search — shift up as ads leave
+ * - orders / empty follow
+ */
+type LiveListRow =
+  | { kind: "past"; id: "__past" }
+  | { kind: "ads"; id: "__ads" }
+  | { kind: "tabs"; id: "__tabs" }
+  | { kind: "empty"; id: "__empty" }
+  | { kind: "order"; id: string; order: OrderRecord };
+
 function liveFilterToEmptyStage(key: LiveFilterKey): OrderStageEmptyKey {
   return key;
 }
@@ -423,7 +437,7 @@ export function OrdersListScreen({ mode }: { mode: OrdersListMode }) {
     setFilterKey(resolveInitialFilterKey("", orders));
   }, [isHistory, loading, initialTabParam, orders]);
 
-  const liveListRef = useRef<FlatList<OrderRecord> | null>(null);
+  const liveListRef = useRef<FlatList<OrderRecord | LiveListRow> | null>(null);
 
   const handleFilterChange = useCallback((key: LiveFilterKey) => {
     userSelectedTabRef.current = true;
@@ -760,10 +774,21 @@ export function OrdersListScreen({ mode }: { mode: OrdersListMode }) {
   }).current;
 
   const onViewableItemsChanged = useRef(
-    ({ viewableItems }: { viewableItems: Array<{ item: OrderRecord }> }) => {
+    ({
+      viewableItems,
+    }: {
+      viewableItems: Array<{ item: OrderRecord | LiveListRow }>;
+    }) => {
       const ids: number[] = [];
       for (const row of viewableItems) {
-        const n = parseInt(String(row.item?.id), 10);
+        const raw = row.item as LiveListRow | OrderRecord;
+        const orderId =
+          raw && typeof raw === "object" && "kind" in raw && raw.kind === "order"
+            ? raw.order.id
+            : raw && typeof raw === "object" && "status" in raw
+              ? (raw as OrderRecord).id
+              : null;
+        const n = parseInt(String(orderId ?? ""), 10);
         if (Number.isFinite(n) && n > 0) ids.push(n);
       }
       setVisibleRiderTrackingOrderIds(ids);
@@ -846,10 +871,7 @@ export function OrdersListScreen({ mode }: { mode: OrdersListMode }) {
   const showPastOrdersBanner =
     !isHistory && (filterKey === "completed" || filterKey === "rto");
 
-  /**
-   * Live scroll stack:
-   * Search → ads → status CTAs (fixed) → order list scrolls independently.
-   */
+  /** History keeps search + date range in the list header. Live ads are a data row. */
   const listHeader = isHistory ? (
     <>
       <SearchBar
@@ -900,6 +922,7 @@ export function OrdersListScreen({ mode }: { mode: OrdersListMode }) {
     );
   }, [filterKey, listLoading, search, sourceOrders.length]);
 
+  /** Search fixed above; past banner + tabs sticky; ads scroll under past/search. */
   const liveFixedChrome = !isHistory ? (
     <View style={styles.fixedChrome}>
       <SearchBar
@@ -908,22 +931,70 @@ export function OrdersListScreen({ mode }: { mode: OrdersListMode }) {
         onFilterPress={() => setFilterSheetOpen(true)}
         showFilter
       />
-      <View style={styles.adsChrome}>
-        {showPastOrdersBanner ? (
-          <PastOrdersBanner onPress={() => navPush("/order-history")} />
-        ) : null}
-        <HomeAdsStrip placement="orders" />
-        <StoreClosedActiveOrdersNotice visible={!isOnline && hasActiveOrders} />
-      </View>
-      <View style={styles.stickyTabsChrome}>
-        <StatusTabs
-          activeKey={filterKey as LiveFilterKey}
-          counts={liveCounts}
-          onChange={handleFilterChange}
-        />
-      </View>
+      <StoreClosedActiveOrdersNotice visible={!isOnline && hasActiveOrders} />
     </View>
   ) : null;
+
+  const liveListRows: LiveListRow[] = useMemo(() => {
+    const rows: LiveListRow[] = [];
+    if (showPastOrdersBanner) {
+      rows.push({ kind: "past", id: "__past" });
+    }
+    rows.push({ kind: "ads", id: "__ads" }, { kind: "tabs", id: "__tabs" });
+    if (filteredOrders.length === 0) {
+      rows.push({ kind: "empty", id: "__empty" });
+    } else {
+      for (const order of filteredOrders) {
+        rows.push({ kind: "order", id: order.id, order });
+      }
+    }
+    return rows;
+  }, [filteredOrders, showPastOrdersBanner]);
+
+  /** Sticky: past banner (when shown) + status CTAs. Ads stay between them and scroll away. */
+  const liveStickyHeaderIndices = useMemo(() => {
+    if (showPastOrdersBanner) {
+      // past=0, ads=1, tabs=2
+      return [0, 2];
+    }
+    // ads=0, tabs=1
+    return [1];
+  }, [showPastOrdersBanner]);
+
+  const renderLiveRow = useCallback(
+    ({ item }: { item: LiveListRow }) => {
+      if (item.kind === "past") {
+        return (
+          <View style={styles.stickyPastRow}>
+            <PastOrdersBanner onPress={() => navPush("/order-history")} />
+          </View>
+        );
+      }
+      if (item.kind === "ads") {
+        return (
+          <View style={styles.liveAdsHeader}>
+            <HomeAdsStrip placement="orders" />
+          </View>
+        );
+      }
+      if (item.kind === "tabs") {
+        return (
+          <View style={styles.stickyTabsRow}>
+            <StatusTabs
+              activeKey={filterKey as LiveFilterKey}
+              counts={liveCounts}
+              onChange={handleFilterChange}
+            />
+          </View>
+        );
+      }
+      if (item.kind === "empty") {
+        return <View style={styles.liveEmptyRow}>{stageEmptyBody}</View>;
+      }
+      return renderOrder({ item: item.order });
+    },
+    [filterKey, liveCounts, handleFilterChange, stageEmptyBody, navPush]
+  );
 
   if (listError && !listLoading && sourceOrders.length === 0) {
     return (
@@ -951,7 +1022,6 @@ export function OrdersListScreen({ mode }: { mode: OrdersListMode }) {
     );
   }
 
-  const liveListEmpty = !isHistory ? stageEmptyBody : null;
   const historyListEmpty =
     listLoading && sourceOrders.length === 0 ? (
       <View style={styles.loadingWrap}>
@@ -1015,18 +1085,45 @@ export function OrdersListScreen({ mode }: { mode: OrdersListMode }) {
         <View style={styles.listSwipeArea}>
           <FlatList
             ref={liveListRef}
-            data={filteredOrders}
-            keyExtractor={(item) => item.id}
-            renderItem={renderOrder}
+            data={isHistory ? filteredOrders : liveListRows}
+            keyExtractor={(item) =>
+              isHistory ? (item as OrderRecord).id : (item as LiveListRow).id
+            }
+            renderItem={
+              isHistory
+                ? ({ item }) => renderOrder({ item: item as OrderRecord })
+                : ({ item }) => renderLiveRow({ item: item as LiveListRow })
+            }
             keyboardShouldPersistTaps="handled"
             ListHeaderComponent={listHeader}
+            stickyHeaderIndices={
+              isHistory ? undefined : liveStickyHeaderIndices
+            }
             contentContainerStyle={[
               styles.listContent,
               !isHistory && styles.listContentUnderChrome,
               filteredOrders.length === 0 && styles.listContentStageEmpty,
               { paddingBottom: scrollBottomPadding },
             ]}
-            ItemSeparatorComponent={() => <View style={styles.separator} />}
+            ItemSeparatorComponent={({ leadingItem }) => {
+              if (
+                !isHistory &&
+                leadingItem &&
+                typeof leadingItem === "object" &&
+                "kind" in leadingItem
+              ) {
+                const kind = (leadingItem as LiveListRow).kind;
+                if (
+                  kind === "past" ||
+                  kind === "ads" ||
+                  kind === "tabs" ||
+                  kind === "empty"
+                ) {
+                  return null;
+                }
+              }
+              return <View style={styles.separator} />;
+            }}
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
@@ -1035,13 +1132,14 @@ export function OrdersListScreen({ mode }: { mode: OrdersListMode }) {
                 tintColor={GatiMitraMerchant.primary}
               />
             }
-            ListEmptyComponent={isHistory ? historyListEmpty : liveListEmpty}
+            ListEmptyComponent={isHistory ? historyListEmpty : null}
             showsVerticalScrollIndicator={false}
-            initialNumToRender={8}
+            initialNumToRender={10}
             windowSize={7}
             maxToRenderPerBatch={8}
             updateCellsBatchingPeriod={50}
-            removeClippedSubviews={Platform.OS === "android"}
+            // Sticky headers jump on Android when clipped.
+            removeClippedSubviews={false}
             extraData={
               isHistory
                 ? undefined
@@ -1068,20 +1166,37 @@ const styles = StyleSheet.create({
   fixedChrome: {
     paddingHorizontal: H_PADDING,
     paddingTop: 12,
-    backgroundColor: GatiMitraMerchant.surfaceWarm,
-    zIndex: 2,
-  },
-  /** Ads sit under search and above status CTAs. */
-  adsChrome: {
-    marginTop: 4,
-    marginBottom: 2,
-  },
-  /** Status CTAs under ads — solid bg so order cards slide underneath cleanly. */
-  stickyTabsChrome: {
-    backgroundColor: GatiMitraMerchant.surfaceWarm,
     paddingBottom: 4,
-    paddingTop: 2,
-    zIndex: 3,
+    backgroundColor: GatiMitraMerchant.surfaceWarm,
+    /** Ads tuck visually under search; keep chrome above the list (no shadow). */
+    zIndex: 20,
+  },
+  /** Sticky past-orders CTA — ads tuck under this on Completed/RTO. */
+  stickyPastRow: {
+    backgroundColor: GatiMitraMerchant.surfaceWarm,
+    marginHorizontal: -H_PADDING,
+    paddingHorizontal: H_PADDING,
+    paddingBottom: 2,
+    zIndex: 12,
+  },
+  /** Ads row — scrolls away under past banner / search; never sticky. */
+  liveAdsHeader: {
+    marginBottom: 6,
+    gap: 4,
+    zIndex: 0,
+  },
+  /** Sticky status CTAs: shift up as ads leave (flat, no shadow). */
+  stickyTabsRow: {
+    backgroundColor: GatiMitraMerchant.surfaceWarm,
+    paddingBottom: 6,
+    paddingTop: 4,
+    marginHorizontal: -H_PADDING,
+    paddingHorizontal: H_PADDING,
+    zIndex: 10,
+  },
+  liveEmptyRow: {
+    flexGrow: 1,
+    minHeight: 280,
   },
   listSwipeArea: {
     flex: 1,

@@ -14,6 +14,7 @@ import {
   Pressable,
   BackHandler,
   AppState,
+  Animated,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
@@ -43,6 +44,7 @@ import {
   useRecordPaymentAttempt,
 } from "@/src/hooks/usePayment";
 import { useRiderStatus } from "@/src/hooks/useOnboarding";
+import { isWorkLocationConfirmed } from "@/src/lib/onboarding-routes";
 import { useRiderOnboardingSummary } from "@/src/hooks/useRiderOnboardingSummary";
 import { ServiceEligibilityNotice } from "@/src/components/onboarding/ServiceEligibilityNotice";
 import { ONBOARDING_PAGE_BG } from "@/src/components/onboarding/OnboardingTopBar";
@@ -76,6 +78,37 @@ const ACCENT_DARK = "#22a745";
 const BG = ONBOARDING_PAGE_BG;
 
 const ONBOARDING_STEPS = ["KYC", "Vehicle", "Payment"];
+
+function FeeBone({
+  width,
+  height,
+}: {
+  width: number | `${number}%`;
+  height: number;
+}) {
+  const opacity = useRef(new Animated.Value(0.45)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(opacity, { toValue: 1, duration: 700, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 0.4, duration: 700, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [opacity]);
+  return (
+    <Animated.View
+      style={{
+        width,
+        height,
+        borderRadius: 8,
+        backgroundColor: "#D1FAE5",
+        opacity,
+      }}
+    />
+  );
+}
 
 function PayButton({
   label,
@@ -156,7 +189,7 @@ export default function PaymentScreen() {
   // available after paying, and which stay blocked until documents are verified.
   const { summary: onboardingSummary } = useRiderOnboardingSummary();
   const { data: riderStatus, isFetched: riderStatusFetched } = useRiderStatus(data.riderId, {
-    refetchInterval: 8_000,
+    refetchInterval: 3_000,
   });
   useOnboardingEstablishedRedirect(riderStatus);
 
@@ -202,7 +235,7 @@ export default function PaymentScreen() {
   // Block payment when work location was never server-saved, or geo is NOT_HIRING.
   useEffect(() => {
     if (data.riderId && !riderStatusFetched) return;
-    if (riderStatusFetched && riderStatus?.workLocationConfirmed !== true) {
+    if (riderStatusFetched && !isWorkLocationConfirmed(riderStatus)) {
       if (gateBounceRef.current === "/(onboarding)/location") return;
       gateBounceRef.current = "/(onboarding)/location";
       router.replace("/(onboarding)/location");
@@ -411,13 +444,14 @@ export default function PaymentScreen() {
 
   const rcPaymentBlocked = isRcBlockingOnboardingPayment(riderStatus?.rcVerificationState);
 
+  const feeAmountReady = Boolean(feeConfig);
   const totalDisplay = useMemo(
-    () => formatRupeeFromPaise(feeConfig?.totalPaise ?? 5782),
-    [feeConfig?.totalPaise]
+    () => (feeConfig ? formatRupeeFromPaise(feeConfig.totalPaise) : ""),
+    [feeConfig]
   );
   const subtotalDisplay = useMemo(
-    () => formatRupeeFromPaise(feeConfig?.subtotalPaise ?? 4900),
-    [feeConfig?.subtotalPaise]
+    () => (feeConfig ? formatRupeeFromPaise(feeConfig.subtotalPaise) : ""),
+    [feeConfig]
   );
   const gstDisplay = useMemo(
     () => formatRupeeFromPaise(feeConfig?.gstAmountPaise ?? 0),
@@ -433,7 +467,9 @@ export default function PaymentScreen() {
   }, [feeConfig?.discountPercent]);
   const standardDisplay = feeConfig?.standardOnboardingFee ?? "99";
   // Always show the live computed total — backend CTA copy can lag behind discounts.
-  const payButtonLabel = `Pay ₹${totalDisplay} · Complete onboarding`;
+  const payButtonLabel = feeAmountReady
+    ? `Pay ₹${totalDisplay} · Complete onboarding`
+    : "Loading fee";
 
   const isPaying = loading || createOrder.isPending;
 
@@ -530,6 +566,13 @@ export default function PaymentScreen() {
     setLoading(false);
     handlePaymentSuccess();
   }, [queryClient, data.riderId, handlePaymentSuccess]);
+
+  useEffect(() => {
+    if (riderStatus?.paymentCompleted !== true) return;
+    if (paymentCompletedRef.current) return;
+    paymentCompletedRef.current = true;
+    void finalizeServerConfirmedOnboarding();
+  }, [riderStatus?.paymentCompleted, finalizeServerConfirmedOnboarding]);
 
   const openNativeCheckout = useCallback(
     async (order: {
@@ -738,6 +781,11 @@ export default function PaymentScreen() {
             ? e.message
             : "";
       const haystack = `${message}\n${code}`;
+      if (/payment_completed|Payment already completed/i.test(haystack)) {
+        paymentCompletedRef.current = true;
+        await finalizeServerConfirmedOnboarding();
+        return;
+      }
       if (
         /RC_VERIFICATION_PENDING|RC_VERIFICATION_REJECTED|RC_PHOTO_REQUIRED/i.test(haystack)
       ) {
@@ -826,17 +874,26 @@ export default function PaymentScreen() {
                 style={styles.amountCard}
               >
                 <View style={styles.amountTop}>
-                  <View style={{ flex: 1 }}>
+                  <View style={{ flex: 1, gap: 8 }}>
                     <Text style={styles.amountEyebrow}>Amount due</Text>
-                    <Text style={styles.amountValue}>₹{totalDisplay}</Text>
-                    <Text style={styles.amountHint}>
-                      {feeConfig?.feeLabel ?? "One-time onboarding fee"}
-                      {standardDisplay !== feeConfig?.discountedOnboardingFee ? (
-                        <Text style={styles.amountStruck}>  ₹{standardDisplay}</Text>
-                      ) : null}
-                    </Text>
+                    {feeAmountReady ? (
+                      <>
+                        <Text style={styles.amountValue}>₹{totalDisplay}</Text>
+                        <Text style={styles.amountHint}>
+                          {feeConfig?.feeLabel ?? "One-time onboarding fee"}
+                          {standardDisplay !== feeConfig?.discountedOnboardingFee ? (
+                            <Text style={styles.amountStruck}>  ₹{standardDisplay}</Text>
+                          ) : null}
+                        </Text>
+                      </>
+                    ) : (
+                      <>
+                        <FeeBone width={160} height={36} />
+                        <FeeBone width={180} height={14} />
+                      </>
+                    )}
                   </View>
-                  {discountPct != null ? (
+                  {feeAmountReady && discountPct != null ? (
                     <View style={styles.discountBadge}>
                       <Ionicons name="pricetag" size={12} color="#B45309" />
                       <Text style={styles.discountBadgeText}>{discountPct}% off</Text>
@@ -845,12 +902,22 @@ export default function PaymentScreen() {
                 </View>
 
                 <View style={styles.breakdownBox}>
-                  <PriceRow label="Onboarding fee" value={`₹${subtotalDisplay}`} />
-                  {gstPct > 0 ? (
-                    <PriceRow label={`GST (${gstPct}%)`} value={`₹${gstDisplay}`} />
-                  ) : null}
-                  <View style={styles.breakdownDivider} />
-                  <PriceRow label="Total payable" value={`₹${totalDisplay}`} bold accent />
+                  {feeAmountReady ? (
+                    <>
+                      <PriceRow label="Onboarding fee" value={`₹${subtotalDisplay}`} />
+                      {gstPct > 0 ? (
+                        <PriceRow label={`GST (${gstPct}%)`} value={`₹${gstDisplay}`} />
+                      ) : null}
+                      <View style={styles.breakdownDivider} />
+                      <PriceRow label="Total payable" value={`₹${totalDisplay}`} bold accent />
+                    </>
+                  ) : (
+                    <>
+                      <FeeBone width="100%" height={16} />
+                      <FeeBone width="100%" height={16} />
+                      <FeeBone width="70%" height={16} />
+                    </>
+                  )}
                 </View>
 
                 <View style={styles.coversRow}>
@@ -907,13 +974,15 @@ export default function PaymentScreen() {
               });
             }}
           >
-            {rcPaymentBlocked ? null : (
+            {rcPaymentBlocked ? null : feeAmountReady ? (
             <PayButton
               label={payButtonLabel}
               onPress={handleInitiatePayment}
               loading={isPaying}
               disabled={isPaying || !documentsReadyForPayment}
             />
+            ) : (
+              <FeeBone width="100%" height={52} />
             )}
 
             <Text style={styles.footerNote}>

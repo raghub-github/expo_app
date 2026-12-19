@@ -46,36 +46,23 @@ export async function loginWithEmail(
 }
 
 /**
- * Request OTP via email (same as partnersite).
- * Configure Supabase Dashboard: Authentication > Email Templates > Magic Link to send OTP codes.
+ * Request an email OTP. The server mails the digits.
+ * signInWithOtp for a new address sends Confirm Signup (a link, no code).
  */
 export async function requestEmailOTP(email: string): Promise<AuthResponse> {
   try {
-    const { data, error } = await supabase.auth.signInWithOtp({
-      email: email.trim().toLowerCase(),
-      options: { shouldCreateUser: true },
+    const res = await fetch("/api/auth/email-otp/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: email.trim().toLowerCase() }),
     });
-
-    if (error) {
-      const msg = error.message || "Unknown error";
-      if (
-        /rate limit|rate_limit|too many|exceeded/i.test(msg) ||
-        (error as { code?: string; status?: number }).code === "429" ||
-        (error as { code?: string; status?: number }).status === 429
-      ) {
-        return { success: false, error: "EMAIL_RATE_LIMIT_EXCEEDED" };
-      }
-      if (/confirmation email|magic link|sending/i.test(msg)) {
-        return {
-          success: false,
-          error:
-            "Could not send verification email. Check SMTP in Supabase (Authentication > Email) or try again later.",
-        };
-      }
-      return { success: false, error: msg };
+    const json = (await res.json().catch(() => null)) as
+      | { success?: boolean; error?: string; data?: { otpLength?: number; verificationType?: string } }
+      | null;
+    if (!res.ok || !json?.success) {
+      return { success: false, error: json?.error || "Could not send verification email" };
     }
-
-    return { success: true, data };
+    return { success: true, data: json.data };
   } catch (error) {
     const msg = error instanceof Error ? error.message : "Unknown error";
     if (/rate limit|rate_limit|too many|exceeded/i.test(msg)) {
@@ -113,29 +100,38 @@ export async function requestPhoneOTP(phone: string): Promise<AuthResponse> {
 export async function verifyOTP(
   emailOrPhone: string,
   token: string,
-  type: "email" | "phone" = "email"
+  type: "email" | "phone" = "email",
+  verificationType?: "email" | "magiclink" | "signup"
 ): Promise<AuthResponse> {
   try {
-    // TypeScript requires explicit property names, not computed properties
-    const verifyParams = type === "email"
-      ? {
-        email: emailOrPhone,
-        token,
-        type: "email" as const,
-      }
-      : {
+    if (type === "phone") {
+      const { data, error } = await supabase.auth.verifyOtp({
         phone: emailOrPhone,
         token,
-        type: "sms" as const,
-      };
-
-    const { data, error } = await supabase.auth.verifyOtp(verifyParams);
-
-    if (error) {
-      return { success: false, error: error.message };
+        type: "sms",
+      });
+      if (error) return { success: false, error: error.message };
+      return { success: true, data };
     }
 
-    return { success: true, data };
+    const email = emailOrPhone.trim().toLowerCase();
+    const preferred = verificationType ?? "email";
+    const types = [preferred, "email", "magiclink", "signup"].filter(
+      (item, index, all) => all.indexOf(item) === index
+    ) as Array<"email" | "magiclink" | "signup">;
+
+    let lastMessage = "Invalid verification code";
+    for (const otpType of types) {
+      const { data, error } = await supabase.auth.verifyOtp({
+        email,
+        token,
+        type: otpType,
+      });
+      if (!error) return { success: true, data };
+      lastMessage = error.message || lastMessage;
+      if (!/invalid|expired|otp|token/i.test(lastMessage)) break;
+    }
+    return { success: false, error: lastMessage };
   } catch (error) {
     return {
       success: false,
@@ -241,8 +237,6 @@ export async function signInWithGoogle(
     // #endregion
 
     console.log("[signInWithGoogle] Initiating OAuth");
-    console.log("[signInWithGoogle] Redirect URL:", redirectUrl);
-    console.log("[signInWithGoogle] Base URL:", baseUrl);
 
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: "google",
@@ -261,7 +255,7 @@ export async function signInWithGoogle(
     }
 
     if (data?.url) {
-      console.log("[signInWithGoogle] Redirecting to Supabase OAuth:", data.url.substring(0, 100) + "...");
+      console.log("[signInWithGoogle] Redirecting to Google");
       // #region agent log - DISABLED: Agent log service not available
       // Agent log calls disabled to prevent JSON parsing errors
       // #endregion

@@ -4,7 +4,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { requireAreaManagerApiAuth } from "@/lib/area-manager/auth";
+import { requireAreaManagerApiAuth, getAreaManagerPortalAccess } from "@/lib/area-manager/auth";
 import { resolveSystemUserForSupabaseAuth } from "@/lib/auth/user-mapping";
 import { getAuthenticatedApiUser, authFailureResponse } from "@/lib/auth/api-session";
 import { apiErrorResponse } from "@/lib/api-errors";
@@ -27,6 +27,8 @@ export async function GET(request: NextRequest) {
       auth.user.email
     );
 
+    const portal = await getAreaManagerPortalAccess(resolved);
+
     return NextResponse.json({
       success: true,
       data: {
@@ -36,6 +38,12 @@ export async function GET(request: NextRequest) {
         areaManagerCode: systemUser?.system_user_id ?? null,
         areaManagerPhone: systemUser?.mobile ?? null,
         areaManagerEmail: systemUser?.email ?? null,
+        isSuperAdmin: !!resolved.isSuperAdmin,
+        canMerchant: portal.merchant,
+        canRider: portal.rider,
+        city: resolved.isSuperAdmin ? null : resolved.areaManager.city,
+        areaCode: resolved.isSuperAdmin ? null : resolved.areaManager.areaCode,
+        localityCode: resolved.isSuperAdmin ? null : resolved.areaManager.localityCode,
       },
     });
   } catch (e) {

@@ -240,9 +240,14 @@ export function MerchantOrderCardLayout({
                     index={idx + 1}
                     orderVeg={order.vegNonVeg}
                     showQuantityColumn
+                    portionBelowName
                     showPrice
-                    onItemNamePress={() => onItemPress?.(item)}
-                    onRowPress={openDetail}
+                    onItemNamePress={() =>
+                      onItemPress ? onItemPress(item) : openDetail()
+                    }
+                    onRowPress={() =>
+                      onItemPress ? onItemPress(item) : openDetail()
+                    }
                   />
                   {showAddImagePrompt ? (
                     <OrderLineAddImagePrompt item={item} enabled />

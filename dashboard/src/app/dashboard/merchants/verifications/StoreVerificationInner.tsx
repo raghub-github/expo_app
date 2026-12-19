@@ -76,6 +76,7 @@ import {
   getAdminDocAutoVerificationDisplay,
   isProviderAutoVerifiedWithoutImage,
   mergeAutoVerificationMetadata,
+  pickGstFetchedBusinessInfo,
 } from "@/lib/merchant-doc-auto-verification";
 import {
   STORE_VERIFICATION_STEP_LABELS as ONBOARDING_STEP_LABELS,
@@ -3045,6 +3046,7 @@ function FieldWithEditSave({
   saving,
   editNode,
   variant = "default",
+  hideEdit = false,
 }: {
   fieldKey: string;
   label: string;
@@ -3058,6 +3060,7 @@ function FieldWithEditSave({
   editNode: React.ReactNode;
   /** `row`: label and value on one line (compact grids). `document`: full-width ID numbers (step 4). `tile`: stacked card fields (step 1). */
   variant?: "default" | "row" | "document" | "tile";
+  hideEdit?: boolean;
 }) {
   const displayStr =
     displayValue == null || displayValue === ""
@@ -3105,6 +3108,7 @@ function FieldWithEditSave({
   ) : (
     <>
       {valueBlock}
+      {!hideEdit ? (
       <button
         type="button"
         onClick={onStartEdit}
@@ -3113,6 +3117,7 @@ function FieldWithEditSave({
         <Pencil className="h-3.5 w-3.5" />
         Edit
       </button>
+      ) : null}
     </>
   );
 
@@ -3126,7 +3131,7 @@ function FieldWithEditSave({
           <label className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
             {label}
           </label>
-          {!isEditing ? (
+          {!isEditing && !hideEdit ? (
             <button
               type="button"
               onClick={onStartEdit}
@@ -4228,6 +4233,111 @@ function StepDetailContentEditable({
     "w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20";
   const pendingFor = (fieldKey: string) => pendingForField(pendingResubmissions, fieldKey);
   const pendingDisplay = (fieldKey: string) => pendingDisplayValue(pendingResubmissions, fieldKey);
+  const [gstSubmitReady, setGstSubmitReady] = useState(false);
+  const [gstEditing, setGstEditing] = useState(false);
+  const [gstChangeOpen, setGstChangeOpen] = useState(false);
+  const [gstSubmitting, setGstSubmitting] = useState(false);
+  const [gstChanging, setGstChanging] = useState(false);
+
+  const gstDocs = (form.documents ?? null) as Record<string, unknown> | null;
+  const gstDisplay = getAdminDocAutoVerificationDisplay("gst", gstDocs);
+  const gstNumber = String(gstDocs?.gst_document_number ?? "").replace(/\s+/g, "").toUpperCase();
+  const gstHasBusinessDetails = (gstDisplay?.rows ?? []).some((row) => row.label !== "GSTIN");
+  const gstProviderVerified = gstDisplay?.status === "verified" && gstHasBusinessDetails;
+  const gstReadyToSubmit = !gstEditing && (gstSubmitReady || gstProviderVerified);
+  const gstRefetchKey = useRef("");
+
+  const saveFetchedGstDetails = async (verifiedData: Record<string, unknown>) => {
+    if (storeIdForDocUpload == null) return;
+    const fetched = pickGstFetchedBusinessInfo(verifiedData);
+    const legal = fetched.legal_business_name ?? "";
+    const trade = String(verifiedData.trade_name_of_business ?? "").trim();
+    if (!legal && !trade) return;
+    const place = fetched.principal_place_of_business ?? "";
+    const regDate = fetched.effective_registration_date ?? "";
+    const confirmedGstin = String(verifiedData.GSTIN ?? verifiedData.gstin ?? gstNumber)
+      .replace(/\s+/g, "")
+      .toUpperCase();
+    const docs = { ...((form.documents ?? {}) as Record<string, unknown>) };
+    const wasVerified = docs.gst_is_verified === true;
+    const metadata = mergeAutoVerificationMetadata(docs.gst_document_metadata, {
+      method: "CASHFREE_AUTO",
+      status: "verified",
+      verified_at: new Date().toISOString(),
+      verified_data: verifiedData,
+      document_number: confirmedGstin || gstNumber || null,
+    });
+    docs.gst_document_metadata = metadata;
+    docs.gst_verification_method = "CASHFREE_AUTO";
+    if (confirmedGstin) docs.gst_document_number = confirmedGstin;
+    if (legal) docs.gst_legal_business_name = legal;
+    if (place) docs.gst_principal_place_of_business = place;
+    if (regDate) docs.gst_effective_registration_date = regDate;
+    onChange({ documents: docs } as Partial<VerificationDataStore>);
+    setGstEditing(false);
+    setGstSubmitReady(true);
+    const patchDocs = (body: Record<string, unknown>) =>
+      fetch(`/api/merchant/stores/${storeIdForDocUpload}/documents`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }).catch(() => null);
+    if (confirmedGstin && confirmedGstin !== gstNumber) {
+      await patchDocs({ gst_document_number: confirmedGstin });
+    }
+    await patchDocs({
+      gst_document_metadata: metadata,
+      gst_verified_details: verifiedData,
+      gst_verification_method: "CASHFREE_AUTO",
+      ...(wasVerified ? { gst_is_verified: true } : {}),
+      ...(legal ? { gst_legal_business_name: legal } : {}),
+      ...(place ? { gst_principal_place_of_business: place } : {}),
+      ...(regDate ? { gst_effective_registration_date: regDate } : {}),
+    });
+  };
+
+  useEffect(() => {
+    if (stepNum !== 4 || storeIdForDocUpload == null || gstEditing) return;
+    if (!/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/.test(gstNumber)) return;
+    if (gstHasBusinessDetails) return;
+    if (gstRefetchKey.current === gstNumber) return;
+    gstRefetchKey.current = gstNumber;
+    let cancelled = false;
+    void (async () => {
+      const res = await fetch("/api/super-admin/verification/submit", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          subjectType: "merchant_store",
+          subjectId: Number(storeIdForDocUpload),
+          docKind: "gstin",
+          gstin: gstNumber,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (cancelled || !res.ok || !body?.success) {
+        if (cancelled) gstRefetchKey.current = "";
+        return;
+      }
+      const outcome = (body.outcome ?? {}) as {
+        kind?: string;
+        status?: string;
+        verified_data?: Record<string, unknown>;
+        business_identifier?: string | null;
+      };
+      const fetched = { ...(outcome.verified_data ?? {}) };
+      if (!fetched.GSTIN && outcome.business_identifier) fetched.GSTIN = outcome.business_identifier;
+      const legalName = String(fetched.legal_name_of_business ?? fetched.trade_name_of_business ?? "").trim();
+      if (outcome.kind !== "auto" || !legalName) return;
+      if (outcome.status !== "verified" && outcome.status !== "manual_review") return;
+      await saveFetchedGstDetails(fetched);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [stepNum, storeIdForDocUpload, gstEditing, gstNumber, gstHasBusinessDetails]);
 
   if (stepNum === 1) {
     const fields: Array<{ key: string; label: string; display: React.ReactNode; editNode: React.ReactNode }> = [
@@ -5128,6 +5238,7 @@ function StepDetailContentEditable({
                                 onStartEdit={() => onStartEdit(row.numberKey)}
                                 onSave={() => onSaveField(row.numberKey)}
                                 saving={savingField === row.numberKey}
+                                hideEdit={row.docType === "gst" && (gstReadyToSubmit || isVerified)}
                                 editNode={
                                   <input
                                     type="text"
@@ -5209,10 +5320,10 @@ function StepDetailContentEditable({
                           !isVerified &&
                           canPerformVerify &&
                           storeIdForDocUpload != null &&
-                          (row.docType === "pan" || row.docType === "gst") ? (
+                          (row.docType === "pan" || (row.docType === "gst" && !gstReadyToSubmit)) ? (
                           <ElectronicVerifyPanel
                             subjectType="merchant_store"
-                            subjectId={storeIdForDocUpload}
+                            subjectId={Number(storeIdForDocUpload)}
                             docKind={row.docType === "pan" ? "pan" : "gstin"}
                             verified={isVerified}
                             prefill={{
@@ -5257,13 +5368,134 @@ function StepDetailContentEditable({
                               onChange({
                                 documents: nextDocs,
                               } as Partial<VerificationDataStore>);
+                              if (row.docType === "gst") {
+                                void saveFetchedGstDetails(verifiedData);
+                              }
                             }}
                           />
+                        ) : null}
+                        {row.docType === "gst" &&
+                        canPerformVerify &&
+                        storeIdForDocUpload != null &&
+                        (gstReadyToSubmit || isVerified) ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            {!isVerified ? (
+                              <button
+                                type="button"
+                                disabled={gstSubmitting}
+                                onClick={() => {
+                                  void (async () => {
+                                    setGstSubmitting(true);
+                                    try {
+                                      const docs = (form.documents ?? {}) as Record<string, unknown>;
+                                      const fetchedLegal = String(
+                                        docs.gst_legal_business_name ??
+                                          (docs.gst_document_metadata as { auto_verification?: { verified_data?: { legal_name_of_business?: unknown; trade_name_of_business?: unknown } } } | null)
+                                            ?.auto_verification?.verified_data?.legal_name_of_business ??
+                                          (docs.gst_document_metadata as { auto_verification?: { verified_data?: { trade_name_of_business?: unknown } } } | null)
+                                            ?.auto_verification?.verified_data?.trade_name_of_business ??
+                                          "",
+                                      ).trim();
+                                      if (!fetchedLegal) {
+                                        toast.error("GST details are not fetched yet");
+                                        return;
+                                      }
+                                      const gstPayload = {
+                                        gst_document_number: docs.gst_document_number ?? null,
+                                        gst_legal_business_name: docs.gst_legal_business_name ?? null,
+                                        gst_principal_place_of_business:
+                                          docs.gst_principal_place_of_business ?? null,
+                                        gst_effective_registration_date:
+                                          docs.gst_effective_registration_date ?? null,
+                                        gst_document_metadata: docs.gst_document_metadata ?? null,
+                                        gst_verified_details:
+                                          (docs.gst_document_metadata as { auto_verification?: { verified_data?: unknown } } | null)
+                                            ?.auto_verification?.verified_data ?? null,
+                                        gst_verification_method: docs.gst_verification_method ?? "AGENT",
+                                      };
+                                      const saveGst = (body: Record<string, unknown>) =>
+                                        fetch(`/api/merchant/stores/${storeIdForDocUpload}/documents`, {
+                                          method: "PATCH",
+                                          credentials: "include",
+                                          headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify(body),
+                                        });
+                                      const numberRes = await saveGst({
+                                        gst_document_number: gstPayload.gst_document_number,
+                                      });
+                                      const numberData = await numberRes.json().catch(() => ({}));
+                                      if (!numberRes.ok || !numberData?.success) {
+                                        toast.error(
+                                          typeof numberData?.error === "string"
+                                            ? numberData.error
+                                            : "Could not save GST",
+                                        );
+                                        return;
+                                      }
+                                      const patchRes = await saveGst({
+                                        ...gstPayload,
+                                        gst_is_verified: true,
+                                      });
+                                      const patchData = await patchRes.json().catch(() => ({}));
+                                      if (!patchRes.ok || !patchData?.success) {
+                                        toast.error(
+                                          typeof patchData?.error === "string"
+                                            ? patchData.error
+                                            : "Could not save GST",
+                                        );
+                                        return;
+                                      }
+                                      const verifyRes = await fetch(
+                                        `/api/merchant/stores/${storeIdForDocUpload}/documents/verify`,
+                                        {
+                                          method: "POST",
+                                          credentials: "include",
+                                          headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify({
+                                            docType: "gst",
+                                            action: "verify",
+                                            override: adminOverrideMode,
+                                          }),
+                                        },
+                                      );
+                                      const verifyData = await verifyRes.json().catch(() => ({}));
+                                      if (!verifyRes.ok || !verifyData?.success) {
+                                        toast.error(
+                                          typeof verifyData?.error === "string"
+                                            ? verifyData.error
+                                            : "GST saved, but verify failed",
+                                        );
+                                        return;
+                                      }
+                                      const nextDocs = { ...docs, gst_is_verified: true, gst_rejection_reason: null };
+                                      onChange({ documents: nextDocs } as Partial<VerificationDataStore>);
+                                      onStep4DocVerified?.("gst", nextDocs);
+                                      toast.success("GST saved.");
+                                    } finally {
+                                      setGstSubmitting(false);
+                                    }
+                                  })();
+                                }}
+                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-[12px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                              >
+                                {gstSubmitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                                Submit
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => setGstChangeOpen(true)}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-[12px] font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              Change GST
+                            </button>
+                          </div>
                         ) : null}
                       </div>
 
                       {!isAadhaarBack && storeIdForDocUpload != null && onDocumentsUpdated && (
                         <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 bg-slate-50/80 px-4 py-3 sm:px-5">
+                          {row.docType === "gst" && gstReadyToSubmit && !isVerified ? null : (
                           <DocVerifyButton
                             storeId={storeIdForDocUpload}
                             docType={row.docType}
@@ -5303,6 +5535,7 @@ function StepDetailContentEditable({
                               onStep4DocVerified?.(row.docType, nextDocs);
                             }}
                           />
+                          )}
                           {!isVerified && canPerformVerify && (
                             <DocRejectButton
                               storeId={storeIdForDocUpload}
@@ -5365,6 +5598,84 @@ function StepDetailContentEditable({
               );
             })}
             </div>
+            {gstChangeOpen ? (
+              <div
+                className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="change-gst-title"
+              >
+                <div className="w-full max-w-sm rounded-xl border border-gray-200 bg-white shadow-xl">
+                  <div className="border-b border-gray-100 px-4 py-3">
+                    <h2 id="change-gst-title" className="text-base font-semibold text-gray-900">
+                      Change GSTIN?
+                    </h2>
+                    <p className="mt-2 text-sm text-gray-600">
+                      The verified GST details will be cleared. You can then enter the correct GSTIN and verify it again.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3">
+                    <button
+                      type="button"
+                      disabled={gstChanging}
+                      onClick={() => setGstChangeOpen(false)}
+                      className="cursor-pointer rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={gstChanging}
+                      onClick={() => {
+                        void (async () => {
+                          if (storeIdForDocUpload == null) return;
+                          setGstChanging(true);
+                          try {
+                            const res = await fetch(
+                              `/api/merchant/stores/${storeIdForDocUpload}/documents`,
+                              {
+                                method: "PATCH",
+                                credentials: "include",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ gst_is_verified: false }),
+                              },
+                            );
+                            const data = await res.json().catch(() => ({}));
+                            if (!res.ok || !data?.success) {
+                              toast.error(
+                                typeof data?.error === "string" ? data.error : "Could not clear GST",
+                              );
+                              return;
+                            }
+                            const docs = { ...((form.documents ?? {}) as Record<string, unknown>) };
+                            docs.gst_is_verified = false;
+                            docs.gst_legal_business_name = null;
+                            docs.gst_principal_place_of_business = null;
+                            docs.gst_effective_registration_date = null;
+                            docs.gst_document_metadata = null;
+                            docs.gst_verification_method = null;
+                            const summary = { ...(docs.extracted_data_summary as Record<string, unknown> | undefined ?? {}) };
+                            delete summary.gstin;
+                            docs.extracted_data_summary = summary;
+                            onChange({ documents: docs } as Partial<VerificationDataStore>);
+                            setGstSubmitReady(false);
+                            setGstEditing(true);
+                            setGstChangeOpen(false);
+                            onStartEdit("gst_document_number");
+                          } finally {
+                            setGstChanging(false);
+                          }
+                        })();
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      {gstChanging ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                      Change GST
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
           </>
         )}
       </div>
@@ -6122,7 +6433,7 @@ export function StoreVerificationInner({
     if (!store?.id) return;
     try {
       const [stepsRes, vdRes] = await Promise.all([
-        fetch(`/api/merchant/stores/${store.id}/verification-steps`, { cache: "no-store" }),
+        fetch(`/api/merchant/stores/${store.id}/verification-steps`, { cache: "no-store", credentials: "include" }),
         fetch(`/api/merchant/stores/${store.id}/verification-data`, { cache: "no-store" }),
       ]);
       const stepsBody = stepsRes.ok ? await stepsRes.json().catch(() => null) : null;
@@ -6190,7 +6501,7 @@ export function StoreVerificationInner({
 
   useEffect(() => {
     if (!store?.id) return;
-    fetch(`/api/merchant/stores/${store.id}/verification-steps`, { cache: "no-store" })
+    fetch(`/api/merchant/stores/${store.id}/verification-steps`, { cache: "no-store", credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.success && data.steps) {
@@ -6224,6 +6535,7 @@ export function StoreVerificationInner({
     try {
       const res = await fetch(`/api/merchant/stores/${store.id}/verification-steps`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ step: stepNumber, admin_override: override }),
       });
@@ -6386,6 +6698,7 @@ export function StoreVerificationInner({
     try {
       const res = await fetch(`/api/merchant/stores/${store.id}/verification-steps`, {
         method: "DELETE",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           step: stepNumber,
@@ -6654,6 +6967,7 @@ export function StoreVerificationInner({
         const newValue = getFieldValueForEdit(fieldKey);
         const editRes = await fetch(`/api/merchant/stores/${store.id}/verification-steps/edits`, {
           method: "POST",
+          credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             step: verifyModalStep,
@@ -6664,7 +6978,7 @@ export function StoreVerificationInner({
         });
         const editData = await editRes.json().catch(() => ({}));
         if (editData?.success && store?.id) {
-          fetch(`/api/merchant/stores/${store.id}/verification-steps`)
+          fetch(`/api/merchant/stores/${store.id}/verification-steps`, { credentials: "include" })
             .then((r) => (r.ok ? r.json() : null))
             .then((data) => {
               if (data?.success && data.edits) setStepEdits(data.edits);
@@ -6706,7 +7020,10 @@ export function StoreVerificationInner({
           return { ...prev, approval_status: "UNDER_VERIFICATION" };
         });
         setVerifyModalStep(null);
-        setAdminOverrideMode(false);
+        // Approved stores can still have pending steps. Keep override so the next pending step can be verified.
+        if ((store.approval_status || "").toUpperCase() !== "APPROVED") {
+          setAdminOverrideMode(false);
+        }
         // Do not auto-open next step; agent opens it manually when needed.
       }
     } finally {
@@ -6806,7 +7123,18 @@ export function StoreVerificationInner({
     ((!isApproved && (!isRejectedLike || adminOverrideMode)) ||
       (isApproved && adminOverrideMode && canPerformVerify));
   const canPerformVerifyActions = canVerify && canPerformVerify;
-  const isApprovedDocReverify = isApproved && adminOverrideMode && verifyModalStep != null;
+  const openStepVerification =
+    verifyModalStep != null
+      ? stepVerifications[verifyModalStep] ??
+        (stepVerifications as unknown as Record<string, StepVerification>)[String(verifyModalStep)]
+      : undefined;
+  const openStepAlreadyVerified = !!openStepVerification?.verified_at;
+  // Approved-store document re-check applies only after that step is already verified.
+  // A pending step on an approved store still needs Mark as verified.
+  const isApprovedDocReverify =
+    isApproved && adminOverrideMode && verifyModalStep != null && openStepAlreadyVerified;
+  const approvedPendingStep =
+    isApproved && canPerformVerifyActions && verifyModalStep != null && !openStepAlreadyVerified;
   const handleApprovedStoreStep4DocVerified = (
     docType: string,
     documents: Record<string, unknown>
@@ -7608,6 +7936,12 @@ export function StoreVerificationInner({
                     &quot;Mark step verified&quot; needed.
                   </p>
                 )}
+                {approvedPendingStep && (
+                  <p className="text-[11px] leading-relaxed text-amber-900 bg-amber-50 border border-amber-100 rounded-lg px-2.5 py-1.5">
+                    This store is already approved, and this step is still pending. Review the details and mark the
+                    step verified. The store stays approved.
+                  </p>
+                )}
                 <div className={verifyModalStep === 4 ? "py-0" : "py-0"}>
                   {stepEditForm ? (
                     <StepDetailContentEditable
@@ -7637,7 +7971,12 @@ export function StoreVerificationInner({
                       profileMediaInteractive={canPerformVerifyActions}
                       canPerformVerify={canPerformVerify}
                       onStep4DocVerified={(docType, documents) => {
-                        if (isApproved) {
+                        const step4Verified = !!(
+                          stepVerifications[4]?.verified_at ||
+                          (stepVerifications as unknown as Record<string, StepVerification>)["4"]
+                            ?.verified_at
+                        );
+                        if (isApproved && step4Verified) {
                           handleApprovedStoreStep4DocVerified(docType, documents);
                           return;
                         }
@@ -7685,7 +8024,16 @@ export function StoreVerificationInner({
                     <p className="text-sm text-gray-500">Loading step data...</p>
                   )}
                 </div>
-                {!isApprovedDocReverify && verifyModalStep !== 4 && (
+                {(() => {
+                  const step4Documents = (stepEditForm?.documents ??
+                    verificationData?.documents ??
+                    null) as Record<string, unknown> | null;
+                  const showStep4MarkVerified =
+                    verifyModalStep === 4 &&
+                    !openStepAlreadyVerified &&
+                    allStep4DocumentsVerified(step4Documents);
+                  return (!isApprovedDocReverify && verifyModalStep !== 4) || showStep4MarkVerified;
+                })() && (
                 <div className="mt-3 flex flex-nowrap items-center justify-end gap-2 border-t border-slate-200 px-0 py-2.5">
                     <div className="flex flex-wrap items-center justify-end gap-2">
                     {verifyModalStep === 2 && (() => {

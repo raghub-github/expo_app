@@ -38,6 +38,7 @@ import {
 import { RejectOrderSidesheet } from '@/components/orders/RejectOrderSidesheet';
 import { RejectFollowUpHost, useRejectFollowUp } from '@/components/orders/RejectFollowUpHost';
 import { OrderBillSidesheet } from '@/components/orders/OrderBillSidesheet';
+import { OrderItemDetailModal, type OrderLineItem } from '@/components/orders/OrderItemDetailModal';
 import { MerchantOrderItemsList } from '@/components/orders/MerchantOrderItemsList';
 import { MerchantOrderBillSummary } from '@/components/orders/MerchantOrderBillSummary';
 import {
@@ -333,6 +334,7 @@ export function PartnerIncomingOrderModal({ restaurantId }: { restaurantId?: str
   const [rejectOpen, setRejectOpen] = useState(false);
   const [itemsSheetOpen, setItemsSheetOpen] = useState(false);
   const [billSheetOpen, setBillSheetOpen] = useState(false);
+  const [selectedItem, setSelectedItem] = useState<OrderLineItem | null>(null);
   const [kitchenNoteOpen, setKitchenNoteOpen] = useState(false);
   /** Headless UI Dialog focus sentinels differ SSR vs client — mount only after hydration. */
   const [dialogsReady, setDialogsReady] = useState(false);
@@ -562,6 +564,7 @@ export function PartnerIncomingOrderModal({ restaurantId }: { restaurantId?: str
   useEffect(() => {
     if (!modalOrder) return;
     setPrepMinutes(storeDefaultPrepRef.current);
+    setSelectedItem(null);
   }, [modalOrder?.order_id]);
 
   const fetchByFoodRow = useCallback(
@@ -1610,6 +1613,7 @@ export function PartnerIncomingOrderModal({ restaurantId }: { restaurantId?: str
                           showUtensilsBanner={false}
                           showQuantityColumn
                           showOrderItemsHeader
+                          onItemClick={(item) => setSelectedItem(item)}
                           onViewMore={
                             moreItemsCount > 0
                               ? () => {
@@ -1740,6 +1744,13 @@ export function PartnerIncomingOrderModal({ restaurantId }: { restaurantId?: str
             </div>
           )
         : null}
+
+      <OrderItemDetailModal
+        open={selectedItem != null}
+        onClose={() => setSelectedItem(null)}
+        item={selectedItem}
+        storeId={storeId}
+      />
 
       <OrderBillSidesheet
         open={!!modalOrder && itemsSheetOpen && !rejectOpen && !billSheetOpen}

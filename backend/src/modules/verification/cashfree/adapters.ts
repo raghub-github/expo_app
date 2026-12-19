@@ -503,33 +503,68 @@ export function adaptPassport(call: ProviderCall<{
 
 // ── GSTIN ────────────────────────────────────────────────────────────────
 
-export function adaptGstin(call: ProviderCall<{
-  reference_id?: number | string;
-  GSTIN?: string;
-  legal_name_of_business?: string;
-  trade_name_of_business?: string;
-  gst_in_status?: string;
-  taxpayer_type?: string;
-  constitution_of_business?: string;
-  date_of_registration?: string;
-  center_jurisdiction?: string;
-  state_jurisdiction?: string;
-  last_update_date?: string;
-  nature_of_business_activities?: string[];
-  principal_place_address?: string;
-  principal_place_split_address?: unknown;
-  additional_address_array?: unknown;
-}>, args: NormalizeCommonArgs): NormalizedVerification {
-  const b = call.responseBody;
-  const status: VerificationStatus = b.gst_in_status === "Active" ? "verified" : "rejected";
+function gstRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+/** Cashfree sometimes nests the GST payload under data/result, or uses camelCase. */
+function unwrapGstinBody(raw: unknown): Record<string, unknown> {
+  const root = gstRecord(raw);
+  const nested = gstRecord(
+    root.data ?? root.result ?? root.gstin_details ?? root.gst_details ?? root.details,
+  );
+  const merged = { ...nested, ...root };
+  const pick = (...keys: string[]) => {
+    for (const key of keys) {
+      const value = merged[key];
+      if (value != null && String(value).trim() !== "") return value;
+    }
+    return undefined;
+  };
+  return {
+    ...merged,
+    reference_id: pick("reference_id", "referenceId"),
+    GSTIN: pick("GSTIN", "gstin", "gst_in"),
+    legal_name_of_business: pick("legal_name_of_business", "legalNameOfBusiness", "legal_name", "lgnm"),
+    trade_name_of_business: pick("trade_name_of_business", "tradeNameOfBusiness", "trade_name", "tradeNam"),
+    gst_in_status: pick("gst_in_status", "gstInStatus", "gstin_status", "sts"),
+    taxpayer_type: pick("taxpayer_type", "taxpayerType", "dty"),
+    constitution_of_business: pick("constitution_of_business", "constitutionOfBusiness", "ctb"),
+    date_of_registration: pick("date_of_registration", "dateOfRegistration", "rgdt"),
+    center_jurisdiction: pick("center_jurisdiction", "centerJurisdiction", "ctj"),
+    state_jurisdiction: pick("state_jurisdiction", "stateJurisdiction", "stj"),
+    last_update_date: pick("last_update_date", "lastUpdateDate", "lstupdt"),
+    nature_of_business_activities: pick("nature_of_business_activities", "natureOfBusinessActivities", "nba"),
+    principal_place_address: pick("principal_place_address", "principalPlaceAddress", "pradr"),
+    principal_place_split_address: pick("principal_place_split_address", "principalPlaceSplitAddress"),
+    additional_address_array: pick("additional_address_array", "additionalAddressArray"),
+    message: pick("message"),
+    valid: merged.valid,
+  };
+}
+
+export function adaptGstin(call: ProviderCall<Record<string, unknown>>, args: NormalizeCommonArgs): NormalizedVerification {
+  const b = unwrapGstinBody(call.responseBody);
+  const gstStatus = String(b.gst_in_status ?? "").trim();
+  const message = String(b.message ?? "").trim();
+  const missing = /doesn't exist|does not exist|invalid gstin/i.test(message) || b.valid === false;
+  const inactive = /^(inactive|cancelled|canceled|suspended|invalid|rejected|not found)$/i.test(gstStatus);
+  const active = /^(active|valid|verified)$/i.test(gstStatus);
+  const hasBusiness =
+    String(b.legal_name_of_business ?? "").trim().length > 0 ||
+    String(b.trade_name_of_business ?? "").trim().length > 0;
+  const status: VerificationStatus =
+    missing || inactive ? "rejected" : active || hasBusiness ? "verified" : "rejected";
   return {
     ...args,
     provider: "cashfree",
     providerReference: b.reference_id != null ? String(b.reference_id) : null,
     status,
-    statusReason: b.gst_in_status ?? null,
+    statusReason: gstStatus || message || null,
     confidence: null,
-    businessIdentifier: b.GSTIN ?? null,
+    businessIdentifier: b.GSTIN != null ? String(b.GSTIN) : null,
     verifiedData: {
       GSTIN: b.GSTIN,
       legal_name_of_business: b.legal_name_of_business,

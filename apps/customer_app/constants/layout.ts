@@ -1,5 +1,9 @@
 import { Appearance, Dimensions, Platform, StatusBar } from "react-native";
 import { GatiMitraColors } from "@/constants/gatimitra";
+import {
+  androidContentDrawsUnderStatusBar,
+  androidWindowAlreadyClearsSystemNav as windowAlreadyClearsSystemNav,
+} from "@/lib/systemChromeInsets";
 
 /**
  * Global layout constants for status bar and header spacing.
@@ -26,8 +30,27 @@ export const DEFAULT_ANDROID_NAV_BOTTOM_INSET = 24;
  * under the status bar while SafeAreaProvider is still settling).
  */
 export function resolveTopSafeInset(insetsTop: number): number {
+  if (Platform.OS === "android" && !androidDrawsUnderStatusBar(insetsTop)) {
+    // Window already sits below the status bar — repeating its height leaves a gap.
+    return 0;
+  }
   if (insetsTop > 0) return insetsTop;
   return DEFAULT_STATUS_BAR_HEIGHT;
+}
+
+function androidApiLevel(): number {
+  return typeof Platform.Version === "number" ? Platform.Version : Number(Platform.Version) || 0;
+}
+
+function androidDrawsUnderStatusBar(insetsTop: number): boolean {
+  return androidContentDrawsUnderStatusBar({
+    platform: Platform.OS,
+    apiLevel: androidApiLevel(),
+    screenHeight: Dimensions.get("screen").height,
+    windowHeight: Dimensions.get("window").height,
+    insetsTop,
+    statusBarHeight: StatusBar.currentHeight ?? 0,
+  });
 }
 
 /**
@@ -35,6 +58,7 @@ export function resolveTopSafeInset(insetsTop: number): number {
  * `live` is SafeAreaInsets.bottom; `seed` is initialWindowMetrics when available.
  */
 export function resolveStableBottomInset(liveBottom: number, seedBottom = 0): number {
+  if (androidWindowAlreadyClearsSystemNav()) return 0;
   const n = Math.max(0, liveBottom, seedBottom);
   if (n > 0) return n;
   if (Platform.OS === "android") return DEFAULT_ANDROID_NAV_BOTTOM_INSET;
@@ -72,6 +96,7 @@ export function resolveAndroidSystemNavButtonStyle(
  */
 export function resolveBottomSafeInset(insetsBottom: number): number {
   if (Platform.OS !== "android") return insetsBottom;
+  if (androidWindowAlreadyClearsSystemNav()) return 0;
   return Math.max(0, insetsBottom);
 }
 
@@ -96,12 +121,12 @@ export const FLOATING_CART_ABOVE_TAB_GAP = 8;
  * large white gap under Home/Food/Orders/Profile.
  */
 export function androidWindowAlreadyClearsSystemNav(): boolean {
-  if (Platform.OS !== "android") return false;
-  const screenH = Dimensions.get("screen").height;
-  const windowH = Dimensions.get("window").height;
-  const status = StatusBar.currentHeight ?? 0;
-  const overlap = Math.round(screenH - windowH - status);
-  return overlap > 8 && overlap < 160;
+  return windowAlreadyClearsSystemNav({
+    platform: Platform.OS,
+    screenHeight: Dimensions.get("screen").height,
+    windowHeight: Dimensions.get("window").height,
+    statusBarHeight: StatusBar.currentHeight ?? 0,
+  });
 }
 
 /**

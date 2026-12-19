@@ -4,31 +4,27 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { authFailureResponse, getAuthenticatedApiUser } from "@/lib/auth/api-session";
 import { generateSystemUserId } from "@/lib/utils/user-id-generator";
-import { checkPermission } from "@/lib/permissions/engine";
+import { checkPermission, isSuperAdmin } from "@/lib/permissions/engine";
 
 export const runtime = 'nodejs';
 
 export async function GET(request: NextRequest) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
-
-    if (userError || !user) {
-      return NextResponse.json(
-        { success: false, error: "Not authenticated" },
-        { status: 401 }
-      );
-    }
+    const auth = await getAuthenticatedApiUser(request);
+    if (!auth.ok) return authFailureResponse(auth);
+    const user = auth.user;
 
     // Check permission
-    const hasPermission = await checkPermission(
-      user.id,
-      user.email ?? "",
-      "USERS",
-      "CREATE"
-    );
+    const hasPermission =
+      (await isSuperAdmin(user.id, user.email ?? "")) ||
+      (await checkPermission(
+        user.id,
+        user.email ?? "",
+        "USERS",
+        "CREATE"
+      ));
 
     if (!hasPermission) {
       return NextResponse.json(

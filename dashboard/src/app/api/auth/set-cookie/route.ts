@@ -81,7 +81,7 @@ export async function POST(request: NextRequest) {
       typeof body?.refresh_token === "string" ? body.refresh_token.trim() : "";
 
     if (!access_token || !refresh_token) {
-      console.error("[set-cookie] Missing tokens:", body);
+      console.error("[set-cookie] Missing tokens");
       return NextResponse.json(
         { success: false, error: "Missing tokens", code: "MISSING_TOKENS" },
         { status: 400 }

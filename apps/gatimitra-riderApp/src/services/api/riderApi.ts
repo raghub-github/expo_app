@@ -487,6 +487,9 @@ const DutyStatusSchema = z.object({
   blockedServiceTypes: z.array(z.string()).optional(),
   accountRestricted: z.boolean().optional(),
   allServicesBlacklisted: z.boolean().optional(),
+  areaManagerDutyOff: z.boolean().optional().default(false),
+  areaManagerDutyOffReason: z.string().nullable().optional(),
+  areaManagerDutyOffNote: z.string().nullable().optional(),
   lastUpdated: z.string(),
 });
 

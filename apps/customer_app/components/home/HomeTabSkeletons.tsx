@@ -64,22 +64,22 @@ const PROMO_W = SCREEN_W - PAD * 2;
 const PAGE_BG = HOME_LIGHT.page;
 const TAB_ACTIVE = GatiMitraColors.primaryMint;
 const TAB_INACTIVE = "#6B7280";
-/** Short single-line slogans — never wrap on phone widths. */
+/** Full slogans — no trailing ellipsis; wrap if needed. */
 const HOME_LOADING_SLOGANS = [
   "Give us a sec — lining up nearby.",
   "Almost there. Hang tight.",
-  "Finding your neighbourhood…",
+  "Finding your neighbourhood.",
   "Nearby favourites incoming.",
   "Convenience is on the way.",
-  "Warming up GatiMitra…",
+  "Warming up GatiMitra.",
 ] as const;
 
 /** Full-line rotation while shimmer keeps running (instant swap, no fade). */
 const SLOGAN_ROTATE_MS = 3200;
-/** One left→right highlight pass (seamless loop). */
-const SHIMMER_SWEEP_MS = 1600;
-const SLOGAN_MUTED = "#134E4A";
-const SLOGAN_BRIGHT = "#0F766E";
+/** Soft brighten pulse — muted ↔ splash mint (must contrast; near-twins looked static). */
+const SHIMMER_SWEEP_MS = 1100;
+const SLOGAN_MUTED = "#5B7C78";
+const SLOGAN_BRIGHT = GatiMitraColors.splashMint;
 
 /** Survives remounts so the next Home open doesn't repeat the last slogan. */
 let lastHomeLoadingSloganIndex: number | null = null;
@@ -328,6 +328,7 @@ function ShimmerSlogan() {
   const line = HOME_LOADING_SLOGANS[index] ?? HOME_LOADING_SLOGANS[0]!;
 
   useEffect(() => {
+    pulse.value = 0;
     pulse.value = withRepeat(
       withSequence(
         withTiming(1, { duration: SHIMMER_SWEEP_MS, easing: Easing.inOut(Easing.quad) }),
@@ -352,7 +353,8 @@ function ShimmerSlogan() {
 
   const textStyle = useAnimatedStyle(() => ({
     color: interpolateColor(pulse.value, [0, 1], [SLOGAN_MUTED, SLOGAN_BRIGHT]),
-    opacity: 1,
+    // Opacity pulse as a fallback when color interpolate is subtle on some GPUs.
+    opacity: 0.72 + pulse.value * 0.28,
   }));
 
   return (
@@ -364,7 +366,6 @@ function ShimmerSlogan() {
       <Reanimated.Text
         style={[styles.sloganGlyph, styles.sloganLine, textStyle]}
         allowFontScaling={false}
-        numberOfLines={1}
       >
         {line}
       </Reanimated.Text>
@@ -559,7 +560,7 @@ const styles = StyleSheet.create({
   },
   sloganShimmerRow: {
     flexDirection: "row",
-    flexWrap: "nowrap",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -573,7 +574,8 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     letterSpacing: 0.2,
     includeFontPadding: false,
-    color: SLOGAN_MUTED,
+    textAlign: "center",
+    // Color comes from animated shimmer style (static color was masking the pulse).
   },
   spinnerStage: {
     marginTop: 18,

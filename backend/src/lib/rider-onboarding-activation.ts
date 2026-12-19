@@ -6,7 +6,7 @@ import {
   riderVehicles,
   riders,
 } from "../db/schema.js";
-import { desc, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 type DocumentSide = "front" | "back";
 
@@ -107,13 +107,12 @@ function checkVehicleDocsVerified(
 async function checkOnboardingPaymentCompleted(riderId: number): Promise<boolean> {
   const db = getDb();
   const [payment] = await db
-    .select()
+    .select({ id: onboardingPayments.id })
     .from(onboardingPayments)
-    .where(eq(onboardingPayments.riderId, riderId))
-    .orderBy(desc(onboardingPayments.createdAt))
+    .where(and(eq(onboardingPayments.riderId, riderId), eq(onboardingPayments.status, "completed")))
     .limit(1);
 
-  return payment?.status === "completed";
+  return Boolean(payment);
 }
 
 /** Activate rider when identity + vehicle docs are verified and onboarding fee is paid. */

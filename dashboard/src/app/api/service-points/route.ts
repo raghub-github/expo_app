@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser, authFailureResponse } from "@/lib/auth/api-session";
 import { isSuperAdmin } from "@/lib/permissions/engine";
-import { getSql } from "@/lib/db/client";
+import { getSql, withPgRetry } from "@/lib/db/client";
 import { apiErrorResponse } from "@/lib/api-errors";
 import { isTimeoutOrAbortError } from "@/lib/auth/session-errors";
 
@@ -18,8 +18,9 @@ export async function GET(request: NextRequest) {
       return authFailureResponse(auth);
     }
 
-    const sql = getSql();
-    const servicePoints = await sql`
+    const servicePoints = await withPgRetry(() => {
+      const sql = getSql();
+      return sql`
       SELECT 
         id,
         name,
@@ -34,6 +35,7 @@ export async function GET(request: NextRequest) {
       WHERE is_active = true
       ORDER BY created_at DESC
     `;
+    }, "service-points");
 
     return NextResponse.json({
       success: true,

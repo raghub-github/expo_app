@@ -582,7 +582,7 @@ export const mainNavigation: MainNavItem[] = [
     name: "Transactions",
     href: "/dashboard/transactions",
     icon: CreditCard,
-    requiresSuperAdmin: true,
+    dashboardType: "TRANSACTION",
   },
   {
     name: "Area Managers",

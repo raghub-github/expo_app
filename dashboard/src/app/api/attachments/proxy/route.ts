@@ -65,7 +65,10 @@ export async function GET(request: NextRequest) {
     if (!result) {
       return NextResponse.json(
         { error: "File not found" },
-        { status: 404 }
+        {
+          status: 404,
+          headers: { "Cache-Control": "public, max-age=300" },
+        }
       );
     }
 

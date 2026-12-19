@@ -775,6 +775,34 @@ test("reverse: a stalled v6 is hedged to the next provider within about a second
   assert.ok(Date.now() - t0 < 2_500, `took ${Date.now() - t0}ms`);
 });
 
+test("reverse: a slow Mapbox still paints the on-device label quickly", async () => {
+  const { reverseGeocode } = await load();
+  net.route = () => "hang";
+  device.geocoder = async () => [
+    {
+      name: "Quick Road",
+      city: "Patna",
+      region: "Bihar",
+      postalCode: "800001",
+      district: null,
+      street: null,
+      subregion: null,
+    },
+  ];
+  let provisional: string | null = null;
+  const t0 = Date.now();
+  const pending = reverseGeocode(77.91, 28.91, {
+    onProvisional: (result) => {
+      provisional = result.primary;
+    },
+  });
+  assert.ok(await until(() => provisional === "Quick Road", 1_500));
+  assert.ok(Date.now() - t0 < 1_000, `provisional took ${Date.now() - t0}ms`);
+  const finalResult = await pending;
+  assert.equal(finalResult.provider, "device");
+  assert.equal(finalResult.primary, "Quick Road");
+});
+
 test("reverse: Mapbox down falls back to the device geocoder", async () => {
   const { reverseGeocode } = await load();
   net.route = () => "error";

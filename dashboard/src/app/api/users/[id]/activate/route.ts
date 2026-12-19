@@ -4,7 +4,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { authFailureResponse, getAuthenticatedApiUser } from "@/lib/auth/api-session";
 import { getSystemUserById, activateSystemUser, getSystemUserByEmail } from "@/lib/db/operations/users";
 import { checkPermission } from "@/lib/permissions/engine";
 import { logUserAction } from "@/lib/auth/activity-tracker";
@@ -17,15 +17,9 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
-
-    if (userError || !user) {
-      return NextResponse.json(
-        { success: false, error: "Not authenticated" },
-        { status: 401 }
-      );
-    }
+    const auth = await getAuthenticatedApiUser(request);
+    if (!auth.ok) return authFailureResponse(auth);
+    const user = auth.user;
 
     // Require super admin for activation
     const { isSuperAdmin } = await import("@/lib/permissions/engine");

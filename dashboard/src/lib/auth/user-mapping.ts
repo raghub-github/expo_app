@@ -10,7 +10,7 @@
  * - Fallback: Use email if UUID mapping doesn't exist
  */
 
-import { getDb, getSql } from "../db/client";
+import { getDb, getSql, withPgRetry, isRetryablePgError } from "../db/client";
 import { eq, and, isNull, sql, type InferSelectModel } from "drizzle-orm";
 import { systemUsers } from "../db/schema";
 import { peekDashboardIdentity } from "./auth-identity-cache";
@@ -74,23 +74,25 @@ export async function getSystemUserByAuthId(
       return cached.data;
     }
 
-    const db = getDb();
     const notDeleted = isNull(systemUsers.deletedAt);
 
-    const result = await db
-      .select({
-        id: systemUsers.id,
-        system_user_id: systemUsers.systemUserId,
-        email: systemUsers.email,
-        mobile: systemUsers.mobile,
-        full_name: systemUsers.fullName,
-        primary_role: systemUsers.primaryRole,
-        status: systemUsers.status,
-        can_toggle_portal: systemUsers.canTogglePortal,
-      })
-      .from(systemUsers)
-      .where(and(eq(systemUsers.systemUserId, id), notDeleted))
-      .limit(1);
+    const result = await withPgRetry(() => {
+      const db = getDb();
+      return db
+        .select({
+          id: systemUsers.id,
+          system_user_id: systemUsers.systemUserId,
+          email: systemUsers.email,
+          mobile: systemUsers.mobile,
+          full_name: systemUsers.fullName,
+          primary_role: systemUsers.primaryRole,
+          status: systemUsers.status,
+          can_toggle_portal: systemUsers.canTogglePortal,
+        })
+        .from(systemUsers)
+        .where(and(eq(systemUsers.systemUserId, id), notDeleted))
+        .limit(1);
+    }, "getSystemUserByAuthId");
 
     let userData: SystemUser | null = null;
     if (result.length > 0) {
@@ -121,14 +123,19 @@ export async function getSystemUserByAuthId(
 
     return userData;
   } catch (error) {
+    if (isRetryablePgError(error)) {
+      throw error;
+    }
     if (error instanceof Error) {
       const isConnectionError =
         error.message.includes("CONNECT_TIMEOUT") ||
+        error.message.includes("CONNECTION_DESTROYED") ||
+        error.message.includes("ECONNRESET") ||
         error.message.includes("ECONNREFUSED") ||
         error.message.includes("ETIMEDOUT") ||
         error.message.includes("ENOTFOUND");
       if (isConnectionError) {
-        throw new Error(`Database connection error: ${error.message}`);
+        throw error;
       }
     }
     return null;
@@ -174,38 +181,41 @@ async function lookupSystemUserByEmail(
       return cached.data;
     }
 
-    const db = getDb();
-
     // Only consider non-deleted users
     const notDeleted = isNull(systemUsers.deletedAt);
 
     // Try exact match first (emails in DB should be lowercase)
-    let result = await db
-      .select({
-        id: systemUsers.id,
-        system_user_id: systemUsers.systemUserId,
-        email: systemUsers.email,
-        mobile: systemUsers.mobile,
-        full_name: systemUsers.fullName,
-        primary_role: systemUsers.primaryRole,
-        status: systemUsers.status,
-        can_toggle_portal: systemUsers.canTogglePortal,
-      })
-      .from(systemUsers)
-      .where(and(eq(systemUsers.email, normalizedEmail), notDeleted))
-      .limit(1);
+    let result = await withPgRetry(() => {
+      const db = getDb();
+      return db
+        .select({
+          id: systemUsers.id,
+          system_user_id: systemUsers.systemUserId,
+          email: systemUsers.email,
+          mobile: systemUsers.mobile,
+          full_name: systemUsers.fullName,
+          primary_role: systemUsers.primaryRole,
+          status: systemUsers.status,
+          can_toggle_portal: systemUsers.canTogglePortal,
+        })
+        .from(systemUsers)
+        .where(and(eq(systemUsers.email, normalizedEmail), notDeleted))
+        .limit(1);
+    }, "getSystemUserByEmail");
 
     // If no result, try case-insensitive + trim-insensitive via raw SQL (handles DB storage quirks)
     if (result.length === 0) {
       try {
-        const sqlClient = getSql();
-        const rawRows = await sqlClient`
+        const rawRows = await withPgRetry(() => {
+          const sqlClient = getSql();
+          return sqlClient`
           SELECT id, system_user_id, email, mobile, full_name, primary_role, status, can_toggle_portal
           FROM system_users
           WHERE LOWER(TRIM(email)) = ${normalizedEmail}
             AND deleted_at IS NULL
           LIMIT 1
         `;
+        }, "getSystemUserByEmail.fallback");
         if (rawRows.length > 0) {
           const row = rawRows[0] as {
             id: number | string;
@@ -233,7 +243,7 @@ async function lookupSystemUserByEmail(
             }];          }
         }
       } catch (rawErr) {
-        if (strict) throw rawErr;
+        if (strict || isRetryablePgError(rawErr)) throw rawErr;
         // Ignore raw fallback errors; result stays empty
       }
     }
@@ -269,18 +279,17 @@ async function lookupSystemUserByEmail(
 
     return userData;
   } catch (error) {
-    if (strict) throw error;
+    if (strict || isRetryablePgError(error)) throw error;
     if (error instanceof Error) {
-      // Only rethrow for actual connection failures (unreachable host, etc.).
-      // Do NOT rethrow for "Failed query" — that can be timeout/transient; return null so
-      // callers (e.g. permissions) get null and can return exists: false without stack trace.
       const isConnectionError =
         error.message.includes('CONNECT_TIMEOUT') ||
+        error.message.includes('CONNECTION_DESTROYED') ||
+        error.message.includes('ECONNRESET') ||
         error.message.includes('ECONNREFUSED') ||
         error.message.includes('ETIMEDOUT') ||
         error.message.includes('ENOTFOUND');
       if (isConnectionError) {
-        throw new Error(`Database connection error: ${error.message}`);
+        throw error;
       }
     }
     return null;
@@ -326,15 +335,19 @@ export async function isUserAccountActive(
   const db = getDb();
 
   try {
-    const result = await db
-      .select({
-        status: systemUsers.status,
-        deletedAt: systemUsers.deletedAt,
-        accountLockedUntil: systemUsers.accountLockedUntil,
-      })
-      .from(systemUsers)
-      .where(eq(systemUsers.id, systemUserId))
-      .limit(1);
+    const result = await withPgRetry(
+      () =>
+        db
+          .select({
+            status: systemUsers.status,
+            deletedAt: systemUsers.deletedAt,
+            accountLockedUntil: systemUsers.accountLockedUntil,
+          })
+          .from(systemUsers)
+          .where(eq(systemUsers.id, systemUserId))
+          .limit(1),
+      "isUserAccountActive"
+    );
 
     if (result.length === 0) {
       return false;
@@ -364,6 +377,6 @@ export async function isUserAccountActive(
     return true;
   } catch (error) {
     console.error("Error checking user account status:", error);
-    return false;
+    throw error;
   }
 }

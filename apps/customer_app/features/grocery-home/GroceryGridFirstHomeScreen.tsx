@@ -68,7 +68,7 @@ import {
   FLOATING_CART_UI_LIFT,
 } from "@/constants/layout";
 import { useFloatingDockUiStore } from "@/store/floatingDockUiStore";
-import { foodHomeRouterBack } from "@/lib/safeRouterBack";
+import { groceryHomeRouterBack } from "@/lib/safeRouterBack";
 import {
   FoodHomeHeroCarousel,
   GRID_FIRST_HEADER_OVERLAY_H,
@@ -96,6 +96,7 @@ import {
   fetchUserAppCategoriesWithCache,
   getUserAppCategoriesCachedAt,
   prefetchUserAppCategories,
+  prefetchUserAppCategoryImagesAwait,
   readSyncUserAppCategories,
   USER_APP_CATEGORIES_QUERY_OPTIONS,
   userAppCategoriesQueryKey,
@@ -161,7 +162,7 @@ export default function GroceryGridFirstHomeScreen() {
     [locationSource, listingCoords, addresses, activeLocation]
   );
 
-  const { gridFirstHeroMedia } = useGroceryHomeLayout(address, merchantsAnchorCoords);
+  const { gridFirstHeroMedia } = useGroceryHomeLayout(address, coords ?? merchantsAnchorCoords);
 
   const showGridFirstShell = true;
 
@@ -292,14 +293,25 @@ export default function GroceryGridFirstHomeScreen() {
   const { data: groceryAppCategoriesResponse } = useQuery({
     queryKey: userAppCategoriesQueryKey(STORE_TYPE),
     queryFn: () => fetchUserAppCategoriesWithCache(STORE_TYPE),
-    staleTime: 15_000,
+    staleTime: USER_APP_CATEGORIES_QUERY_OPTIONS.staleTime,
     gcTime: USER_APP_CATEGORIES_QUERY_OPTIONS.gcTime,
     retry: 1,
-    refetchOnMount: "always",
+    refetchOnMount: true,
     initialData: () => readSyncUserAppCategories(STORE_TYPE),
     initialDataUpdatedAt: () => getUserAppCategoriesCachedAt(STORE_TYPE),
     placeholderData: (previousData) => previousData,
   });
+
+  // Always warm grocery rail artwork as soon as CMS rows are available (All + chips).
+  useLayoutEffect(() => {
+    const items = groceryAppCategoriesResponse?.items ?? [];
+    const allUrl = groceryAppCategoriesResponse?.allTab?.imageUrl ?? null;
+    if (!items.length && !allUrl) return;
+    void prefetchUserAppCategoryImagesAwait(items, allUrl);
+  }, [
+    groceryAppCategoriesResponse?.items,
+    groceryAppCategoriesResponse?.allTab?.imageUrl,
+  ]);
 
   // Super Admin GROCERY user_app_category only — never merchant menu categories.
   const homeCategoryRailItems = useMemo(() => {
@@ -435,7 +447,7 @@ export default function GroceryGridFirstHomeScreen() {
     ? selectedGroceryCategoryLabel.toUpperCase()
     : "GROCERY STORES NEAR YOU";
 
-  const handleBack = useCallback(() => foodHomeRouterBack(router), [router]);
+  const handleBack = useCallback(() => groceryHomeRouterBack(router), [router]);
   const handleSearch = useCallback(
     () => router.push({ pathname: "/search", params: { storeType: "GROCERY" } }),
     [router]
@@ -696,6 +708,7 @@ export default function GroceryGridFirstHomeScreen() {
         onUnderPricePress={() => {}}
         layout={gridFirstCategoryTabLayout}
         imageShape="roundedRect"
+        storeType={STORE_TYPE}
       />
     );
   }, [
@@ -724,6 +737,7 @@ export default function GroceryGridFirstHomeScreen() {
         onUnderPricePress={() => {}}
         layout={gridFirstCategoryTabLayout}
         imageShape="roundedRect"
+        storeType={STORE_TYPE}
       />
     );
   }, [
@@ -873,6 +887,7 @@ export default function GroceryGridFirstHomeScreen() {
                       locationPrimary={gridFirstLocationLabels.primary}
                       locationSecondary={gridFirstLocationLabels.secondary}
                       onLocationPress={handleLocationPress}
+                      onBack={handleBack}
                       onSearchPress={handleSearch}
                       vegOnly={false}
                       onVegChange={() => {}}

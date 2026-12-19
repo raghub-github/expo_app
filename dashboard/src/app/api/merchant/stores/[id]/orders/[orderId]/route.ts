@@ -29,7 +29,7 @@ import { resolveMerchantFoodOrder } from "@/lib/merchant-food-orders/resolve-ord
 import {
   PLATFORM_DEFAULT_PREP_MINUTES,
   resolveAcceptPrepCommitment,
-  resolveStoreDefaultPrepMinutes,
+  resolveStorePrepWithBuffer,
   computePreparedLateMinutes,
 } from "@/lib/order-prep-time";
 import {
@@ -41,6 +41,65 @@ import { notifyOrderCancelled } from "@/lib/notify-order-cancelled";
 import { notifyMerchantAccepted } from "@/lib/notify-merchant-accepted";
 
 export const runtime = "nodejs";
+
+/** GET /api/merchant/stores/[id]/orders/[orderId] — food row id or orders_core.id. */
+export async function GET(
+  _request: NextRequest,
+  { params }: { params: Promise<{ id: string; orderId: string }> }
+) {
+  try {
+    const { id, orderId } = await params;
+    const storeId = parseInt(id, 10);
+    const orderIdNum = parseInt(orderId, 10);
+    if (!Number.isFinite(storeId) || !Number.isFinite(orderIdNum)) {
+      return NextResponse.json({ error: "Invalid id" }, { status: 400 });
+    }
+    const access = await ensureMerchantStoreDashboardAccess(storeId);
+    if ("error" in access) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
+    }
+    const db = getDb();
+    const resolved = await resolveMerchantFoodOrder(db, access.store.id, orderIdNum);
+    if (!resolved) {
+      return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+    const orders = await loadMerchantStoreFoodOrders(access.store.id, {
+      ...(resolved.foodRowId != null
+        ? { ordersFoodId: resolved.foodRowId }
+        : { ordersCoreId: resolved.coreOrderId }),
+      limit: 1,
+    });
+    if (!orders[0]) {
+      return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+    return NextResponse.json({ success: true, order: orders[0] });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "Internal error";
+    if (message === "Order not found" || message === "Core order not found" || message === "Store mismatch") {
+      return NextResponse.json({ error: message }, { status: 404 });
+    }
+    console.error("[GET /api/merchant/stores/[id]/orders/[orderId]]", e);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+async function triggerOrderEtaRecalcAfterAccept(orderIdText: string): Promise<void> {
+  const backendUrl =
+    process.env.BACKEND_INTERNAL_URL ??
+    process.env.BACKEND_URL ??
+    process.env.NEXT_PUBLIC_BACKEND_URL;
+  const id = orderIdText.trim();
+  if (!backendUrl || !id) return;
+  try {
+    await fetch(`${backendUrl.replace(/\/$/, "")}/v1/eta/orders/${encodeURIComponent(id)}/recalc`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "STATUS_CHANGE" }),
+    });
+  } catch (err) {
+    console.warn("[orders PATCH] ETA recalc request failed:", err);
+  }
+}
 
 function getDb() {
   if (!supabaseAdmin) throw new Error("Supabase admin client not configured");
@@ -143,7 +202,10 @@ export async function PATCH(
       .eq("id", foodRowId)
       .maybeSingle();
 
-    if (fetchErr || !existing) {
+    if (fetchErr) {
+      return NextResponse.json({ error: fetchErr.message || "Order lookup failed" }, { status: 500 });
+    }
+    if (!existing) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
     }
 
@@ -208,13 +270,21 @@ export async function PATCH(
       const acceptanceSource = orderAcceptanceSourceFromAction(actionSource);
       if (acceptanceSource) updates.acceptance_source = acceptanceSource;
 
-      const { data: storeRow } = await db
-        .from("merchant_stores")
-        .select("avg_preparation_time_minutes")
-        .eq("id", storeInternalId)
-        .maybeSingle();
-      const storeDefault = resolveStoreDefaultPrepMinutes(
-        storeRow?.avg_preparation_time_minutes ?? PLATFORM_DEFAULT_PREP_MINUTES
+      const [{ data: storeRow }, { data: settingsRow }] = await Promise.all([
+        db
+          .from("merchant_stores")
+          .select("avg_preparation_time_minutes")
+          .eq("id", storeInternalId)
+          .maybeSingle(),
+        db
+          .from("merchant_store_settings")
+          .select("preparation_buffer_minutes")
+          .eq("store_id", storeInternalId)
+          .maybeSingle(),
+      ]);
+      const storeDefault = resolveStorePrepWithBuffer(
+        storeRow?.avg_preparation_time_minutes ?? PLATFORM_DEFAULT_PREP_MINUTES,
+        settingsRow?.preparation_buffer_minutes ?? 0
       );
       const prep = resolveAcceptPrepCommitment({
         acceptedAtIso: now,
@@ -272,12 +342,34 @@ export async function PATCH(
       .select()
       .single();
 
-    if (error && String(error.message || "").toLowerCase().includes("acceptance_source")) {
-      const withoutSource = { ...updates };
-      delete withoutSource.acceptance_source;
+    if (error && /timeout|fetch failed|ECONNRESET|ENOTFOUND|CONNECTION/i.test(String(error.message || ""))) {
+      await new Promise((r) => setTimeout(r, 300));
       const retry = await db
         .from("orders_food")
-        .update(withoutSource)
+        .update(updates)
+        .eq("id", foodRowId)
+        .select()
+        .single();
+      updatedRow = retry.data;
+      error = retry.error;
+    }
+
+    const optionalUpdateCols = [
+      "acceptance_source",
+      "accepted_by_label",
+      "prep_time_source",
+      "cancelled_by_label",
+      "cancelled_by_type",
+      "cancellation_details",
+    ];
+    for (let i = 0; i < optionalUpdateCols.length && error; i += 1) {
+      const msg = String(error.message || "").toLowerCase();
+      const missing = optionalUpdateCols.find((col) => msg.includes(col) && col in updates);
+      if (!missing) break;
+      delete updates[missing];
+      const retry = await db
+        .from("orders_food")
+        .update(updates)
         .eq("id", foodRowId)
         .select()
         .single();
@@ -302,6 +394,7 @@ export async function PATCH(
       if (newStatus === "ACCEPTED" && acceptPrepReadyByAt && acceptPrepMinutes != null) {
         corePatch.prep_ready_by_at = acceptPrepReadyByAt;
         corePatch.prep_time_minutes = acceptPrepMinutes;
+        corePatch.expected_ready_at = acceptPrepReadyByAt;
       }
       if (newStatus === "READY_FOR_PICKUP" && updates.prepared_late_minutes != null) {
         corePatch.prepared_late_minutes = updates.prepared_late_minutes;
@@ -335,6 +428,19 @@ export async function PATCH(
         });
       } catch (ctmErr) {
         console.warn("[orders PATCH] merchant CTM freeze failed:", ctmErr);
+      }
+      try {
+        const { data: coreMeta } = await db
+          .from("orders_core")
+          .select("order_id")
+          .eq("id", existing.order_id as number)
+          .maybeSingle();
+        const orderIdText = String(coreMeta?.order_id ?? "").trim();
+        if (orderIdText) {
+          await triggerOrderEtaRecalcAfterAccept(orderIdText);
+        }
+      } catch (etaErr) {
+        console.warn("[orders PATCH] ETA recalc after accept failed:", etaErr);
       }
       // Global Partner-device alert stop (FCM) — same path as Partner Website accept.
       await notifyMerchantAccepted({

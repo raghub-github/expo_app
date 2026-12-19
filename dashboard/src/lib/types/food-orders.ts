@@ -62,6 +62,9 @@ export type OrdersFoodRow = {
   accepted_by_label?: string | null;
   /** DASH-MX-PORT | PARTNERSITE | MX-APP */
   acceptance_source?: string | null;
+  /** Server-authoritative accept deadline (orders_food.merchant_acceptance_deadline_at). */
+  merchant_response_deadline_at?: string | null;
+  merchant_response_timeout_seconds?: number | null;
   cancelled_by_label?: string | null;
   /** Merchant answer: was rider in uniform? (from order_rider_assignments) */
   merchant_rider_in_uniform?: boolean | null;

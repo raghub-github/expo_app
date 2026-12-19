@@ -71,6 +71,8 @@ import { useNotificationPermissionGate } from "@/context/NotificationPermissionG
 import { formatStoreActionSourceLabel } from "@/lib/storeActionSource";
 import { useNetworkStatus } from "@/context/NetworkStatusContext";
 import { useMerchantChromeDimmed } from "@/lib/merchantChromeDim";
+import { isStoreUnderReview } from "@/lib/merchantStoreEntry";
+import { openStoreReviewSheet } from "@/lib/storeReviewSheetBus";
 
 const DAY_KEYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 type DayKey = (typeof DAY_KEYS)[number];
@@ -1117,6 +1119,10 @@ export function MerchantCustomHeader() {
       });
       return;
     }
+    if (!isOnline && isStoreUnderReview(selectedStore)) {
+      openStoreReviewSheet();
+      return;
+    }
     if (!isOnline && cannotGoOnline) {
       setWarningModal({
         visible: true,
@@ -1848,16 +1854,16 @@ export function MerchantCustomHeader() {
                 <Text style={[styles.storeOnBody, styles.outsideHoursBodySecondary]}>
                   To open your store now, please update your Store Schedule first.
                 </Text>
-                <View style={styles.warningActions}>
+                <View style={styles.outsideHoursActions}>
                   <Pressable
                     onPress={closeWarningModal}
                     style={({ pressed }) => [
-                      styles.warningBtn,
+                      styles.outsideHoursBtn,
                       styles.warningBtnCancel,
                       pressed && styles.pressed,
                     ]}
                   >
-                    <Text style={styles.warningBtnCancelText}>Cancel</Text>
+                    <Text style={styles.outsideHoursBtnText}>Cancel</Text>
                   </Pressable>
                   <Pressable
                     onPress={() => {
@@ -1865,12 +1871,17 @@ export function MerchantCustomHeader() {
                       merchantNavPush("/(tabs)/profile/hours");
                     }}
                     style={({ pressed }) => [
-                      styles.warningBtn,
+                      styles.outsideHoursBtn,
                       styles.outsideHoursConfirmBtn,
                       pressed && styles.pressed,
                     ]}
                   >
-                    <Text style={styles.outsideHoursConfirmText} numberOfLines={1}>
+                    <Text
+                      style={styles.outsideHoursConfirmText}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.8}
+                    >
                       Go to Store Schedule
                     </Text>
                   </Pressable>
@@ -3008,19 +3019,40 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFBEB",
   },
   outsideHoursCard: {
-    maxWidth: 400,
+    maxWidth: 360,
+    paddingTop: 22,
+    paddingBottom: 20,
+    paddingHorizontal: 20,
   },
   outsideHoursBodySecondary: {
-    marginTop: 8,
+    marginTop: 4,
+    marginBottom: 18,
+  },
+  outsideHoursActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    width: "100%",
+  },
+  outsideHoursBtn: {
+    flex: 1,
+    height: 48,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 10,
+  },
+  outsideHoursBtnText: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: GatiMitraMerchant.textPrimary,
   },
   outsideHoursConfirmBtn: {
-    backgroundColor: "#D97706",
-    flex: 1.35,
-    minWidth: 168,
+    backgroundColor: "#E07A12",
   },
   outsideHoursConfirmText: {
-    fontSize: 14,
-    fontWeight: "600",
+    fontSize: 15,
+    fontWeight: "700",
     color: "#FFFFFF",
     textAlign: "center",
   },

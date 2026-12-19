@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import type { OrdersFoodRow } from "@/hooks/useFoodOrders";
 import { normalizeOrderItems, type NormalizedOrderLineItem } from "@/lib/orderLineItems";
-import { OrderHistoryItemDetailsModal } from "@/components/OrderHistoryItemDetailsModal";
+import { OrderItemDetailModal, type OrderLineItem } from "@/components/orders/OrderItemDetailModal";
 import { resolveMerchantCtm } from "@/lib/merchant-order-ctm";
 
 function historyStatusLabel(status: string) {
@@ -115,8 +115,7 @@ export function UserInsightsOrderDetailsSidesheet({
     otp_type?: string;
     verified_at?: string | null;
   } | null>(null);
-  const [itemDetailModal, setItemDetailModal] =
-    useState<NormalizedOrderLineItem | null>(null);
+  const [itemDetailModal, setItemDetailModal] = useState<OrderLineItem | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -500,10 +499,10 @@ export function UserInsightsOrderDetailsSidesheet({
         </div>
       </aside>
 
-      <OrderHistoryItemDetailsModal
+      <OrderItemDetailModal
         open={itemDetailModal != null}
         onClose={() => setItemDetailModal(null)}
-        lineItem={itemDetailModal}
+        item={itemDetailModal}
         storeId={storeId}
       />
     </div>,

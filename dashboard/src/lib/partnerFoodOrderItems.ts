@@ -209,7 +209,119 @@ export async function loadCoreDbItemsByOrderTextIds(
     }
     out.set(oid, raw);
   }
+  await attachMenuCategoryPaths(db, out);
   return out;
+}
+
+type CategoryPath = { category: string | null; subcategory: string | null };
+
+async function attachMenuCategoryPaths(
+  db: SupabaseClient,
+  out: Map<string, Record<string, unknown>[]>
+): Promise<void> {
+  try {
+    await attachMenuCategoryPathsInner(db, out);
+  } catch {
+    /* Category labels are display-only — never fail the order board. */
+  }
+}
+
+async function attachMenuCategoryPathsInner(
+  db: SupabaseClient,
+  out: Map<string, Record<string, unknown>[]>
+): Promise<void> {
+  const menuIds = new Set<number>();
+  for (const rows of out.values()) {
+    for (const raw of rows) {
+      const id = Number(raw.menu_item_id);
+      if (Number.isFinite(id) && id > 0) menuIds.add(id);
+    }
+  }
+  if (menuIds.size === 0) return;
+
+  const { data: menuRows } = await db
+    .from('merchant_menu_items')
+    .select('id, category_id')
+    .in('id', [...menuIds]);
+  if (!menuRows?.length) return;
+
+  const categoryIds = [
+    ...new Set(
+      menuRows
+        .map((r) => Number((r as { category_id?: number | null }).category_id))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    ),
+  ];
+  if (categoryIds.length === 0) return;
+
+  const { data: cats } = await db
+    .from('merchant_menu_categories')
+    .select('id, category_name, parent_category_id')
+    .in('id', categoryIds);
+  const catById = new Map<
+    number,
+    { category_name: string | null; parent_category_id: number | null }
+  >();
+  const parentIds = new Set<number>();
+  for (const c of cats ?? []) {
+    const row = c as {
+      id: number;
+      category_name?: string | null;
+      parent_category_id?: number | null;
+    };
+    const id = Number(row.id);
+    if (!Number.isFinite(id)) continue;
+    const parent =
+      row.parent_category_id != null && Number.isFinite(Number(row.parent_category_id))
+        ? Number(row.parent_category_id)
+        : null;
+    catById.set(id, {
+      category_name: row.category_name != null ? String(row.category_name).trim() || null : null,
+      parent_category_id: parent,
+    });
+    if (parent != null && parent > 0) parentIds.add(parent);
+  }
+
+  const parentNameById = new Map<number, string | null>();
+  if (parentIds.size > 0) {
+    const { data: parents } = await db
+      .from('merchant_menu_categories')
+      .select('id, category_name')
+      .in('id', [...parentIds]);
+    for (const p of parents ?? []) {
+      const row = p as { id: number; category_name?: string | null };
+      parentNameById.set(
+        Number(row.id),
+        row.category_name != null ? String(row.category_name).trim() || null : null
+      );
+    }
+  }
+
+  const pathByMenuId = new Map<number, CategoryPath>();
+  for (const m of menuRows) {
+    const row = m as { id: number; category_id?: number | null };
+    const menuId = Number(row.id);
+    const catId = row.category_id != null ? Number(row.category_id) : NaN;
+    const cat = Number.isFinite(catId) ? catById.get(catId) : undefined;
+    if (!cat) continue;
+    if (cat.parent_category_id != null) {
+      pathByMenuId.set(menuId, {
+        category: parentNameById.get(cat.parent_category_id) ?? null,
+        subcategory: cat.category_name,
+      });
+    } else {
+      pathByMenuId.set(menuId, { category: cat.category_name, subcategory: null });
+    }
+  }
+
+  for (const rows of out.values()) {
+    for (const raw of rows) {
+      const path = pathByMenuId.get(Number(raw.menu_item_id));
+      if (!path) continue;
+      if (path.category) raw.category_name = path.category;
+      raw.subcategory_name = path.subcategory;
+    }
+  }
 }
 
 export function resolvePartnerOrderItems(
@@ -268,6 +380,7 @@ export function resolvePartnerOrderItems(
           capturedAddonAmount: dbLine.capturedAddonAmount ?? it.capturedAddonAmount,
           hasCustomizations: dbLine.hasCustomizations ?? it.hasCustomizations,
           categoryName: dbLine.categoryName ?? it.categoryName,
+          subcategoryName: dbLine.subcategoryName ?? it.subcategoryName,
           vegNonveg: dbLine.vegNonveg ?? it.vegNonveg,
           menuItemId: dbLine.menuItemId ?? it.menuItemId,
           description: dbLine.description ?? it.description,

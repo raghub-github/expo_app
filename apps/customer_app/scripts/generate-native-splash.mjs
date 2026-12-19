@@ -1,7 +1,8 @@
 /**
  * Native launch splash matching Zomato's centered brand stack, with GatiMitra branding.
  *
- * Wordmark is "GatiMitra" (G and M capital). Hairline + a larger, uncrushed
+ * Wordmark is "GatiMitra" (G and M capital), set a little wider than the
+ * "CRAFTED FOR CONVENIENCE" tagline. Hairline + a larger, uncrushed
  * tagline sit under it so the slogan stays readable on the mint field.
  *
  * Renders Poppins Black from @expo-google-fonts/poppins so native → JS handoff
@@ -91,13 +92,13 @@ function brandStack(width, height, ttfPath) {
   const cx = width / 2;
   const family = ttfPath ? "PoppinsBlack" : "Arial Black, Arial, sans-serif";
   const titleY = Math.round(height * 0.5 + wordHeight * 0.28);
-  const wordmarkW = Math.round(titleSize * 5.35);
-  const lineW = Math.round(wordmarkW * 0.92);
+  // Slightly wider than the wordmark so the hairline still spans "GatiMitra".
+  const lineW = Math.round(titleSize * 5.42);
   const lineY = titleY + Math.round(titleSize * 0.28);
   const tagY = lineY + Math.round(tagSize * 2.15);
 
   return `
-  <text x="${cx}" y="${titleY}" text-anchor="middle" fill="#ffffff" font-size="${titleSize}" font-family="${escapeXml(family)}" font-weight="900" letter-spacing="-1">GatiMitra</text>
+  <text x="${cx}" y="${titleY}" text-anchor="middle" fill="#ffffff" font-size="${titleSize}" font-family="${escapeXml(family)}" font-weight="900" letter-spacing="8">GatiMitra</text>
   <rect x="${cx - lineW / 2}" y="${lineY}" width="${lineW}" height="4" rx="2" fill="#ffffff"/>
   <text x="${cx}" y="${tagY}" text-anchor="middle" fill="#ffffff" font-size="${tagSize}" font-family="${escapeXml(family)}" font-weight="700" letter-spacing="2.5">CRAFTED FOR CONVENIENCE</text>`;
 }

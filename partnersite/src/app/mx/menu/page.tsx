@@ -5,6 +5,68 @@ const ITEM_PLACEHOLDER_SVG = "data:image/svg+xml," + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none"><rect width="64" height="64" fill="#f3f4f6"/><path d="M32 18c-5 0-9 4-9 9s4 9 9 9 9-4 9-9-4-9-9-9zm0 14c-2.8 0-5-2.2-5-5s2.2-5 5-5 5 2.2 5 5-2.2 5-5 5z" fill="#d1d5db"/><path d="M20 38l4 12h16l4-12H20z" fill="#9ca3af"/><ellipse cx="32" cy="44" rx="12" ry="3" fill="#e5e7eb"/></svg>'
 );
 
+const descriptionClampStyle: React.CSSProperties = {
+  display: "-webkit-box",
+  WebkitBoxOrient: "vertical",
+  WebkitLineClamp: 2,
+  overflow: "hidden",
+};
+
+function ClampedMoreText({ text, className }: { text: string; className?: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const [overflow, setOverflow] = useState(text.trim().length > 90);
+  const fullRef = useRef<HTMLSpanElement>(null);
+  const clampRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const full = fullRef.current;
+    const clamp = clampRef.current;
+    if (!full || !clamp) return;
+    setOverflow(full.scrollHeight > clamp.clientHeight + 1);
+  }, [text]);
+
+  if (expanded) {
+    return (
+      <p className={className}>
+        {text}{" "}
+        <button
+          type="button"
+          className="font-semibold text-orange-600 hover:underline"
+          onClick={(e) => {
+            e.stopPropagation();
+            setExpanded(false);
+          }}
+        >
+          Less
+        </button>
+      </p>
+    );
+  }
+
+  return (
+    <p className={`relative ${className ?? ""}`}>
+      <span ref={fullRef} className="pointer-events-none invisible absolute inset-x-0 top-0" aria-hidden>
+        {text}
+      </span>
+      <span ref={clampRef} style={descriptionClampStyle}>
+        {text}
+      </span>
+      {overflow ? (
+        <button
+          type="button"
+          className="absolute right-0 bottom-0 bg-gradient-to-l from-white from-55% to-transparent pl-6 text-[11px] font-semibold leading-tight text-orange-600"
+          onClick={(e) => {
+            e.stopPropagation();
+            setExpanded(true);
+          }}
+        >
+          More
+        </button>
+      ) : null}
+    </p>
+  );
+}
+
 function isMenuItemLockedByPlan(item: { is_locked_by_plan?: boolean }): boolean {
   return item.is_locked_by_plan === true;
 }
@@ -5177,9 +5239,10 @@ function MenuContent() {
                         </label>
                       </div>
                       {item.item_description ? (
-                        <p className="mb-1.5 line-clamp-2 text-[11px] leading-tight text-gray-600">
-                          {item.item_description}
-                        </p>
+                        <ClampedMoreText
+                          text={item.item_description}
+                          className="mb-1.5 text-[11px] leading-tight text-gray-600"
+                        />
                       ) : null}
 
                       {/* Indicators for item properties (Under review lives in the card header only) */}
@@ -5339,9 +5402,10 @@ function MenuContent() {
                             </div>
                           ) : null}
                           {c.description ? (
-                            <p className="text-[11px] text-gray-600 line-clamp-2 mt-1 flex-grow leading-tight">
-                              {c.description}
-                            </p>
+                            <ClampedMoreText
+                              text={c.description}
+                              className="mt-1 text-[11px] leading-tight text-gray-600"
+                            />
                           ) : (
                             <div className="flex-grow" />
                           )}

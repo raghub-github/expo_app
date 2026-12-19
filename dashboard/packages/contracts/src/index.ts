@@ -104,6 +104,15 @@ export const RiderProfileSchema = z.object({
   approvalStatus: RiderApprovalStatusSchema,
   accountStatus: z.string(),
   onboardingStatus: z.string(),
+  teamLeader: z
+    .object({
+      id: z.number().int(),
+      name: z.string(),
+      mobile: z.string().nullable(),
+      email: z.string().nullable(),
+      city: z.string().nullable(),
+    })
+    .nullable(),
 });
 export type RiderProfile = z.infer<typeof RiderProfileSchema>;
 

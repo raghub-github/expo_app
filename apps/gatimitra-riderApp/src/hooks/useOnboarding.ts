@@ -293,19 +293,20 @@ export function useRiderStatus(
         vehicleOnboardingFlow?: "dl_rc" | "rental_ev" | "payment" | null;
         vehicleDocsSubmittedFor?: string | null;
         skippedOnboardingDocs?: string[];
+        areaManagerSkippedDocs?: string[];
         bankAccountOnboardingDone?: boolean;
         bankAccountOnboardingSkipped?: boolean;
       }>(`${API_BASE()}/v1/rider/${riderId}/status`, {
         headers: { authorization: `Bearer ${session.accessToken}` },
         // Keep cold-start splash short — gate falls back to cached status on timeout.
-        timeout: 6_000,
+        timeout: 20_000,
       });
     },
     enabled: !!riderId && !!session?.accessToken,
     staleTime: 30_000,
     refetchInterval: opts?.refetchInterval,
     refetchIntervalInBackground: false,
-    refetchOnMount: false,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
     // Cold-start splash must not wait through multi-minute timeout×retry chains when
     // the API/DB is wedged — fail fast and let the gate use cached onboarding status.

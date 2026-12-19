@@ -14,6 +14,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useSelectedStore } from "@/context/SelectedStoreContext";
 import { MerchantBootstrapScreen } from "@/components/MerchantBootstrapScreen";
 import { partnerHasPermission } from "@/lib/staffPermissions";
+import { StoreReviewStatusSheet } from "@/components/StoreReviewStatusSheet";
 
 const LABEL_FONT_SIZE = 12;
 
@@ -188,6 +189,7 @@ function MerchantTabsShell() {
       <OfflineContentOverlay />
       <FloatingPendingOrdersBar />
       <PersistentOrderPill />
+      <StoreReviewStatusSheet />
       </View>
   );
 }

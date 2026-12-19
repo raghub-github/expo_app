@@ -153,7 +153,7 @@ test("existing store item and category are flagged fill-missing, not create", ()
   assert.equal(parsedWorkbookHasErrors(parsed), false);
 });
 
-test("store-wide unique item name is fill-missing even in a different category", () => {
+test("same item name in a different category is a new item", () => {
   const parsed = parseMenuSheets(
     [
       {
@@ -175,8 +175,8 @@ test("store-wide unique item name is fill-missing even in a different category",
     }
   );
 
-  assert.equal(parsed.items[0]?.will_create, false);
-  assert.equal(parsed.items[0]?.existing_id, 44);
+  assert.equal(parsed.items[0]?.will_create, true);
+  assert.equal(parsed.items[0]?.existing_id, null);
   assert.equal(parsedWorkbookHasErrors(parsed), false);
 });
 

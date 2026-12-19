@@ -27,6 +27,7 @@ export async function GET(request: NextRequest) {
 
     const searchParams = request.nextUrl.searchParams;
     const status = searchParams.get("status") as "ACTIVE" | "INACTIVE" | "BLOCKED" | undefined;
+    const pendingOnboarding = searchParams.get("pendingOnboarding") === "1";
     const localityCode = searchParams.get("localityCode") ?? undefined;
     const search = searchParams.get("search") ?? undefined;
     const limit = Math.min(parseInt(searchParams.get("limit") ?? "20", 10), 100);
@@ -34,13 +35,13 @@ export async function GET(request: NextRequest) {
 
     const { items, nextCursor } = await listRidersByAreaManager({
       areaManagerId,
-      status,
+      status: pendingOnboarding ? undefined : status,
+      pendingOnboarding,
       localityCode,
       search,
       limit,
       cursor,
     });
-
     return NextResponse.json({
       success: true,
       data: { items, nextCursor },

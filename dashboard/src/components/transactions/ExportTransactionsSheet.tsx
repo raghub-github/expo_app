@@ -6,6 +6,10 @@ import * as XLSX from "xlsx";
 import type { WorkBook } from "xlsx";
 import { useToast } from "@/context/ToastContext";
 import { fetchJsonWithTimeout } from "@/lib/fetch-json-with-timeout";
+import {
+  ALL_TRANSACTION_STATUSES,
+  transactionStatusLabel,
+} from "@/lib/permissions/transaction-access-statuses";
 
 export interface TransactionsExportSeed {
   app: "all" | "customer" | "merchant" | "rider";
@@ -145,10 +149,7 @@ const ORDER_STATUSES = [
   "PAYMENT DONE", "ACCEPTED", "DESPATCH READY", "DESPATCHED", "BULK",
   "DELIVERED", "CANCELLED", "FAILED", "REJECTED",
 ];
-const PAYMENT_STATUSES = [
-  "created", "pending", "paid", "captured_unfinalized", "failed",
-  "reconciliation_required", "refund_pending", "refunded", "refund_failed", "cancelled",
-];
+const PAYMENT_STATUSES = ALL_TRANSACTION_STATUSES;
 const PAYMENT_MODES = [
   "upi",
   "upi_qr",
@@ -266,11 +267,16 @@ export function ExportTransactionsSheet({
   isOpen,
   onClose,
   seed,
+  allowedStatuses,
 }: {
   isOpen: boolean;
   onClose: () => void;
   seed: TransactionsExportSeed;
+  allowedStatuses?: string[];
 }) {
+  const paymentStatusOptions = (allowedStatuses ?? PAYMENT_STATUSES).filter((status) =>
+    PAYMENT_STATUSES.includes(status)
+  );
   const { toast } = useToast();
   const [mounted, setMounted] = useState(false);
   const [entered, setEntered] = useState(false);
@@ -313,8 +319,9 @@ export function ExportTransactionsSheet({
     setDateTo(seed.dateTo || "");
     setOrderStatusMode("all");
     setOrderStatuses([]);
-    setPaymentStatusMode(seed.status ? "specific" : "all");
-    setPaymentStatuses(seed.status ? [seed.status] : []);
+    const seedStatus = seed.status && paymentStatusOptions.includes(seed.status) ? seed.status : "";
+    setPaymentStatusMode(seedStatus ? "specific" : "all");
+    setPaymentStatuses(seedStatus ? [seedStatus] : []);
     setModeMode(seed.mode ? "specific" : "all");
     setModes(seed.mode ? [seed.mode] : []);
     setAppMode(seed.app !== "all" ? "specific" : "all");
@@ -363,7 +370,12 @@ export function ExportTransactionsSheet({
       toast("Select at least one order status, or choose All.", "error");
       return;
     }
-    if (paymentStatusMode === "specific" && paymentStatuses.length === 0) {
+    if (paymentStatusOptions.length === 0) {
+      toast("No payment statuses are available to export.", "error");
+      return;
+    }
+    const selectedPaymentStatuses = paymentStatuses.filter((status) => paymentStatusOptions.includes(status));
+    if (paymentStatusMode === "specific" && selectedPaymentStatuses.length === 0) {
       toast("Select at least one payment status, or choose All.", "error");
       return;
     }
@@ -398,7 +410,12 @@ export function ExportTransactionsSheet({
           dateFrom,
           dateTo,
           orderStatuses: orderStatusMode === "specific" ? orderStatuses : [],
-          paymentStatuses: paymentStatusMode === "specific" ? paymentStatuses : [],
+          paymentStatuses:
+            paymentStatusMode === "specific"
+              ? selectedPaymentStatuses
+              : paymentStatusOptions.length === PAYMENT_STATUSES.length
+                ? []
+                : paymentStatusOptions,
           paymentModes: modeMode === "specific" ? modes : [],
           services: serviceMode === "specific" ? services : [],
           delivery: deliveryMode === "specific" ? delivery : [],
@@ -532,7 +549,7 @@ export function ExportTransactionsSheet({
 
                 <ScopeCard title="Payment status" mode={paymentStatusMode} onMode={setPaymentStatusMode} allLabel="All payment statuses">
                   <CheckList
-                    options={PAYMENT_STATUSES.map((s) => ({ value: s, label: s.replace(/_/g, " ") }))}
+                    options={paymentStatusOptions.map((s) => ({ value: s, label: transactionStatusLabel(s) }))}
                     selected={paymentStatuses}
                     onToggle={(v) => toggleValue(paymentStatuses, v, setPaymentStatuses)}
                   />

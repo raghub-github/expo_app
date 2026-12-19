@@ -5,7 +5,12 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Download, Loader2 } from "lucide-react";
 import { ExportTransactionsSheet } from "@/components/transactions/ExportTransactionsSheet";
-import { usePermissions } from "@/hooks/usePermissions";
+import { usePermission } from "@/hooks/usePermission";
+import {
+  ALL_TRANSACTION_STATUSES,
+  statusesFromAccessGroups,
+  transactionStatusLabel,
+} from "@/lib/permissions/transaction-access-statuses";
 import { fetchJsonWithTimeout } from "@/lib/fetch-json-with-timeout";
 import { useAppSearchParams } from "@/hooks/useAppSearchParams";
 import { useRouter } from "next/navigation";
@@ -86,10 +91,7 @@ const SERVICE_OPTIONS: Record<string, { value: string; label: string }[]> = {
   ],
 };
 
-const STATUS_OPTIONS = [
-  "created", "pending", "paid", "captured_unfinalized", "failed",
-  "reconciliation_required", "refund_pending", "refunded", "refund_failed", "cancelled",
-];
+const STATUS_OPTIONS = ALL_TRANSACTION_STATUSES;
 
 const STATUS_STYLE: Record<string, string> = {
   paid: "bg-emerald-50 text-emerald-800",
@@ -181,7 +183,7 @@ function useDebounced<T>(value: T, ms = 400): T {
 
 /* ----------------------------- component ----------------------------- */
 export function TransactionsClient() {
-  const { isSuperAdmin } = usePermissions();
+  const { isSuperAdmin, loading: permissionsLoading, dashboardAccess } = usePermission();
   const router = useRouter();
   const searchParams = useAppSearchParams();
   const urlQ = (searchParams.get("q") ?? "").trim();
@@ -204,6 +206,20 @@ export function TransactionsClient() {
 
   useEffect(() => { setService(""); }, [app]);
   useEffect(() => { setPage(1); }, [app, service, status, mode, dateFrom, dateTo, amountMin, amountMax, q, pageSize]);
+
+  const allowedStatuses = useMemo(() => {
+    if (permissionsLoading) return [] as string[];
+    if (isSuperAdmin) return [...STATUS_OPTIONS];
+    const groups = (dashboardAccess?.accessPoints ?? [])
+      .filter((point) => point.isActive && point.dashboardType === "TRANSACTION")
+      .map((point) => point.accessPointGroup);
+    return statusesFromAccessGroups(groups);
+  }, [permissionsLoading, isSuperAdmin, dashboardAccess?.accessPoints]);
+
+  useEffect(() => {
+    if (permissionsLoading) return;
+    if (status && !allowedStatuses.includes(status)) setStatus("");
+  }, [permissionsLoading, status, allowedStatuses]);
 
   const serviceOptions = SERVICE_OPTIONS[app] ?? [];
 
@@ -327,9 +343,9 @@ export function TransactionsClient() {
             aria-label="Status"
           >
             <option value="">All statuses</option>
-            {STATUS_OPTIONS.map((s) => (
+            {allowedStatuses.map((s) => (
               <option key={s} value={s}>
-                {s.replace(/_/g, " ")}
+                {transactionStatusLabel(s)}
               </option>
             ))}
           </select>
@@ -385,16 +401,15 @@ export function TransactionsClient() {
             >
               Reset
             </button>
-            {isSuperAdmin ? (
-              <button
-                type="button"
-                onClick={() => setExportOpen(true)}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-[#121212]/12 bg-white px-3 text-xs font-semibold text-[#121212] hover:bg-[#F7F7F7]"
-              >
-                <Download className="h-3.5 w-3.5" aria-hidden />
-                Export
-              </button>
-            ) : null}
+            <button
+              type="button"
+              onClick={() => setExportOpen(true)}
+              disabled={allowedStatuses.length === 0}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-[#121212]/12 bg-white px-3 text-xs font-semibold text-[#121212] hover:bg-[#F7F7F7] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden />
+              Export
+            </button>
             <button
               type="button"
               onClick={() => void runManualRefresh()}
@@ -465,7 +480,9 @@ export function TransactionsClient() {
             ) : rows.length === 0 ? (
               <tr>
                 <td colSpan={9} className="px-3 py-12 text-center text-sm text-[#121212]/45">
-                  No transactions match these filters.
+                  {!permissionsLoading && allowedStatuses.length === 0
+                    ? "No transaction statuses are assigned to this account."
+                    : "No transactions match these filters."}
                 </td>
               </tr>
             ) : (
@@ -593,9 +610,12 @@ export function TransactionsClient() {
       </div>
 
       {selectedUid && <DetailDrawer uid={selectedUid} onClose={() => setSelectedUid(null)} />}
-      {isSuperAdmin ? (
-        <ExportTransactionsSheet isOpen={exportOpen} onClose={() => setExportOpen(false)} seed={exportSeed} />
-      ) : null}
+      <ExportTransactionsSheet
+        isOpen={exportOpen}
+        onClose={() => setExportOpen(false)}
+        seed={exportSeed}
+        allowedStatuses={allowedStatuses}
+      />
     </div>
   );
 }

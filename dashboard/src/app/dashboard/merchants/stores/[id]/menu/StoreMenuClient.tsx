@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef, useCallback, useMemo, type SetStateAction } from "react";
+import { useEffect, useState, useRef, useCallback, useMemo, type CSSProperties, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { getQueryClient } from "@/lib/react-query";
 import { useStoreMenuQuery } from "@/hooks/queries/useMerchantStoreQueries";
@@ -28,8 +28,6 @@ import {
   X,
   Upload,
   Package,
-  ChevronLeft,
-  ChevronRight,
   ChevronDown,
   ChevronUp,
   FileText,
@@ -257,6 +255,68 @@ function normalizeItem(
   };
 }
 
+const descriptionClampStyle: CSSProperties = {
+  display: "-webkit-box",
+  WebkitBoxOrient: "vertical",
+  WebkitLineClamp: 2,
+  overflow: "hidden",
+};
+
+function ClampedMoreText({ text, className }: { text: string; className?: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const [overflow, setOverflow] = useState(text.trim().length > 90);
+  const fullRef = useRef<HTMLSpanElement>(null);
+  const clampRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const full = fullRef.current;
+    const clamp = clampRef.current;
+    if (!full || !clamp) return;
+    setOverflow(full.scrollHeight > clamp.clientHeight + 1);
+  }, [text]);
+
+  if (expanded) {
+    return (
+      <p className={className}>
+        {text}{" "}
+        <button
+          type="button"
+          className="font-semibold text-orange-600 hover:underline"
+          onClick={(e) => {
+            e.stopPropagation();
+            setExpanded(false);
+          }}
+        >
+          Less
+        </button>
+      </p>
+    );
+  }
+
+  return (
+    <p className={`relative ${className ?? ""}`}>
+      <span ref={fullRef} className="pointer-events-none invisible absolute inset-x-0 top-0" aria-hidden>
+        {text}
+      </span>
+      <span ref={clampRef} style={descriptionClampStyle}>
+        {text}
+      </span>
+      {overflow ? (
+        <button
+          type="button"
+          className="absolute right-0 bottom-0 bg-gradient-to-l from-white from-55% to-transparent pl-6 text-[11px] font-semibold leading-tight text-orange-600"
+          onClick={(e) => {
+            e.stopPropagation();
+            setExpanded(true);
+          }}
+        >
+          More
+        </button>
+      ) : null}
+    </p>
+  );
+}
+
 export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
   const { toast } = useToast();
   const queryClient = getQueryClient();
@@ -377,6 +437,9 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
       setParentCategoryIdInForm(null);
       setEditingCategoryId(null);
       setCategoryCuisineInput("");
+      setCategoryCuisineSearch("");
+      setPendingCategoryCuisineName("");
+      setCategoryCuisineListOpen(false);
       setShowCategoryModal(true);
       return;
     }
@@ -607,6 +670,10 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
   const [editingCategoryId, setEditingCategoryId] = useState<number | null>(null);
   const [categoryError, setCategoryError] = useState<string | null>(null);
   const [categoryCuisineInput, setCategoryCuisineInput] = useState("");
+  const [categoryCuisineSearch, setCategoryCuisineSearch] = useState("");
+  const [pendingCategoryCuisineName, setPendingCategoryCuisineName] = useState("");
+  const [categoryCuisineListOpen, setCategoryCuisineListOpen] = useState(false);
+  const categoryCuisinePickerRef = useRef<HTMLDivElement>(null);
   const [categorySuggestionsOpen, setCategorySuggestionsOpen] = useState(false);
   const [categoryPeerSuggestions, setCategoryPeerSuggestions] = useState<string[]>([]);
   const [categoryPeerSuggestionsLoading, setCategoryPeerSuggestionsLoading] = useState(false);
@@ -649,6 +716,9 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
   const isGroceryItemForm = itemFormVariant === "grocery";
 
   const [cuisineOptions, setCuisineOptions] = useState<
+    Array<{ id: number; name: string; is_system_defined: boolean }>
+  >([]);
+  const [cuisineCatalog, setCuisineCatalog] = useState<
     Array<{ id: number; name: string; is_system_defined: boolean }>
   >([]);
 
@@ -822,13 +892,17 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
       const j = (await res.json().catch(() => ({}))) as {
         success?: boolean;
         cuisines?: unknown;
+        catalog?: unknown;
       };
       if (!res.ok || j.success === false) {
         setCuisineOptions([]);
+        setCuisineCatalog([]);
         return;
       }
       const linked = parseCuisineRows(Array.isArray(j.cuisines) ? j.cuisines : []);
+      const catalog = parseCuisineRows(Array.isArray(j.catalog) ? j.catalog : []);
       setCuisineOptions(linked);
+      setCuisineCatalog(catalog);
       setCategoryUiConfig((prev) =>
         prev?.limits
           ? { ...prev, limits: { ...prev.limits, current_custom_cuisine_count: linked.length } }
@@ -836,6 +910,7 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
       );
     } catch {
       setCuisineOptions([]);
+      setCuisineCatalog([]);
     }
   }, [storeId]);
 
@@ -852,12 +927,41 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
   const showCuisinePicker =
     Boolean(categoryUiConfig?.cuisine_field.visible) && parentCategoryIdInForm == null;
 
+  useEffect(() => {
+    if (!categoryCuisineListOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const root = categoryCuisinePickerRef.current;
+      if (root && event.target instanceof Node && root.contains(event.target)) return;
+      setCategoryCuisineListOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setCategoryCuisineListOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [categoryCuisineListOpen]);
+
   const selectedCuisineForCategory = useMemo(() => {
     const cid = categoryForm.cuisine_id;
     if (cid == null || Number.isNaN(Number(cid))) return null;
-    return cuisineOptions.find((c) => c.id === Number(cid)) ?? null;
-  }, [categoryForm.cuisine_id, cuisineOptions]);
-  const cuisineChipLabel = selectedCuisineForCategory?.name ?? null;
+    return (
+      cuisineOptions.find((c) => c.id === Number(cid)) ??
+      cuisineCatalog.find((c) => c.id === Number(cid)) ??
+      null
+    );
+  }, [categoryForm.cuisine_id, cuisineOptions, cuisineCatalog]);
+  const cuisineChipLabel =
+    selectedCuisineForCategory?.name ??
+    (pendingCategoryCuisineName.trim() ||
+      (categoryForm.cuisine_id != null && categoryCuisineInput.trim() ? categoryCuisineInput.trim() : null));
+  const selectedCuisineIsNewToStore =
+    pendingCategoryCuisineName.trim().length > 0 ||
+    (categoryForm.cuisine_id != null &&
+      !cuisineOptions.some((c) => c.id === Number(categoryForm.cuisine_id)));
 
   const resolveCuisineIdFromPicker = useCallback(
     (typedRaw: string, currentId?: number | null): number | undefined => {
@@ -2230,6 +2334,9 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
     setParentCategoryIdInForm(null);
     setEditingCategoryId(null);
     setCategoryCuisineInput("");
+    setCategoryCuisineSearch("");
+    setPendingCategoryCuisineName("");
+    setCategoryCuisineListOpen(false);
     setShowCategoryModal(true);
   };
   const openAddSubcategory = (parent: MenuCategory) => {
@@ -2245,6 +2352,9 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
     setParentCategoryIdInForm(parent.id);
     setEditingCategoryId(null);
     setCategoryCuisineInput("");
+    setCategoryCuisineSearch("");
+    setPendingCategoryCuisineName("");
+    setCategoryCuisineListOpen(false);
     setShowCategoryModal(true);
   };
   const openEditCategory = (cat: MenuCategory) => {
@@ -2263,6 +2373,9 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
         ? (cuisineOptions.find((c) => c.id === Number(cat.cuisine_id))?.name ?? "")
         : ""
     );
+    setCategoryCuisineSearch("");
+    setPendingCategoryCuisineName("");
+    setCategoryCuisineListOpen(false);
     setShowCategoryModal(true);
     setShowManageCategoriesModal(false);
   };
@@ -2280,27 +2393,84 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
     }
     setCategoryLoading(true);
     try {
-      let resolvedCuisineId: number | undefined =
-        showCuisinePicker
-          ? resolveCuisineIdFromPicker(categoryCuisineInput, categoryForm.cuisine_id)
-          : undefined;
-      if (showCuisinePicker && !resolvedCuisineId && categoryCuisineInput.trim()) {
-        // Last resort: resolve / link via API (custom_name + master prefix match).
+      const cuisineApiError = (body: { message?: unknown; error?: unknown }, fallback: string) =>
+        (typeof body?.message === "string" && body.message.trim()) ||
+        (typeof body?.error === "string" && body.error) ||
+        fallback;
+
+      const linkCatalogCuisine = async (cuisineId: number) => {
+        const linkRes = await fetch(`/api/merchant/stores/${storeId}/menu/cuisines/link`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ cuisine_id: cuisineId }),
+        });
+        const linkedBody = (await linkRes.json().catch(() => ({}))) as {
+          success?: boolean;
+          message?: string;
+          error?: string;
+        };
+        if (!linkRes.ok || linkedBody?.success === false) {
+          throw new Error(cuisineApiError(linkedBody, "Could not add this cuisine to the store"));
+        }
+      };
+
+      const createStoreCuisine = async (cuisineName: string) => {
         const createCuisineRes = await fetch(`/api/merchant/stores/${storeId}/menu/cuisines`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: categoryCuisineInput.trim() }),
+          credentials: "include",
+          body: JSON.stringify({ name: cuisineName }),
         });
-        const created = await createCuisineRes.json().catch(() => ({}));
+        const created = (await createCuisineRes.json().catch(() => ({}))) as {
+          success?: boolean;
+          id?: number;
+          message?: string;
+          error?: string;
+        };
         if (!createCuisineRes.ok || created?.success === false || !created?.id) {
-          throw new Error(
-            (typeof created?.message === "string" && created.message) ||
-              (typeof created?.error === "string" && created.error) ||
-              "Pick a cuisine from the list linked to this store"
-          );
+          throw new Error(cuisineApiError(created, "Could not add this cuisine to the store"));
         }
-        resolvedCuisineId = Number(created.id);
-        await loadStoreCuisines();
+        return Number(created.id);
+      };
+
+      let resolvedCuisineId: number | undefined;
+      if (showCuisinePicker) {
+        const selectedId =
+          categoryForm.cuisine_id != null && !Number.isNaN(Number(categoryForm.cuisine_id))
+            ? Number(categoryForm.cuisine_id)
+            : null;
+        const linkedSelected =
+          selectedId != null && cuisineOptions.some((c) => c.id === selectedId) ? selectedId : null;
+        const catalogSelected =
+          selectedId != null && cuisineCatalog.some((c) => c.id === selectedId) ? selectedId : null;
+        const typedName = pendingCategoryCuisineName.trim();
+
+        if (linkedSelected != null) {
+          resolvedCuisineId = linkedSelected;
+        } else if (catalogSelected != null) {
+          await linkCatalogCuisine(catalogSelected);
+          resolvedCuisineId = catalogSelected;
+          await loadStoreCuisines();
+        } else if (selectedId != null && categoryModalMode === "edit") {
+          resolvedCuisineId = selectedId;
+        } else if (typedName) {
+          const typedLower = typedName.toLowerCase();
+          const linkedMatch = cuisineOptions.find((c) => c.name.trim().toLowerCase() === typedLower);
+          const catalogMatch = cuisineCatalog.find((c) => c.name.trim().toLowerCase() === typedLower);
+          if (linkedMatch) {
+            resolvedCuisineId = linkedMatch.id;
+          } else if (catalogMatch) {
+            await linkCatalogCuisine(catalogMatch.id);
+            resolvedCuisineId = catalogMatch.id;
+            await loadStoreCuisines();
+          } else {
+            resolvedCuisineId = await createStoreCuisine(typedName);
+            await loadStoreCuisines();
+          }
+        } else {
+          resolvedCuisineId = resolveCuisineIdFromPicker(categoryCuisineInput, categoryForm.cuisine_id);
+        }
       }
       if (showCuisinePicker && categoryUiConfig?.cuisine_field.required_for_root && !resolvedCuisineId) {
         setCategoryError("Select a cuisine from the list");
@@ -2347,9 +2517,13 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
         requestMethod: method,
       });
       await refreshMenu();
+      await loadStoreCuisines();
       setShowCategoryModal(false);
       setCategoryForm({ category_name: "", is_active: true });
       setCategoryCuisineInput("");
+      setCategoryCuisineSearch("");
+      setPendingCategoryCuisineName("");
+      setCategoryCuisineListOpen(false);
       setEditingCategoryId(null);
       setParentCategoryIdInForm(null);
       setShowManageCategoriesModal(false);
@@ -2688,8 +2862,8 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 sm:px-4 lg:px-6 py-3">
-          <div className="flex-1 max-w-sm min-w-0 order-2 sm:order-1">
+        <div className="flex min-w-0 flex-nowrap items-center gap-2 px-3 sm:px-4 lg:px-6 py-3">
+          <div className="w-[220px] shrink-0">
             <input
               type="text"
               placeholder="Search menu items..."
@@ -2698,7 +2872,7 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
               onChange={(e) => setSearchTerm(e.target.value)}
             />
           </div>
-          <div className="flex-1 min-w-0 order-1 sm:order-2 flex items-center gap-1 overflow-hidden">
+          <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1">
             <div className="flex-shrink-0 rounded-md text-xs font-medium whitespace-nowrap bg-orange-500 text-white shadow-sm ring-1 ring-orange-200">
               <select
                 className="bg-transparent px-3 py-1.5 outline-none text-white cursor-pointer"
@@ -2729,60 +2903,30 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
                 ? `All Categories (${allCategoriesCount})`
                 : `All Sub-Categories (${allSubcategoryCount})`}
             </button>
-            <div className="flex-1 min-w-0 flex items-center gap-0.5 overflow-hidden">
-              {categoriesForPills.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => categoryScrollRef.current?.scrollBy({ left: -200, behavior: "smooth" })}
-                  className="flex-shrink-0 p-1.5 rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-700"
-                  aria-label="Previous categories"
-                >
-                  <ChevronLeft size={18} />
-                </button>
-              )}
-              <div
-                ref={categoryScrollRef}
-                className="flex-1 min-w-0 overflow-x-auto overflow-y-hidden scrollbar-hide scroll-smooth touch-pan-x py-0.5"
-              >
-                <div className="flex items-center gap-1.5 flex-nowrap">
-                  {categoriesForPills.map((category) => (
-                    <button
-                      key={category.id}
-                      type="button"
-                      onClick={() => setSelectedCategoryId(category.id)}
-                      className={`flex-shrink-0 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap max-w-[200px] ${
-                        selectedCategoryId === category.id ? menuCategoryChipActive : menuCategoryChipIdle
-                      }`}
-                      title={
-                        categoryPillMode === "sub-category" && category.parent_category_id
-                          ? `${categories.find((c) => c.id === category.parent_category_id)?.category_name ?? ""} / ${category.category_name} (${categoryItemCounts.get(category.id) ?? 0})`
-                          : `${category.category_name} (${categoryItemCounts.get(category.id) ?? 0})`
-                      }
-                    >
-                      <span className="inline-flex items-center gap-1">
-                        <span className="truncate max-w-[140px]">
-                          {categoryPillMode === "sub-category" && category.parent_category_id
-                            ? `${categories.find((c) => c.id === category.parent_category_id)?.category_name ?? ""} / ${category.category_name}`
-                            : category.category_name}
-                        </span>
-                        <span className="tabular-nums shrink-0 opacity-90">
-                          ({categoryItemCounts.get(category.id) ?? 0})
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {categoriesForPills.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => categoryScrollRef.current?.scrollBy({ left: 200, behavior: "smooth" })}
-                  className="flex-shrink-0 p-1.5 rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-700"
-                  aria-label="Next categories"
-                >
-                  <ChevronRight size={18} />
-                </button>
-              )}
+            <div
+              ref={categoryScrollRef}
+              className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5 scrollbar-hide"
+            >
+              {categoriesForPills.map((category) => {
+                const label =
+                  categoryPillMode === "sub-category" && category.parent_category_id
+                    ? `${categories.find((c) => c.id === category.parent_category_id)?.category_name ?? ""} / ${category.category_name}`
+                    : category.category_name;
+                const count = categoryItemCounts.get(category.id) ?? 0;
+                return (
+                  <button
+                    key={category.id}
+                    type="button"
+                    onClick={() => setSelectedCategoryId(category.id)}
+                    className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-md text-xs font-medium ${
+                      selectedCategoryId === category.id ? menuCategoryChipActive : menuCategoryChipIdle
+                    }`}
+                    title={`${label} (${count})`}
+                  >
+                    {label} ({count})
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -3213,9 +3357,10 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
                           <MenuItemPriceRow item={item} />
                         </div>
                         {item.item_description ? (
-                          <p className="mb-1.5 line-clamp-2 flex-grow text-[11px] leading-tight text-gray-600">
-                            {item.item_description}
-                          </p>
+                          <ClampedMoreText
+                            text={item.item_description}
+                            className="mb-1.5 text-[11px] leading-tight text-gray-600"
+                          />
                         ) : null}
                         <div className="mb-1.5 flex flex-wrap gap-1">
                           {item.is_popular && (
@@ -4308,6 +4453,10 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
                     onClick={() => {
                       setShowCategoryModal(false);
                       setCategoryForm({ category_name: "", is_active: true });
+                      setCategoryCuisineInput("");
+                      setCategoryCuisineSearch("");
+                      setPendingCategoryCuisineName("");
+                      setCategoryCuisineListOpen(false);
                       setEditingCategoryId(null);
                       setParentCategoryIdInForm(null);
                     }}
@@ -4338,52 +4487,126 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
                       ) : null;
                     })()}
                   {showCuisinePicker && (
-                    <div>
+                    <div ref={categoryCuisinePickerRef}>
                       <label className="block text-sm font-medium text-gray-700 mb-1">Cuisine</label>
-                      <select
-                        value={
-                          categoryForm.cuisine_id != null && !Number.isNaN(Number(categoryForm.cuisine_id))
-                            ? String(categoryForm.cuisine_id)
-                            : ""
-                        }
+                      <input
+                        type="text"
+                        value={categoryCuisineSearch}
                         onChange={(e) => {
-                          const raw = e.target.value;
-                          if (!raw) {
-                            setCategoryCuisineInput("");
-                            setCategoryForm((prev) => ({ ...prev, cuisine_id: undefined }));
-                            return;
-                          }
-                          const id = Number(raw);
-                          const opt = cuisineOptions.find((c) => c.id === id);
-                          setCategoryCuisineInput(opt?.name ?? "");
-                          setCategoryForm((prev) => ({ ...prev, cuisine_id: id }));
+                          setCategoryCuisineSearch(e.target.value.slice(0, 60));
+                          setCategoryCuisineListOpen(true);
                         }}
+                        onFocus={() => setCategoryCuisineListOpen(true)}
+                        placeholder="Search or add a cuisine"
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900 focus:border-orange-400 focus:ring-1 focus:ring-orange-100 bg-white"
                         aria-label="Cuisine"
-                      >
-                        <option value="">Select Cuisine</option>
-                        {cuisineOptions.map((c) => (
-                          <option key={`cuisine-${c.id}`} value={String(c.id)}>
-                            {c.name}
-                          </option>
-                        ))}
-                        {categoryForm.cuisine_id != null &&
-                          !cuisineOptions.some((c) => c.id === Number(categoryForm.cuisine_id)) && (
-                            <option value={String(categoryForm.cuisine_id)}>
-                              {categoryCuisineInput.trim() || `Cuisine #${categoryForm.cuisine_id}`}
-                            </option>
-                          )}
-                      </select>
+                        autoComplete="off"
+                      />
+                      {categoryCuisineListOpen && (
+                        <div className="mt-1 max-h-44 overflow-y-auto bg-white border border-gray-200 rounded-lg shadow-sm">
+                          {(() => {
+                            const q = categoryCuisineSearch.trim().toLowerCase();
+                            const linkedShown = cuisineOptions.filter(
+                              (c) => !q || c.name.toLowerCase().includes(q)
+                            );
+                            const catalogShown = cuisineCatalog.filter(
+                              (c) => !q || c.name.toLowerCase().includes(q)
+                            );
+                            const exactMatch =
+                              q.length > 0 &&
+                              [...cuisineOptions, ...cuisineCatalog].some(
+                                (c) => c.name.trim().toLowerCase() === q
+                              );
+                            const pickCuisine = (id: number, name: string) => {
+                              setCategoryCuisineInput(name);
+                              setPendingCategoryCuisineName("");
+                              setCategoryForm((prev) => ({ ...prev, cuisine_id: id }));
+                              setCategoryCuisineSearch("");
+                              setCategoryCuisineListOpen(false);
+                            };
+                            return (
+                              <>
+                                {linkedShown.length > 0 && (
+                                  <p className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                                    On this store
+                                  </p>
+                                )}
+                                {linkedShown.map((c) => (
+                                  <button
+                                    key={`store-cuisine-${c.id}`}
+                                    type="button"
+                                    className={`w-full text-left px-3 py-2 text-sm hover:bg-orange-50 ${
+                                      categoryForm.cuisine_id === c.id
+                                        ? "bg-orange-50 text-gray-900 font-medium"
+                                        : "text-gray-800"
+                                    }`}
+                                    onClick={() => pickCuisine(c.id, c.name)}
+                                  >
+                                    {c.name}
+                                  </button>
+                                ))}
+                                {catalogShown.length > 0 && (
+                                  <p className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                                    Add to this store
+                                  </p>
+                                )}
+                                {catalogShown.map((c) => (
+                                  <button
+                                    key={`catalog-cuisine-${c.id}`}
+                                    type="button"
+                                    className={`w-full text-left px-3 py-2 text-sm hover:bg-orange-50 ${
+                                      categoryForm.cuisine_id === c.id
+                                        ? "bg-orange-50 text-gray-900 font-medium"
+                                        : "text-gray-800"
+                                    }`}
+                                    onClick={() => pickCuisine(c.id, c.name)}
+                                  >
+                                    <span>{c.name}</span>
+                                    <span className="ml-2 text-xs text-orange-600">Add to store</span>
+                                  </button>
+                                ))}
+                                {linkedShown.length === 0 && catalogShown.length === 0 && !q && (
+                                  <p className="px-3 py-2 text-sm text-gray-500">
+                                    No cuisines yet. Type a name to add one to this store.
+                                  </p>
+                                )}
+                                {q.length > 0 && !exactMatch && (
+                                  <button
+                                    type="button"
+                                    className="w-full text-left px-3 py-2 text-sm text-orange-600 font-medium hover:bg-orange-50 border-t border-gray-100"
+                                    onClick={() => {
+                                      const name = categoryCuisineSearch.trim().slice(0, 60);
+                                      if (!name) return;
+                                      setPendingCategoryCuisineName(name);
+                                      setCategoryCuisineInput(name);
+                                      setCategoryForm((prev) => ({ ...prev, cuisine_id: undefined }));
+                                      setCategoryCuisineSearch("");
+                                      setCategoryCuisineListOpen(false);
+                                    }}
+                                  >
+                                    Add &quot;{categoryCuisineSearch.trim()}&quot; to this store
+                                  </button>
+                                )}
+                              </>
+                            );
+                          })()}
+                        </div>
+                      )}
                       {cuisineChipLabel != null && (
                         <div className="mt-2 flex flex-wrap items-center gap-2">
                           <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 border border-orange-200 px-2 py-0.5 text-xs text-gray-900">
                             {cuisineChipLabel}
+                            {selectedCuisineIsNewToStore ? (
+                              <span className="text-[10px] text-orange-700">will be added to store</span>
+                            ) : null}
                             <button
                               type="button"
                               className="text-red-600 hover:text-red-800 font-bold"
                               title="Remove selected cuisine"
                               onClick={() => {
                                 setCategoryCuisineInput("");
+                                setPendingCategoryCuisineName("");
+                                setCategoryCuisineSearch("");
                                 setCategoryForm((f) => ({
                                   ...f,
                                   cuisine_id: undefined,
@@ -4556,6 +4779,9 @@ export function StoreMenuClient({ storeId: storeIdProp }: { storeId: string }) {
                       setShowCategoryModal(false);
                       setCategoryForm({ category_name: "", is_active: true });
                       setCategoryCuisineInput("");
+                      setCategoryCuisineSearch("");
+                      setPendingCategoryCuisineName("");
+                      setCategoryCuisineListOpen(false);
                       setEditingCategoryId(null);
                       setParentCategoryIdInForm(null);
                     }}

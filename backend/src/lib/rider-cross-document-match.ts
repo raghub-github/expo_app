@@ -59,11 +59,33 @@ export function nameOverlapScore(a: string | null | undefined, b: string | null 
   return union > 0 ? intersection / union : 0;
 }
 
+function maskedPersonNameFits(masked: string, full: string): boolean {
+  if (!masked.includes("*")) return false;
+  const left = masked.trim().toUpperCase().replace(/\s+/g, " ").split(" ");
+  const right = full.trim().toUpperCase().replace(/\s+/g, " ").split(" ");
+  if (left.length !== right.length) return false;
+  return left.every((part, index) => {
+    const target = right[index] ?? "";
+    if (part.length !== target.length) return false;
+    for (let i = 0; i < part.length; i += 1) {
+      if (part[i] !== "*" && part[i] !== target[i]) return false;
+    }
+    return true;
+  });
+}
+
 export function namesMatch(
   a: string | null | undefined,
   b: string | null | undefined,
   threshold = NAME_MATCH_THRESHOLD,
 ): boolean {
+  const rawA = String(a || "").trim();
+  const rawB = String(b || "").trim();
+  const letters = (value: string) => value.toLowerCase().replace(/[^a-z]/g, "");
+  const leftLetters = letters(rawA);
+  const rightLetters = letters(rawB);
+  if (leftLetters.length >= 3 && leftLetters === rightLetters) return true;
+  if (rawA && rawB && (maskedPersonNameFits(rawA, rawB) || maskedPersonNameFits(rawB, rawA))) return true;
   const na = normalizePersonName(a);
   const nb = normalizePersonName(b);
   if (!na || !nb) return false;

@@ -106,6 +106,43 @@ export function foodHomeRouterBack(
   router.replace(HOME_TAB_FALLBACK);
 }
 
+type DismissableRouter = Pick<Router, "back" | "canGoBack" | "replace"> & {
+  canDismiss?: () => boolean;
+  dismiss?: () => void;
+  dismissAll?: () => void;
+};
+
+/**
+ * Leave `/home/grocery` in one gesture. A plain `router.back()` often lands on
+ * leftover `/home/index` first (second press needed) — collapse the whole home
+ * overlay, then fall back to the Home tab.
+ */
+export function groceryHomeRouterBack(router: DismissableRouter): void {
+  const canDismiss =
+    typeof router.canDismiss === "function" ? Boolean(router.canDismiss()) : false;
+  foodFixDbg("LEAVE grocery", {
+    source: "groceryHomeRouterBack",
+    method: canDismiss ? "dismissAll" : "router.replace",
+    target: "index",
+    reason: "one-shot-grocery-back",
+    canDismiss,
+  });
+  if (canDismiss) {
+    if (typeof router.dismissAll === "function") {
+      router.dismissAll();
+      return;
+    }
+    if (typeof router.dismiss === "function" && typeof router.canDismiss === "function") {
+      let guard = 0;
+      while (router.canDismiss() && guard++ < 12) {
+        router.dismiss();
+      }
+      return;
+    }
+  }
+  router.replace(HOME_TAB_FALLBACK);
+}
+
 export function resolveAndroidBackFallback(segments: readonly string[]): SafeRouterBackFallback | null {
   const root = segments[0];
   if (root === "orders") {
@@ -125,6 +162,9 @@ export function resolveAndroidBackFallback(segments: readonly string[]): SafeRou
   }
   if (root === "home") {
     const section = segments[1];
+    if (section === "grocery") {
+      return HOME_TAB_FALLBACK;
+    }
     if (section === "meals-under-price" || section === "free-packaging" || section === "crazy-deals") {
       return FOOD_HOME_FALLBACK;
     }

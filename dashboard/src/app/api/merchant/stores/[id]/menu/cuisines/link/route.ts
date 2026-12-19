@@ -29,7 +29,7 @@ export async function POST(
       return NextResponse.json({ success: false, error: "cuisine_id required" }, { status: 400 });
     }
     try {
-      await linkExistingCuisineToStore(storeId, cuisine_id);
+      await linkExistingCuisineToStore(storeId, cuisine_id, { skipPlanLimits: true });
       try {
         await logStoreActivity({
           storeId,

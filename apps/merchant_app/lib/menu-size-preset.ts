@@ -43,6 +43,25 @@ function blankToNull(value: unknown): string | null {
   return s ? s : null;
 }
 
+/** "1.00" → "1", "250.50" → "250.5", non-numeric kept as-is. */
+function formatSizeValue(value: string): string {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return value;
+  if (Math.abs(n - Math.round(n)) < 1e-9) return String(Math.round(n));
+  return String(parseFloat(n.toFixed(6)));
+}
+
+function formatPieceCount(value: string, unitLower: string): string | null {
+  if (unitLower !== "piece" && unitLower !== "pieces" && unitLower !== "pc" && unitLower !== "pcs") {
+    return null;
+  }
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  const count = Math.abs(n - Math.round(n)) < 1e-6 ? Math.round(n) : n;
+  const label = Math.abs(count) === 1 ? "Piece" : "Pieces";
+  return `${formatSizeValue(String(count))} ${label}`;
+}
+
 /** Prefer preset label; otherwise size + unit (legacy). */
 export function formatMenuSize(
   sizePreset?: unknown,
@@ -55,12 +74,63 @@ export function formatMenuSize(
   const u = sizeUnit != null ? String(sizeUnit).trim() : "";
   if (v && u) {
     const uLower = u.toLowerCase();
-    if (v.toLowerCase().endsWith(uLower)) return v;
-    return `${v} ${u}`;
+    const pieceLabel = formatPieceCount(v, uLower);
+    if (pieceLabel) return pieceLabel;
+    if (v.toLowerCase().endsWith(uLower)) {
+      const numericPart = v.slice(0, v.length - u.length).trim();
+      const compact = formatSizeValue(numericPart || v);
+      return numericPart ? `${compact}${u}` : compact;
+    }
+    return `${formatSizeValue(v)} ${u}`;
   }
-  if (v) return v;
+  if (v) return formatSizeValue(v);
   if (u) return u;
   return null;
+}
+
+/** Customer-app style: "Veg Momo Platter ( 8 Pieces )". */
+export function formatMenuItemNameWithPortion(
+  name: string,
+  sizePreset?: unknown,
+  sizeValue?: string | number | null,
+  sizeUnit?: string | null
+): string {
+  const base = String(name ?? "").trim();
+  const portion = formatMenuSize(sizePreset, sizeValue, sizeUnit);
+  if (!portion) return base;
+  if (!base) return portion;
+  if (base.toLowerCase().includes(portion.toLowerCase())) return base;
+  if (/\(\s*[^)]+\s*\)\s*$/.test(base)) return base;
+  return `${base} ( ${portion} )`;
+}
+
+/** Split trailing "( 8 Pieces )" / "(2 Pc)" off the item title. */
+export function splitTrailingPortionFromName(name: string): {
+  title: string;
+  portionFromName: string | null;
+} {
+  const raw = String(name ?? "").trim();
+  if (!raw) return { title: "Item", portionFromName: null };
+  const m = raw.match(/^(.*?)\s*\(\s*([^)]+?)\s*\)\s*$/);
+  if (!m) return { title: raw, portionFromName: null };
+  const title = m[1]?.trim() || raw;
+  const portionFromName = m[2]?.trim() || null;
+  if (!portionFromName) return { title: raw, portionFromName: null };
+  return { title, portionFromName };
+}
+
+/** Title without portion + separate portion label for a second-line UI. */
+export function resolveMenuItemTitleAndPortion(
+  name: string,
+  sizePreset?: unknown,
+  sizeValue?: string | number | null,
+  sizeUnit?: string | null
+): { title: string; portion: string | null } {
+  const { title, portionFromName } = splitTrailingPortionFromName(name);
+  const menuPortion = formatMenuSize(sizePreset, sizeValue, sizeUnit);
+  if (menuPortion) return { title, portion: menuPortion };
+  if (portionFromName) return { title, portion: portionFromName };
+  return { title, portion: null };
 }
 
 export type NormalizedSizeWrite = {

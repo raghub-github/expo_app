@@ -701,6 +701,55 @@ select option {
   font-weight: 700;
 }
 
+@keyframes am-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.am-marquee-track {
+  animation: am-marquee 72s linear infinite;
+  will-change: transform;
+}
+
+/* Area manager dashboard — Lora bold copy, Poppins for counts */
+.am-dash,
+.am-dash-title {
+  font-family: var(--font-tickets-text), Georgia, "Times New Roman", serif;
+  font-optical-sizing: auto;
+}
+.am-dash h2,
+.am-dash h3,
+.am-dash th,
+.am-dash .font-medium,
+.am-dash .font-semibold,
+.am-dash .font-bold,
+.am-dash-title {
+  font-family: var(--font-tickets-text), Georgia, "Times New Roman", serif;
+  font-weight: 700;
+}
+.am-dash .am-num {
+  font-family: var(--font-tickets-num), ui-sans-serif, system-ui, sans-serif;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Register rider side sheet — Lora titles/copy, Poppins inputs and buttons */
+.rider-register-sheet {
+  font-family: var(--font-tickets-text), Georgia, "Times New Roman", serif;
+  font-optical-sizing: auto;
+}
+.rider-register-sheet .rider-register-title,
+.rider-register-sheet .rider-register-copy {
+  font-family: var(--font-tickets-text), Georgia, "Times New Roman", serif;
+  font-optical-sizing: auto;
+}
+.rider-register-sheet .rider-register-controls,
+.rider-register-sheet .rider-register-controls input,
+.rider-register-sheet .rider-register-controls select,
+.rider-register-sheet .rider-register-controls button {
+  font-family: var(--font-tickets-num), ui-sans-serif, system-ui, sans-serif;
+  font-optical-sizing: auto;
+}
+
 /* Manual wallet adjustment side sheet — Lora (titles/copy) + Poppins (controls/amounts) */
 .wallet-adj-sheet {
   font-family: var(--font-tickets-text), Georgia, "Times New Roman", serif;

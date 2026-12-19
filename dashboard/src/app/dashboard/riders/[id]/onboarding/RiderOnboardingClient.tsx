@@ -622,7 +622,7 @@ function resolveDocBlockMeta(
   };
 }
 
-export default function RiderOnboardingClient() {
+export default function RiderOnboardingClient({ riderId: riderIdProp }: { riderId?: number } = {}) {
   // ALL HOOKS MUST BE CALLED FIRST - BEFORE ANY CONDITIONAL RETURNS
   const { data: permissionsData, isLoading: permissionsLoading, error: permissionsError } = usePermissionsQuery();
   const { data: dashboardAccessData, isLoading: dashboardAccessLoading, error: dashboardAccessError } = useDashboardAccessQuery();
@@ -639,7 +639,7 @@ export default function RiderOnboardingClient() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const riderDashboard = useRiderDashboardOptional();
-  const riderId = parseInt(params.id as string);
+  const riderId = riderIdProp ?? parseInt(params.id as string);
 
   const [riderData, setRiderData] = useState<RiderData | null>(null);
   const [loading, setLoading] = useState(true);

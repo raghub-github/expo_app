@@ -551,8 +551,12 @@ const OrderActionsAccessContext = createContext(true);
 function OrdersPageContent({ storeId }: { storeId: string }) {
   const searchParams = useAppSearchParams();
   const router = useRouter();
-  const { canOperateStore, isViewOnly } = useMerchantDashboardAccess();
-  const canActOnOrders = canOperateStore && !isViewOnly;
+  const { canOperateStore, isViewOnly, canShowPortalToggle, hasAdminMerchantAccess, isSuperAdmin } =
+    useMerchantDashboardAccess();
+  // Control-dashboard admins can accept/reject when the store itself cannot.
+  const canActOnOrders =
+    !isViewOnly &&
+    (canOperateStore || canShowPortalToggle || hasAdminMerchantAccess || isSuperAdmin);
   const storeInternalId = parseInt(storeId, 10);
   const [orders, setOrders] = useState<OrdersFoodRow[]>([]);
   const [stats, setStats] = useState<FoodOrderStats | null>(null);
@@ -1237,9 +1241,17 @@ function OrdersPageContent({ storeId }: { storeId: string }) {
       const order = orders.find((o) => o.id === orderId);
       const pathId = order ? merchantOrderApiId(order) : orderId;
       try {
-        const res = await fetch(`/api/merchant/stores/${storeId}/orders/${pathId}/otp`, {
+        let res = await fetch(`/api/merchant/stores/${storeId}/orders/${pathId}/otp`, {
           credentials: 'include',
         });
+        if (!res.ok && order) {
+          const foodId = merchantFoodRowId(order);
+          if (foodId != null && foodId !== pathId) {
+            res = await fetch(`/api/merchant/stores/${storeId}/orders/${foodId}/otp`, {
+              credentials: 'include',
+            });
+          }
+        }
         const data = await res.json().catch(() => ({}));
         if (!res.ok) return;
         setOtpCache((prev) => ({
@@ -1382,30 +1394,41 @@ function OrdersPageContent({ storeId }: { storeId: string }) {
   const acceptCountdown = useMemo(() => {
     if (!selectedOrder) return { label: undefined as string | undefined, disabled: false };
     const st = normOrderStatus(selectedOrder.order_status);
-    if (st !== 'CREATED') return { label: undefined, disabled: false };
-    const mins = Math.max(1, Math.min(180, Number(acceptanceSettings?.acceptance_window_minutes ?? 5)));
-    const deadline = new Date(selectedOrder.created_at).getTime() + mins * 60_000;
+    if (st !== 'CREATED' && st !== 'NEW') return { label: undefined, disabled: false };
+    const fromBackend = selectedOrder.merchant_response_deadline_at;
+    const deadline = fromBackend
+      ? new Date(fromBackend).getTime()
+      : new Date(selectedOrder.created_at).getTime() +
+        Math.max(1, Math.min(180, Number(acceptanceSettings?.acceptance_window_minutes ?? 5))) *
+          60_000;
+    if (!Number.isFinite(deadline)) return { label: undefined, disabled: false };
     const secondsLeft = Math.max(0, Math.ceil((deadline - nowTick) / 1000));
     const m = Math.floor(secondsLeft / 60);
     const s = secondsLeft % 60;
     return {
-      label: `Accept (${m}:${s.toString().padStart(2, '0')})`,
-      disabled: secondsLeft <= 0,
+      label: secondsLeft > 0 ? `Accept (${m}:${s.toString().padStart(2, '0')})` : 'Accept',
+      // Admin can still accept a CREATED order after the store timer, until timeout cancel.
+      disabled: false,
     };
   }, [selectedOrder, acceptanceSettings?.acceptance_window_minutes, nowTick]);
 
   const acceptCountdownFor = useCallback(
     (order: OrdersFoodRow) => {
       const st = normOrderStatus(order.order_status);
-      if (st !== 'CREATED') return { label: undefined as string | undefined, disabled: false };
-      const mins = Math.max(1, Math.min(180, Number(acceptanceSettings?.acceptance_window_minutes ?? 5)));
-      const deadline = new Date(order.created_at).getTime() + mins * 60_000;
+      if (st !== 'CREATED' && st !== 'NEW') return { label: undefined as string | undefined, disabled: false };
+      const fromBackend = order.merchant_response_deadline_at;
+      const deadline = fromBackend
+        ? new Date(fromBackend).getTime()
+        : new Date(order.created_at).getTime() +
+          Math.max(1, Math.min(180, Number(acceptanceSettings?.acceptance_window_minutes ?? 5))) *
+            60_000;
+      if (!Number.isFinite(deadline)) return { label: undefined as string | undefined, disabled: false };
       const secondsLeft = Math.max(0, Math.ceil((deadline - nowTick) / 1000));
       const m = Math.floor(secondsLeft / 60);
       const s = secondsLeft % 60;
       return {
-        label: `Accept (${m}:${s.toString().padStart(2, '0')})`,
-        disabled: secondsLeft <= 0,
+        label: secondsLeft > 0 ? `Accept (${m}:${s.toString().padStart(2, '0')})` : 'Accept',
+        disabled: false,
       };
     },
     [acceptanceSettings?.acceptance_window_minutes, nowTick]
@@ -2501,7 +2524,7 @@ function OrdersPageContent({ storeId }: { storeId: string }) {
                         </div>
                         <p className="text-xs font-semibold text-gray-900">ID: {o.formatted_order_id || o.order_id}</p>
                         {o.customer_name && <p className="text-xs text-gray-600 mt-0.5">By {o.customer_name}</p>}
-                        <p className="text-xs text-gray-500 mt-1 line-clamp-2">{formatItemsSummary(o)}</p>
+                        <p className="mt-1 truncate whitespace-nowrap text-xs text-gray-500">{formatItemsSummary(o)}</p>
                         <p className="text-sm font-bold text-gray-900 text-right mt-2">
                           ₹{resolveMerchantCtm(o as OrdersFoodRow).toFixed(2)}
                         </p>
@@ -3830,6 +3853,19 @@ function OrderDetailMobile({
                   <div key={idx} className="grid grid-cols-12 gap-2 text-xs items-center py-1 border-b border-gray-100 last:border-0">
                     <div className="col-span-5 min-w-0">
                       <p className="font-medium text-gray-900 truncate">{item.name || `Item ${idx + 1}`}</p>
+                      {(() => {
+                        const category = String(item.categoryName ?? item.category_name ?? '').trim();
+                        const subcategory = String(item.subcategoryName ?? item.subcategory_name ?? '').trim();
+                        const path =
+                          category && subcategory && category !== subcategory
+                            ? `${category} › ${subcategory}`
+                            : category || subcategory;
+                        return path ? (
+                          <p className="mt-[3px] truncate text-[11px] font-medium leading-[14px] text-[#64748B]">
+                            {path}
+                          </p>
+                        ) : null;
+                      })()}
                       {item.customizations && Array.isArray(item.customizations) && item.customizations.length > 0 && (
                         <p className="text-[10px] text-gray-500 mt-0.5 truncate">{item.customizations.join(', ')}</p>
                       )}

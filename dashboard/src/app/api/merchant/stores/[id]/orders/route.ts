@@ -43,14 +43,34 @@ export async function GET(
         !Number.isFinite(ordersFoodId) &&
         !formattedOrderId);
 
-    const orders = await loadMerchantStoreFoodOrders(access.store.id, {
+    const loadOpts = {
       limit,
       status,
       ordersCoreId: Number.isFinite(ordersCoreId) ? ordersCoreId : undefined,
       ordersFoodId: Number.isFinite(ordersFoodId) ? ordersFoodId : undefined,
       formattedOrderId,
       lightweight,
-    });
+    };
+
+    let orders;
+    try {
+      orders = await loadMerchantStoreFoodOrders(access.store.id, loadOpts);
+    } catch (firstErr) {
+      const message = firstErr instanceof Error ? firstErr.message : "";
+      if (message === "Order not found" || message === "Core order not found" || message === "Store mismatch") {
+        return NextResponse.json({ success: false, error: message, orders: [] }, { status: 404 });
+      }
+      try {
+        await new Promise((r) => setTimeout(r, 250));
+        orders = await loadMerchantStoreFoodOrders(access.store.id, loadOpts);
+      } catch (retryErr) {
+        if (!lightweight) {
+          orders = await loadMerchantStoreFoodOrders(access.store.id, { ...loadOpts, lightweight: true });
+        } else {
+          throw retryErr;
+        }
+      }
+    }
 
     return NextResponse.json({ success: true, orders });
   } catch (e) {

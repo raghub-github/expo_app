@@ -99,9 +99,18 @@ export function normalizeOnboardingDocCode(code: string): string {
   return c;
 }
 
+function isDrivingLicenceDocCode(code: string): boolean {
+  const norm = normalizeOnboardingDocCode(code);
+  return norm === "dl" || norm === "dl_front" || norm === "dl_back";
+}
+
 export function isOnboardingDocSkipped(skipped: string[], code: string): boolean {
   const want = normalizeOnboardingDocCode(code);
-  return skipped.some((s) => normalizeOnboardingDocCode(s) === want);
+  return skipped.some((s) => {
+    const got = normalizeOnboardingDocCode(s);
+    if (got === want) return true;
+    return isDrivingLicenceDocCode(got) && isDrivingLicenceDocCode(want);
+  });
 }
 
 /**

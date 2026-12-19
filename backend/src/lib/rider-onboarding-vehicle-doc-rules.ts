@@ -45,17 +45,34 @@ export async function loadVehicleDocRequirements(
   return { required_docs: required, optional_docs: optional };
 }
 
+function isDrivingLicenceSkipCode(code: string): boolean {
+  const norm = normalizeOnboardingDocCode(code);
+  return norm === "dl" || norm === "dl_front" || norm === "dl_back";
+}
+
 /** Skips are allowed for catalog optional_docs; soft onboarding skips may also keep vehicle docs. */
 export function filterSkippableOnboardingDocs(
   requirements: VehicleDocRequirements | null,
   skipped?: string[] | null,
-  opts?: { allowOnboardingSoftSkips?: boolean },
+  opts?: { allowOnboardingSoftSkips?: boolean; alwaysKeep?: string[] | null },
 ): string[] {
   if (!skipped?.length) return [];
   const bankSkips = skipped
     .map((c) => String(c || "").trim())
     .filter((c) => /^(bank_account|bank_proof)$/i.test(c));
-  if (!requirements) return bankSkips;
+  const alwaysKeep = (opts?.alwaysKeep ?? []).map((c) => String(c || "").trim()).filter(Boolean);
+  const alwaysNorm = new Set(alwaysKeep.map((c) => normalizeOnboardingDocCode(c)));
+  const keepDrivingLicence = alwaysKeep.some(isDrivingLicenceSkipCode);
+  if (!requirements) {
+    const kept = skipped
+      .map((c) => String(c || "").trim())
+      .filter((code) => {
+        if (!code || /^(bank_account|bank_proof)$/i.test(code)) return false;
+        const norm = normalizeOnboardingDocCode(code);
+        return alwaysNorm.has(norm) || (keepDrivingLicence && isDrivingLicenceSkipCode(code));
+      });
+    return Array.from(new Set([...kept, ...bankSkips]));
+  }
   const optional = new Set(
     requirements.optional_docs.map((c) => normalizeOnboardingDocCode(c)),
   );
@@ -71,7 +88,8 @@ export function filterSkippableOnboardingDocs(
       if (/^(bank_account|bank_proof)$/i.test(code)) return false;
       const norm = normalizeOnboardingDocCode(code);
       if (optional.has(norm)) return true;
-      if (opts?.allowOnboardingSoftSkips && onVehicle.has(norm)) return true;
+      if (alwaysNorm.has(norm) || (keepDrivingLicence && isDrivingLicenceSkipCode(code))) return true;
+      if (opts?.allowOnboardingSoftSkips && (onVehicle.has(norm) || (keepDrivingLicence && isDrivingLicenceSkipCode(code)))) return true;
       return false;
     });
   return Array.from(new Set([...vehicleSkips, ...bankSkips]));
@@ -114,19 +132,24 @@ export function validateRequiredVehicleDocs(
   requirements: VehicleDocRequirements | null,
   docs: OnboardingDocRow[],
   skippedRaw?: string[] | null,
+  alwaysKeep?: string[] | null,
 ): { ok: true } | { ok: false; missing: string[]; invalidSkips: string[] } {
   if (!requirements?.required_docs.length) {
     return { ok: true };
   }
   const skipped = filterSkippableOnboardingDocs(requirements, skippedRaw ?? [], {
     allowOnboardingSoftSkips: true,
+    alwaysKeep,
   });
   const skippedNorm = new Set(skipped.map((c) => normalizeOnboardingDocCode(c)));
+  const drivingLicenceSkipped = skipped.some(isDrivingLicenceSkipCode);
   const invalidSkips = (skippedRaw ?? []).filter(
     (c) => !skipped.some((s) => normalizeOnboardingDocCode(s) === normalizeOnboardingDocCode(c)),
   );
   const missing = requirements.required_docs.filter((code) => {
-    if (skippedNorm.has(normalizeOnboardingDocCode(code))) return false;
+    const norm = normalizeOnboardingDocCode(code);
+    if (skippedNorm.has(norm)) return false;
+    if (drivingLicenceSkipped && (norm === "dl" || isDrivingLicenceSkipCode(code))) return false;
     return !docRowUsable(docs, code);
   });
   if (invalidSkips.length || missing.length) {

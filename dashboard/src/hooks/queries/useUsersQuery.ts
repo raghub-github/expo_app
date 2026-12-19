@@ -11,6 +11,7 @@ export interface SystemUser {
   firstName?: string;
   lastName?: string;
   email: string;
+  avatarUrl?: string | null;
   mobile: string;
   alternateMobile?: string;
   primaryRole: string;
@@ -71,7 +72,7 @@ async function fetchUsers(params: UsersQueryParams = {}): Promise<{
   if (params.sortBy) searchParams.set("sortBy", params.sortBy);
   if (params.sortOrder) searchParams.set("sortOrder", params.sortOrder);
 
-  const response = await fetch(`/api/users?${searchParams.toString()}`);
+  const response = await fetch(`/api/users?${searchParams.toString()}`, { credentials: "include" });
   const result: UsersResponse = await response.json();
 
   if (!result.success || !result.data) {

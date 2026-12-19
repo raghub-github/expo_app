@@ -441,6 +441,8 @@ export async function createCustomCuisine(opts: {
   parentId: number;
   storeIdNum: number;
   name: string;
+  /** Control dashboard may add a cuisine beyond the merchant plan. */
+  skipPlanLimits?: boolean;
 }): Promise<{ id: number }> {
   void opts.parentId;
   const sql = getSql();
@@ -528,7 +530,7 @@ export async function createCustomCuisine(opts: {
   `;
   if (!existingLink) {
     const linked = await countLinkedCuisinesForStore(opts.storeIdNum);
-    if (limits.max_cuisines != null && linked >= limits.max_cuisines) {
+    if (!opts.skipPlanLimits && limits.max_cuisines != null && linked >= limits.max_cuisines) {
       throw new CategoryRuleError(
         "custom_cuisine_limit_exceeded",
         `Cuisine limit reached (${limits.max_cuisines}) for your plan`,
@@ -701,11 +703,15 @@ export async function listLegacyCuisineNamesNotInMaster(storeIdNum: number): Pro
   return missing;
 }
 
-export async function linkExistingCuisineToStore(storeIdNum: number, cuisineId: number): Promise<void> {
+export async function linkExistingCuisineToStore(
+  storeIdNum: number,
+  cuisineId: number,
+  opts?: { skipPlanLimits?: boolean }
+): Promise<void> {
   const sql = getSql();
   const limits = await getEffectivePlanLimits(storeIdNum);
-  const [cm] = await sql<{ id: number }[]>`
-    SELECT id FROM cuisine_master WHERE id = ${cuisineId} AND is_active = TRUE LIMIT 1
+  const [cm] = await sql<{ id: number; name: string }[]>`
+    SELECT id, name FROM cuisine_master WHERE id = ${cuisineId} AND is_active = TRUE LIMIT 1
   `;
   if (!cm) throw new CategoryRuleError("cuisine_not_found", "Cuisine not found", 400);
   const [exists] = await sql`
@@ -715,7 +721,7 @@ export async function linkExistingCuisineToStore(storeIdNum: number, cuisineId: 
   `;
   if (exists) return;
   const linked = await countLinkedCuisinesForStore(storeIdNum);
-  if (limits.max_cuisines != null && linked >= limits.max_cuisines) {
+  if (!opts?.skipPlanLimits && limits.max_cuisines != null && linked >= limits.max_cuisines) {
     throw new CategoryRuleError(
       "custom_cuisine_limit_exceeded",
       `Cuisine limit reached (${limits.max_cuisines}) for your plan`,
@@ -727,6 +733,21 @@ export async function linkExistingCuisineToStore(storeIdNum: number, cuisineId: 
     VALUES (${storeIdNum}, ${cuisineId}, NULL)
     ON CONFLICT (store_id, cuisine_id) DO NOTHING
   `;
+  const name = typeof cm.name === "string" ? cm.name.trim() : "";
+  if (name) {
+    await sql`
+      UPDATE merchant_stores
+      SET cuisine_types = CASE
+        WHEN cuisine_types IS NULL THEN ARRAY[${name}]::text[]
+        WHEN EXISTS (
+          SELECT 1 FROM unnest(cuisine_types) AS t(v)
+          WHERE lower(trim(v)) = lower(trim(${name}))
+        ) THEN cuisine_types
+        ELSE cuisine_types || ARRAY[${name}]::text[]
+      END
+      WHERE id = ${storeIdNum}
+    `;
+  }
 }
 
 async function assertNoOrderItemsLockingCuisineRemoval(

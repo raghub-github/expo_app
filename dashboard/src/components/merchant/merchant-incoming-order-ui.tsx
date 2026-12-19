@@ -1,6 +1,7 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
+import { OrderItemDetailModal, type OrderLineItem } from '@/components/orders/OrderItemDetailModal';
 import {
   Check,
   ChevronRight,
@@ -308,6 +309,7 @@ export function MerchantIncomingOrderPanel({
 }) {
   const status = order.order_status || 'CREATED';
   const statusLabel = INCOMING_STATUS_LABEL[status] || status;
+  const [selectedItem, setSelectedItem] = useState<OrderLineItem | null>(null);
 
   return (
     <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl">
@@ -455,6 +457,13 @@ export function MerchantIncomingOrderPanel({
                 requiresUtensils={order.requires_utensils}
                 utensilsLabel={getUtensilsCustomerLabel(order)}
                 compact
+                onItemClick={(item) => setSelectedItem(item)}
+              />
+              <OrderItemDetailModal
+                open={selectedItem != null}
+                onClose={() => setSelectedItem(null)}
+                item={selectedItem}
+                storeId={order.merchant_store_id}
               />
               {(order.items?.length ?? 0) === 0 ? (
                 <p className="text-xs text-gray-500">{computeOrderItemQuantityCount(order)} items</p>

@@ -63,6 +63,7 @@ export function IncomingOrderAllItemsSheet({
                 orderVeg={orderVeg}
                 showPrice
                 showQuantityColumn
+                portionBelowName
                 showExpandChevron
                 onItemNamePress={() => onItemPress(item)}
                 onRowPress={() => onItemPress(item)}

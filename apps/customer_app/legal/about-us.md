@@ -125,7 +125,7 @@ Filed with the Registrar of Companies and available at: https://gatimitra.com/go
 | Website | https://gatimitra.com |
 | Help & support | https://gatimitra.com/help |
 | Twitter / X | https://twitter.com/gatimitra |
-| Instagram | https://instagram.com/gatimitra |
+| Instagram | https://www.instagram.com/thegatimitra/ |
 | LinkedIn | https://linkedin.com/company/gatimitra |
 | YouTube | https://youtube.com/@gatimitra |
 
