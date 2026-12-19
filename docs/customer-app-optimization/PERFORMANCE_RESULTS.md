@@ -1,5 +1,13 @@
 # Performance Results
 
+## DB-01 — query admission gate (branch, not deployed)
+
+Read-only bursts against the production database from a local machine (pool 16):
+- Before: 40 concurrent queries → 24 still waiting after 20 s; item-options × 20 → 15 done.
+- After: 40 → 0.95 s; 200 → 4.2–4.3 s; item-options × 20 → 1.8–2.3 s; 0 errors.
+
+Full table: reports/DB-01.md. Production request latency after deploy: not measured yet.
+
 ## Phase 02
 
 Production after deploy (merge `625dbe33`, 2026-12-19 14:53Z, ~5 min after deploy; same

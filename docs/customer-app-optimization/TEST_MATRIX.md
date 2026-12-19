@@ -35,15 +35,29 @@ Parity on production data (read-only): store detail 14/14, nearby box 6/6, nearb
 media and categories identical; route-level old vs new 34/36 identical (2 menus differ only
 in `menuVersion`/`etag`, see PERF-ETAG-01).
 
+## DB-01 — automated (2026-12-19, Windows, Node 24.5.0)
+
+| Test file | Tests | What it proves | Result |
+|---|---|---|---|
+| `backend/src/lib/db/query-gate.test.ts` | 16 | Gate limit, arrival order, idempotent release, timeouts, priority lane + headroom; real postgres.js against a fake Postgres server: stall reproduced without the gate, none with it, nothing sent to a busy connection, fragments/helpers, error and rollback free the slot, queue timeout, drizzle, transactions querying the shared client | Pass |
+
+Sabotage runs on the final code (8, all caught): not gated (4 failures), no release on error
+(1), `begin` without slot (1), limit +1 (7), no transaction context (2), headroom ignored
+(3), normal queries in headroom (1), async hand-off (1). Restored from backup copies, hash
+checked.
+
+Read-only production stress (gated client, local pool 16): reports/DB-01.md — 0 errors,
+0 queue timeouts.
+
 ## Suites
 
-| Suite | Before Phase 01 | After Phase 01 | After Phase 02 |
-|---|---|---|---|
-| Backend `npm test` | 1,658 (inferred: 1,696 measured after the first 38 new tests) | 1,757 pass / 0 fail | 1,782 pass / 0 fail (final run; see note) |
-| App `npm test` | 410 pass (inferred) | 412 pass / 0 fail | 415 pass / 0 fail |
-| Backend typecheck | clean | clean | clean |
-| App typecheck | clean | clean | clean |
-| Android bundle export | — | OK (12.9 MB) | OK (12.9 MB) |
+| Suite | Before Phase 01 | After Phase 01 | After Phase 02 | DB-01 branch |
+|---|---|---|---|---|
+| Backend `npm test` | 1,658 (inferred: 1,696 measured after the first 38 new tests) | 1,757 pass / 0 fail | 1,782 pass / 0 fail (final run; see note) | 1,798 pass / 0 fail |
+| App `npm test` | 410 pass (inferred) | 412 pass / 0 fail | 415 pass / 0 fail | not affected (no app change) |
+| Backend typecheck | clean | clean | clean | clean |
+| App typecheck | clean | clean | clean | not affected |
+| Android bundle export | — | OK (12.9 MB) | OK (12.9 MB) | not affected |
 
 Note (Phase 02 backend suite): the final run passed 1,782 / 1,782. One unrelated,
 load-sensitive test (`rider-account-restrictions.wallet-floor.test.ts`, waits a fixed two

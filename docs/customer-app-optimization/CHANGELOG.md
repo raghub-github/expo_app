@@ -1,5 +1,17 @@
 # Changelog
 
+## DB-01 — database query admission gate (branch `fix/db-query-admission-gate`)
+
+### Backend
+- The shared database client admits at most pool size − 1 queries and transactions at once.
+  The rest wait in arrival order for up to 20 s, then get the existing 503 "Database is
+  busy". A queue timeout is not retried.
+- A query sent on the shared client from inside a transaction goes ahead of the queue and
+  may use one spare connection, so transactions always finish.
+- New settings: `DATABASE_QUERY_GATE` (default on; `off` disables),
+  `DATABASE_QUERY_QUEUE_TIMEOUT_MS` (default 20,000).
+- No API, response, schema or app changes.
+
 ## Phase 02 — network latency and request cleanup (branch `perf/customer-phase02-latency`)
 
 ### Backend

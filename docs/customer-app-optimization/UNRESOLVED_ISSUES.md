@@ -47,14 +47,17 @@ age out.
 
 All Phase 01 app changes need an EAS build and the runbook §10 checks (owner action).
 
-## DB-01 — Database client under heavy concurrency (pre-existing, confirmed)
+## DB-01 — Database client under heavy concurrency (pre-existing, fix built)
 
-Under heavy concurrent database work some queries can stall for a long time. Root cause
-identified and reproduced read-only (details in the private audit notes). It likely
-contributes to the long p95 tails above and to past "backend hung" incidents. Phase 02
-avoids adding parallel database reads because of it. A fix in the database client is
-proposed; it touches every database call, so it needs owner approval, stress tests and its
-own release.
+Under heavy concurrent database work some queries could stall for a long time (details in
+the private audit notes). The fix is built and tested on branch
+`fix/db-query-admission-gate`. It adds a query admission gate in the database client
+(reports/DB-01.md). Status: automated tests passed. Because it changes how every backend
+database call is scheduled, it waits for owner approval to merge and deploy. Kill switch
+after deploy: `DATABASE_QUERY_GATE=off`.
+
+Once it is live, Phase 02's sequential menu and item-options reads can be revisited.
+That would be a separate change with its own measurements.
 
 ## PERF-ETAG-01 — Menu version changes on every store status refresh (pre-existing)
 
