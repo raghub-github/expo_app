@@ -3,6 +3,13 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { getEnv } from "../config/env.js";
 import { isTransientDbError } from "../lib/db/is-transient-db-error.js";
 import { withDbSlot, resolvePoolMax } from "../lib/db/db-slot.js";
+import {
+  createQueryGate,
+  gateSql,
+  isDbQueueTimeoutError,
+  type QueryGate,
+  type QueryGateStats,
+} from "../lib/db/query-gate.js";
 
 export { withDbSlot } from "../lib/db/db-slot.js";
 
@@ -16,6 +23,24 @@ let _sql: ReturnType<typeof postgres> | null = null;
 /** Coalesce concurrent pool resets so one ECONNRESET cannot stampede sql.end(). */
 let _resetInFlight: Promise<void> | null = null;
 let _poolGeneration = 0;
+/** Admission gate of the current pool (null when DATABASE_QUERY_GATE=off). */
+let _gate: QueryGate | null = null;
+
+/** Default wait for a gate slot before "Database is busy" (DATABASE_QUERY_QUEUE_TIMEOUT_MS). */
+const DEFAULT_QUERY_QUEUE_TIMEOUT_MS = 20_000;
+
+/**
+ * Gate size: one less than the pool so a connection that is being recycled (lifetime /
+ * idle close / reconnect) never leaves an admitted query without an idle connection.
+ */
+export function queryGateLimit(poolMax: number): number {
+  return Math.max(1, poolMax - 1);
+}
+
+/** Current admission-gate numbers, or null when the gate is off. */
+export function getDbQueryGateStats(): QueryGateStats | null {
+  return _gate ? _gate.stats() : null;
+}
 
 function isSupabaseTransactionPooler(url: string): boolean {
   try {
@@ -53,7 +78,7 @@ function createPool(): ReturnType<typeof postgres> {
       ? 60 * 10
       : 60 * 5;
 
-  return postgres(env.DATABASE_URL, {
+  const sql = postgres(env.DATABASE_URL, {
     max: poolMax,
     idle_timeout: idleTimeoutSec,
     max_lifetime: maxLifetimeSec,
@@ -87,6 +112,20 @@ function createPool(): ReturnType<typeof postgres> {
     fetch_types: true,
     onnotice: () => undefined,
   });
+
+  // DB-01: never let postgres.js pipeline a query onto a busy pooler connection.
+  if (!env.DATABASE_QUERY_GATE) {
+    _gate = null;
+    return sql;
+  }
+  const gateLimit = queryGateLimit(poolMax);
+  _gate = createQueryGate(
+    gateLimit,
+    env.DATABASE_QUERY_QUEUE_TIMEOUT_MS ?? DEFAULT_QUERY_QUEUE_TIMEOUT_MS,
+    // The spare connection is only for queries sent from inside a transaction.
+    poolMax - gateLimit,
+  );
+  return gateSql(sql, _gate);
 }
 
 /**
@@ -255,6 +294,9 @@ export async function withSqlRetry<T>(fn: () => Promise<T>, attempts = 5): Promi
       return await fn();
     } catch (err) {
       lastErr = err;
+      // Waiting in the admission gate already took the full queue timeout; retrying
+      // would only queue again behind the same backlog.
+      if (isDbQueueTimeoutError(err)) throw err;
       if (!isDbConnectionError(err) || attempt >= attempts - 1) throw err;
 
       if (needsFullPoolReset(err)) {

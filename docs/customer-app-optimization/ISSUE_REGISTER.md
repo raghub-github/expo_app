@@ -26,7 +26,7 @@ are deployed; the private audit holds the detail.
 | PERF-POLL-01 | Orders tab | Medium | Orders tab polled the list every 4 s on top of the global order sync | 02 | Implemented — Device verification pending | Own poll pauses while the global sync runs; 8 s otherwise when the list has active orders |
 | RND-VG-01 | Rendering | Low | One 400 ms timer per pending lazy section | 02 | Automated tests passed | One shared timer (3 tests, sabotage run fails 2) |
 | PERF-SPL-01 | Startup | Low | Unused map-icon encoding at splash exit | 02 | Implemented | Its only reader has no callers |
-| DB-01 | Database | High | Database client behaviour under heavy concurrency (pre-existing) | 02 | Confirmed | Root cause found and reproduced; fix touches every database call — needs owner approval (UNRESOLVED_ISSUES) |
+| DB-01 | Database | High | Database client behaviour under heavy concurrency (pre-existing) | 02 | Automated tests passed — awaiting owner approval to merge and deploy | Query admission gate on branch `fix/db-query-admission-gate`: 16 tests, 8 sabotage runs, read-only production stress up to 200 concurrent queries with 0 errors (reports/DB-01.md) |
 | PERF-ETAG-01 | Menu | Medium | Menu version changes on every store status refresh, so the 304 path rarely hits (pre-existing) | 02 | Confirmed | Needs a rule decision (UNRESOLVED_ISSUES) |
 | NET-04 | Maps | Medium | Mapbox spend by endpoint | 02 | Not started | Needs Mapbox account statistics |
 | RT-01 | Realtime | High | Unfiltered realtime subscriptions and no-op writes | 11 | Not started | |

@@ -1,5 +1,15 @@
 # Rollback Plan
 
+## DB-01 — query admission gate
+
+No migrations, no API changes.
+
+| Situation | Action |
+|---|---|
+| Unexpected 503 "Database is busy" or slower requests after deploy | Set `DATABASE_QUERY_GATE=off` in the backend environment and restart the container (previous behaviour, no redeploy needed) |
+| Queue waits too short or too long | Set `DATABASE_QUERY_QUEUE_TIMEOUT_MS` (1,000–120,000) and restart |
+| Any other problem | Redeploy the previous image tag via the normal deploy workflow (after a manual container recreate, reload nginx) |
+
 ## Phase 02
 
 No migrations. Backend: redeploy the previous image tag. Compression alone can be
