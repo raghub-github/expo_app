@@ -39,6 +39,19 @@ const EnvSchema = z.object({
     (v) => v === true || v === "true" || v === "1",
     z.boolean()
   ).default(false),
+  /**
+   * Query admission gate (DB-01): at most pool-size − 1 queries/transactions in flight, the
+   * rest queue in order. On by default; "off" / "false" / "0" turns it off (emergency only).
+   */
+  DATABASE_QUERY_GATE: z.preprocess(
+    (v) => !(v === false || ["off", "false", "0", "no"].includes(String(v ?? "").trim().toLowerCase())),
+    z.boolean()
+  ).default(true),
+  /** Max ms a query waits in the admission gate before failing with "Database is busy". */
+  DATABASE_QUERY_QUEUE_TIMEOUT_MS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(1000).max(120_000)
+  ).optional(),
 
   // Supabase
   SUPABASE_URL: z.string().url(),

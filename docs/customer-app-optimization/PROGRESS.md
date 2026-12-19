@@ -6,13 +6,25 @@
   after-numbers recorded (PERFORMANCE_RESULTS); device verification pending (EAS build).
 - **Phase 01:** merged (#368, `9794f90f`) and backend deployed 2026-12-19.
 - **Next steps:**
-  1. Owner: decide DB-01 (database client change) and PERF-ETAG-01 (menu caching rule).
+  1. Owner: approve merge + deploy of the DB-01 fix (branch `fix/db-query-admission-gate`,
+     reports/DB-01.md); decide PERF-ETAG-01 (menu caching rule).
   2. Owner: decide SEC-06 (token storage) — options in UNRESOLVED_ISSUES.
   3. Owner: EAS build of the customer app, then the device checks in
      `apps/customer_app/docs/PERF_VALIDATION_RUNBOOK.md`.
   4. Phase 03.
 
 ## Log
+
+### 2026-12-19 — DB-01 fix built and tested
+
+- Branch `fix/db-query-admission-gate` from `main` `48c8dfdf`.
+- Query admission gate in the database client, with a priority lane for queries sent from
+  inside transactions. Found while testing: the food order placement transaction queries
+  the shared client inside its callback.
+- 16 new tests (fake Postgres server reproduces the stall without the gate), 8 sabotage runs
+  all caught; backend suite 1,798 / 1,798, typecheck clean. Read-only production stress: up to 200 concurrent queries, transactions,
+  drizzle, item-options and menu bursts, 0 errors, 0 queue timeouts.
+- Not merged, not deployed: waiting on owner approval.
 
 ### 2026-12-19 — Phase 00
 
