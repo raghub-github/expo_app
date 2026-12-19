@@ -5,7 +5,7 @@
 --   • No table rewrite and no row updates.
 --   • lock_timeout fails fast instead of waiting on a busy table.
 --   • The new unique index is created only when it is missing.
--- Rollback: 0656_menu_item_name_unique_per_category_io_safe_rollback.sql
+-- Rollback: 0659_menu_item_name_unique_per_category_io_safe_rollback.sql
 
 SET lock_timeout = '5s';
 SET statement_timeout = '60s';

@@ -1,7 +1,7 @@
 -- Item names are unique per category (subcategory), not per store.
 -- The same name can exist in different subcategories.
 -- Idempotent and I/O-safe: catalog checks skip DDL when the schema is already correct.
--- Rollback: 0655_menu_item_name_unique_per_category_rollback.sql
+-- Rollback: 0658_menu_item_name_unique_per_category_rollback.sql
 -- (rollback fails if the same live name already exists in more than one category).
 
 SET lock_timeout = '5s';

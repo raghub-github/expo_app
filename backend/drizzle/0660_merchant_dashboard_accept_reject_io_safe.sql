@@ -1,4 +1,4 @@
--- 0657: columns required for control-dashboard merchant accept/reject.
+-- 0660: columns required for control-dashboard merchant accept/reject.
 -- I/O-safe and idempotent:
 --   • Each column is added only when information_schema says it is missing.
 --   • New columns are nullable with no default, so PostgreSQL records metadata
