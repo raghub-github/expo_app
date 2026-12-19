@@ -1,5 +1,26 @@
 # Changelog
 
+## Phase 02 — network latency and request cleanup (branch `perf/customer-phase02-latency`)
+
+### Backend
+- Response compression (br/gzip, ≥1 KB, JSON/text/SVG only) and a `Server-Timing` header.
+- Store row, nearby box, nearby RPC, list media and FSSAI number read with one SQL query each;
+  REST code kept as the fallback. Same response shapes (numbers, timestamps) as before.
+- Store lookups shared for 2 s across concurrent requests for the same store (menu, menu
+  version, live status, item options).
+- Mapbox Matrix: parallel batches of 24, 6 h pair cache per ~110 m origin cell, optional time
+  budget (store list: 1.2 s) that answers with air distance for every row and fills the cache
+  in the background.
+- Store list: visibility uses air distance within the delivery radius (agreed rule, COR-01);
+  road distance is display/ETA only. Lists with any failed Mapbox row cache for 5 s, not 60 s.
+- Menu: redundant commission lookup removed; reads stay sequential (see DB-01).
+
+### Customer app
+- Orders tab: own list poll pauses while the global active-order sync runs.
+- Store page / checkout: item options warmed 4 at a time; cached items skipped.
+- `ViewportGate`: one shared timer for all pending sections.
+- Splash: removed an unused map-icon encoding.
+
 ## Phase 01 — server authority and safety (branch `fix/customer-phase01-server-authority`)
 
 ### Backend

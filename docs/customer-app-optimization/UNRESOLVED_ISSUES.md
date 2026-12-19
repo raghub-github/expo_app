@@ -46,3 +46,22 @@ age out.
 ## Device verification
 
 All Phase 01 app changes need an EAS build and the runbook §10 checks (owner action).
+
+## DB-01 — Database client under heavy concurrency (pre-existing, confirmed)
+
+Under heavy concurrent database work some queries can stall for a long time. Root cause
+identified and reproduced read-only (details in the private audit notes). It likely
+contributes to the long p95 tails above and to past "backend hung" incidents. Phase 02
+avoids adding parallel database reads because of it. A fix in the database client is
+proposed; it touches every database call, so it needs owner approval, stress tests and its
+own release.
+
+## PERF-ETAG-01 — Menu version changes on every store status refresh (pre-existing)
+
+The store status refresh (every 30 s, and on menu reads) rewrites live-status columns on
+the store row, which moves the store's `updated_at`, which is part of the menu version.
+So the menu ETag changes every few minutes even when nothing on the menu changed, and the
+app re-downloads the full menu instead of getting a 304. Options: write the status
+columns only when they change, or leave live status out of the menu version (the app
+already refreshes live status separately). Needs an owner decision because the menu
+response carries open/closed status.

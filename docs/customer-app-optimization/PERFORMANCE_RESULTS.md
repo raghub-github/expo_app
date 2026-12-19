@@ -1,5 +1,18 @@
 # Performance Results
 
+## Phase 02
+
+Production after-deploy numbers: recorded after the merge (same `bench.sh` method as the
+baseline). Local A/B and burst tests: reports/PHASE_02.md.
+
+| Change | Expected effect | Measured? |
+|---|---|---|
+| Compression | Menu 118,707 → 7,671 B; list 10,158 → ~1,650 B | Measured locally; production after deploy |
+| SQL reads + shared store lookup | Fewer round trips on nearby/list/menu | Measured locally (A/B in the report) |
+| Matrix budget + pair cache | Road list no longer waits on a cold Mapbox call | Measured locally (4.03 → 1.52 s cold p50) |
+| Orders tab polling | One list request every 8 s instead of 4 s + 8 s while an order is active | Not measured on device (derived from the poll intervals) |
+| Item-options warm-up | ≤4 parallel requests per store open, none for cached items | Not measured on device |
+
 ## Phase 01
 
 Phase 01 is a correctness and safety phase. Expected performance effects and their
