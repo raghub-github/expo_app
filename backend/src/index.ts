@@ -68,6 +68,7 @@ import { errorHandler } from "./plugins/errorHandler.js";
 import { TRUSTED_PROXY_CIDRS, isInternalCallerIp } from "./lib/http/client-ip.js";
 import { dbSlotRequest } from "./plugins/db-slot-request.js";
 import { requestLogger } from "./plugins/requestLogger.js";
+import { responseCompression } from "./plugins/responseCompression.js";
 import { getDb } from "./db/client.js";
 import { reconcilePendingPayments } from "./modules/orders/order.placement.service.js";
 import { reconcileOnboardingPayments } from "./lib/rider-onboarding-payment.service.js";
@@ -120,6 +121,8 @@ app.setSerializerCompiler(serializerCompiler);
 await app.register(errorHandler);
 await app.register(dbSlotRequest);
 await app.register(requestLogger);
+// gzip/br for JSON + Server-Timing (after requestLogger so it reuses the request start time).
+await app.register(responseCompression);
 await app.register(helmet, { global: true });
 await app.register(cors, {
   origin: true,

@@ -99,16 +99,28 @@ export async function prefetchMenuItemFullConfig(
   });
 }
 
+/**
+ * Parallel requests used to warm a whole menu. Four keeps the first options sheet
+ * instant for the rows a customer sees first without competing with the menu
+ * photos for a phone's bandwidth or flooding the server with one store's burst.
+ */
+export const MENU_CONFIG_PREFETCH_CONCURRENCY = 4;
+
 /** Warm full-config for customizable menu rows (background, limited concurrency). */
 export function prefetchMenuItemFullConfigsForMenu(
   queryClient: QueryClient,
   storeId: string,
   menu: MenuItem[],
-  concurrency = 8
+  concurrency = MENU_CONFIG_PREFETCH_CONCURRENCY
 ): void {
-  const targets = menu.filter(
-    (i) => i.hasVariants || i.hasAddons || i.hasCustomizations
-  );
+  // Skip rows already warm (memory cache or React Query) so a re-render, a
+  // checkout visit or a menu refresh never re-queues the whole menu.
+  const targets = menu.filter((i) => {
+    if (!(i.hasVariants || i.hasAddons || i.hasCustomizations)) return false;
+    const itemId = resolveFullConfigItemId(i);
+    if (!itemId) return false;
+    return !seedMenuItemFullConfigQuery(queryClient, storeId, itemId);
+  });
   if (targets.length === 0) return;
   let index = 0;
   const worker = async () => {

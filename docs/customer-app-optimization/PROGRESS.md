@@ -2,16 +2,15 @@
 
 ## Current position
 
-- **Phase:** 01 complete in code (automated tests passed); device verification and the
-  SEC-06 decision pending.
-- **Branch:** `fix/customer-phase01-server-authority` (from `6abc4683`).
+- **Phase:** 02 complete in code (automated tests passed); production after-numbers are
+  measured after deploy; device verification pending.
+- **Branch:** `perf/customer-phase02-latency` (from `9794f90f`).
 - **Next steps:**
-  1. Owner: decide SEC-06 (token storage) — options in UNRESOLVED_ISSUES.
-  2. PR for Phase 01 approved by the owner (2026-12-19): push, PR, merge; backend deploys
-     from main.
+  1. Owner: decide DB-01 (database client change) and PERF-ETAG-01 (menu caching rule).
+  2. Owner: decide SEC-06 (token storage) — options in UNRESOLVED_ISSUES.
   3. Owner: EAS build of the customer app, then the device checks in
-     `apps/customer_app/docs/PERF_VALIDATION_RUNBOOK.md` §10.
-  4. Start Phase 02 (response compression, startup request cleanup, images).
+     `apps/customer_app/docs/PERF_VALIDATION_RUNBOOK.md`.
+  4. Phase 03.
 
 ## Log
 
@@ -51,3 +50,16 @@
 - Per-screen impact check over all 100 route files (SCREEN_COVERAGE.md).
 - Fixed: intercity fare list on the old quote rule; silent saved-address delete failure.
 - Re-ran everything: backend 1,757/1,757, app 412/412, typechecks clean, export OK.
+
+### 2026-12-19 — Phase 02
+
+- Measured production before deploy (PERFORMANCE_BASELINE): nearby p95 6.5 s, road list
+  p95 4.8 s, menu p95 6.5 s with a 118 KB uncompressed body.
+- Backend: compression, SQL reads with REST fallback, shared store lookups, Matrix pair
+  cache + time budget, air-distance store gate restored (COR-01).
+- App: Orders tab double polling removed, item-options warm-up halved and de-duplicated,
+  shared lazy-mount timer, unused splash work removed.
+- Found DB-01 (pre-existing database-client issue under heavy concurrency) while
+  burst-testing; the menu reads were kept sequential and a fix is proposed separately.
+- Per-screen check repeated for all 100 route files (SCREEN_COVERAGE, Phase 02 column).
+- Results in reports/PHASE_02.md.

@@ -458,26 +458,119 @@ export type MatrixDistance = {
   durationSeconds: number | null;
 };
 
-export async function getMatrixDistances(args: {
+export type MatrixDistancesDetailedArgs = {
   origin: LatLng;
   destinations: LatLng[];
   mapboxToken: string;
   profile?: RoutingProfile;
   /** Per-batch HTTP timeout in ms. Default 8000. */
   timeoutMs?: number;
-}): Promise<Array<MatrixDistance | null>> {
+  /**
+   * Return within this many ms with whatever is known (cached pairs + finished batches).
+   * Batches still in flight keep running in the background and fill the pair cache, so the
+   * next request gets them instantly. Omit to wait for every batch (up to timeoutMs).
+   */
+  budgetMs?: number;
+  /**
+   * Cache results per (origin cell, destination). The origin is rounded to this many decimals
+   * (3 ≈ 110 m) — use only for DISPLAY/ranking distances (store lists), never for fares.
+   * Omit to disable the cache.
+   */
+  cacheOriginDecimals?: number;
+};
+
+export type MatrixDistancesDetailedResult = {
+  results: Array<MatrixDistance | null>;
+  /** True when budgetMs elapsed before every batch finished. */
+  timedOut: boolean;
+  /** Destinations answered from the pair cache (no Mapbox call). */
+  cacheHits: number;
+};
+
+/** Mapbox Matrix accepts up to 25 coords total: 1 source + up to 24 destinations. */
+const MATRIX_MAX_DESTS_PER_REQUEST = 24;
+const MATRIX_PAIR_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const MATRIX_PAIR_CACHE_MAX = 20_000;
+/** Insertion-ordered map used as an LRU: refreshed on hit, oldest evicted first. */
+const matrixPairCache = new Map<string, { value: MatrixDistance; expiresAt: number }>();
+
+function matrixPairKey(
+  profile: string,
+  origin: LatLng,
+  dest: LatLng,
+  originDecimals: number
+): string {
+  return `${profile}|${origin.lat.toFixed(originDecimals)},${origin.lng.toFixed(originDecimals)}|${dest.lat.toFixed(5)},${dest.lng.toFixed(5)}`;
+}
+
+function matrixPairCacheGet(key: string): MatrixDistance | null {
+  const hit = matrixPairCache.get(key);
+  if (!hit) return null;
+  if (Date.now() >= hit.expiresAt) {
+    matrixPairCache.delete(key);
+    return null;
+  }
+  matrixPairCache.delete(key);
+  matrixPairCache.set(key, hit);
+  return hit.value;
+}
+
+function matrixPairCacheSet(key: string, value: MatrixDistance): void {
+  matrixPairCache.delete(key);
+  matrixPairCache.set(key, { value, expiresAt: Date.now() + MATRIX_PAIR_CACHE_TTL_MS });
+  while (matrixPairCache.size > MATRIX_PAIR_CACHE_MAX) {
+    const oldest = matrixPairCache.keys().next().value;
+    if (oldest === undefined) break;
+    matrixPairCache.delete(oldest);
+  }
+}
+
+/** Test helper. */
+export function __resetMatrixPairCache(): void {
+  matrixPairCache.clear();
+}
+
+/**
+ * Road distance/time from one origin to many destinations (Mapbox Matrix), with an optional
+ * per-pair cache and time budget. Batches of 24 run in parallel. Never throws: a failed or
+ * slow batch leaves nulls for its destinations.
+ */
+export async function getMatrixDistancesDetailed(
+  args: MatrixDistancesDetailedArgs
+): Promise<MatrixDistancesDetailedResult> {
   const { origin, destinations, mapboxToken } = args;
-  if (destinations.length === 0) return [];
+  const out: Array<MatrixDistance | null> = new Array(destinations.length).fill(null);
+  if (destinations.length === 0) return { results: out, timedOut: false, cacheHits: 0 };
   const profile = args.profile ?? "driving";
   const timeoutMs = args.timeoutMs ?? 8000;
-  // Mapbox Matrix accepts up to 25 coords total: 1 source + up to 24 dests.
-  const MAX_DESTS_PER_REQUEST = 24;
-  const mapboxProfile = profile === "bike" ? "driving" : "driving";
+  const mapboxProfile = "driving";
+  const originDecimals = args.cacheOriginDecimals;
+  const useCache = typeof originDecimals === "number" && originDecimals >= 0;
 
-  const out: Array<MatrixDistance | null> = new Array(destinations.length).fill(null);
+  const missing: number[] = [];
+  let cacheHits = 0;
+  for (let i = 0; i < destinations.length; i++) {
+    if (useCache) {
+      const hit = matrixPairCacheGet(
+        matrixPairKey(mapboxProfile, origin, destinations[i], originDecimals)
+      );
+      if (hit) {
+        out[i] = hit;
+        cacheHits++;
+        continue;
+      }
+    }
+    missing.push(i);
+  }
+  if (missing.length === 0) return { results: out, timedOut: false, cacheHits };
 
-  for (let offset = 0; offset < destinations.length; offset += MAX_DESTS_PER_REQUEST) {
-    const slice = destinations.slice(offset, offset + MAX_DESTS_PER_REQUEST);
+  const batches: number[][] = [];
+  for (let offset = 0; offset < missing.length; offset += MATRIX_MAX_DESTS_PER_REQUEST) {
+    batches.push(missing.slice(offset, offset + MATRIX_MAX_DESTS_PER_REQUEST));
+  }
+
+  const runBatch = async (indices: number[]): Promise<void> => {
+    const slice = indices.map((i) => destinations[i]);
     const coords = [origin, ...slice].map((p) => `${p.lng},${p.lat}`).join(";");
     const destinationIndices = Array.from({ length: slice.length }, (_, i) => i + 1).join(";");
     const url = new URL(
@@ -487,30 +580,60 @@ export async function getMatrixDistances(args: {
     url.searchParams.set("annotations", "distance,duration");
     url.searchParams.set("sources", "0");
     url.searchParams.set("destinations", destinationIndices);
-
     try {
       const res = await fetch(url.toString(), { signal: AbortSignal.timeout(timeoutMs) });
-      if (!res.ok) continue;
+      if (!res.ok) return;
       const data = (await res.json()) as {
         distances?: number[][];
         durations?: number[][];
       };
       const distRow = data.distances?.[0] ?? [];
       const durRow = data.durations?.[0] ?? [];
-      for (let i = 0; i < slice.length; i++) {
-        const meters = distRow[i];
-        const seconds = durRow[i];
-        if (typeof meters === "number" && Number.isFinite(meters)) {
-          out[offset + i] = {
-            distanceMeters: meters,
-            durationSeconds: typeof seconds === "number" && Number.isFinite(seconds) ? seconds : null,
-          };
+      for (let k = 0; k < indices.length; k++) {
+        const meters = distRow[k];
+        const seconds = durRow[k];
+        if (typeof meters !== "number" || !Number.isFinite(meters)) continue;
+        const value: MatrixDistance = {
+          distanceMeters: meters,
+          durationSeconds: typeof seconds === "number" && Number.isFinite(seconds) ? seconds : null,
+        };
+        out[indices[k]] = value;
+        if (useCache) {
+          matrixPairCacheSet(
+            matrixPairKey(mapboxProfile, origin, destinations[indices[k]], originDecimals),
+            value
+          );
         }
       }
     } catch {
       // best-effort: leave nulls for this batch
     }
-  }
+  };
 
-  return out;
+  const all = Promise.all(batches.map(runBatch)).then(() => "done" as const);
+  void profile;
+  if (args.budgetMs == null || !(args.budgetMs > 0)) {
+    await all;
+    return { results: out, timedOut: false, cacheHits };
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const budget = new Promise<"budget">((resolve) => {
+    timer = setTimeout(() => resolve("budget"), args.budgetMs);
+  });
+  const winner = await Promise.race([all, budget]);
+  if (timer) clearTimeout(timer);
+  // Copy so late batches (still filling the cache) cannot change what the caller already read.
+  return { results: out.slice(), timedOut: winner === "budget", cacheHits };
+}
+
+export async function getMatrixDistances(args: {
+  origin: LatLng;
+  destinations: LatLng[];
+  mapboxToken: string;
+  profile?: RoutingProfile;
+  /** Per-batch HTTP timeout in ms. Default 8000. */
+  timeoutMs?: number;
+}): Promise<Array<MatrixDistance | null>> {
+  const { results } = await getMatrixDistancesDetailed(args);
+  return results;
 }

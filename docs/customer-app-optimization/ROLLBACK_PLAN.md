@@ -1,5 +1,12 @@
 # Rollback Plan
 
+## Phase 02
+
+No migrations. Backend: redeploy the previous image tag. Compression alone can be
+disabled by removing `app.register(responseCompression)` in `backend/src/index.ts`. SQL
+reads fall back to REST automatically on any error. App changes ship with the next EAS
+build; old and new app builds work with both backend versions.
+
 ## Phase 01
 
 No migrations, so every rollback is a code rollback.

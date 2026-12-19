@@ -166,8 +166,6 @@ import { ensureMapboxSearchReady } from "@/services/location.service";
 import { restoreAndPrefetchLocationWeather } from "@/hooks/useLocationWeather";
 import { prefetchHomeScreenData } from "@/lib/prefetchHomeScreenData";
 import { useAppAssetsStore } from "@/store/appAssetsStore";
-import { resolveMapImageDataUri } from "@/lib/map-webview-image-uri";
-import { resolveNearbyRiderMarkerImage } from "@/features/ride/rideOptionAssets";
 import { AppErrorBoundary, AppErrorFallback } from "@/components/AppErrorBoundary";
 import { installGlobalErrorHandlers, reportHandledError } from "@/lib/crashReporting";
 import { ensureIoniconsLoaded } from "@/lib/ioniconsReady";
@@ -414,8 +412,6 @@ export default function RootLayout() {
     applyHomeStatusBarChrome("dismissBrandingSplash");
     void SplashScreen.hideAsync().catch(() => {});
     endStartupApiGate();
-    // Non-blocking map asset warm — must not sit on the dismiss path.
-    void resolveMapImageDataUri(resolveNearbyRiderMarkerImage("bike")).catch(() => {});
     // Android: free the full-screen splash bitmap that otherwise stays behind every
     // screen for the whole session (~14 MB). The root view paints its own bg by now.
     setTimeout(() => releaseNativeLaunchBackground(HOME_COLD_START_BG), 1500);

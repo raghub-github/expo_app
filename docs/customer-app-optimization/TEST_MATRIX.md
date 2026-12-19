@@ -17,15 +17,39 @@ Sabotage runs (rule disabled on a copy, tests must fail, file restored and re-ve
 offer-unlock checks (4 failures), distance cap + straight-line refusal (5 failures), unpaid
 refusal (1 failure).
 
+## Phase 02 — automated (2026-12-19, Windows, Node 24.5.0)
+
+| Test file | Tests | What it proves | Result |
+|---|---|---|---|
+| `backend/src/plugins/responseCompression.test.ts` | 6 | br/gzip choice incl. q=0 and `*`; small, binary, HEAD and already-encoded bodies untouched; `Vary` + `Server-Timing` | Pass |
+| `backend/src/modules/merchants/merchant-store-sql.test.ts` | 7 | SQL rows shaped like the REST JSON (numbers, timestamps); store lookups coalesced; failures not remembered; column list validated | Pass |
+| `backend/src/modules/distance/matrixDistances.test.ts` | 7 | Parallel batches of 24 (counted in flight); pair cache per cell; only missing pairs fetched; no cache unless asked; budget + background fill; failures not cached; old contract | Pass |
+| `backend/src/modules/merchants/merchant.listRoad.test.ts` | 5 | Road km when Mapbox answers in time; slow → air for every row, then road from cache; partial → air; air-distance gate | Pass |
+| `apps/customer_app/components/ViewportGate.test.tsx` | 3 | One shared timer for many pending gates; mounts on scroll-in; timer released on mount/unmount; eager gates never subscribe | Pass |
+
+Sabotage runs: air gate + uniform fallback removed (3 failures); Matrix batches run one at
+a time (1 failure); one timer per gate (2 failures). Files restored from backup copies and
+re-verified.
+
+Parity on production data (read-only): store detail 14/14, nearby box 6/6, nearby RPC 9/9,
+media and categories identical; route-level old vs new 34/36 identical (2 menus differ only
+in `menuVersion`/`etag`, see PERF-ETAG-01).
+
 ## Suites
 
-| Suite | Before Phase 01 | After Phase 01 |
-|---|---|---|
-| Backend `npm test` | 1,658 (inferred: 1,696 measured after the first 38 new tests) | 1,757 pass / 0 fail |
-| App `npm test` | 410 pass (inferred) | 412 pass / 0 fail |
-| Backend typecheck | clean | clean |
-| App typecheck | clean | clean |
-| Android bundle export | — | OK (12.9 MB) |
+| Suite | Before Phase 01 | After Phase 01 | After Phase 02 |
+|---|---|---|---|
+| Backend `npm test` | 1,658 (inferred: 1,696 measured after the first 38 new tests) | 1,757 pass / 0 fail | 1,782 pass / 0 fail (final run; see note) |
+| App `npm test` | 410 pass (inferred) | 412 pass / 0 fail | 415 pass / 0 fail |
+| Backend typecheck | clean | clean | clean |
+| App typecheck | clean | clean | clean |
+| Android bundle export | — | OK (12.9 MB) | OK (12.9 MB) |
+
+Note (Phase 02 backend suite): the final run passed 1,782 / 1,782. One unrelated,
+load-sensitive test (`rider-account-restrictions.wallet-floor.test.ts`, waits a fixed two
+event-loop ticks for a background step) failed once under full-suite load and passed 3/3
+when run alone; the Matrix batching test was changed from a wall-clock bound to an
+in-flight count after a similar load flake.
 
 ## Not covered by automation (device checks — pending)
 

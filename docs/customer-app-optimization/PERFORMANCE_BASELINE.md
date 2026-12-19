@@ -32,3 +32,19 @@ The 410 app-test figure is the audit-commit count inferred from the Phase 01 run
 
 Procedure: `apps/customer_app/docs/PERF_VALIDATION_RUNBOOK.md` §0–§8 (baseline on the old
 build first, then the new build) and §10 for Phase 01 functional checks.
+
+## Production API timings before Phase 02 (2026-12-19, commit `9794f90f`)
+
+curl from a PC in India, 10 runs per endpoint, new TLS connection per run ("steady" =
+four minutes after deploy). `bench.sh` method; store menu = GMMC1030 (largest menu).
+
+| Endpoint | p50 | p95 | Reused-connection p50 / p95 | Bytes (encoding) |
+|---|---|---|---|---|
+| Home — nearby stores | 0.36 s | 6.54 s | 0.10 / 0.20 s | 1,307 (identity) |
+| Store list — road | 0.46 s | 4.79 s | 0.22 / 2.98 s | 10,158 (identity) |
+| Store list — air | 0.43 s | 0.63 s | 0.21 / 0.55 s | 10,158 (identity) |
+| Store menu | 1.26 s | 6.49 s | 0.78 / 3.00 s | 118,707 (identity) |
+| Food home layout | 0.39 s | 2.57 s | 0.15 / 0.31 s | 1,349 (identity) |
+| Geo services | 0.42 s | 0.64 s | 0.16 / 0.29 s | 373 (identity) |
+
+Right after a deploy (cold caches) nearby p95 was 11.94 s and road list p95 8.33 s.

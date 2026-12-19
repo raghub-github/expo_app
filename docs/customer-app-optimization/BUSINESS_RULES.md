@@ -18,3 +18,5 @@ Rules the code enforces, with their source. "Approved" = an existing documented 
 | GatiCash-unlocked platform offers count toward the offer's usage limits | `order.placement.service.ts` | New behaviour (Phase 01) — previously not counted |
 | Rider payout uses the same stored trip km as the customer fare | `rider-order-distance-snapshot.ts` (reads `orders_core.distance_km`) | Approved (unchanged) |
 | Food orders require payment through pending → finalize | `order.routes.ts`, checkout | Approved; older endpoint now refuses unpaid creation |
+| Store list visibility = AIR distance ≤ min(15 km, store delivery radius); road distance is for display, ETA and fare only | `merchant.routes.ts` `listRowServiceabilityKm` | Approved (2026-09-05); restored in Phase 02 after the list had started gating on road km (COR-01) |
+| Store list on a slow Mapbox call: all rows show air distance (never mixed); road distances appear on the next request | `listNearbyStoresByRoadDistance`, `enrichNearbyWithRoadDistance` | New behaviour (Phase 02) — display only |

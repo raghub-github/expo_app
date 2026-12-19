@@ -2,6 +2,8 @@ import { z } from "zod";
 import type { FastifyInstance } from "fastify";
 import {
   listStores,
+  enrichStoresWithRoadDistance,
+  listRowServiceabilityKm,
   getMenuByStoreId,
   assertStoreHasCustomerVisibleMenu,
   getMenuVersion,
@@ -50,6 +52,7 @@ import { previewEtaRange } from "../eta/eta.preview.js";
 import { getSql } from "../../db/client.js";
 import type { MerchantMenuItemRow } from "./merchant.types.js";
 import { getSupabase } from "../../lib/supabase.js";
+import { selectStoreListMediaSql } from "./merchant-store-sql.js";
 import { auth } from "../../plugins/auth.js";
 import { resolveCustomerPkForRequest } from "../../lib/customer-auth.js";
 
@@ -352,15 +355,17 @@ export async function merchantRoutes(app: FastifyInstance) {
       // (RPC is mixed-type; slicing too early dropped nearby restaurants).
       const fetchLimit =
         requestedStoreType === "ALL" ? pageLimit : Math.min(100, Math.max(pageLimit * 3, pageLimit));
-      const { items: rawItems } = await listStores({
+      // Air rows first (one RPC on the pool); road distances (Mapbox, budgeted) and card media
+      // are independent, so they run together.
+      const { items: airItems } = await listStores({
         limit: fetchLimit,
         offset: q.offset,
         lat: q.lat,
         lng: q.lng,
         veg_mode: q.veg ?? false,
-        distanceMode: q.distanceMode,
+        distanceMode: "air",
       });
-      const storeInternalIds = rawItems
+      const storeInternalIds = airItems
         .map((s) => Number((s as { id?: number }).id))
         .filter((id) => Number.isFinite(id) && id > 0);
       const mediaByStoreId = new Map<
@@ -378,56 +383,20 @@ export async function merchantRoutes(app: FastifyInstance) {
           delivery_radius_km: number | null;
         }
       >();
-      if (storeInternalIds.length > 0) {
+      const loadMediaRows = async (): Promise<unknown[]> => {
+        if (storeInternalIds.length === 0) return [];
         try {
-          const supabase = getSupabase();
-          const { data: mediaRows, error: mediaErr } = await supabase
-            .from("merchant_stores")
-            .select(
-              "id, banner_url, gallery_images, packaging_charge_amount, live_schedule_phase, next_open_at, next_close_at, manual_override_active, store_type, delivery_radius_km"
-            )
-            .in("id", storeInternalIds);
-          if (mediaErr) throw mediaErr;
-          for (const row of (mediaRows ??
-            []) as Array<{
-            id: number;
-            banner_url?: string | null;
-            gallery_images?: string[] | null;
-            packaging_charge_amount?: number | string | null;
-            live_schedule_phase?: string | null;
-            next_open_at?: string | null;
-            next_close_at?: string | null;
-            manual_override_active?: boolean | null;
-            store_type?: string | null;
-            delivery_radius_km?: number | string | null;
-          }>) {
-            const packagingRaw = row.packaging_charge_amount;
-            const packagingNum =
-              packagingRaw != null && packagingRaw !== ""
-                ? Number(packagingRaw)
-                : null;
-            mediaByStoreId.set(Number(row.id), {
-              banner_url: row.banner_url ?? null,
-              gallery_images: Array.isArray(row.gallery_images)
-                ? row.gallery_images.filter((g): g is string => typeof g === "string" && g.trim().length > 0)
-                : null,
-              packaging_charge_amount:
-                packagingNum != null && Number.isFinite(packagingNum) ? packagingNum : null,
-              live_schedule_phase: row.live_schedule_phase ?? null,
-              next_open_at: row.next_open_at ?? null,
-              next_close_at: row.next_close_at ?? null,
-              manual_override_active: row.manual_override_active === true,
-              store_type:
-                typeof row.store_type === "string" && row.store_type.trim()
-                  ? row.store_type.trim().toUpperCase()
-                  : null,
-              delivery_radius_km: (() => {
-                const raw = row.delivery_radius_km;
-                if (raw == null || raw === "") return null;
-                const n = Number(raw);
-                return Number.isFinite(n) && n > 0 ? n : null;
-              })(),
-            });
+          try {
+            return await selectStoreListMediaSql(storeInternalIds);
+          } catch {
+            const { data: restRows, error: restErr } = await getSupabase()
+              .from("merchant_stores")
+              .select(
+                "id, banner_url, gallery_images, packaging_charge_amount, live_schedule_phase, next_open_at, next_close_at, manual_override_active, store_type, delivery_radius_km"
+              )
+              .in("id", storeInternalIds);
+            if (restErr) throw restErr;
+            return restRows ?? [];
           }
         } catch (err) {
           const e = err as { code?: string; message?: string };
@@ -435,7 +404,61 @@ export async function merchantRoutes(app: FastifyInstance) {
             { code: e?.code, msg: e?.message },
             "merchant-list media enrichment failed; proceeding with RPC media fields"
           );
+          return [];
         }
+      };
+      const wantRoad =
+        (q.distanceMode ?? "road") === "road" && q.lat != null && q.lng != null;
+      const [rawItems, mediaRows] = await Promise.all([
+        wantRoad
+          ? enrichStoresWithRoadDistance({
+              userLat: q.lat as number,
+              userLng: q.lng as number,
+              items: airItems as NearbyStoreRow[],
+            })
+          : Promise.resolve(airItems),
+        loadMediaRows(),
+      ]);
+      for (const row of (mediaRows ??
+        []) as Array<{
+        id: number;
+        banner_url?: string | null;
+        gallery_images?: string[] | null;
+        packaging_charge_amount?: number | string | null;
+        live_schedule_phase?: string | null;
+        next_open_at?: string | null;
+        next_close_at?: string | null;
+        manual_override_active?: boolean | null;
+        store_type?: string | null;
+        delivery_radius_km?: number | string | null;
+      }>) {
+        const packagingRaw = row.packaging_charge_amount;
+        const packagingNum =
+          packagingRaw != null && packagingRaw !== ""
+            ? Number(packagingRaw)
+            : null;
+        mediaByStoreId.set(Number(row.id), {
+          banner_url: row.banner_url ?? null,
+          gallery_images: Array.isArray(row.gallery_images)
+            ? row.gallery_images.filter((g): g is string => typeof g === "string" && g.trim().length > 0)
+            : null,
+          packaging_charge_amount:
+            packagingNum != null && Number.isFinite(packagingNum) ? packagingNum : null,
+          live_schedule_phase: row.live_schedule_phase ?? null,
+          next_open_at: row.next_open_at ?? null,
+          next_close_at: row.next_close_at ?? null,
+          manual_override_active: row.manual_override_active === true,
+          store_type:
+            typeof row.store_type === "string" && row.store_type.trim()
+              ? row.store_type.trim().toUpperCase()
+              : null,
+          delivery_radius_km: (() => {
+            const raw = row.delivery_radius_km;
+            if (raw == null || raw === "") return null;
+            const n = Number(raw);
+            return Number.isFinite(n) && n > 0 ? n : null;
+          })(),
+        });
       }
 
       const GLOBAL_LIST_RADIUS_KM = 15;
@@ -458,11 +481,10 @@ export async function merchantRoutes(app: FastifyInstance) {
               if (!matchesCustomerMerchantListStoreType(st, requestedStoreType)) {
                 return false;
               }
-              const distanceKm =
-                "distance_km" in s && typeof (s as NearbyStoreRow).distance_km === "number"
-                  ? (s as NearbyStoreRow).distance_km
-                  : null;
-              if (distanceKm == null || !Number.isFinite(distanceKm)) return true;
+              // Visibility = the store's AIR coverage circle (straight-line km). Road km in
+              // distance_km is for display/ETA/sort only and must not hide a store.
+              const distanceKm = listRowServiceabilityKm(s as NearbyStoreRow);
+              if (distanceKm == null) return true;
               const storeRadius =
                 Number.isFinite(id) && id > 0
                   ? mediaByStoreId.get(id)?.delivery_radius_km ??
@@ -1263,6 +1285,9 @@ export async function merchantRoutes(app: FastifyInstance) {
       const { id } = request.params;
       const q = (request.query as { q?: string }).q;
 
+      // Reads in this handler run one after another on purpose: they all use the database
+      // pool, and this keeps each menu request to one connection at a time (see DB-01 in
+      // docs/customer-app-optimization).
       const versionInfo = q?.trim() ? null : await getMenuVersion(id);
       if (versionInfo) {
         const ifNoneMatch = request.headers["if-none-match"];
@@ -1284,18 +1309,22 @@ export async function merchantRoutes(app: FastifyInstance) {
         return reply.status(404).send({ error: "Store not found" });
       }
       const storeInternalId = Number(store.id);
-      const ratingSummaries =
-        Number.isFinite(storeInternalId) && storeInternalId > 0
-          ? await getStoreRatingsForStores([storeInternalId])
-          : new Map();
+      const validStorePk = Number.isFinite(storeInternalId) && storeInternalId > 0;
+      const ratingSummaries = validStorePk
+        ? await getStoreRatingsForStores([storeInternalId])
+        : new Map();
       const rating = ratingSummaries.get(storeInternalId);
-      let forYouRating: number | null = null;
-      let userHasRatedStore = false;
-      if (customerPk != null && Number.isFinite(storeInternalId) && storeInternalId > 0) {
-        const personalized = await getStorePersonalizedRating(storeInternalId, customerPk);
-        forYouRating = personalized.forYouRating;
-        userHasRatedStore = personalized.userHasRatedStore;
-      }
+      const personalized =
+        customerPk != null && validStorePk
+          ? await getStorePersonalizedRating(storeInternalId, customerPk)
+          : null;
+      const forYouRating: number | null = personalized?.forYouRating ?? null;
+      const userHasRatedStore = personalized?.userHasRatedStore ?? false;
+      const prepBuffers = await getPreparationBufferMinutesForStores(
+        validStorePk ? [storeInternalId] : []
+      );
+      const surface = await getStoreSurfaceLiveStatus(id, request.log);
+      const fssaiNumber = validStorePk ? await getStoreFssaiLicenseNumber(storeInternalId) : null;
       const bannerImages: string[] = [];
       const gallery = store.gallery_images ?? [];
       if (Array.isArray(gallery) && gallery.length > 0) bannerImages.push(...gallery.filter(Boolean));
@@ -1306,9 +1335,6 @@ export async function merchantRoutes(app: FastifyInstance) {
         .filter((row): row is NonNullable<ReturnType<typeof mapCustomerMenuItem>> => row != null);
 
       const menuAvgPrep = averagePrepMinutesFromMenuItemRows(items);
-      const prepBuffers = await getPreparationBufferMinutesForStores(
-        Number.isFinite(storeInternalId) && storeInternalId > 0 ? [storeInternalId] : []
-      );
       const prepBuffer = prepBuffers.get(storeInternalId) ?? 0;
       const prepMin = resolveStorePrepMinutesForEta(
         menuAvgPrep,
@@ -1316,7 +1342,6 @@ export async function merchantRoutes(app: FastifyInstance) {
         prepBuffer
       );
 
-      const surface = await getStoreSurfaceLiveStatus(id, request.log);
       if (!surface) {
         return reply.status(404).send({ error: "Store not found" });
       }
@@ -1329,11 +1354,6 @@ export async function merchantRoutes(app: FastifyInstance) {
       const bannerImagesAbsolute = bannerImages
         .map((u) => toAbsoluteClientMediaUrl(u))
         .filter((u): u is string => Boolean(u));
-
-      const fssaiNumber =
-        Number.isFinite(storeInternalId) && storeInternalId > 0
-          ? await getStoreFssaiLicenseNumber(storeInternalId)
-          : null;
 
       return reply.send({
         id: store.store_id,
