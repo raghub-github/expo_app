@@ -33,7 +33,9 @@ mock.module("react-native", {
 let gate: typeof import("./ViewportGate");
 
 before(async () => {
-  TestRenderer = (await import("react-test-renderer")).default as unknown as typeof TestRenderer;
+  ({ default: TestRenderer } = (await import("react-test-renderer" as string)) as {
+    default: typeof TestRenderer;
+  });
   gate = await import("./ViewportGate");
 });
 
