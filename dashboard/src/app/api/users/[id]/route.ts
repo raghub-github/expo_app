@@ -6,7 +6,8 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { authFailureResponse, getAuthenticatedApiUser } from "@/lib/auth/api-session";
+import { resolveSystemUserForSupabaseAuth } from "@/lib/auth/user-mapping";
 import {
   getSystemUserById,
   getSystemUserByEmail,
@@ -15,7 +16,7 @@ import {
   activateSystemUser,
   deactivateSystemUser,
 } from "@/lib/db/operations/users";
-import { checkPermission } from "@/lib/permissions/engine";
+import { checkPermission, isSuperAdmin } from "@/lib/permissions/engine";
 import { logAPICall, logUserAction } from "@/lib/auth/activity-tracker";
 import {
   logUserUpdate,
@@ -40,23 +41,19 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
-
-    if (userError || !user) {
-      return NextResponse.json(
-        { success: false, error: "Not authenticated" },
-        { status: 401 }
-      );
-    }
+    const auth = await getAuthenticatedApiUser(request);
+    if (!auth.ok) return authFailureResponse(auth);
+    const user = auth.user;
 
     // Check permission
-    const hasPermission = await checkPermission(
-      user.id,
-      user.email ?? "",
-      "USERS",
-      "VIEW"
-    );
+    const hasPermission =
+      (await isSuperAdmin(user.id, user.email ?? "")) ||
+      (await checkPermission(
+        user.id,
+        user.email ?? "",
+        "USERS",
+        "VIEW"
+      ));
 
     if (!hasPermission) {
       return NextResponse.json(
@@ -135,33 +132,40 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
-
-    if (userError || !user) {
-      return NextResponse.json(
-        { success: false, error: "Not authenticated" },
-        { status: 401 }
-      );
-    }
+    const auth = await getAuthenticatedApiUser(request);
+    if (!auth.ok) return authFailureResponse(auth);
+    const user = auth.user;
 
     // Get user permissions (this includes system user and super admin check in one call)
     const { getUserPermissions } = await import("@/lib/permissions/engine");
     const userPerms = await getUserPermissions(user.id, user.email ?? "");
-    if (!userPerms) {
+    const userIsSuperAdmin =
+      Boolean(userPerms?.isSuperAdmin) || (await isSuperAdmin(user.id, user.email ?? ""));
+    let systemUser: { id: number; fullName: string };
+    if (userPerms) {
+      const systemUserRow = await getSystemUserById(userPerms.systemUserId);
+      if (!systemUserRow) {
+        return NextResponse.json(
+          { success: false, error: "User not found in system" },
+          { status: 404 }
+        );
+      }
+      systemUser = { id: systemUserRow.id, fullName: systemUserRow.fullName ?? "" };
+    } else if (userIsSuperAdmin) {
+      const resolved = await resolveSystemUserForSupabaseAuth(user.id, user.email);
+      if (!resolved) {
+        return NextResponse.json(
+          { success: false, error: "User not found in system" },
+          { status: 404 }
+        );
+      }
+      systemUser = { id: resolved.id, fullName: resolved.full_name ?? "" };
+    } else {
       return NextResponse.json(
         { success: false, error: "User not found in system" },
         { status: 404 }
       );
     }
-    const systemUserRow = await getSystemUserById(userPerms.systemUserId);
-    if (!systemUserRow) {
-      return NextResponse.json(
-        { success: false, error: "User not found in system" },
-        { status: 404 }
-      );
-    }
-    const systemUser = { id: systemUserRow.id, fullName: systemUserRow.fullName ?? "" };    const userIsSuperAdmin = userPerms.isSuperAdmin;
 
     // Check permission (use cached userPerms if available, otherwise call checkPermission)
     // For super admin, they have all permissions
@@ -716,23 +720,19 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
-
-    if (userError || !user) {
-      return NextResponse.json(
-        { success: false, error: "Not authenticated" },
-        { status: 401 }
-      );
-    }
+    const auth = await getAuthenticatedApiUser(request);
+    if (!auth.ok) return authFailureResponse(auth);
+    const user = auth.user;
 
     // Check permission
-    const hasPermission = await checkPermission(
-      user.id,
-      user.email ?? "",
-      "USERS",
-      "DELETE"
-    );
+    const hasPermission =
+      (await isSuperAdmin(user.id, user.email ?? "")) ||
+      (await checkPermission(
+        user.id,
+        user.email ?? "",
+        "USERS",
+        "DELETE"
+      ));
 
     if (!hasPermission) {
       return NextResponse.json(

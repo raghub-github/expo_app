@@ -13,39 +13,61 @@ import { queryKeys } from "@/lib/queryKeys";
 import { DashboardErrorBanner } from "@/components/ui/DashboardErrorBanner";
 import {
   generateInitialsAvatarDataUrl,
-  getGravatarUrl,
   getUserInitials,
 } from "@/lib/user-avatar";
 
-const rowBorder = "border-b-[0.5px] border-[#121212]/10";
-const outerBorder = "rounded-md border-[0.5px] border-[#121212]/40";
+const rowBorder = "border-b border-slate-100";
+const outerBorder = "rounded-2xl border border-slate-200/80 bg-white";
+
+function avatarPreviewSrc(src: string): string {
+  if (src.startsWith("/api/users/avatar?")) return src.replace(/([?&]s=)\d+/, "$1256");
+  return src;
+}
 
 function UserProfileAvatar({
   email,
   fullName,
+  avatarUrl,
   size = 36,
+  onOpen,
 }: {
   email: string;
   fullName: string;
+  avatarUrl?: string | null;
   size?: number;
+  onOpen?: (preview: { src: string; name: string }) => void;
 }) {
-  const [failed, setFailed] = useState(false);
   const initials = getUserInitials(fullName, email);
   const fallback = generateInitialsAvatarDataUrl(email || fullName, initials, size);
-  // Gravatar is keyed by email (works for many Gmail accounts with a linked profile photo).
-  const src = failed || !email ? fallback : getGravatarUrl(email, size * 2);
+  const emailSrc = email
+    ? `/api/users/avatar?email=${encodeURIComponent(email.trim().toLowerCase())}&s=${size * 2}&v=3&n=${encodeURIComponent(fullName || "")}`
+    : "";
+  const [src, setSrc] = useState(emailSrc || avatarUrl || fallback);
+
+  useEffect(() => {
+    setSrc(emailSrc || avatarUrl || fallback);
+  }, [avatarUrl, emailSrc, fallback]);
 
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt=""
-      width={size}
-      height={size}
-      className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-[#121212]/10"
-      onError={() => setFailed(true)}
-      referrerPolicy="no-referrer"
-    />
+    <button
+      type="button"
+      className="shrink-0 cursor-pointer rounded-full"
+      aria-label={`View photo of ${fullName}`}
+      onClick={() => onOpen?.({ src: avatarPreviewSrc(src || fallback), name: fullName })}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src || fallback}
+        alt=""
+        width={size}
+        height={size}
+        className="h-10 w-10 cursor-pointer rounded-full object-cover ring-2 ring-white shadow-[0_0_0_1px_rgba(15,23,42,0.08)]"
+        onError={() => {
+          setSrc((current) => (current === fallback ? current : fallback));
+        }}
+        referrerPolicy="no-referrer"
+      />
+    </button>
   );
 }
 
@@ -67,6 +89,16 @@ type ManagementListTab = "users" | "roles";
 export function UserList({ onUserSelect, showActions = true }: UserListProps) {
   const { isSuperAdmin, systemUserId, loading: permissionsLoading } = usePermissions();
   const [listTab, setListTab] = useState<ManagementListTab>("users");
+  const [avatarPreview, setAvatarPreview] = useState<{ src: string; name: string } | null>(null);
+
+  useEffect(() => {
+    if (!avatarPreview) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setAvatarPreview(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [avatarPreview]);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [filters, setFilters] = useState({
@@ -108,18 +140,13 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
     enabled: listTab === "users",
     queryFn: async () => {
       try {
-        const response = await fetch("/api/users/roles");
-        if (!response.ok) {
-          throw new Error(`Failed to fetch roles: ${response.statusText}`);
+        const response = await fetch("/api/users/roles", { credentials: "include" });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result?.success) {
+          return [];
         }
-        const result = await response.json();
-        if (!result.success) {
-          throw new Error(result.error || "Failed to fetch roles");
-        }
-        return result.data as string[];
-      } catch (error) {
-        console.error("[UserList] Error fetching roles:", error);
-        // Return empty array on error to prevent component crash
+        return (result.data ?? []) as string[];
+      } catch {
         return [];
       }
     },
@@ -358,12 +385,12 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
   };
 
   const getStatusBadge = (status: string | undefined, suspensionExpiresAt?: string | null) => {
-    const statusColors: Record<string, { bg: string; text: string; label: string }> = {
-      ACTIVE: { bg: "bg-green-100", text: "text-green-800", label: "Active" },
-      SUSPENDED: { bg: "bg-yellow-100", text: "text-yellow-800", label: "Suspend" },
-      DISABLED: { bg: "bg-red-100", text: "text-red-800", label: "Disabled" },
-      PENDING_ACTIVATION: { bg: "bg-gray-100", text: "text-gray-800", label: "Pending" },
-      LOCKED: { bg: "bg-orange-100", text: "text-orange-800", label: "Locked" },
+    const statusColors: Record<string, { bg: string; text: string; dot: string; label: string }> = {
+      ACTIVE: { bg: "bg-emerald-50", text: "text-emerald-700", dot: "bg-emerald-500", label: "Active" },
+      SUSPENDED: { bg: "bg-amber-50", text: "text-amber-800", dot: "bg-amber-500", label: "Suspend" },
+      DISABLED: { bg: "bg-rose-50", text: "text-rose-700", dot: "bg-rose-500", label: "Disabled" },
+      PENDING_ACTIVATION: { bg: "bg-slate-100", text: "text-slate-700", dot: "bg-slate-400", label: "Pending" },
+      LOCKED: { bg: "bg-orange-50", text: "text-orange-800", dot: "bg-orange-500", label: "Locked" },
     };
 
     const s = status ?? "PENDING_ACTIVATION";
@@ -373,8 +400,9 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
     return (
       <div className="flex items-center gap-2">
         <span
-          className={`px-2 sm:px-3 py-0.5 sm:py-1 text-xs font-semibold rounded-full ${statusConfig.bg} ${statusConfig.text}`}
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${statusConfig.bg} ${statusConfig.text}`}
         >
+          <span className={`h-1.5 w-1.5 rounded-full ${statusConfig.dot}`} aria-hidden />
           {statusConfig.label}
         </span>
         {timeRemaining && (
@@ -438,7 +466,7 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
 
   const usersRolesTabToggle = isSuperAdmin ? (
     <div
-      className="inline-flex shrink-0 rounded-lg border border-[#121212]/12 bg-[#F4F4F4] p-0.5"
+      className="inline-flex shrink-0 rounded-full border border-slate-200 bg-slate-100/80 p-1"
       role="tablist"
       aria-label="Users or roles list"
     >
@@ -447,10 +475,10 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
         role="tab"
         aria-selected={listTab === "users"}
         onClick={() => setListTab("users")}
-        className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:px-3.5 ${
+        className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
           listTab === "users"
-            ? "bg-[#121212] text-white"
-            : "text-[#121212]/65 hover:bg-white hover:text-[#121212]"
+            ? "bg-[#121212] text-white shadow-sm"
+            : "text-slate-500 hover:bg-white hover:text-slate-900"
         }`}
       >
         Users
@@ -460,10 +488,10 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
         role="tab"
         aria-selected={listTab === "roles"}
         onClick={() => setListTab("roles")}
-        className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:px-3.5 ${
+        className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
           listTab === "roles"
-            ? "bg-[#121212] text-white"
-            : "text-[#121212]/65 hover:bg-white hover:text-[#121212]"
+            ? "bg-[#121212] text-white shadow-sm"
+            : "text-slate-500 hover:bg-white hover:text-slate-900"
         }`}
       >
         Roles
@@ -472,8 +500,8 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
   ) : null;
 
   const stickyFilterRow = (
-    <div className="sticky top-0 z-30 shrink-0 border-b-[0.5px] border-[#121212]/10 bg-white py-2">
-      <div className="flex flex-nowrap items-center gap-2 overflow-x-auto rounded-md border-[0.5px] border-[#121212]/15 bg-white px-2.5 py-2 [scrollbar-width:thin]">
+    <div className="sticky top-0 z-30 shrink-0 bg-[#F7F8FA] pb-3 pt-1">
+      <div className="flex flex-nowrap items-center gap-2 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white px-3 py-2.5 [scrollbar-width:thin]">
         {listTab === "users" ? (
           <>
             <div className="relative w-[10rem] shrink-0 sm:w-52 md:w-64">
@@ -483,7 +511,7 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
                 placeholder="Search users..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="h-9 w-full rounded-md border border-[#121212]/12 bg-white py-1.5 pl-8 pr-2 text-xs text-[#121212] placeholder:text-[#121212]/40 focus:border-[#121212]/35 focus:outline-none"
+                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -495,7 +523,7 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
                   setFilters({ ...filters, status: e.target.value });
                   setPagination((prev) => ({ ...prev, page: 1 }));
                 }}
-                className="h-9 w-full cursor-pointer appearance-none rounded-md border border-[#121212]/12 bg-white py-1.5 pl-8 pr-7 text-xs text-[#121212] focus:border-[#121212]/35 focus:outline-none"
+                className="h-10 w-full cursor-pointer appearance-none rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-7 text-xs text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none"
               >
                 <option value="">All Status</option>
                 <option value="ACTIVE">Active</option>
@@ -516,7 +544,7 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
                   setPagination((prev) => ({ ...prev, page: 1 }));
                 }}
                 disabled={rolesLoading}
-                className="h-9 w-full cursor-pointer appearance-none rounded-md border border-[#121212]/12 bg-white py-1.5 pl-8 pr-7 text-xs text-[#121212] focus:border-[#121212]/35 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                className="h-10 w-full cursor-pointer appearance-none rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-7 text-xs text-slate-900 focus:border-slate-400 focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <option value="">All Roles</option>
                 {Array.isArray(availableRoles) && availableRoles.length > 0
@@ -542,7 +570,7 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
                 <Link
                   href="/dashboard/users/roles/new"
                   prefetch
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-[#121212]/12 bg-white px-3 text-xs font-semibold text-[#121212] hover:bg-[#F7F7F7]"
+                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
                 >
                   <ShieldPlus className="h-3.5 w-3.5 shrink-0" aria-hidden />
                   <span>Add Role</span>
@@ -550,7 +578,7 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
               ) : null}
               <Link
                 href="/dashboard/users/new"
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-[#121212] px-3 text-xs font-semibold text-white hover:bg-black"
+                className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-[#121212] px-3.5 text-xs font-semibold text-white hover:bg-black"
               >
                 <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span>Add User</span>
@@ -585,32 +613,32 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
       ) : null}
 
       {listTab === "users" && (
-      <div className={`mt-3 min-h-0 flex-1 overflow-auto bg-white ${outerBorder}`}>
+      <div className={`min-h-0 flex-1 overflow-auto ${outerBorder}`}>
         {isLoading && users.length === 0 ? (
           <div className="flex items-center justify-center py-16 text-sm text-[#121212]/50">
             <LoadingSpinner size="lg" text="Loading users..." />
           </div>
         ) : (
         <table className="w-full min-w-[860px] border-collapse text-left text-sm">
-              <thead className="text-[10px] font-semibold uppercase tracking-wide text-[#121212]/45">
+              <thead className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
                 <tr>
-                  <th className={`sticky top-0 z-20 bg-[#F7F7F7] px-3 py-2.5 ${rowBorder}`}>
+                  <th className={`sticky top-0 z-20 bg-slate-50/95 px-4 py-3 backdrop-blur ${rowBorder}`}>
                     User
                   </th>
-                  <th className={`sticky top-0 z-20 bg-[#F7F7F7] px-3 py-2.5 ${rowBorder}`}>
+                  <th className={`sticky top-0 z-20 bg-slate-50/95 px-4 py-3 backdrop-blur ${rowBorder}`}>
                     Email
                   </th>
-                  <th className={`sticky top-0 z-20 bg-[#F7F7F7] px-3 py-2.5 ${rowBorder}`}>
+                  <th className={`sticky top-0 z-20 bg-slate-50/95 px-4 py-3 backdrop-blur ${rowBorder}`}>
                     Role
                   </th>
-                  <th className={`sticky top-0 z-20 bg-[#F7F7F7] px-3 py-2.5 ${rowBorder}`}>
+                  <th className={`sticky top-0 z-20 bg-slate-50/95 px-4 py-3 backdrop-blur ${rowBorder}`}>
                     Status
                   </th>
-                  <th className={`sticky top-0 z-20 hidden bg-[#F7F7F7] px-3 py-2.5 md:table-cell ${rowBorder}`}>
+                  <th className={`sticky top-0 z-20 hidden bg-slate-50/95 px-4 py-3 backdrop-blur md:table-cell ${rowBorder}`}>
                     Department
                   </th>
                   {showActions && (
-                    <th className={`sticky top-0 z-20 bg-[#F7F7F7] px-3 py-2.5 text-right ${rowBorder}`}>
+                    <th className={`sticky top-0 z-20 bg-slate-50/95 px-4 py-3 text-right backdrop-blur ${rowBorder}`}>
                       Actions
                     </th>
                   )}
@@ -638,38 +666,43 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
                 const isDropdownOpen = openDropdownId === user.id;
 
                   return (
-                    <tr key={user.id} className="bg-white hover:bg-[#FAFAFA]">
-                      <td className={`px-3 py-2.5 align-middle ${rowBorder}`}>
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <UserProfileAvatar email={user.email} fullName={user.fullName} />
+                    <tr key={user.id} className="bg-white transition-colors hover:bg-slate-50/80">
+                      <td className={`px-4 py-3.5 align-middle ${rowBorder}`}>
+                        <div className="flex min-w-0 items-center gap-3">
+                          <UserProfileAvatar
+                            email={user.email}
+                            fullName={user.fullName}
+                            avatarUrl={user.avatarUrl}
+                            onOpen={setAvatarPreview}
+                          />
                           <div className="min-w-0">
-                            <div className="truncate text-[13px] font-medium text-[#121212]">{user.fullName}</div>
-                            <div className="truncate font-mono text-[10px] uppercase text-[#121212]/40">{user.systemUserId}</div>
+                            <div className="truncate text-[13px] font-semibold text-slate-900">{user.fullName}</div>
+                            <div className="truncate font-mono text-[10px] uppercase tracking-wide text-slate-400">{user.systemUserId}</div>
                           </div>
                         </div>
                       </td>
-                      <td className={`px-3 py-2.5 align-middle ${rowBorder}`}>
-                        <div className="max-w-[220px] truncate text-[12px] text-[#121212]" title={user.email}>{user.email}</div>
-                        <div className="text-[11px] text-[#121212]/45">{user.mobile}</div>
+                      <td className={`px-4 py-3.5 align-middle ${rowBorder}`}>
+                        <div className="max-w-[240px] truncate text-[12px] font-medium text-slate-700" title={user.email}>{user.email}</div>
+                        <div className="mt-0.5 text-[11px] text-slate-400">{user.mobile}</div>
                       </td>
-                      <td className={`px-3 py-2.5 align-middle ${rowBorder}`}>
-                        <span className="inline-flex rounded-md bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-800">
-                          {user.primaryRole.replace(/_/g, " ")}
+                      <td className={`px-4 py-3.5 align-middle ${rowBorder}`}>
+                        <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+                          {formatRoleName(user.primaryRole)}
                         </span>
                       </td>
-                      <td className={`px-3 py-2.5 align-middle ${rowBorder}`}>
+                      <td className={`px-4 py-3.5 align-middle ${rowBorder}`}>
                         {getStatusBadge(st, user.suspensionExpiresAt)}
                       </td>
-                      <td className={`hidden px-3 py-2.5 align-middle text-[12px] text-[#121212]/55 md:table-cell ${rowBorder}`}>
+                      <td className={`hidden px-4 py-3.5 align-middle text-[12px] text-slate-500 md:table-cell ${rowBorder}`}>
                         {user.department || "—"}
                       </td>
                       {showActions && (
-                        <td className="px-3 sm:px-6 py-3 sm:py-4 whitespace-nowrap text-right text-xs sm:text-sm font-medium">
+                        <td className={`whitespace-nowrap px-4 py-3.5 text-right text-xs font-medium ${rowBorder}`}>
                           <div className="flex items-center justify-end gap-1.5 sm:gap-2">
                             <Link
                               href={`/dashboard/users/${user.id}`}
-                              className={`text-blue-600 hover:text-blue-900 p-1.5 sm:p-2 rounded-md hover:bg-blue-50 transition-colors flex-shrink-0 ${
-                                permissionsLoading || !canEdit ? "opacity-50 cursor-not-allowed pointer-events-none" : ""
+                              className={`flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 flex-shrink-0 ${
+                                permissionsLoading || !canEdit ? "opacity-50 cursor-not-allowed pointer-events-none" : "cursor-pointer"
                               }`}
                               title={
                                 permissionsLoading 
@@ -712,7 +745,7 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
                                   }
                                 }}
                                 disabled={permissionsLoading || !canChangeStatus}
-                                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-md text-xs font-semibold transition-all border ${getStatusButtonColor(userStatus)} ${                                  permissionsLoading || !canChangeStatus 
+                                className={`flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition-all sm:gap-1.5 ${getStatusButtonColor(userStatus)} ${                                  permissionsLoading || !canChangeStatus
                                     ? "opacity-50 cursor-not-allowed" 
                                     : ""
                                 } ${isDropdownOpen ? "ring-2 ring-blue-500 ring-offset-1" : ""}`}
@@ -799,7 +832,7 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
 
       {/* Pagination + page size — pinned to bottom under the table scroll area */}
       {listTab === "users" && pagination.total > 0 && (
-        <div className="sticky bottom-0 z-30 mt-1 shrink-0 border-t-[0.5px] border-[#121212]/10 bg-white px-3 py-1 sm:px-4">
+        <div className="sticky bottom-0 z-30 mt-3 shrink-0 rounded-2xl border border-slate-200/80 bg-white px-4 py-2.5">
           <div className="flex flex-col items-center justify-between gap-1.5 sm:flex-row sm:gap-3">
             <div className="flex flex-col items-center gap-1.5 sm:flex-row sm:gap-2.5">
               <div className="text-center text-[11px] leading-none text-[#121212]/70 sm:text-left">
@@ -880,6 +913,38 @@ export function UserList({ onUserSelect, showActions = true }: UserListProps) {
           </div>
         </div>
       )}
+
+      {avatarPreview ? (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${avatarPreview.name} photo`}
+          onClick={() => setAvatarPreview(null)}
+        >
+          <div
+            className="relative w-full max-w-sm rounded-2xl bg-white p-4 shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="absolute right-3 top-3 cursor-pointer rounded-lg px-2 py-1 text-sm font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              onClick={() => setAvatarPreview(null)}
+              aria-label="Close photo"
+            >
+              Close
+            </button>
+            <p className="mb-3 pr-16 text-sm font-semibold text-slate-900">{avatarPreview.name}</p>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={avatarPreview.src}
+              alt={avatarPreview.name}
+              className="mx-auto mt-2 h-72 w-72 rounded-xl bg-slate-100 object-cover"
+              referrerPolicy="no-referrer"
+            />
+          </div>
+        </div>
+      ) : null}
 
       {/* Status Change Modal */}
       <StatusChangeModal

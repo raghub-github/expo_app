@@ -42,7 +42,7 @@ import {
   isValidCashfreeRcNumber,
   normalizeCashfreeDocNumber,
 } from "@/src/lib/cashfree-doc-formats";
-import { pickRcOwnerName, softPersonNamesMatch } from "@/src/lib/pan-aadhaar-name-match";
+import { pickDlHolderName, pickRcOwnerName, softPersonNamesMatch } from "@/src/lib/pan-aadhaar-name-match";
 import { uploadToR2, deleteFromR2, buildRiderDocumentKey } from "@/src/services/storage/cloudflareR2";
 import { notifyOnboardingToast, friendlyOnboardingError } from "@/src/lib/rider-onboarding-toast";
 import { RIDER_ONBOARDING_SUMMARY_QUERY_KEY } from "@/src/hooks/useRiderOnboardingSummary";
@@ -327,21 +327,18 @@ export function RiderDocumentUpdateSheet({
         let photoHint = requirePhotoFromApi
           ? "Upload a clear document photo to finish."
           : undefined;
-        if (documentCode === "rc") {
-          const ownerName = pickRcOwnerName(details);
-          const ownerMatched =
-            Boolean(ownerName) &&
+        if (documentCode === "rc" || documentCode === "dl") {
+          const holderName = documentCode === "rc" ? pickRcOwnerName(details) : pickDlHolderName(details);
+          const holderMatched =
+            Boolean(holderName) &&
             Boolean(aadhaarName) &&
-            softPersonNamesMatch(ownerName, aadhaarName);
-          requirePhoto = requirePhotoFromApi || !ownerMatched;
+            softPersonNamesMatch(holderName, aadhaarName);
+          requirePhoto = holderName ? !holderMatched : requirePhotoFromApi;
           photoHint = requirePhoto
-            ? "Verified successfully, but the authorized name doesn’t match. Please upload a clear image of your RC."
+            ? documentCode === "rc"
+              ? "Verified successfully, but the authorized name doesn’t match. Please upload a clear image of your RC."
+              : "Verified successfully, but the authorized name doesn’t match. Please upload a clear image of your driving licence."
             : undefined;
-        } else if (documentCode === "dl" && requirePhotoFromApi) {
-          photoHint =
-            (typeof (res as { photoHint?: string }).photoHint === "string" &&
-              (res as { photoHint?: string }).photoHint) ||
-            "Verified successfully, but the authorized name doesn’t match. Please upload a clear image of your driving licence.";
         }
         setEv({
           phase: "verified",

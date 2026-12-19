@@ -4,8 +4,8 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { checkPermission } from "@/lib/permissions/engine";
+import { authFailureResponse, getAuthenticatedApiUser } from "@/lib/auth/api-session";
+import { checkPermission, isSuperAdmin } from "@/lib/permissions/engine";
 import { getDb } from "@/lib/db/client";
 import { sql } from "drizzle-orm";
 
@@ -17,23 +17,14 @@ export const runtime = 'nodejs';
  */
 export async function GET(request: NextRequest) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
-
-    if (userError || !user) {
-      return NextResponse.json(
-        { success: false, error: "Not authenticated" },
-        { status: 401 }
-      );
-    }
+    const auth = await getAuthenticatedApiUser(request);
+    if (!auth.ok) return authFailureResponse(auth);
+    const user = auth.user;
 
     // Check permission
-    const hasPermission = await checkPermission(
-      user.id,
-      user.email ?? "",
-      "USERS",
-      "VIEW"
-    );
+    const hasPermission =
+      (await isSuperAdmin(user.id, user.email ?? "")) ||
+      (await checkPermission(user.id, user.email ?? "", "USERS", "VIEW"));
 
     if (!hasPermission) {
       return NextResponse.json(

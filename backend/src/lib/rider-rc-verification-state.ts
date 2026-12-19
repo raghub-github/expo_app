@@ -91,10 +91,31 @@ function tokenizePersonName(name: string): string[] {
  * Same algorithm as rider-app `softPersonNamesMatch` — do not tighten/loosen
  * without evidence; this is what currently unlocks AUTO_VERIFIED.
  */
+function maskedNameFits(masked: string, full: string): boolean {
+  const left = masked.trim().toUpperCase().replace(/\s+/g, " ").split(" ");
+  const right = full.trim().toUpperCase().replace(/\s+/g, " ").split(" ");
+  if (!masked.includes("*") || left.length !== right.length) return false;
+  return left.every((part, index) => {
+    const target = right[index] ?? "";
+    if (part.length !== target.length) return false;
+    for (let i = 0; i < part.length; i += 1) {
+      if (part[i] !== "*" && part[i] !== target[i]) return false;
+    }
+    return true;
+  });
+}
+
 export function rcOwnerAadhaarNamesMatch(
   a: string | null | undefined,
   b: string | null | undefined,
 ): boolean {
+  const rawA = String(a || "").trim();
+  const rawB = String(b || "").trim();
+  const letters = (value: string) => value.toLowerCase().replace(/[^a-z]/g, "");
+  const leftLetters = letters(rawA);
+  const rightLetters = letters(rawB);
+  if (leftLetters.length >= 3 && leftLetters === rightLetters) return true;
+  if (rawA && rawB && (maskedNameFits(rawA, rawB) || maskedNameFits(rawB, rawA))) return true;
   const na = normalizePersonNameForRc(a);
   const nb = normalizePersonNameForRc(b);
   if (!na || !nb) return false;
@@ -113,13 +134,20 @@ export function rcOwnerAadhaarNamesMatch(
 
 export function pickRcOwnerName(details: Record<string, unknown> | null | undefined): string {
   if (!details) return "";
-  return String(
-    details.owner ||
-      details.owner_name ||
-      details.registered_name ||
-      details.name ||
-      "",
-  ).trim();
+  const nested =
+    details.verifiedDetails && typeof details.verifiedDetails === "object"
+      ? (details.verifiedDetails as Record<string, unknown>)
+      : {};
+  const candidates = [
+    nested.owner,
+    nested.owner_name,
+    nested.name,
+    details.owner,
+    details.owner_name,
+    details.registered_name,
+    details.name,
+  ].map((value) => String(value ?? "").trim());
+  return candidates.find((value) => value && !value.includes("*")) || candidates.find(Boolean) || "";
 }
 
 export function readCashfreeRcDetails(metadata: unknown): Record<string, unknown> | null {
@@ -130,7 +158,14 @@ export function readCashfreeRcDetails(metadata: unknown): Record<string, unknown
     meta.verifiedData ??
     meta.verified_data;
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    return raw as Record<string, unknown>;
+    const details = { ...(raw as Record<string, unknown>) };
+    const current = String(details.owner ?? details.owner_name ?? "").trim();
+    const verified = readMeta(meta.verifiedDetails);
+    const plain = [verified.owner, verified.owner_name, meta.rcOwnerName]
+      .map((value) => String(value ?? "").trim())
+      .find((value) => value && !value.includes("*"));
+    if (plain && (!current || current.includes("*"))) details.owner = plain;
+    return details;
   }
   return null;
 }
@@ -232,6 +267,10 @@ export function resolveRcVerificationState(doc?: OnboardingRcDoc | null): RcVeri
   }
 
   if (explicit === "NAME_MISMATCH" || (mismatch && !hasPhoto)) {
+    const details = readCashfreeRcDetails(meta);
+    const owner = pickRcOwnerName(details) || String(meta.rcOwnerName || "").trim();
+    const aadhaar = String(meta.aadhaarNameCompared || "").trim();
+    if (owner && aadhaar && rcOwnerAadhaarNamesMatch(owner, aadhaar)) return "AUTO_VERIFIED";
     return "NAME_MISMATCH";
   }
 

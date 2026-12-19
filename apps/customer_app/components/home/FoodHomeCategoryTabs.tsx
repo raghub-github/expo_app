@@ -14,6 +14,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { UserAppCategoryImage } from "@/components/category/UserAppCategoryImage";
 import { getCategoryImageLastGood } from "@/lib/categoryImageLastGood";
 import { getLocalCategoryImageUri } from "@/lib/categoryImageFileCache";
+import { categoryTabImageCacheKey } from "@/lib/userAppCategoryCache";
 import { GatiMitraColors } from "@/constants/gatimitra";
 import type { FoodHomeCategoryItem } from "@/components/home/FoodHomeCategoryVariants";
 import { AppText } from "@/components/AppText";
@@ -90,6 +91,8 @@ type Props = {
   layout?: FoodHomeCategoryTabLayout;
   /** Food home uses circles; grocery category rail uses rounded rectangles. */
   imageShape?: "circle" | "roundedRect";
+  /** Scopes image last-good / file cache — FOOD and GROCERY must not share keys. */
+  storeType?: "FOOD" | "GROCERY";
 };
 
 function CategoryPhoto({
@@ -214,12 +217,14 @@ function MealsUnderExploreCard({
   height,
   maxPrice,
   imageUrl,
+  cacheKey = categoryTabImageCacheKey("FOOD", "under-price"),
   onPress,
 }: {
   width: number;
   height: number;
   maxPrice: number;
   imageUrl?: string | null;
+  cacheKey?: string;
   onPress?: () => void;
 }) {
   const hasImage = !!imageUrl?.trim();
@@ -246,7 +251,7 @@ function MealsUnderExploreCard({
           <View style={styles.mealsCardBodyImage}>
             <UserAppCategoryImage
               imageUrl={imageUrl ?? null}
-              cacheKey="tab-category-under-price"
+              cacheKey={cacheKey}
               contentFit="contain"
               style={{ width, height: height - exploreBarH, backgroundColor: "transparent" }}
             />
@@ -305,6 +310,7 @@ export function FoodHomeCategoryTabs({
   onUnderPricePress,
   layout: layoutProp,
   imageShape = "circle",
+  storeType = "FOOD",
 }: Props) {
   const { width: windowWidth } = useWindowDimensions();
   const layout = layoutProp ?? computeGridFirstCategoryTabMetrics(windowWidth);
@@ -347,6 +353,7 @@ export function FoodHomeCategoryTabs({
           height={mealsCardH}
           maxPrice={resolvedMaxPrice}
           imageUrl={underPriceImageUrl}
+          cacheKey={categoryTabImageCacheKey(storeType, "under-price")}
           onPress={onUnderPricePress}
         />
       );
@@ -363,7 +370,7 @@ export function FoodHomeCategoryTabs({
         >
           <CategoryPhoto
             imageUrl={allTabImageUrl}
-            cacheKey="tab-category-all"
+            cacheKey={categoryTabImageCacheKey(storeType, "all")}
             layout={layout}
             imageShape={imageShape}
             fallbackIcon="apps-outline"
@@ -402,7 +409,7 @@ export function FoodHomeCategoryTabs({
       >
         <CategoryPhoto
           imageUrl={cat.imageUrl}
-          cacheKey={`tab-category-${cat.id}`}
+          cacheKey={categoryTabImageCacheKey(storeType, cat.id)}
           layout={layout}
           imageShape={imageShape}
         />

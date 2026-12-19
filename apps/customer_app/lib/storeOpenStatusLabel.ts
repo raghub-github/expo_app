@@ -49,7 +49,7 @@ export function buildStoreOpenStatusLabel(params: {
       if (msLeft <= CLOSING_SOON_WINDOW_MS) {
         const mmss = countdownMmSs(msLeft);
         return {
-          label: `Closes in ${mmss}`,
+          label: `Closes in ${mmss} min`,
           isGreen: false,
           isClosingSoon: true,
           sub: mmss,
@@ -80,7 +80,7 @@ function closedLabel(nextOpenTs: number, nowMs: number): StoreOpenStatusLabel {
   if (msLeft <= OPEN_SOON_WINDOW_MS) {
     const mmss = countdownMmSs(msLeft);
     return {
-      label: `Opens in ${mmss}`,
+      label: `Opens in ${mmss} min`,
       isGreen: true,
       isOpeningSoon: true,
       sub: mmss,

@@ -1,6 +1,6 @@
 /**
  * GatiMitra OTP Login – splash-teal reference layout.
- * Flat header (no wave), 10px controls, idle Dawao nudge after valid number.
+ * Flat header (no wave), 10px controls, idle nudge after a valid number.
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -57,8 +57,8 @@ const BORDER_INPUT = "#E5E7EB";
 const TEXT_GRAY = "#6B7280";
 const CONTROL_RADIUS = 10;
 
-const BTN_DEFAULT = "Aao Ji, Login Karo 🤏";
-const BTN_NUDGE = "Dawaooo jiiii 🤏";
+const BTN_DEFAULT = "Move Ahead →";
+const BTN_NUDGE = "Let's Get Started!";
 const IDLE_NUDGE_MS = 4000;
 
 const SUBTEXT_DARK_BLUE = "#1E3A8A";
@@ -163,7 +163,7 @@ export default function LoginScreen() {
       : phoneDigits.length >= requiredPhoneLen;
   const canSendOtp = isPhoneValid && !loading;
 
-  // Dawao only after number is filled and 5s pass without tapping Aao Ji CTA.
+  // Nudge copy only after the number is filled and 4s pass without tapping the CTA.
   useEffect(() => {
     if (!isPhoneValid || loading || pressedBeforeNudgeRef.current) {
       setShowIdleNudge(false);
@@ -229,7 +229,7 @@ export default function LoginScreen() {
       setError(`Enter a valid ${requiredPhoneLen}-digit mobile number`);
       return;
     }
-    // Tapped while still on "Aao Ji…" — no click/pulse animation.
+    // Tapped while still on the default label — no click/pulse animation.
     if (!showIdleNudge) {
       pressedBeforeNudgeRef.current = true;
       setShowIdleNudge(false);

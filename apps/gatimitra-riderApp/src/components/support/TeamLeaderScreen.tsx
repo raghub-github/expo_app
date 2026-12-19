@@ -19,12 +19,9 @@ import { SupportScreenHeader } from "@/src/components/support/SupportScreenHeade
 import { useRiderProfile } from "@/src/hooks/useRiderProfile";
 import { useSessionStore } from "@/src/stores/sessionStore";
 import {
-  TEAM_LEADER_SUPPORT_PHONE,
-  TEAM_LEADER_SUPPORT_PHONE_DISPLAY,
-  TEAM_LEADER_WHATSAPP_PHONE,
   buildTeamLeaderWhatsAppMessage,
-  isWithinSupportHours,
   resolveRiderIdentityForSupport,
+  toWhatsAppPhone,
 } from "@/src/lib/team-leader-support";
 import { colors, RIDER_AUTH_BG } from "@/src/theme";
 
@@ -101,26 +98,36 @@ function ActionCard({
 export function TeamLeaderScreen() {
   const { t } = useTranslation();
   const session = useSessionStore((s) => s.session);
-  const { data: profile } = useRiderProfile();
+  const { data: profile, isLoading } = useRiderProfile();
+
+  const leader = profile?.teamLeader ?? null;
+  const leaderPhone = leader?.mobile?.trim() || "";
+  const waPhone = toWhatsAppPhone(leaderPhone);
 
   const { name: riderName, riderId: riderIdLabel } = useMemo(
     () => resolveRiderIdentityForSupport(profile, session?.riderId),
     [profile, session?.riderId],
   );
 
-  const supportAvailable = isWithinSupportHours();
-
   const dial = () => {
-    Linking.openURL(`tel:${TEAM_LEADER_SUPPORT_PHONE}`).catch(() => {
+    if (!leaderPhone) {
+      Alert.alert(t("profile.teamLeader.noPhone", "Phone number not available"));
+      return;
+    }
+    Linking.openURL(`tel:${leaderPhone}`).catch(() => {
       Alert.alert(t("profile.teamLeader.callFailed", "Could not open phone dialer"));
     });
   };
 
   const whatsapp = () => {
+    if (!waPhone) {
+      Alert.alert(t("profile.teamLeader.noPhone", "Phone number not available"));
+      return;
+    }
     const msg = encodeURIComponent(
       buildTeamLeaderWhatsAppMessage({ riderName, riderId: riderIdLabel }),
     );
-    Linking.openURL(`https://wa.me/${TEAM_LEADER_WHATSAPP_PHONE}?text=${msg}`).catch(() => {
+    Linking.openURL(`https://wa.me/${waPhone}?text=${msg}`).catch(() => {
       Alert.alert(t("profile.teamLeader.waFailed", "Could not open WhatsApp"));
     });
   };
@@ -132,7 +139,7 @@ export function TeamLeaderScreen() {
         title={t("profile.teamLeader.title", "Team Leader")}
         subtitle={t(
           "profile.teamLeader.subtitle",
-          "Get help from your GatiMitra support team",
+          "Talk to the area manager assigned to you",
         )}
       />
 
@@ -142,101 +149,126 @@ export function TeamLeaderScreen() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={[styles.heroCard, CARD_SHELL]}>
-          <View
-            style={[
-              styles.availabilityPill,
-              supportAvailable ? styles.availabilityOn : styles.availabilityOff,
-            ]}
-          >
-            <View
-              style={[
-                styles.availabilityDot,
-                supportAvailable ? styles.dotOn : styles.dotOff,
-              ]}
-            />
-            <Text
-              style={[
-                styles.availabilityText,
-                supportAvailable ? styles.availabilityTextOn : styles.availabilityTextOff,
-              ]}
-            >
-              {supportAvailable
-                ? t("profile.teamLeader.available", "Support available")
-                : t("profile.teamLeader.offHours", "Outside support hours")}
+        {isLoading && !profile ? (
+          <View style={[styles.heroCard, CARD_SHELL]}>
+            <Text style={styles.heroBody}>
+              {t("common.loading", "Loading…")}
             </Text>
           </View>
+        ) : !leader ? (
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyBadge}>
+              <View style={styles.emptyBadgeDot} />
+              <Text style={styles.emptyBadgeText}>
+                {t("profile.teamLeader.noneBadge", "Waiting for assignment")}
+              </Text>
+            </View>
 
-          <View style={styles.heroAvatarWrap}>
-            <Ionicons name="headset" size={34} color={TEAL} />
-          </View>
+            <View style={styles.emptyAvatarRing}>
+              <View style={styles.heroAvatarWrap}>
+                <Ionicons name="person-outline" size={32} color={TEAL} />
+              </View>
+            </View>
 
-          <Text style={styles.heroTitle}>
-            {t("profile.teamLeader.coordinator", "GatiMitra Rider Support")}
-          </Text>
-
-          <Text style={styles.heroBody}>
-            {t(
-              "profile.teamLeader.heroBody",
-              "Need help with payouts, orders, onboarding, penalties, or zone changes? We're here to help.",
-            )}
-          </Text>
-        </View>
-
-        <Text style={styles.sectionLabel}>
-          {t("profile.teamLeader.contactOptions", "Contact options")}
-        </Text>
-
-        <View style={styles.actionList}>
-          <ActionCard
-            icon="call"
-            iconBg="#DBEAFE"
-            iconColor="#1D4ED8"
-            title={t("profile.teamLeader.callTitle", "Call support")}
-            subtitle={TEAM_LEADER_SUPPORT_PHONE_DISPLAY}
-            meta={t("profile.teamLeader.callMeta", "Toll-free · 8 AM – 10 PM")}
-            onPress={dial}
-          />
-          <ActionCard
-            icon="logo-whatsapp"
-            iconBg="#DCFCE7"
-            iconColor="#15803D"
-            title={t("profile.teamLeader.whatsappTitle", "WhatsApp support")}
-            subtitle={t(
-              "profile.teamLeader.whatsappSub",
-              "Get quick assistance from our support team",
-            )}
-            onPress={whatsapp}
-          />
-          <ActionCard
-            icon="ticket-outline"
-            iconBg="#EDE9FE"
-            iconColor="#7C3AED"
-            title={t("profile.teamLeader.raiseTicketTitle", "Raise a ticket")}
-            subtitle={t(
-              "profile.teamLeader.raiseTicketSub",
-              "Track and manage your support requests in the app",
-            )}
-            onPress={() => router.push("/raise-ticket")}
-          />
-        </View>
-
-        <View style={[styles.hoursCard, CARD_SHELL]}>
-          <View style={styles.hoursIconWrap}>
-            <Ionicons name="time-outline" size={22} color={TEAL_DARK} />
-          </View>
-          <View style={styles.hoursCopy}>
-            <Text style={styles.hoursLabel}>
-              {t("profile.teamLeader.hoursTitle", "Support hours")}
+            <Text style={styles.heroTitle}>
+              {t("profile.teamLeader.noneTitle", "No team leader yet")}
             </Text>
-            <Text style={styles.hoursValue}>
-              {t("profile.teamLeader.hoursDaily", "Available daily")}
+            <Text style={styles.emptyBody}>
+              {t(
+                "profile.teamLeader.noneBody",
+                "An area manager has not been assigned to you. Once they are assigned, you can call or WhatsApp them from here.",
+              )}
             </Text>
-            <Text style={styles.hoursRange}>
-              {t("profile.teamLeader.hoursRange", "8:00 AM – 10:00 PM")}
-            </Text>
+
+            <View style={styles.emptyDivider} />
+
+            <View style={styles.emptyRow}>
+              <View style={[styles.emptyRowIcon, { backgroundColor: "#DBEAFE" }]}>
+                <Ionicons name="call" size={18} color="#1D4ED8" />
+              </View>
+              <View style={styles.emptyRowCopy}>
+                <Text style={styles.emptyRowTitle}>
+                  {t("profile.teamLeader.callLeader", "Call team leader")}
+                </Text>
+                <Text style={styles.emptyRowSub}>
+                  {t("profile.teamLeader.noneAfter", "Unlocks after a team leader is assigned")}
+                </Text>
+              </View>
+              <Ionicons name="lock-closed" size={16} color="#94A3B8" />
+            </View>
+
+            <View style={styles.emptyRow}>
+              <View style={[styles.emptyRowIcon, { backgroundColor: "#DCFCE7" }]}>
+                <Ionicons name="logo-whatsapp" size={18} color="#15803D" />
+              </View>
+              <View style={styles.emptyRowCopy}>
+                <Text style={styles.emptyRowTitle}>
+                  {t("profile.teamLeader.whatsappLeader", "WhatsApp team leader")}
+                </Text>
+                <Text style={styles.emptyRowSub}>
+                  {t("profile.teamLeader.noneAfter", "Unlocks after a team leader is assigned")}
+                </Text>
+              </View>
+              <Ionicons name="lock-closed" size={16} color="#94A3B8" />
+            </View>
           </View>
-        </View>
+        ) : (
+          <>
+            <View style={[styles.heroCard, CARD_SHELL]}>
+              <View style={styles.heroAvatarWrap}>
+                <Ionicons name="person" size={34} color={TEAL} />
+              </View>
+              <Text style={styles.heroTitle}>{leader.name}</Text>
+              <Text style={styles.heroBody}>
+                {t("profile.teamLeader.yourLeader", "Your area manager")}
+                {leader.city ? ` · ${leader.city}` : ""}
+              </Text>
+            </View>
+
+            <Text style={styles.sectionLabel}>
+              {t("profile.teamLeader.contactOptions", "Contact options")}
+            </Text>
+
+            <View style={styles.actionList}>
+              <ActionCard
+                icon="call"
+                iconBg="#DBEAFE"
+                iconColor="#1D4ED8"
+                title={t("profile.teamLeader.callLeader", "Call team leader")}
+                subtitle={
+                  leaderPhone ||
+                  t("profile.teamLeader.noPhone", "Phone number not available")
+                }
+                onPress={dial}
+              />
+              <ActionCard
+                icon="logo-whatsapp"
+                iconBg="#DCFCE7"
+                iconColor="#15803D"
+                title={t("profile.teamLeader.whatsappLeader", "WhatsApp team leader")}
+                subtitle={
+                  waPhone
+                    ? t("profile.teamLeader.whatsappLeaderSub", "Message {{name}} on WhatsApp", {
+                        name: leader.name,
+                      })
+                    : t("profile.teamLeader.noPhoneHint", "This team leader does not have a phone number on file yet.")
+                }
+                onPress={whatsapp}
+              />
+              <ActionCard
+                icon="ticket-outline"
+                iconBg="#EDE9FE"
+                iconColor="#7C3AED"
+                title={t("profile.teamLeader.raiseTicketTitle", "Raise a ticket")}
+                subtitle={t(
+                  "profile.teamLeader.raiseTicketSub",
+                  "Track and manage your support requests in the app",
+                )}
+                onPress={() => router.push("/raise-ticket")}
+              />
+            </View>
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -267,6 +299,96 @@ const styles = StyleSheet.create({
     paddingBottom: 22,
     alignItems: "center",
     marginBottom: 20,
+  },
+  emptyCard: {
+    alignSelf: "stretch",
+    width: "100%",
+    backgroundColor: "#FFFFFF",
+    borderRadius: CARD_RADIUS,
+    borderWidth: 1.5,
+    borderColor: CARD_BORDER,
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    paddingBottom: 14,
+    alignItems: "center",
+    marginTop: 14,
+  },
+  emptyBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    marginBottom: 14,
+  },
+  emptyBadgeDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: "#F59E0B",
+  },
+  emptyBadgeText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#475569",
+  },
+  emptyAvatarRing: {
+    width: 84,
+    height: 84,
+    borderRadius: 42,
+    backgroundColor: "#F0FDFA",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
+  emptyBody: {
+    marginTop: 8,
+    fontSize: 14,
+    fontWeight: "400",
+    color: "#64748B",
+    textAlign: "center",
+    lineHeight: 21,
+    alignSelf: "stretch",
+  },
+  emptyDivider: {
+    alignSelf: "stretch",
+    height: 1,
+    backgroundColor: "#E2E8F0",
+    marginTop: 16,
+    marginBottom: 8,
+  },
+  emptyRow: {
+    alignSelf: "stretch",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 10,
+  },
+  emptyRowIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyRowCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  emptyRowTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  emptyRowSub: {
+    marginTop: 2,
+    fontSize: 12,
+    fontWeight: "500",
+    color: "#94A3B8",
   },
   availabilityPill: {
     flexDirection: "row",

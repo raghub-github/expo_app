@@ -5,7 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { authFailureResponse, getAuthenticatedApiUser } from "@/lib/auth/api-session";
 import { getUserDashboardAccess } from "@/lib/permissions/engine";
 import { getSystemUserByEmail, getSystemUserById } from "@/lib/db/operations/users";
 import { isSuperAdmin } from "@/lib/permissions/engine";
@@ -21,15 +21,9 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const { data: { user: authUser }, error: userError } = await supabase.auth.getUser();
-
-    if (userError || !authUser) {
-      return NextResponse.json(
-        { success: false, error: "Not authenticated" },
-        { status: 401 }
-      );
-    }
+    const auth = await getAuthenticatedApiUser(request);
+    if (!auth.ok) return authFailureResponse(auth);
+    const authUser = auth.user;
 
     // Check if user is super admin
     const userIsSuperAdmin = await isSuperAdmin(authUser.id, authUser.email ?? "");
@@ -140,23 +134,16 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const supabase = await createServerSupabaseClient();
-    const {
-      data: { user: authUser },
-      error: userError,
-    } = await supabase.auth.getUser();
-
-    if (userError || !authUser) {
-      return NextResponse.json(
-        { success: false, error: "Not authenticated" },
-        { status: 401 }
-      );
-    }
+    const auth = await getAuthenticatedApiUser(request);
+    if (!auth.ok) return authFailureResponse(auth);
+    const authUser = auth.user;
 
     // Get user permissions (includes super admin check and system user)
     const { getUserPermissions } = await import("@/lib/permissions/engine");
     const userPerms = await getUserPermissions(authUser.id, authUser.email ?? "");
-    if (!userPerms || !userPerms.isSuperAdmin) {
+    const userIsSuperAdmin =
+      Boolean(userPerms?.isSuperAdmin) || (await isSuperAdmin(authUser.id, authUser.email ?? ""));
+    if (!userIsSuperAdmin) {
       return NextResponse.json(
         { success: false, error: "Super admin access required" },
         { status: 403 }

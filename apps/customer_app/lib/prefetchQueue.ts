@@ -17,8 +17,11 @@
 
 import { Image } from "expo-image";
 import { markHeroMediaSessionReady } from "@/lib/prefetchGridFirstHeroMedia";
+import { getAdaptiveImagePolicy, getNetworkTier } from "@/lib/networkQuality";
 
-const MAX_IN_FLIGHT = 12;
+function maxInFlight(): number {
+  return getAdaptiveImagePolicy().prefetchInFlight;
+}
 
 /**
  * Cap on the dedupe set. Without this, a long browsing session accumulates every
@@ -49,7 +52,13 @@ function trackRequested(uri: string): boolean {
 }
 
 function pump(): void {
-  while (inFlight < MAX_IN_FLIGHT && queue.length > 0) {
+  // Drop below-fold work on the weakest links so on-screen tiles win the pipe.
+  if (getNetworkTier() === "offline") {
+    queue.length = 0;
+    return;
+  }
+  const cap = maxInFlight();
+  while (inFlight < cap && queue.length > 0) {
     const uri = queue.shift()!;
     inFlight += 1;
     Image.prefetch(uri, { cachePolicy: "memory-disk" })
@@ -70,9 +79,12 @@ function pump(): void {
  * Never throws and never blocks the caller.
  */
 export function enqueueImagePrefetch(uris: readonly string[], limit: number): number {
+  if (getNetworkTier() === "offline") return 0;
+  const policyLimit = getAdaptiveImagePolicy().prefetchBatchLimit;
+  const effectiveLimit = Math.min(limit, policyLimit);
   let added = 0;
   for (const raw of uris) {
-    if (added >= limit) break;
+    if (added >= effectiveLimit) break;
     const uri = raw?.trim();
     if (!uri) continue;
     if (!trackRequested(uri)) continue;

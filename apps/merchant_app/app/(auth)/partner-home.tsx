@@ -23,7 +23,7 @@ import {
   BUTTON_RADIUS,
 } from "@/constants/theme";
 import type { ChildStore } from "@/context/AuthContext";
-import { canEnterMerchantApp, enterableStoresOf } from "@/lib/merchantStoreEntry";
+import { canEnterMerchantApp, enterableStoresOf, isStoreUnderReview } from "@/lib/merchantStoreEntry";
 
 import { LogoutConfirmModal } from "@/components/LogoutConfirmModal";
 import { MerchantBootstrapScreen } from "@/components/MerchantBootstrapScreen";
@@ -49,18 +49,6 @@ function isOnboardingPending(store: ChildStore): boolean {
   if (status === "DELISTED") return false;
   if (status === "DRAFT") return true;
   return store.current_step < store.total_steps;
-}
-
-const SUBMITTED_REVIEW_STATUSES = new Set([
-  "SUBMITTED",
-  "UNDER_VERIFICATION",
-  "PENDING_VERIFICATION",
-]);
-
-function isStoreUnderReview(store: ChildStore): boolean {
-  const status = String(store.approval_status || "").toUpperCase();
-  if (SUBMITTED_REVIEW_STATUSES.has(status) && !isOnboardingPending(store)) return true;
-  return status === "UNDER_VERIFICATION" || status === "PENDING_VERIFICATION";
 }
 
 function storeInitial(name?: string | null): string {
@@ -141,10 +129,10 @@ function StoreScrollCard({
       ) : (
         <View style={styles.storeScrollStatus}>
           <Text style={styles.storeScrollPending}>
-            {pending
-              ? "Onboarding pending"
-              : underReview
-                ? "Under review"
+            {underReview
+              ? "Under review"
+              : pending
+                ? "Onboarding pending"
                 : delisted
                   ? "Delisted"
                   : "Pending"}

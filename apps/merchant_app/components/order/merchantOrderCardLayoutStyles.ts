@@ -6,7 +6,6 @@ export const merchantOrderCardLayoutStyles = StyleSheet.create({
     borderRadius: CARD_RADIUS,
     // Android drops taps on Touchable/Pressable inside overflow:"hidden" ancestors.
     overflow: "visible",
-    ...GatiMitraMerchant.shadowSm,
   },
   bannerClip: {
     overflow: "hidden",
@@ -201,7 +200,6 @@ export const merchantOrderCardLayoutStyles = StyleSheet.create({
     paddingBottom: 18,
     gap: 8,
     zIndex: 2,
-    elevation: 2,
   },
   riderRow: {
     flexDirection: "row",

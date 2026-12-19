@@ -8,6 +8,7 @@ import { getConfig } from "@/config/env";
 import { STORAGE_KEYS, API_TIMEOUT_MS } from "@/constants";
 import { getItem } from "@/utils/storage";
 import { enterStartupApiGate, leaveStartupApiGate, shouldBypassStartupGate } from "@/lib/startup-api-gate";
+import { getAdaptiveMaxRetries, getAdaptiveTimeouts } from "@/lib/networkQuality";
 import { isNetworkError } from "@/utils/networkError";
 
 /**
@@ -17,8 +18,10 @@ import { isNetworkError } from "@/utils/networkError";
  * — when both layers retried, one logical fetch could become 16 requests on a
  * flaky connection, which on top of the tracking polls was a self-inflicted
  * traffic storm.
+ *
+ * Max retries scale with network tier (see getAdaptiveMaxRetries) — 2G gets one
+ * extra attempt; timeouts still never retry (budget already spent).
  */
-const MAX_RETRIES = 2;
 const RETRYABLE_METHODS = new Set(["get", "head", "options"]);
 
 type RetryConfig = InternalAxiosRequestConfig & {
@@ -108,6 +111,11 @@ api.interceptors.request.use(
   async (config) => {
     const cfg = config as RetryConfig;
     config.baseURL = getConfig().apiBaseUrl;
+    // Only rewrite the default client timeout — long-running billing/order budgets stay.
+    const configured = typeof config.timeout === "number" ? config.timeout : API_TIMEOUT_MS;
+    if (configured === API_TIMEOUT_MS) {
+      config.timeout = getAdaptiveTimeouts().apiMs;
+    }
     const token = peekAuthTokenSync() ?? (await getItem(STORAGE_KEYS.AUTH_TOKEN));
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
@@ -169,7 +177,8 @@ api.interceptors.response.use(
 
     if (config && shouldRetry(err)) {
       const count = config.__retryCount ?? 0;
-      if (count < MAX_RETRIES) {
+      const maxRetries = getAdaptiveMaxRetries();
+      if (count < maxRetries) {
         config.__retryCount = count + 1;
         const delayMs = Math.min(1200 * 2 ** count, 8000);
         await new Promise((r) => setTimeout(r, delayMs));

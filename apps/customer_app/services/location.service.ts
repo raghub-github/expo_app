@@ -20,6 +20,7 @@ import {
 import { reverseGeocodeKey, sameReverseGeocodeCell } from "@/lib/reverseGeocodeCacheKey";
 import { runHedged, type HedgedProvider } from "@/lib/hedgedRequest";
 import { parseV6Reverse, type V6ReverseFeature } from "@/lib/mapboxReverseParse";
+import { getAdaptiveTimeouts, getNetworkTier } from "@/lib/networkQuality";
 
 export { sameReverseGeocodeCell };
 
@@ -290,40 +291,66 @@ function acceptHardReverse(result: ReverseGeocodeResult): boolean {
   return result.approximate !== true;
 }
 
-const reverseProviders = (
+const mapboxReverseProviders = (
   longitude: number,
   latitude: number
-): Array<HedgedProvider<ReverseGeocodeResult>> => [
-  {
-    name: "mapbox-v6",
-    hedgeAfterMs: 0,
-    timeoutMs: 4_000,
-    run: (signal) => mapboxV6Reverse(longitude, latitude, signal),
-    // Street snapped >45 m away is a soft miss — keep racing Searchbox/v5/device.
-    accept: acceptHardReverse,
-  },
-  {
-    name: "mapbox-searchbox",
-    hedgeAfterMs: 900,
-    timeoutMs: 4_000,
-    run: (signal) => mapboxSearchBoxReverse(longitude, latitude, signal),
-  },
-  {
-    name: "mapbox-v5",
-    hedgeAfterMs: 1_800,
-    timeoutMs: 4_000,
-    run: (signal) => mapboxV5Reverse(longitude, latitude, signal),
-  },
-  {
-    name: "device",
-    // Start OS geocoder earlier when Mapbox stalls — often faster indoors.
-    hedgeAfterMs: 1_400,
-    timeoutMs: 3_000,
-    run: (signal) => deviceReverse(longitude, latitude, signal),
-    // Device geocoder is always coarse; only use it when nothing better won.
-    accept: acceptHardReverse,
-  },
-];
+): Array<HedgedProvider<ReverseGeocodeResult>> => {
+  const { geocodeMs, hedgeScale } = getAdaptiveTimeouts();
+  const tier = getNetworkTier();
+  // Offline: skip Mapbox race entirely — caller falls through to device / last-known.
+  if (tier === "offline") return [];
+  // Slow links stall the first provider more often. Start the next one sooner so
+  // the address still lands quickly on 2G/3G, while keeping the full timeout.
+  const hedge = tier === "2g" || tier === "3g" ? Math.min(hedgeScale, 0.7) : hedgeScale;
+  return [
+    {
+      name: "mapbox-v6",
+      hedgeAfterMs: 0,
+      timeoutMs: geocodeMs,
+      run: (signal) => mapboxV6Reverse(longitude, latitude, signal),
+      // Street snapped >45 m away is a soft miss — keep racing Searchbox/v5.
+      accept: acceptHardReverse,
+    },
+    {
+      name: "mapbox-searchbox",
+      hedgeAfterMs: Math.round(450 * hedge),
+      timeoutMs: geocodeMs,
+      run: (signal) => mapboxSearchBoxReverse(longitude, latitude, signal),
+    },
+    {
+      name: "mapbox-v5",
+      hedgeAfterMs: Math.round(900 * hedge),
+      timeoutMs: geocodeMs,
+      run: (signal) => mapboxV5Reverse(longitude, latitude, signal),
+    },
+  ];
+};
+
+/** On-device geocoder ceiling. It often answers in well under a second; never block Mapbox on it. */
+const DEVICE_REVERSE_MS = 1_500;
+/** Paint the first usable label immediately so the header does not sit on Detecting. */
+const PROVISIONAL_ADDRESS_MS = 0;
+
+function withLocalTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("timeout")), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
+function isPaintableReverse(result: ReverseGeocodeResult | null | undefined): result is ReverseGeocodeResult {
+  const primary = result?.primary?.trim().toLowerCase() ?? "";
+  return !!primary && primary !== "current location" && !primary.startsWith("detecting");
+}
 
 /**
  * Coordinate → address memo (section 20). Nearby GPS points snap to one ~11 m grid
@@ -358,13 +385,19 @@ export function isUnresolvedReverseResult(result: ReverseGeocodeResult | null | 
 }
 
 /**
- * Reverse geocode lng,lat through the hedged provider chain (see reverseProviders).
+ * Reverse geocode lng,lat through the hedged Mapbox chain.
+ * The on-device geocoder runs in parallel and can paint a provisional label in a few
+ * hundred milliseconds; a precise Mapbox answer replaces it when it arrives.
  * Results are memoized per ~11 m cell and concurrent calls for a cell share one request.
  * Never rejects: when nothing resolves it returns a placeholder with provider "none".
  */
 export async function reverseGeocode(
   longitude: number,
-  latitude: number
+  latitude: number,
+  options?: {
+    /** First usable label, before the precise provider has answered. */
+    onProvisional?: (result: ReverseGeocodeResult) => void;
+  }
 ): Promise<ReverseGeocodeResult> {
   ensureMapboxSearchReady();
 
@@ -381,20 +414,73 @@ export async function reverseGeocode(
   if (pending) return pending;
 
   const request = (async (): Promise<ReverseGeocodeResult> => {
-    const hit = await runHedged(reverseProviders(longitude, latitude));
-    if (hit) {
-      const tagged = { ...hit.value, provider: hit.provider };
-      // Approximate labels are best-effort only: do not memoize them or progressive GPS
-      // will keep painting a wrong street after a better Searchbox answer was available.
-      if (!tagged.approximate) {
-        if (reverseGeocodeCache.size >= REVERSE_GEOCODE_CACHE_MAX) {
-          const oldest = reverseGeocodeCache.keys().next().value;
-          if (oldest !== undefined) reverseGeocodeCache.delete(oldest);
-        }
-        reverseGeocodeCache.set(cacheKey, { result: tagged, at: Date.now() });
+    let settled = false;
+    let provisionalSent = false;
+    let pendingProvisional: ReverseGeocodeResult | null = null;
+    let provisionalTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const emitProvisional = (result: ReverseGeocodeResult, provider: string) => {
+      if (settled || provisionalSent || !isPaintableReverse(result)) return;
+      const tagged = { ...result, provider };
+      if (pendingProvisional && pendingProvisional.approximate !== true && tagged.approximate === true) {
+        return;
       }
-      return tagged;
+      pendingProvisional = tagged;
+      if (provisionalTimer) return;
+      provisionalTimer = setTimeout(() => {
+        provisionalTimer = null;
+        if (settled || provisionalSent || !pendingProvisional) return;
+        provisionalSent = true;
+        try {
+          options?.onProvisional?.(pendingProvisional);
+        } catch {
+          // UI failures must not fail the lookup
+        }
+      }, PROVISIONAL_ADDRESS_MS);
+    };
+
+    const deviceTask = withLocalTimeout(
+      deviceReverse(longitude, latitude).catch(() => null),
+      DEVICE_REVERSE_MS
+    )
+      .then((deviceHit) => {
+        if (deviceHit) emitProvisional(deviceHit, "device");
+        return deviceHit;
+      })
+      .catch(() => null);
+
+    const hit = await runHedged(mapboxReverseProviders(longitude, latitude), undefined, {
+      onSoft: (soft) => emitProvisional(soft.value, soft.provider),
+    });
+    settled = true;
+    if (provisionalTimer) {
+      clearTimeout(provisionalTimer);
+      provisionalTimer = null;
     }
+
+    const remember = (tagged: ReverseGeocodeResult) => {
+      if (tagged.approximate) return tagged;
+      if (reverseGeocodeCache.size >= REVERSE_GEOCODE_CACHE_MAX) {
+        const oldest = reverseGeocodeCache.keys().next().value;
+        if (oldest !== undefined) reverseGeocodeCache.delete(oldest);
+      }
+      reverseGeocodeCache.set(cacheKey, { result: tagged, at: Date.now() });
+      return tagged;
+    };
+
+    if (hit && isPaintableReverse(hit.value) && hit.value.approximate !== true) {
+      return remember({ ...hit.value, provider: hit.provider });
+    }
+
+    const deviceHit = await deviceTask;
+    const soft = hit && isPaintableReverse(hit.value) ? { ...hit.value, provider: hit.provider } : null;
+    const chosen =
+      soft ??
+      (deviceHit && isPaintableReverse(deviceHit)
+        ? { ...deviceHit, provider: "device", approximate: true as const }
+        : null);
+    if (chosen) return remember(chosen);
+
     const { mapboxAccessToken } = getConfig();
     return {
       primary: "Current location",

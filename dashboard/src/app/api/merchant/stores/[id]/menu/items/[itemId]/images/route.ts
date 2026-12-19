@@ -7,10 +7,7 @@
  * - Inserts new row into merchant_menu_item_images and updates merchant_menu_items.item_image_url.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { hasDashboardAccessByAuth, isSuperAdmin } from "@/lib/permissions/engine";
-import { resolveMerchantListAreaManagerId } from "@/lib/merchants/resolve-merchant-list-scope";
-import { getMerchantStoreById } from "@/lib/db/operations/merchant-stores";
+import { assertStoreAccess } from "../../../assert-store-access";
 import { getSql } from "@/lib/db/client";
 import { uploadWithKey } from "@/lib/services/r2";
 import { validateMenuItemSquareImage } from "@/lib/menuItemImageValidation";
@@ -41,20 +38,14 @@ export async function POST(
       return NextResponse.json({ success: false, error: "Invalid id" }, { status: 400 });
     }
 
-    const supabase = await createServerSupabaseClient();
-    const { data: { user }, error } = await supabase.auth.getUser();
-    if (error || !user?.email) return NextResponse.json({ success: false, error: "Not authenticated" }, { status: 401 });
-    const allowed =
-      (await isSuperAdmin(user.id, user.email)) ||
-      (await hasDashboardAccessByAuth(user.id, user.email, "MERCHANT"));
-    if (!allowed) return NextResponse.json({ success: false, error: "Merchant dashboard access required" }, { status: 403 });
-
-    const areaManagerId = await resolveMerchantListAreaManagerId({
-      supabaseAuthId: user.id,
-      email: user.email,
-    });
-    const store = await getMerchantStoreById(storeId, areaManagerId);
-    if (!store) return NextResponse.json({ success: false, error: "Store not found" }, { status: 404 });
+    const access = await assertStoreAccess(storeId, request);
+    if (!access.ok) {
+      return NextResponse.json({ success: false, error: access.error }, { status: access.status });
+    }
+    if (!access.access.can_update_menu) {
+      return NextResponse.json({ success: false, error: "Menu update permission required" }, { status: 403 });
+    }
+    const user = access.user;
 
     const form = await request.formData();
     const file = form.get("file") as File | null;
@@ -72,7 +63,13 @@ export async function POST(
     if (!itemRow) return NextResponse.json({ success: false, error: "Item not found" }, { status: 404 });
     const itemPublicId = String((itemRow as any).item_id);
     const wasApproved = String((itemRow as { approval_status?: string }).approval_status ?? "").toUpperCase() === "APPROVED";
-    const storePublicId = String((store as any).store_id ?? storeId);
+    const [storeRow] = await sql`
+      SELECT store_id
+      FROM merchant_stores
+      WHERE id = ${storeId}
+      LIMIT 1
+    `;
+    const storePublicId = String((storeRow as { store_id?: string } | undefined)?.store_id ?? storeId);
 
     const ext = extFromName(file.name);
     const fileId = randomUUID();

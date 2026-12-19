@@ -5,6 +5,7 @@ import FontAwesome from "@expo/vector-icons/FontAwesome";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { DefaultTheme, ThemeProvider } from "@react-navigation/native";
+import * as Font from "expo-font";
 import { useFonts } from "expo-font";
 import { Lora_400Regular, Lora_600SemiBold, Lora_700Bold } from "@expo-google-fonts/lora";
 import {
@@ -14,7 +15,7 @@ import {
 } from "@expo-google-fonts/poppins";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { View, Text, Platform } from "react-native";
 import "react-native-reanimated";
 
@@ -51,9 +52,6 @@ import { initializeMapbox } from "@/src/services/maps/mapbox";
 import { bootstrapRiderAppAssets } from "@/src/lib/riderAppAssetsDisk";
 import { hydrateRiderSubscriptionCache } from "@/src/lib/rider-subscription-cache";
 
-/** Local icon glyphs — short wait so lang/bell/tabs never paint as empty squares. */
-const ICON_FONT_TIMEOUT_MS = 400;
-
 if (Platform.OS !== "web") {
   try {
     initializeMapbox();
@@ -69,7 +67,6 @@ SplashScreen.preventAutoHideAsync().catch(() => {
 });
 
 export default function RootLayout() {
-  const [iconFontsTimedOut, setIconFontsTimedOut] = useState(false);
   const [loaded, error] = useFonts({
     SpaceMono: require("../assets/fonts/SpaceMono-Regular.ttf"),
     Lora_400Regular,
@@ -83,7 +80,7 @@ export default function RootLayout() {
     ...MaterialIcons.font,
   });
 
-  const chromeFontsReady = loaded || iconFontsTimedOut;
+  const loraBoldReady = loaded || Font.isLoaded("Lora_700Bold");
 
   useEffect(() => {
     void hydrateRiderSubscriptionCache();
@@ -94,19 +91,15 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    if (loaded || iconFontsTimedOut) return;
-    const t = setTimeout(() => setIconFontsTimedOut(true), ICON_FONT_TIMEOUT_MS);
-    return () => clearTimeout(t);
-  }, [loaded, iconFontsTimedOut]);
-
-  useEffect(() => {
     if (error) console.warn("[RootLayout] Font loading error:", error);
   }, [error]);
 
   useEffect(() => {
-    if (!chromeFontsReady) return;
+    // Release builds were hiding the native splash at 400ms, before Lora Bold
+    // registered. Android then locked the wordmark to the thin system face.
+    if (!loraBoldReady) return;
     SplashScreen.hideAsync().catch(() => {});
-  }, [chromeFontsReady]);
+  }, [loraBoldReady]);
 
   // Always mount the navigator on first render. Returning a blank View here
   // triggers Expo Router: "Attempted to navigate before mounting the Root Layout".

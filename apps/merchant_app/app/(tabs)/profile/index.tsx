@@ -35,6 +35,7 @@ import {
 } from "@/constants/theme";
 import { getActivePlanDisplayName } from "@/lib/activePlan";
 import { fetchSubscription, type SubscriptionPlan } from "@/services/api";
+import { fetchMerchantSubscriptionHistory } from "@/services/subscriptionPaymentApi";
 import { useSelectedStore } from "@/context/SelectedStoreContext";
 import { useAuth } from "@/context/AuthContext";
 import { getRushStatus } from "@/services/rushApi";
@@ -152,6 +153,8 @@ export default function ProfileScreen() {
   const [subscriptionPlan, setSubscriptionPlan] = useState<SubscriptionPlan | null>(null);
   const subscriptionActive = subscriptionPlan != null;
   const subscriptionInactive = !subscriptionActive;
+  /** Renew only after a paid plan has lapsed. Never-subscribed stores stay quiet. */
+  const [showExpiredRenew, setShowExpiredRenew] = useState(false);
   const [rushBadge, setRushBadge] = useState<"OFF" | "ON">("OFF");
   const [refreshing, setRefreshing] = useState(false);
   const [logoutModalVisible, setLogoutModalVisible] = useState(false);
@@ -192,12 +195,31 @@ export default function ProfileScreen() {
 
   useEffect(() => {
     let cancelled = false;
-    fetchSubscription(selectedStore?.id ?? null).then((r) => {
+    const storeId = selectedStore?.id ?? null;
+    setShowExpiredRenew(false);
+    fetchSubscription(storeId).then(async (r) => {
       if (cancelled) return;
       setSubscriptionPlan(r.plan);
+      if (r.active || storeId == null || !token) {
+        setShowExpiredRenew(false);
+        return;
+      }
+      try {
+        const history = await fetchMerchantSubscriptionHistory(storeId, token, { limit: 30 });
+        if (cancelled) return;
+        const hadPaidPlan = history.items.some((item) => {
+          if (item.eventType !== "PURCHASE") return false;
+          const status = String(item.status || "").toUpperCase();
+          const paid = status === "PAID" || status === "COMPLETED" || status === "SUCCESS" || status === "CAPTURED";
+          return paid && Number(item.amount) > 0;
+        });
+        setShowExpiredRenew(hadPaidPlan);
+      } catch {
+        if (!cancelled) setShowExpiredRenew(false);
+      }
     });
     return () => { cancelled = true; };
-  }, [selectedStore?.id]);
+  }, [selectedStore?.id, token]);
 
   useFocusEffect(
     useCallback(() => {
@@ -392,7 +414,7 @@ export default function ProfileScreen() {
         <Ionicons name="chevron-forward" size={22} color={GatiMitraMerchant.textTertiary} />
       </Pressable>
 
-      {subscriptionInactive && (
+      {showExpiredRenew && (
         <View style={styles.warningBanner}>
           <Ionicons name="warning" size={18} color={GatiMitraMerchant.warning} />
           <Text style={styles.warningText}>

@@ -25,6 +25,15 @@ const RiderMeResponseSchema = z.object({
   approvalStatus: RiderApprovalStatusSchema,
   accountStatus: z.string(),
   onboardingStatus: z.string(),
+  teamLeader: z
+    .object({
+      id: z.number().int(),
+      name: z.string(),
+      mobile: z.string().nullable(),
+      email: z.string().nullable(),
+      city: z.string().nullable(),
+    })
+    .nullable(),
 });
 import { desc, eq, and, inArray, isNull, sql } from "drizzle-orm";
 import { ulid } from "ulid";
@@ -679,6 +688,48 @@ export async function riderRoutes(app: FastifyInstance) {
         (typeof req.auth?.phone === "string" ? req.auth.phone.trim() : "") ||
         "";
 
+      let teamLeader: {
+        id: number;
+        name: string;
+        mobile: string | null;
+        email: string | null;
+        city: string | null;
+      } | null = null;
+      try {
+        const [leader] = await sql<{
+          id: number | string;
+          name: string | null;
+          mobile: string | null;
+          email: string | null;
+          city: string | null;
+        }[]>`
+          SELECT am.id,
+                 su.full_name AS name,
+                 su.mobile,
+                 su.email,
+                 am.city
+          FROM riders r
+          JOIN area_managers am ON am.id = r.area_manager_id
+          JOIN system_users su ON su.id = am.user_id
+          WHERE r.id = ${riderId}
+            AND am.status = 'ACTIVE'
+            AND su.status = 'ACTIVE'
+            AND su.deleted_at IS NULL
+          LIMIT 1
+        `;
+        if (leader) {
+          teamLeader = {
+            id: Number(leader.id),
+            name: (leader.name ?? "").trim() || "Team leader",
+            mobile: leader.mobile?.trim() || null,
+            email: leader.email?.trim() || null,
+            city: leader.city?.trim() || null,
+          };
+        }
+      } catch (leaderErr) {
+        req.log?.warn?.({ err: leaderErr, riderId }, "Could not load assigned team leader");
+      }
+
       return {
         riderId: rider.id.toString(),
         riderDisplayId: `GMR${rider.id}`,
@@ -696,6 +747,7 @@ export async function riderRoutes(app: FastifyInstance) {
         approvalStatus: approvalStatus as z.infer<typeof RiderApprovalStatusSchema>,
         accountStatus: rider.status,
         onboardingStatus,
+        teamLeader,
       };
     },
   );
@@ -1751,6 +1803,9 @@ export async function riderRoutes(app: FastifyInstance) {
             blockedServiceTypes: z.array(z.string()).optional(),
             accountRestricted: z.boolean().optional(),
             allServicesBlacklisted: z.boolean().optional(),
+            areaManagerDutyOff: z.boolean().optional(),
+            areaManagerDutyOffReason: z.string().nullable().optional(),
+            areaManagerDutyOffNote: z.string().nullable().optional(),
             lastUpdated: z.string(),
           }),
         },
@@ -1784,6 +1839,9 @@ export async function riderRoutes(app: FastifyInstance) {
           : undefined,
         accountRestricted: duty.accountRestricted,
         allServicesBlacklisted: duty.allServicesBlacklisted,
+        areaManagerDutyOff: duty.areaManagerDutyOff,
+        areaManagerDutyOffReason: duty.areaManagerDutyOffReason,
+        areaManagerDutyOffNote: duty.areaManagerDutyOffNote,
         lastUpdated: duty.lastUpdated,
       };
     }
@@ -2734,6 +2792,7 @@ export async function riderRoutes(app: FastifyInstance) {
             vehicleOnboardingFlow: z.string().nullable(),
             vehicleDocsSubmittedFor: z.string().nullable(),
             skippedOnboardingDocs: z.array(z.string()),
+            areaManagerSkippedDocs: z.array(z.string()),
             bankAccountOnboardingDone: z.boolean(),
             bankAccountOnboardingSkipped: z.boolean(),
           }),
@@ -2940,6 +2999,7 @@ export async function riderRoutes(app: FastifyInstance) {
         vehicleOnboardingFlow: progress.vehicleOnboardingFlow,
         vehicleDocsSubmittedFor: progress.vehicleDocsSubmittedFor,
         skippedOnboardingDocs: progress.skippedOnboardingDocs ?? [],
+        areaManagerSkippedDocs: progress.areaManagerSkippedDocs ?? [],
         bankAccountOnboardingDone: progress.bankAccountOnboardingDone,
         bankAccountOnboardingSkipped: progress.bankAccountOnboardingSkipped,
       };

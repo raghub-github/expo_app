@@ -64,6 +64,8 @@ type Props = {
   locationPrimary?: string;
   locationSecondary?: string;
   onLocationPress?: () => void;
+  /** When set, show a leading back control (grocery overlay → Home in one tap). */
+  onBack?: () => void;
   onSearchPress: () => void;
   vegOnly: boolean;
   onVegChange: (value: boolean) => void;
@@ -90,6 +92,7 @@ export function FoodHomeGridFirstHeader({
   locationPrimary = "",
   locationSecondary = "",
   onLocationPress = () => {},
+  onBack,
   onSearchPress,
   vegOnly,
   onVegChange,
@@ -108,14 +111,14 @@ export function FoodHomeGridFirstHeader({
   const hydrated = useAuthStore((s) => s.hydrated);
   const { data: profile } = useProfile();
   const { data: currentSubscription } = useCurrentSubscription(hydrated && !!session);
-  const subscriptionName =
-    currentSubscription?.active === true
-      ? (
-          currentSubscription.plan?.planName ||
-          currentSubscription.subscription?.planName ||
-          ""
-        ).trim()
-      : "";
+  const subscriptionActive = currentSubscription?.active === true;
+  const subscriptionName = subscriptionActive
+    ? (
+        currentSubscription.plan?.planName ||
+        currentSubscription.subscription?.planName ||
+        "GMitra Plus"
+      ).trim()
+    : "";
   const [placeholderIndex, setPlaceholderIndex] = useState(0);
   const micScale = useSharedValue(1);
   const vegToggleRef = useRef<View>(null);
@@ -213,6 +216,22 @@ export function FoodHomeGridFirstHeader({
 
   const locationRow = showLocation ? (
       <View style={[styles.topRow, !heroReady && styles.topRowFlat]}>
+        {onBack ? (
+          <TouchableOpacity
+            style={styles.backBtn}
+            activeOpacity={0.85}
+            onPress={onBack}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+          >
+            <Ionicons
+              name="chevron-back"
+              size={22}
+              color={heroReady ? "#FFFFFF" : "#0F172A"}
+            />
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity
           style={styles.locationBlock}
           activeOpacity={0.85}
@@ -245,7 +264,7 @@ export function FoodHomeGridFirstHeader({
         </TouchableOpacity>
 
         <View style={[styles.topActions, !heroReady && styles.topActionsFlat]}>
-          {subscriptionName ? (
+          {subscriptionActive ? (
             <TouchableOpacity
               style={styles.subscriptionPill}
               activeOpacity={0.85}
@@ -253,18 +272,20 @@ export function FoodHomeGridFirstHeader({
               accessibilityRole="button"
               accessibilityLabel={`${subscriptionName} membership`}
             >
-              <Ionicons name="ribbon" size={11} color="#B45309" />
-              <AppText style={styles.subscriptionText} numberOfLines={1}>
-                {subscriptionName}
-              </AppText>
+              <Ionicons name="ribbon" size={14} color="#B45309" />
             </TouchableOpacity>
           ) : null}
           <GatiCashHeaderPill fromFoodHome />
           <TouchableOpacity
-            style={styles.avatarBtn}
+            style={[
+              styles.avatarBtn,
+              subscriptionActive ? styles.avatarBtnMember : null,
+            ]}
             activeOpacity={0.85}
             onPress={() => router.push("/profile")}
-            accessibilityLabel="Profile"
+            accessibilityLabel={
+              subscriptionActive ? "Profile, GMitra Plus member" : "Profile"
+            }
           >
             <AppText
               style={[styles.avatarInitials, avatarReady && avatarUri ? styles.avatarInitialsHidden : null]}
@@ -449,6 +470,14 @@ const styles = StyleSheet.create({
     textShadowColor: "transparent",
     textShadowRadius: 0,
   },
+  backBtn: {
+    width: 32,
+    height: 36,
+    marginRight: 2,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
   topActions: {
     flexDirection: "row",
     alignItems: "center",
@@ -462,24 +491,16 @@ const styles = StyleSheet.create({
     elevation: 0,
     shadowOpacity: 0,
   },
+  /** Icon-only membership chip — text hidden; gold ring on profile shows active. */
   subscriptionPill: {
-    flexDirection: "row",
+    width: 28,
+    height: 28,
     alignItems: "center",
-    gap: 4,
-    maxWidth: 88,
-    paddingHorizontal: 7,
-    paddingVertical: 5,
+    justifyContent: "center",
     borderRadius: 8,
     backgroundColor: "#FFFBEB",
     borderWidth: 1,
     borderColor: "#FDE68A",
-  },
-  subscriptionText: {
-    flexShrink: 1,
-    fontSize: 9,
-    fontWeight: "800",
-    color: "#92400E",
-    letterSpacing: 0.1,
   },
   avatarBtn: {
     width: 36,
@@ -498,6 +519,10 @@ const styles = StyleSheet.create({
       shadowRadius: 3,
     }),
     elevation: 2,
+  },
+  avatarBtnMember: {
+    borderWidth: 2.5,
+    borderColor: "#EAB308",
   },
   avatarImg: {
     ...StyleSheet.absoluteFillObject,

@@ -1,11 +1,12 @@
 /**
  * POST /api/transactions/export
  * Filtered transaction rows with payment breakdown for the xlsx export sheet.
- * Read-only. Super-admin only. Order id in each row is the formatted public id.
+ * Read-only. Rows are limited to the payment statuses the viewer may see.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser, authFailureResponse } from "@/lib/auth/api-session";
-import { isSuperAdmin } from "@/lib/permissions/engine";
+import { resolveTransactionViewerAccess } from "@/lib/permissions/transaction-access";
+import { transactionStatusFilter } from "@/lib/permissions/transaction-access-statuses";
 import {
   exportTransactions,
   type TxnApp,
@@ -44,9 +45,10 @@ export async function POST(request: NextRequest) {
     if (!auth.ok) return authFailureResponse(auth);
     const { user } = auth;
 
-    if (!(await isSuperAdmin(user.id, user.email ?? ""))) {
+    const access = await resolveTransactionViewerAccess(user.id, user.email ?? "");
+    if (!access.allowed) {
       return NextResponse.json(
-        { success: false, error: "Insufficient permissions. Transactions access requires Super Admin." },
+        { success: false, error: "Insufficient permissions. Transactions access is required." },
         { status: 403 },
       );
     }
@@ -56,15 +58,28 @@ export async function POST(request: NextRequest) {
     const statusRaw = (str(body.status) ?? "").toLowerCase();
 
     const apps = (strList(body.apps) ?? []).map((a) => a.toLowerCase()).filter((a) => APPS.has(a));
-    const paymentStatuses = (strList(body.paymentStatuses) ?? []).map((s) => s.toLowerCase()).filter((s) => NORM_STATUSES.has(s));
+    const requestedStatuses = (strList(body.paymentStatuses) ?? [])
+      .map((s) => s.toLowerCase())
+      .filter((s) => NORM_STATUSES.has(s));
+    const statusFilter = transactionStatusFilter(
+      requestedStatuses.length
+        ? requestedStatuses
+        : NORM_STATUSES.has(statusRaw)
+          ? [statusRaw]
+          : null,
+      access.statuses
+    );
+    if (statusFilter.empty) {
+      return NextResponse.json({ success: true, rows: [] });
+    }
 
     const params: ListTransactionsParams = {
       app: apps.length === 0 && APPS.has(appRaw) ? (appRaw as TxnApp) : null,
       apps: apps.length ? apps : null,
       service: str(body.service),
       services: strList(body.services),
-      normStatus: paymentStatuses.length === 0 && NORM_STATUSES.has(statusRaw) ? (statusRaw as TxnNormStatus) : null,
-      paymentStatuses: paymentStatuses.length ? paymentStatuses : null,
+      normStatus: statusFilter.normStatus as TxnNormStatus | null,
+      paymentStatuses: statusFilter.paymentStatuses,
       paymentMode: str(body.mode),
       paymentModes: strList(body.paymentModes),
       search: str(body.q),

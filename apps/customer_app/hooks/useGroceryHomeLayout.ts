@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { extractCustomerGeoHints } from "@/lib/customer-geo-hints";
+import { layoutHintsForCurrentPin } from "@/lib/layoutHintsForCurrentPin";
 import type { FoodHomeLayoutKey } from "@/lib/foodHomeLayout";
 import { getGroceryHomeLayout } from "@/services/groceryHomeLayout.service";
 import type { ReverseGeocodeResult } from "@/services/location.service";
@@ -23,7 +24,7 @@ export function useGroceryHomeLayout(
   const stateHint = address?.state ?? null;
 
   const hints = useMemo(
-    () => extractCustomerGeoHints(address, roundedCoords),
+    () => layoutHintsForCurrentPin(address, roundedCoords),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [pincodeHint, stateHint, address?.fullAddress, address?.secondary, lat, lng]
   );
@@ -39,7 +40,19 @@ export function useGroceryHomeLayout(
     retry: 1,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) => {
+      const prevKey = previousQuery?.queryKey;
+      if (
+        previousData &&
+        Array.isArray(prevKey) &&
+        prevKey[1] === hints.pincode &&
+        prevKey[2] === hints.state &&
+        (hints.pincode || hints.state)
+      ) {
+        return previousData;
+      }
+      return undefined;
+    },
   });
 
   const effectiveLayout = query.data;

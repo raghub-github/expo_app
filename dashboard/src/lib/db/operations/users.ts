@@ -328,6 +328,41 @@ export async function deactivateSystemUser(id: number, statusReason?: string) {
   return deactivated || null;
 }
 
+/** Look up a stored profile photo for each dashboard user by email. */
+export async function attachUserAvatars<T extends { email: string }>(
+  users: T[]
+): Promise<Array<T & { avatarUrl: string | null }>> {
+  if (users.length === 0) return [];
+  const emails = [
+    ...new Set(users.map((user) => user.email.trim().toLowerCase()).filter(Boolean)),
+  ];
+  const byEmail = new Map<string, string>();
+  if (emails.length > 0) {
+    try {
+      const sql = getSql();
+      const rows = await sql<{ email: string; avatar_url: string | null }[]>`
+        SELECT lower(email) AS email,
+          NULLIF(TRIM(COALESCE(
+            raw_user_meta_data->>'avatar_url',
+            raw_user_meta_data->>'picture',
+            raw_user_meta_data->>'avatar'
+          )), '') AS avatar_url
+        FROM auth.users
+        WHERE lower(email) IN ${sql(emails)}
+      `;
+      for (const row of rows) {
+        if (row.email && row.avatar_url) byEmail.set(row.email, row.avatar_url);
+      }
+    } catch (err) {
+      console.error("[users] avatar lookup skipped", err instanceof Error ? err.message : err);
+    }
+  }
+  return users.map((user) => ({
+    ...user,
+    avatarUrl: byEmail.get(user.email.trim().toLowerCase()) ?? null,
+  }));
+}
+
 /**
  * List users with filters and pagination
  */
@@ -410,7 +445,7 @@ export async function listSystemUsers(filters: UserFilters = {}) {
     .offset(offset);
   
   return {
-    users,
+    users: await attachUserAvatars(users),
     pagination: {
       page,
       limit,

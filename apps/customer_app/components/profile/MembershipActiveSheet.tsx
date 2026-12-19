@@ -13,6 +13,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { androidNavigationBarOverlap } from "@/hooks/useModalSheetBottomInset";
 import { AppText } from "@/components/AppText";
 import { GatiMitraColors } from "@/constants/gatimitra";
 
@@ -119,7 +120,9 @@ export function MembershipActiveSheet({
   expiryLine,
   onClose,
 }: MembershipActiveSheetProps) {
+  // Modal draws under Android system nav — lift CTA above gesture / 3-button bar.
   const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(insets.bottom, androidNavigationBarOverlap(), 0) + 16;
   const displayName = planName.trim() || "GMitra Plus";
 
   return (
@@ -134,7 +137,7 @@ export function MembershipActiveSheet({
       <View style={styles.root}>
         <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
         {visible ? <CrackerBurst /> : null}
-        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+        <View style={[styles.sheet, { paddingBottom: bottomInset }]}>
           <View style={styles.crownWrap}>
             <MaterialCommunityIcons name="crown" size={36} color={GOLD_DARK} />
           </View>

@@ -72,8 +72,26 @@ export async function loadMerchantStoreFoodOrders(
         throw new Error("Order not found");
       }
       const f = foodOne as FoodRow;
-      if (Number(f.merchant_store_id) !== merchantStoreInternalId) {
-        throw new Error("Store mismatch");
+      if (f.merchant_store_id != null && Number(f.merchant_store_id) !== merchantStoreInternalId) {
+        const corePkCheck = Number(f.order_id);
+        const { data: coreOwner } = await db
+          .from("orders_core")
+          .select("merchant_store_id")
+          .eq("id", corePkCheck)
+          .maybeSingle();
+        if (!coreOwner || Number((coreOwner as { merchant_store_id?: number }).merchant_store_id) !== merchantStoreInternalId) {
+          throw new Error("Store mismatch");
+        }
+      } else if (f.merchant_store_id == null) {
+        const corePkCheck = Number(f.order_id);
+        const { data: coreOwner } = await db
+          .from("orders_core")
+          .select("merchant_store_id")
+          .eq("id", corePkCheck)
+          .maybeSingle();
+        if (!coreOwner || Number((coreOwner as { merchant_store_id?: number }).merchant_store_id) !== merchantStoreInternalId) {
+          throw new Error("Store mismatch");
+        }
       }
       const corePk = Number(f.order_id);
       const { data: coreOne } = await db.from('orders_core').select('*').eq('id', corePk).single();
@@ -215,6 +233,12 @@ export async function loadMerchantStoreFoodOrders(
           order_status: uiStatus,
           created_at: String(food?.created_at ?? core.created_at),
           updated_at: String(food?.updated_at ?? core.updated_at),
+          merchant_response_deadline_at:
+            (food?.merchant_acceptance_deadline_at as string | null | undefined) ?? null,
+          merchant_response_timeout_seconds:
+            food?.merchant_acceptance_window_seconds != null
+              ? Number(food.merchant_acceptance_window_seconds)
+              : null,
           items,
         } as OrdersFoodRow;
       });
@@ -685,6 +709,12 @@ export async function loadMerchantStoreFoodOrders(
               : null,
           formatted_order_id: (core.formatted_order_id as string) ?? (food?.formatted_order_id as string) ?? null,
           is_bulk_order: Boolean((core as Record<string, unknown>).is_bulk_order),
+          merchant_response_deadline_at:
+            (food?.merchant_acceptance_deadline_at as string | null | undefined) ?? null,
+          merchant_response_timeout_seconds:
+            food?.merchant_acceptance_window_seconds != null
+              ? Number(food.merchant_acceptance_window_seconds)
+              : null,
           order_status: uiStatus,
           accepted_at: (food?.accepted_at as string | null) ?? null,
           preparing_at: (food?.preparing_at as string | null) ?? null,

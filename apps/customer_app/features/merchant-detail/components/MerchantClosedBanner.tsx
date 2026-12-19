@@ -16,10 +16,8 @@ export type MerchantClosedBannerProps = {
 };
 
 /**
- * Owns its own 1s countdown tick internally so the "opens/closes in Xm" copy stays live
- * without re-rendering the merchant screen (and its full, non-virtualized item list) every
- * second — this used to be computed in the parent screen and threaded through the list's
- * memoized data, which invalidated that memo (and every row) on every tick.
+ * Owns a live 1s countdown for "Opens in MM:SS min" so the banner stays live
+ * without re-rendering the merchant screen / menu list every second.
  */
 export function MerchantClosedBanner({
   merchantLoaded,
@@ -28,8 +26,12 @@ export function MerchantClosedBanner({
   nextCloseAt,
 }: MerchantClosedBannerProps) {
   useRenderCount("MerchantClosedBanner");
-  const scheduleTickEnabled = toTimestamp(nextOpenAt) != null || toTimestamp(nextCloseAt) != null;
-  const scheduleNow = useScheduleTick(scheduleTickEnabled);
+  const scheduleTickEnabled =
+    merchantLoaded &&
+    isStoreClosedForStatus &&
+    (toTimestamp(nextOpenAt) != null || toTimestamp(nextCloseAt) != null);
+  // Opening-soon window needs second ticks — minute ticks looked frozen (e.g. 10:17).
+  const scheduleNow = useScheduleTick(scheduleTickEnabled, { live: true });
 
   const message = useMemo(() => {
     if (!merchantLoaded || !isStoreClosedForStatus) return null;
@@ -40,7 +42,7 @@ export function MerchantClosedBanner({
       nowMs: scheduleNow,
     });
     if (openStatusLabel.isOpeningSoon && openStatusLabel.sub) {
-      return `Opening soon — browse the menu. Opens in ${openStatusLabel.sub}.`;
+      return `Opening soon — browse the menu. Opens in ${openStatusLabel.sub} min.`;
     }
     if (nextOpenAt) {
       const ts = toTimestamp(nextOpenAt);

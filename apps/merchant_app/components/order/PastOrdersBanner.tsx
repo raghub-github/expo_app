@@ -1,5 +1,5 @@
 import { AppText as Text } from "@/components/AppText";
-import { View, StyleSheet, Pressable, Platform } from "react-native";
+import { View, StyleSheet, Pressable } from "react-native";
 import { GatiMitraMerchant } from "@/constants/theme";
 
 type Props = {
@@ -57,16 +57,6 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: 8,
     backgroundColor: GatiMitraMerchant.primary,
-    ...Platform.select({
-      ios: {
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.08,
-        shadowRadius: 2,
-      },
-      android: { elevation: 2 },
-      default: {},
-    }),
   },
   btnText: {
     fontSize: 13,

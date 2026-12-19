@@ -570,7 +570,33 @@ type DutyRestrictionSyncResult = {
   accountRestricted: boolean;
   allServicesBlacklisted: boolean;
   lastUpdated: string;
+  areaManagerDutyOff: boolean;
+  areaManagerDutyOffReason: string | null;
+  areaManagerDutyOffNote: string | null;
 };
+
+const NO_AREA_MANAGER_DUTY_OFF = {
+  areaManagerDutyOff: false,
+  areaManagerDutyOffReason: null,
+  areaManagerDutyOffNote: null,
+} as const;
+
+function areaManagerDutyOffFields(status: string | null | undefined, metadata: unknown) {
+  const meta =
+    metadata && typeof metadata === "object" && !Array.isArray(metadata)
+      ? (metadata as Record<string, unknown>)
+      : {};
+  const byAreaManager = status !== "ON" && meta.source === "area_manager";
+  return {
+    areaManagerDutyOff: byAreaManager,
+    areaManagerDutyOffReason:
+      byAreaManager && typeof meta.reason === "string" ? meta.reason : null,
+    areaManagerDutyOffNote:
+      byAreaManager && typeof meta.note === "string" && meta.note.trim()
+        ? meta.note.trim()
+        : null,
+  };
+}
 
 /** Collapse concurrent GET /duty stampede onto one sync per rider. */
 const dutyRestrictionSyncInFlight = new Map<number, Promise<DutyRestrictionSyncResult>>();
@@ -601,6 +627,7 @@ export async function readRiderDutyStatusFast(
         status: dutyLogs.status,
         serviceTypes: dutyLogs.serviceTypes,
         timestamp: dutyLogs.timestamp,
+        metadata: dutyLogs.metadata,
       })
       .from(dutyLogs)
       .where(eq(dutyLogs.riderId, riderId))
@@ -631,6 +658,7 @@ export async function readRiderDutyStatusFast(
       accountRestricted: false,
       allServicesBlacklisted: false,
       lastUpdated,
+      ...areaManagerDutyOffFields(row?.status, row?.metadata),
     };
     dutyFastCache.set(riderId, { at: Date.now(), value });
     return value;
@@ -672,6 +700,7 @@ async function syncRiderDutyWithRestrictionsUncached(
         status: dutyLogs.status,
         serviceTypes: dutyLogs.serviceTypes,
         timestamp: dutyLogs.timestamp,
+        metadata: dutyLogs.metadata,
       })
       .from(dutyLogs)
       .where(eq(dutyLogs.riderId, riderId))
@@ -706,6 +735,7 @@ async function syncRiderDutyWithRestrictionsUncached(
       accountRestricted: restrictions.accountRestricted,
       allServicesBlacklisted: restrictions.allServicesBlacklisted,
       lastUpdated: new Date().toISOString(),
+      ...NO_AREA_MANAGER_DUTY_OFF,
     };
   }
 
@@ -721,6 +751,7 @@ async function syncRiderDutyWithRestrictionsUncached(
       accountRestricted: restrictions.accountRestricted,
       allServicesBlacklisted: restrictions.allServicesBlacklisted,
       lastUpdated: new Date().toISOString(),
+      ...NO_AREA_MANAGER_DUTY_OFF,
     };
   }
 
@@ -732,6 +763,7 @@ async function syncRiderDutyWithRestrictionsUncached(
       accountRestricted: restrictions.accountRestricted,
       allServicesBlacklisted: restrictions.allServicesBlacklisted,
       lastUpdated,
+      ...areaManagerDutyOffFields(row?.status, row?.metadata),
     };
   }
 
@@ -756,6 +788,7 @@ async function syncRiderDutyWithRestrictionsUncached(
       accountRestricted: restrictions.accountRestricted,
       allServicesBlacklisted: restrictions.allServicesBlacklisted,
       lastUpdated,
+      ...NO_AREA_MANAGER_DUTY_OFF,
     };
   }
 
@@ -775,6 +808,7 @@ async function syncRiderDutyWithRestrictionsUncached(
       accountRestricted: restrictions.accountRestricted,
       allServicesBlacklisted: restrictions.allServicesBlacklisted,
       lastUpdated: now.toISOString(),
+      ...NO_AREA_MANAGER_DUTY_OFF,
     };
   }
 
@@ -793,5 +827,6 @@ async function syncRiderDutyWithRestrictionsUncached(
     accountRestricted: restrictions.accountRestricted,
     allServicesBlacklisted: restrictions.allServicesBlacklisted,
     lastUpdated: now.toISOString(),
+    ...NO_AREA_MANAGER_DUTY_OFF,
   };
 }

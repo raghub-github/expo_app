@@ -3,10 +3,7 @@
  * Returns order stats for the store (for Store overview KPIs).
  */
 import { NextRequest, NextResponse } from "next/server";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { hasDashboardAccessByAuth, isSuperAdmin } from "@/lib/permissions/engine";
-import { resolveMerchantListAreaManagerId } from "@/lib/merchants/resolve-merchant-list-scope";
-import { getMerchantStoreById } from "@/lib/db/operations/merchant-stores";
+import { authenticateMerchantStoreForId } from "@/lib/merchant-store-route-auth";
 
 export const runtime = "nodejs";
 
@@ -20,25 +17,8 @@ export async function GET(
     if (!Number.isFinite(storeId)) {
       return NextResponse.json({ success: false, error: "Invalid store id" }, { status: 400 });
     }
-    const supabase = await createServerSupabaseClient();
-    const { data: { user }, error } = await supabase.auth.getUser();
-    if (error || !user?.email) {
-      return NextResponse.json({ success: false, error: "Not authenticated" }, { status: 401 });
-    }
-    const allowed =
-      (await isSuperAdmin(user.id, user.email)) ||
-      (await hasDashboardAccessByAuth(user.id, user.email, "MERCHANT"));
-    if (!allowed) {
-      return NextResponse.json({ success: false, error: "Merchant dashboard access required" }, { status: 403 });
-    }
-    const areaManagerId = await resolveMerchantListAreaManagerId({
-      supabaseAuthId: user.id,
-      email: user.email,
-    });
-    const store = await getMerchantStoreById(storeId, areaManagerId);
-    if (!store) {
-      return NextResponse.json({ success: false, error: "Store not found" }, { status: 404 });
-    }
+    const access = await authenticateMerchantStoreForId(request, storeId);
+    if (!access.ok) return access.response;
     const date = request.nextUrl.searchParams.get("date") || new Date().toISOString().slice(0, 10);
     // TODO: load from orders_food when wired
     return NextResponse.json({

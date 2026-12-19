@@ -1312,8 +1312,49 @@ export async function getItem(
   const imageRejection =
     typeof imageRejectionRaw === "string" ? imageRejectionRaw.trim() || null : null;
 
+  let category_name: string | null = null;
+  let subcategory_name: string | null = null;
+  const linkedCategoryId =
+    itemRow.category_id != null && Number.isFinite(Number(itemRow.category_id))
+      ? Number(itemRow.category_id)
+      : null;
+  if (linkedCategoryId != null) {
+    const [linkedCat] = await sql`
+      SELECT id, category_name, parent_category_id
+      FROM merchant_menu_categories
+      WHERE id = ${linkedCategoryId}
+        AND store_id = ${storeIdNum}
+        AND COALESCE(is_deleted, FALSE) = FALSE
+      LIMIT 1
+    `;
+    if (linkedCat) {
+      const linkedName = String((linkedCat as any).category_name ?? "").trim() || null;
+      const parentId =
+        (linkedCat as any).parent_category_id != null &&
+        Number.isFinite(Number((linkedCat as any).parent_category_id))
+          ? Number((linkedCat as any).parent_category_id)
+          : null;
+      if (parentId != null) {
+        subcategory_name = linkedName;
+        const [parentCat] = await sql`
+          SELECT category_name
+          FROM merchant_menu_categories
+          WHERE id = ${parentId}
+            AND store_id = ${storeIdNum}
+            AND COALESCE(is_deleted, FALSE) = FALSE
+          LIMIT 1
+        `;
+        category_name = String((parentCat as any)?.category_name ?? "").trim() || null;
+      } else {
+        category_name = linkedName;
+      }
+    }
+  }
+
   return {
     ...itemRow,
+    category_name,
+    subcategory_name,
     rejection_reason: itemRejection || imageRejection,
     variants: (variants as any[]).map((v: any, idx: number) => ({
       id: v.id,
@@ -1394,6 +1435,11 @@ export type ItemBodyFields = {
    */
   attributes?: UnifiedAttributes;
 };
+
+/** Schema for per-category item names is applied by migration 0656, not on write paths. */
+export function ensureMenuItemNameUniquePerCategory(_sql: ReturnType<typeof getSql>): Promise<void> {
+  return Promise.resolve();
+}
 
 /** Create item. When createdByRole is 'agent' or 'admin', item is APPROVED; otherwise PENDING. */
 export async function createItem(

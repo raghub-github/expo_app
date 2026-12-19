@@ -6,6 +6,7 @@
 import { ScrollView, StyleSheet, View } from "react-native";
 import { NATURAL_HORIZONTAL_SCROLL_PROPS } from "@/lib/naturalScrollProps";
 import { UserAppCategoryImage } from "@/components/category/UserAppCategoryImage";
+import { categoryTabImageCacheKey } from "@/lib/userAppCategoryCache";
 import { GatiMitraColors } from "@/constants/gatimitra";
 import { AppText } from "@/components/AppText";
 import { InstantPressable } from "@/components/InstantPressable";
@@ -59,7 +60,7 @@ export function ClassicFoodCategoryRail({
         <View style={[styles.circle, allActive && styles.circleActive]}>
           <UserAppCategoryImage
             imageUrl={allTabImageUrl}
-            cacheKey="tab-category-all"
+            cacheKey={categoryTabImageCacheKey("FOOD", "all")}
             style={styles.image}
             widthPt={CIRCLE}
           />
@@ -87,7 +88,7 @@ export function ClassicFoodCategoryRail({
               <View style={[styles.circle, selected && styles.circleActive]}>
                 <UserAppCategoryImage
                   imageUrl={cat.imageUrl}
-                  cacheKey={`tab-category-${cat.id}`}
+                  cacheKey={categoryTabImageCacheKey("FOOD", cat.id)}
                   style={styles.image}
                   widthPt={CIRCLE}
                 />

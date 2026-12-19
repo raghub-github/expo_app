@@ -51,7 +51,7 @@ export default function OrganizationJsonLd() {
         sameAs: [
           "https://www.facebook.com/pratapsons10",
           "https://www.linkedin.com/in/pratapandsons/",
-          "https://www.instagram.com/gatimitra_on_demand/",
+          "https://www.instagram.com/thegatimitra/",
           "https://youtube.com/@gatimitrano1",
         ],
         contactPoint: [

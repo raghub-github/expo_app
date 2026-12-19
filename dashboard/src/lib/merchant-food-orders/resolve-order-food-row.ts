@@ -63,6 +63,23 @@ export async function resolveMerchantFoodOrder(
   orderIdParam: number,
   opts?: { formattedOrderId?: string | null }
 ): Promise<ResolvedMerchantFoodOrder | null> {
+  const first = await resolveMerchantFoodOrderOnce(
+    db,
+    merchantStoreInternalId,
+    orderIdParam,
+    opts
+  );
+  if (first) return first;
+  await new Promise((r) => setTimeout(r, 200));
+  return resolveMerchantFoodOrderOnce(db, merchantStoreInternalId, orderIdParam, opts);
+}
+
+async function resolveMerchantFoodOrderOnce(
+  db: SupabaseClient,
+  merchantStoreInternalId: number,
+  orderIdParam: number,
+  opts?: { formattedOrderId?: string | null }
+): Promise<ResolvedMerchantFoodOrder | null> {
   const finish = async (
     food: FoodLookupRow | null,
     corePk: number | null
@@ -86,6 +103,22 @@ export async function resolveMerchantFoodOrder(
 
   const foodSelect = "id, order_id, core_order_id, merchant_store_id";
   const formatted = (opts?.formattedOrderId ?? "").trim();
+  const storeIdNum = Number(merchantStoreInternalId);
+
+  // Dashboard OTP and rider logs send orders_core.id. Use that core when this
+  // store owns it and no food row of this store uses the same number as its id.
+  if (!formatted && Number.isFinite(storeIdNum)) {
+    const { data: ownFoodId } = await db
+      .from("orders_food")
+      .select("id")
+      .eq("id", orderIdParam)
+      .eq("merchant_store_id", storeIdNum)
+      .maybeSingle();
+    if (!ownFoodId) {
+      const scoped = await resolveStoreScopedOrder(db, storeIdNum, orderIdParam);
+      if (scoped) return scoped;
+    }
+  }
 
   if (formatted) {
     const { data: coreByFmt } = await db
@@ -169,6 +202,9 @@ export async function resolveMerchantFoodOrder(
     if (done) return done;
   }
 
+  const storeScoped = await resolveStoreScopedOrder(db, merchantStoreInternalId, orderIdParam);
+  if (storeScoped) return storeScoped;
+
   // 3) orders_core.id only (core-only row in UI)
   if (await coreBelongsToStore(db, orderIdParam, merchantStoreInternalId)) {
     const { data: foodForCore } = await db
@@ -208,6 +244,49 @@ export async function resolveMerchantFoodOrder(
   }
 
   return null;
+}
+
+/** Direct store lookup when food-id and core-id namespaces collide or a lookup misses. */
+async function resolveStoreScopedOrder(
+  db: SupabaseClient,
+  merchantStoreInternalId: number,
+  orderIdParam: number
+): Promise<ResolvedMerchantFoodOrder | null> {
+  const storeId = Number(merchantStoreInternalId);
+  const { data: core } = await db
+    .from("orders_core")
+    .select("id, merchant_store_id, order_id")
+    .eq("id", orderIdParam)
+    .maybeSingle();
+  if (core && Number(core.merchant_store_id) === storeId) {
+    const { data: foods } = await db
+      .from("orders_food")
+      .select("id, merchant_store_id")
+      .eq("order_id", orderIdParam)
+      .limit(5);
+    const food =
+      (foods ?? []).find((row) => row.merchant_store_id == null || Number(row.merchant_store_id) === storeId) ??
+      (foods ?? [])[0] ??
+      null;
+    return {
+      coreOrderId: Number(core.id),
+      foodRowId: food?.id != null ? Number(food.id) : null,
+    };
+  }
+
+  const { data: food } = await db
+    .from("orders_food")
+    .select("id, order_id, core_order_id, merchant_store_id")
+    .eq("id", orderIdParam)
+    .maybeSingle();
+  if (!food) return null;
+  const corePk = await resolveCorePkFromFoodRow(db, food as FoodLookupRow);
+  if (corePk == null) return null;
+  const owned =
+    foodBelongsToStore(food as FoodLookupRow, storeId) ||
+    (await coreBelongsToStore(db, corePk, storeId));
+  if (!owned) return null;
+  return { coreOrderId: corePk, foodRowId: Number(food.id) };
 }
 
 /** Core PK for order_timelines — used by timeline API (partnersite parity). */

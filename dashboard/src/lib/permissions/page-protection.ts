@@ -11,6 +11,7 @@
  */
 
 import { redirect } from "next/navigation";
+import { isRetryablePgError } from "@/lib/db/client";
 import { resolveSupabaseUser } from "@/lib/auth/resolve-supabase-user";
 import { peekDashboardIdentity } from "../auth/auth-identity-cache";
 import {
@@ -28,6 +29,18 @@ import {
 } from "./engine";
 import { isOpenDashboardPath } from "./path-mapping";
 import type { AccessPointGroup, ActionType, DashboardType } from "../db/schema";
+
+async function loadPagePermissions(
+  userId: string,
+  email?: string | null
+): Promise<Awaited<ReturnType<typeof getUserPermissions>>> {
+  try {
+    return await getUserPermissions(userId, email);
+  } catch (error) {
+    if (isRetryablePgError(error)) return null;
+    throw error;
+  }
+}
 
 function rethrowIfNextControlFlow(err: unknown): void {
   if (err == null || typeof err !== "object" || !("digest" in err)) return;
@@ -88,7 +101,7 @@ export async function requireSuperAdminAccess(
     redirect(redirectTo);
   }
 
-  const userPerms = await getUserPermissions(user.id, user.email);
+  const userPerms = await loadPagePermissions(user.id, user.email);
   if (!userPerms) {
     redirect(redirectTo);
   }
@@ -111,7 +124,7 @@ export async function getDefaultOrdersDashboardHref(): Promise<string | null> {
     redirect("/login");
   }
 
-  const userPerms = await getUserPermissions(user.id, user.email);
+  const userPerms = await loadPagePermissions(user.id, user.email);
   if (!userPerms) {
     // Permissions lookup failed (e.g. DB blip) — do not treat as logout.
     return "/dashboard";
@@ -153,7 +166,7 @@ export async function requireAnyDashboardAccess(
     redirect("/dashboard");
   }
 
-  const userPerms = await getUserPermissions(user.id, user.email);
+  const userPerms = await loadPagePermissions(user.id, user.email);
   if (!userPerms) {
     console.warn(
       `[requireAnyDashboardAccess] permissions unavailable for ${user.email ?? user.id}; soft-fail to /dashboard`
@@ -194,7 +207,7 @@ export async function requireDashboardAccess(
     redirect(redirectTo);
   }
 
-  const userPerms = await getUserPermissions(user.id, user.email);
+  const userPerms = await loadPagePermissions(user.id, user.email);
   if (!userPerms) {
     // Authenticated but permissions unavailable (DB timeout / pool pressure).
     // NEVER send to /login — that was the Payments auto-logout bug.
@@ -261,7 +274,7 @@ export async function checkDashboardAccess(
       return false;
     }
 
-    const userPerms = await getUserPermissions(user.id, user.email);
+    const userPerms = await loadPagePermissions(user.id, user.email);
     if (!userPerms) {
       return false;
     }
@@ -298,7 +311,7 @@ export async function checkDashboardAccessPointAction(
       return false;
     }
 
-    const userPerms = await getUserPermissions(user.id, user.email);
+    const userPerms = await loadPagePermissions(user.id, user.email);
     if (!userPerms) {
       return false;
     }

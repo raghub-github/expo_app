@@ -16,10 +16,22 @@ export default function StoreDashboardError({
   const isChunkLoad =
     error?.name === "ChunkLoadError" ||
     (typeof error?.message === "string" && error.message.includes("Loading chunk"));
+  const isMissingModule =
+    typeof error?.message === "string" &&
+    error.message.includes("Cannot read properties of undefined (reading 'call')");
 
   useEffect(() => {
     console.error("[StoreDashboardError]", error);
   }, [error]);
+
+  useEffect(() => {
+    if (!isMissingModule || typeof window === "undefined") return;
+    const key = "store-dashboard-module-reload";
+    const last = Number(sessionStorage.getItem(key) || "0");
+    if (Date.now() - last < 15000) return;
+    sessionStorage.setItem(key, String(Date.now()));
+    window.location.reload();
+  }, [isMissingModule]);
 
   const handleRetry = () => {
     if (isChunkLoad) {

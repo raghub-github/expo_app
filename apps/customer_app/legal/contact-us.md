@@ -81,7 +81,7 @@ We do not handle complaints via DMs (they can't be tracked under the grievance m
 | Platform | Handle |
 |---|---|
 | Twitter / X | https://twitter.com/gatimitra |
-| Instagram | https://instagram.com/gatimitra |
+| Instagram | https://www.instagram.com/thegatimitra/ |
 | LinkedIn | https://linkedin.com/company/gatimitra |
 | YouTube | https://youtube.com/@gatimitra |
 

@@ -52,6 +52,7 @@ const ORDER_FIELDS: { id: CustomerExportFieldId; label: string }[][] = [
     { id: "orderTypes", label: CUSTOMER_EXPORT_FIELD_LABEL.orderTypes },
     { id: "totalOrders", label: CUSTOMER_EXPORT_FIELD_LABEL.totalOrders },
     { id: "totalSpent", label: CUSTOMER_EXPORT_FIELD_LABEL.totalSpent },
+    { id: "totalRefunded", label: CUSTOMER_EXPORT_FIELD_LABEL.totalRefunded },
     { id: "lastOrderAt", label: CUSTOMER_EXPORT_FIELD_LABEL.lastOrderAt },
   ],
   [

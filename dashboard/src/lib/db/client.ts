@@ -101,7 +101,7 @@ export function getSql() {
  * a backend. All three mean "this attempt never reached a consistent state",
  * not "the statement is wrong".
  */
-const RETRYABLE_PG_CODES = new Set(["08P01", "08006", "08003", "57P01"]);
+const RETRYABLE_PG_CODES = new Set(["08P01", "08006", "08003", "08000", "57P01"]);
 
 const RETRYABLE_NODE_CODES = new Set([
   "ECONNRESET",
@@ -109,21 +109,47 @@ const RETRYABLE_NODE_CODES = new Set([
   "ETIMEDOUT",
   "EPIPE",
   "EAI_AGAIN",
+  "ENOTFOUND",
+  "CONNECTION_DESTROYED",
+  "CONNECT_TIMEOUT",
+  "CONNECTION_CLOSED",
+  "CONNECTION_ENDED",
 ]);
 
-export function isRetryablePgError(error: unknown): boolean {
-  if (error == null || typeof error !== "object") return false;
-  const code = (error as { code?: unknown }).code;
-  if (typeof code === "string" && RETRYABLE_PG_CODES.has(code)) return true;
-  if (typeof code === "string" && RETRYABLE_NODE_CODES.has(code)) return true;
-  const message = (error as { message?: unknown }).message;
+function retryableCode(value: unknown): boolean {
+  if (typeof value !== "string" && typeof value !== "number") return false;
+  const code = String(value).toUpperCase();
+  return RETRYABLE_PG_CODES.has(code) || RETRYABLE_NODE_CODES.has(code);
+}
+
+export function isRetryablePgError(error: unknown, depth = 0): boolean {
+  if (error == null || depth > 4) return false;
+  if (typeof error !== "object") {
+    return /ECONNRESET|CONNECTION_DESTROYED|CONNECT_TIMEOUT|ENOTFOUND|connection (?:terminated|reset|ended|closed)/i.test(
+      String(error)
+    );
+  }
+  if (error instanceof AggregateError) {
+    if (error.errors.some((nested) => isRetryablePgError(nested, depth + 1))) return true;
+  }
+  const err = error as {
+    code?: unknown;
+    errno?: unknown;
+    message?: unknown;
+    cause?: unknown;
+    errors?: unknown;
+  };
+  if (retryableCode(err.code) || retryableCode(err.errno)) return true;
+  if (Array.isArray(err.errors) && err.errors.some((nested) => isRetryablePgError(nested, depth + 1))) {
+    return true;
+  }
+  if (err.cause && isRetryablePgError(err.cause, depth + 1)) return true;
+  const message = err.message;
   if (typeof message !== "string") return false;
   if (message.includes("bind message supplies")) return true;
   // postgres.js sometimes surfaces pooler drops as plain message text.
-  return (
-    /ECONNRESET|connection (?:terminated|reset|ended|closed)|server closed the connection/i.test(
-      message
-    )
+  return /ECONNRESET|CONNECTION_DESTROYED|CONNECT_TIMEOUT|ENOTFOUND|connection (?:terminated|reset|ended|closed)|server closed the connection|socket hang up|write after end/i.test(
+    message
   );
 }
 
@@ -136,7 +162,7 @@ export function isRetryablePgError(error: unknown): boolean {
 export async function withPgRetry<T>(
   run: () => Promise<T>,
   label: string,
-  attempts = 2
+  attempts = 3
 ): Promise<T> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -148,7 +174,7 @@ export async function withPgRetry<T>(
       console.warn(
         `[db] ${label}: transient pooler error (${(error as { code?: string }).code ?? "?"}), retrying ${attempt}/${attempts - 1}`
       );
-      await new Promise((resolve) => setTimeout(resolve, 50 * attempt));
+      await new Promise((resolve) => setTimeout(resolve, 150 * attempt));
     }
   }
   throw lastError;

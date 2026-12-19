@@ -25,6 +25,7 @@ export const PATH_TO_DASHBOARD_MAP: Record<string, DashboardType> = {
   "/dashboard/merchants/settings": "MERCHANT",
   "/dashboard/merchants/stores": "MERCHANT",
   "/dashboard/payments": "PAYMENT",
+  "/dashboard/transactions": "TRANSACTION",
   "/dashboard/system": "SYSTEM",
   "/dashboard/analytics": "ANALYTICS",
   "/dashboard/super-admin": "SYSTEM",

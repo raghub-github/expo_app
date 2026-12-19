@@ -140,6 +140,13 @@ export declare const RiderProfileSchema: z.ZodObject<{
     }>;
     accountStatus: z.ZodString;
     onboardingStatus: z.ZodString;
+    teamLeader: z.ZodNullable<z.ZodObject<{
+        id: z.ZodNumber;
+        name: z.ZodString;
+        mobile: z.ZodNullable<z.ZodString>;
+        email: z.ZodNullable<z.ZodString>;
+        city: z.ZodNullable<z.ZodString>;
+    }, z.core.$strip>>;
 }, z.core.$strip>;
 export type RiderProfile = z.infer<typeof RiderProfileSchema>;
 export declare const RiderLocationPingSchema: z.ZodObject<{

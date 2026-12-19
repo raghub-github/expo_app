@@ -1,6 +1,6 @@
 import { getDb } from "../db/client.js";
 import { riders, onboardingPayments } from "../db/schema.js";
-import { desc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { tryActivateRiderIfEligible } from "./rider-onboarding-activation.js";
 
 export type AppOnboardingStatus =
@@ -28,12 +28,11 @@ const APPROVAL_STATUS_MAP: Record<string, string> = {
 export async function hasCompletedOnboardingPayment(riderId: number): Promise<boolean> {
   const db = getDb();
   const [payment] = await db
-    .select({ status: onboardingPayments.status })
+    .select({ id: onboardingPayments.id })
     .from(onboardingPayments)
-    .where(eq(onboardingPayments.riderId, riderId))
-    .orderBy(desc(onboardingPayments.createdAt))
+    .where(and(eq(onboardingPayments.riderId, riderId), eq(onboardingPayments.status, "completed")))
     .limit(1);
-  return payment?.status === "completed";
+  return Boolean(payment);
 }
 
 export function mapRiderToAppOnboardingStatus(

@@ -461,8 +461,7 @@ function findExistingItem(
   if (matches.length === 0) return undefined;
   const cat = category_name ? normKey(category_name) : "";
   if (cat) {
-    const inCat = matches.find((ex) => normKey(ex.category_name ?? "") === cat);
-    if (inCat) return inCat;
+    return matches.find((ex) => normKey(ex.category_name ?? "") === cat);
   }
   return matches[0];
 }
@@ -635,8 +634,9 @@ export function parseMenuSheets(sheets: AoASheet[], opts: MenuXlsxParseOpts): Pa
       if (item_name) itemKeys.add(key);
       const existingMatch = findExistingItem(item_name, category_name, opts.existingItems ?? []);
       const existing_id = existingMatch?.id ?? null;
-      const nameSeen = item_name ? itemNamesSeen.has(itemNameMatchKey(item_name)) : false;
-      if (item_name) itemNamesSeen.add(itemNameMatchKey(item_name));
+      const seenKey = `${itemNameMatchKey(item_name)}||${normKey(category_name)}`;
+      const nameSeen = item_name ? itemNamesSeen.has(seenKey) : false;
+      if (item_name) itemNamesSeen.add(seenKey);
       const will_create = existing_id == null && !nameSeen;
       if (category_name) {
         const found = findExistingCategory(category_name, null, opts.existingCategories, createdCatKeys);

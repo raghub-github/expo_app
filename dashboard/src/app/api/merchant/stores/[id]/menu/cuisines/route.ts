@@ -100,7 +100,12 @@ export async function POST(
     }
 
     try {
-      const created = await createCustomCuisine({ parentId, storeIdNum: storeId, name });
+      const created = await createCustomCuisine({
+        parentId,
+        storeIdNum: storeId,
+        name,
+        skipPlanLimits: true,
+      });
       try {
         await logStoreActivity({
           storeId,

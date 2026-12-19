@@ -181,7 +181,7 @@ export default function MealsUnderPriceScreen() {
     discoveryDealsAtMaxPrice,
     discoveryDealsAtHeroImageUrl,
     discoveryCtaTiles,
-  } = useFoodHomeLayout(address, merchantsAnchorCoords);
+  } = useFoodHomeLayout(address, coords ?? merchantsAnchorCoords);
 
   const isDiscoveryDark = (layoutKey ?? cachedLayoutKey) === "discovery";
 

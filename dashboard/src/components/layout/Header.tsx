@@ -23,6 +23,7 @@ import {
   SlidersHorizontal,
   Bell,
   Loader2,
+  AlertTriangle,
 } from "lucide-react";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { useLogout } from "@/hooks/queries/useAuthQuery";
@@ -909,6 +910,91 @@ function HeaderComponent() {
       !(cleanPathname === "/order" || cleanPathname.startsWith("/order/")))
   );
   const { canTogglePortal = false, isSuperAdmin = false, loading: permissionsLoading } = usePermissions();
+  const [amZoneLabel, setAmZoneLabel] = useState<string | null>(null);
+  const [amPortal, setAmPortal] = useState<{ merchant: boolean; rider: boolean } | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = sessionStorage.getItem("am-portal");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { merchant?: boolean; rider?: boolean };
+      return { merchant: !!parsed.merchant, rider: !!parsed.rider };
+    } catch {
+      return null;
+    }
+  });
+  const [amMarquee, setAmMarquee] = useState<string[]>([]);
+  useEffect(() => {
+    if (!cleanPathname.startsWith("/dashboard/area-managers")) {
+      setAmZoneLabel(null);
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/area-manager/me", { credentials: "include" })
+      .then((res) => res.json())
+      .then((body) => {
+        if (cancelled || !body?.success) return;
+        const portal = {
+          merchant: !!body.data?.canMerchant,
+          rider: !!body.data?.canRider,
+        };
+        setAmPortal(portal);
+        try {
+          sessionStorage.setItem("am-portal", JSON.stringify(portal));
+        } catch {
+          /* ignore */
+        }
+        if (body.data?.isSuperAdmin) {
+          setAmZoneLabel("All zones");
+          return;
+        }
+        const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+        const parts = [text(body.data?.localityCode), text(body.data?.city), text(body.data?.areaCode)].filter(Boolean);
+        setAmZoneLabel(parts.length > 0 ? parts.join(" · ") : "Zone not set");
+      })
+      .catch(() => {
+        if (!cancelled) setAmZoneLabel(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cleanPathname]);
+  const amRiderHeader =
+    !isSuperAdmin &&
+    cleanPathname.startsWith("/dashboard/area-managers") &&
+    (searchParams.get("amView") === "rider" ||
+      (!!amPortal?.rider && !amPortal?.merchant));
+  useEffect(() => {
+    if (!amRiderHeader) {
+      setAmMarquee([]);
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/area-manager/metrics?view=RIDER", { credentials: "include" })
+      .then((res) => res.json())
+      .then((body) => {
+        if (cancelled || !body?.success) return;
+        const alerts = (body.data?.riderShortageAlerts ?? []) as Array<{
+          localityCode: string | null;
+          totalRiders: number;
+          isZeroCoverage?: boolean;
+          isLowAvailability?: boolean;
+        }>;
+        setAmMarquee(
+          alerts.slice(0, 10).map(
+            (alert) =>
+              `Locality ${alert.localityCode?.trim() || "(Not Specified)"}: ${alert.totalRiders} riders${
+                alert.isZeroCoverage ? " (zero coverage)" : alert.isLowAvailability ? " (low availability)" : ""
+              }`
+          )
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setAmMarquee([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [amRiderHeader]);
   const { hasAdminMerchantAccess, loading: merchantAccessLoading } = useMerchantDashboardAccess();
   const { canMutate: canCreateTickets } = useTicketDashboardAccess();
   const { data: dashboardAccessData, isError: dashboardAccessError } = useDashboardAccessQuery();
@@ -1367,13 +1453,20 @@ function HeaderComponent() {
             <h2 className="min-w-0 truncate text-base font-semibold text-gray-900 sm:text-lg">{pageName}</h2>
           </div>
         ) : isUsersArea ? (
-          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <HeaderBackButton
               href={usersBackHref ?? SUPER_ADMIN_HUB_PATH}
               ariaLabel="Back"
               title="Back"
             />
-            <h2 className="min-w-0 truncate text-base font-semibold text-gray-900 sm:text-lg">{pageName}</h2>
+            <div className="min-w-0 leading-tight">
+              <p className="hidden text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400 sm:block">
+                Control dashboard
+              </p>
+              <h2 className="min-w-0 truncate text-[15px] font-semibold tracking-tight text-[#121212] sm:text-[17px]">
+                {pageName}
+              </h2>
+            </div>
           </div>
         ) : cleanPathname === OFFERS_SUPER_ADMIN_PATH ? (
           <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
@@ -1622,6 +1715,25 @@ function HeaderComponent() {
               Search riders near any location within a radius — live fleet coverage.
             </p>
           </div>
+        ) : cleanPathname.startsWith("/dashboard/area-managers") ? (
+          <div className="min-w-0 flex flex-col justify-center gap-1">
+            <h2 className="am-dash-title min-w-0 truncate text-base font-bold leading-tight text-[#121212] sm:text-lg">
+              {cleanPathname === "/dashboard/area-managers"
+                ? searchParams.get("amView") === "rider" ||
+                  cleanPathname.startsWith("/dashboard/area-managers/riders") ||
+                  (!isSuperAdmin && amPortal?.rider && !amPortal?.merchant)
+                  ? "Rider Overview"
+                  : !amPortal && searchParams.get("amView") !== "rider"
+                    ? "Area Managers"
+                    : "Store Overview"
+                : pageName}
+            </h2>
+            {amZoneLabel ? (
+              <p className="am-dash-title hidden max-w-xl truncate text-xs font-bold leading-tight text-gray-600 sm:block">
+                {amZoneLabel}
+              </p>
+            ) : null}
+          </div>
         ) : (
           <h2
             className={`min-w-0 truncate text-base font-semibold text-[#121212] sm:text-lg flex-shrink ${
@@ -1794,6 +1906,52 @@ function HeaderComponent() {
         )}
         {isTicketsQueueWorkspace && <AgentStatusToggle />}
 
+        {cleanPathname.startsWith("/dashboard/area-managers") &&
+          (isSuperAdmin || (amPortal?.merchant && amPortal?.rider)) && (
+          <div
+            className="inline-flex rounded-lg border border-gray-200 bg-gray-100 p-0.5"
+            role="tablist"
+            aria-label="Merchant or Rider area"
+          >
+            {(
+              [
+                ["merchant", "Merchant"],
+                ["rider", "Rider"],
+              ] as const
+            )
+              .filter(([value]) =>
+                isSuperAdmin || (value === "merchant" ? amPortal?.merchant : amPortal?.rider)
+              )
+              .map(([value, label]) => {
+              const riderContext =
+                cleanPathname.startsWith("/dashboard/area-managers/riders") ||
+                searchParams.get("amView") === "rider" ||
+                (!isSuperAdmin && amPortal?.rider && !amPortal?.merchant);
+              const active = value === "rider" ? riderContext : !riderContext;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    router.push(
+                      value === "rider"
+                        ? "/dashboard/area-managers?amView=rider"
+                        : "/dashboard/area-managers"
+                    );
+                  }}
+                  className={`cursor-pointer rounded-md px-3 py-1.5 text-sm font-medium transition ${
+                    active ? "bg-blue-500 text-white shadow-sm" : "text-gray-600 hover:text-gray-900"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* User name + avatar + logout - hidden on mobile (moved to left sidebar) */}
         <div ref={userMenuRef} className="relative hidden lg:block">
           <button
@@ -1908,6 +2066,26 @@ function HeaderComponent() {
         onSignOut={openLogoutConfirm}
       />
     </header>
+    {amMarquee.length > 0 ? (
+      <div className="flex items-center overflow-hidden border-b border-red-200 bg-red-50 text-xs font-medium text-red-800">
+        <AlertTriangle className="ml-4 h-3.5 w-3.5 shrink-0 sm:ml-6" />
+        <div className="min-w-0 flex-1 overflow-hidden py-1.5">
+          <div className="am-marquee-track flex w-max items-center">
+            {[0, 1].map((copy) => (
+              <div key={copy} className="flex shrink-0 items-center">
+                {Array.from({ length: 8 }).map((_, repeat) =>
+                  amMarquee.map((line, i) => (
+                    <span key={`${copy}-${repeat}-${i}`} className="whitespace-nowrap px-8">
+                      {line}
+                    </span>
+                  ))
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    ) : null}
     {/* Mobile search row — the top bar has no room for the search on phones/tablets, so it lives
         here just below the header. Desktop is unchanged (lg:hidden). */}
     {showDashboardSearch ? (

@@ -1,18 +1,6 @@
-import { useCallback, useEffect, useRef } from "react";
-import {
-  Platform,
-  StyleSheet,
-  TextInput,
-  View,
-  type NativeSyntheticEvent,
-  type TextInputKeyPressEventData,
-} from "react-native";
-import {
-  OTP_BOXES,
-  applyOtpBackspace,
-  applyOtpInput,
-  type OtpEditResult,
-} from "@/lib/otpDigitEdit";
+import { useEffect, useRef, useState } from "react";
+import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
+import { OTP_BOXES, otpCellsFromCode, otpCellsToCode } from "@/lib/otpDigitEdit";
 import { StoreFonts } from "@/constants/storeTypography";
 
 const DARK_SURFACE = "#1A1C1E";
@@ -28,131 +16,115 @@ type Props = {
   onActiveIndexChange: (index: number) => void;
 };
 
-function focusNative(node: TextInput | null) {
-  if (!node) return;
-  try {
-    node.focus();
-  } catch {
-    /* unmounted / not focusable */
-  }
+function digitsOnly(value: string): string {
+  return value.replace(/\D/g, "").slice(0, OTP_BOXES);
 }
 
+/**
+ * One field owns the code. Separate boxes only draw it.
+ * Moving focus per digit drops keys when the user types quickly.
+ */
 export function OtpCodeInputs({
   cells,
-  activeIndex,
   editable = true,
   onCellsChange,
   onActiveIndexChange,
 }: Props) {
-  const inputRefs = useRef<Array<TextInput | null>>(Array.from({ length: OTP_BOXES }, () => null));
-  const cellsRef = useRef(cells);
-  cellsRef.current = cells;
-  const indexRef = useRef(activeIndex);
-  indexRef.current = activeIndex;
-  const mountedRef = useRef(true);
+  const inputRef = useRef<TextInput>(null);
+  const codeRef = useRef(digitsOnly(otpCellsToCode(cells)));
+  /** Latest code sent to the parent. Stale parent echoes must not rewind the field. */
+  const pendingRef = useRef<string | null>(null);
+  const [display, setDisplay] = useState(codeRef.current);
+  const [inputKey, setInputKey] = useState(0);
 
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const commit = useCallback(
-    (result: OtpEditResult) => {
-      if (!mountedRef.current || !editable) return;
-      cellsRef.current = result.cells;
-      indexRef.current = result.index;
-      onCellsChange(result.cells);
-      onActiveIndexChange(result.index);
-      const node = inputRefs.current[result.index] ?? null;
-      focusNative(node);
-    },
-    [editable, onActiveIndexChange, onCellsChange]
-  );
-
-  const focusIndex = useCallback(
-    (index: number) => {
-      if (!mountedRef.current || !editable) return;
-      const next = Math.max(0, Math.min(OTP_BOXES - 1, index));
-      indexRef.current = next;
-      onActiveIndexChange(next);
-      focusNative(inputRefs.current[next] ?? null);
-    },
-    [editable, onActiveIndexChange]
-  );
+    const incoming = digitsOnly(otpCellsToCode(cells));
+    if (pendingRef.current !== null) {
+      if (incoming === pendingRef.current) {
+        pendingRef.current = null;
+        return;
+      }
+      // A full code from SMS can arrive before the parent echoes the last key.
+      if (incoming.length !== OTP_BOXES) return;
+    }
+    if (incoming === codeRef.current) return;
+    pendingRef.current = null;
+    codeRef.current = incoming;
+    setDisplay(incoming);
+    setInputKey((key) => key + 1);
+  }, [cells]);
 
   useEffect(() => {
-    const t = setTimeout(() => focusIndex(indexRef.current), 40);
+    const t = setTimeout(() => inputRef.current?.focus(), 40);
     return () => clearTimeout(t);
-    // Mount-only: do not steal focus back to box 1 on re-render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const activeIndex = Math.min(display.length, OTP_BOXES - 1);
 
   return (
     <View style={styles.row} accessibilityLabel="OTP input">
       {Array.from({ length: OTP_BOXES }, (_, i) => {
-        const digit = cells[i] ?? "";
+        const digit = display[i] ?? "";
         const focused = activeIndex === i;
         return (
-          <TextInput
+          <View
             key={`otp-box-${i}`}
-            ref={(node) => {
-              inputRefs.current[i] = node;
-            }}
             style={[styles.box, focused && styles.boxActive]}
-            value={digit}
-            placeholder="0"
-            placeholderTextColor={PLACEHOLDER_GRAY}
-            keyboardType="number-pad"
-            inputMode="numeric"
-            maxLength={OTP_BOXES}
-            caretHidden
-            selectTextOnFocus={false}
-            showSoftInputOnFocus
-            editable={editable}
-            contextMenuHidden={false}
-            autoCorrect={false}
-            autoCapitalize="none"
-            autoComplete={i === 0 ? "sms-otp" : "off"}
-            textContentType={i === 0 ? "oneTimeCode" : "none"}
-            importantForAutofill={i === 0 ? "yes" : "no"}
-            underlineColorAndroid="transparent"
-            selectionColor={TEXT_ON_TEAL}
-            returnKeyType="done"
-            blurOnSubmit={false}
-            allowFontScaling={false}
+            pointerEvents="none"
             accessibilityLabel={`OTP digit ${i + 1} of ${OTP_BOXES}`}
-            onPressIn={() => {
-              if (!editable) return;
-              focusIndex(i);
-            }}
-            onFocus={() => {
-              indexRef.current = i;
-              onActiveIndexChange(i);
-            }}
-            onChangeText={(text) => {
-              const result = applyOtpInput(cellsRef.current, i, text);
-              const unchanged =
-                result.index === indexRef.current &&
-                result.cells.every((d, idx) => d === cellsRef.current[idx]);
-              if (unchanged) return;
-              commit(result);
-            }}
-            onKeyPress={(e: NativeSyntheticEvent<TextInputKeyPressEventData>) => {
-              if (e.nativeEvent.key !== "Backspace") return;
-              if (cellsRef.current[i]) return;
-              commit(applyOtpBackspace(cellsRef.current, i));
-            }}
-          />
+          >
+            <Text style={[styles.digit, !digit && styles.digitPlaceholder]}>
+              {digit || "0"}
+            </Text>
+          </View>
         );
       })}
+      <TextInput
+        key={`otp-field-${inputKey}`}
+        ref={inputRef}
+        style={styles.hiddenInput}
+        defaultValue={codeRef.current}
+        keyboardType="number-pad"
+        inputMode="numeric"
+        maxLength={OTP_BOXES}
+        caretHidden
+        editable={editable}
+        autoFocus
+        autoCorrect={false}
+        autoCapitalize="none"
+        autoComplete="sms-otp"
+        textContentType="oneTimeCode"
+        importantForAutofill="yes"
+        showSoftInputOnFocus
+        blurOnSubmit={false}
+        contextMenuHidden={false}
+        selectTextOnFocus={false}
+        underlineColorAndroid="transparent"
+        selectionColor="transparent"
+        allowFontScaling={false}
+        onPressIn={() => {
+          if (editable) inputRef.current?.focus();
+        }}
+        onChangeText={(text) => {
+          const cleaned = digitsOnly(text);
+          if (cleaned !== text) {
+            inputRef.current?.setNativeProps({ text: cleaned });
+          }
+          if (cleaned === codeRef.current) return;
+          codeRef.current = cleaned;
+          pendingRef.current = cleaned;
+          setDisplay(cleaned);
+          onCellsChange(otpCellsFromCode(cleaned));
+          onActiveIndexChange(cleaned.length === 0 ? 0 : Math.min(cleaned.length, OTP_BOXES - 1));
+        }}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   row: {
+    position: "relative",
     flexDirection: "row",
     justifyContent: "space-between",
     gap: 6,
@@ -168,14 +140,28 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "transparent",
     borderRadius: CONTROL_RADIUS,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  boxActive: {
+    borderColor: "#FFFFFF",
+  },
+  digit: {
     color: TEXT_ON_TEAL,
     fontSize: 22,
     fontFamily: StoreFonts.poppinsBold,
     textAlign: "center",
-    padding: 0,
-    ...(Platform.OS === "android" ? { includeFontPadding: false, textAlignVertical: "center" } : null),
+    ...(Platform.OS === "android" ? { includeFontPadding: false } : null),
   },
-  boxActive: {
-    borderColor: "#FFFFFF",
+  digitPlaceholder: {
+    color: PLACEHOLDER_GRAY,
+  },
+  hiddenInput: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 2,
+    opacity: Platform.OS === "android" ? 0.02 : 0.01,
+    color: "transparent",
+    backgroundColor: "transparent",
+    fontSize: 1,
   },
 });

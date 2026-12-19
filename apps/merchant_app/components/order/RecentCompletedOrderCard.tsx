@@ -3,7 +3,7 @@
  * Shows printer (KOT), speak, and 3-dot menu — reference completed-card layout.
  */
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { AppText as Text } from "@/components/AppText";
 import { View, StyleSheet } from "react-native";
 import type { OrderRecord, LineItem } from "@/hooks/useOrders";
@@ -13,6 +13,7 @@ import { MerchantOrderCardLayout } from "@/components/order/MerchantOrderCardLay
 import { MerchantOrderActionsSheet } from "@/components/order/MerchantOrderActionsSheet";
 import { OrderTimelineSheet } from "@/components/order/OrderTimelineSheet";
 import { OrderCustomerBottomSheet } from "@/components/order/OrderCustomerBottomSheet";
+import { OrderItemDetailsSheet } from "@/components/order/OrderItemDetailsSheet";
 import { formatOrderDateTime } from "@/components/order/orderFormatters";
 import { formatTerminalOrderFooter } from "@/lib/terminalOrderFooter";
 import { printOrderBill } from "@/lib/orderCardActions";
@@ -52,8 +53,19 @@ export function RecentCompletedOrderCard({
   const [menuOpen, setMenuOpen] = useState(false);
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [customerOpen, setCustomerOpen] = useState(false);
+  const [selectedItem, setSelectedItem] = useState<LineItem | null>(null);
   const { speaking, speak } = useOrderSpeech();
   const printContext = useMerchantPrintContext();
+  const handleItemPress = useCallback(
+    (item: LineItem) => {
+      if (onItemPress) {
+        onItemPress(item);
+        return;
+      }
+      setSelectedItem(item);
+    },
+    [onItemPress]
+  );
 
   const isTerminalRejected = order.status === "rejected" || order.status === "rto";
   const dateIso =
@@ -108,7 +120,7 @@ export function RecentCompletedOrderCard({
         storeName={storeLine}
         placedAt={placedAt}
         onViewDetail={onPress}
-        onItemPress={onItemPress}
+        onItemPress={handleItemPress}
         speakingActive={speaking}
         onSpeak={() => void speak(order)}
         onPrint={() => void printOrderBill(order, printContext)}
@@ -149,6 +161,14 @@ export function RecentCompletedOrderCard({
         order={order}
         onClose={() => setCustomerOpen(false)}
       />
+
+      {!onItemPress ? (
+        <OrderItemDetailsSheet
+          visible={selectedItem != null}
+          lineItem={selectedItem}
+          onClose={() => setSelectedItem(null)}
+        />
+      ) : null}
     </>
   );
 }

@@ -28,6 +28,7 @@ export type CustomerExportFieldId =
   | "rideSpent"
   | "totalOrders"
   | "totalSpent"
+  | "totalRefunded"
   | "lastOrderAt"
   | "createdAt";
 
@@ -53,6 +54,7 @@ export const CUSTOMER_EXPORT_FIELD_LABEL: Record<CustomerExportFieldId, string> 
   rideSpent: "Ride Spent",
   totalOrders: "Total Orders",
   totalSpent: "Total Spent",
+  totalRefunded: "Total Refunded",
   lastOrderAt: "Last Order At",
   createdAt: "Created At",
 };
@@ -94,6 +96,7 @@ function statsFor(
       orderType: type,
       totalOrders: 0,
       totalSpent: 0,
+      totalRefunded: 0,
       lastOrderAt: null as Date | string | null,
     }
   );
@@ -177,6 +180,8 @@ function fieldValue(
       return c.orderStats.reduce((sum, s) => sum + s.totalOrders, 0);
     case "totalSpent":
       return Number(c.orderStats.reduce((sum, s) => sum + s.totalSpent, 0)).toFixed(2);
+    case "totalRefunded":
+      return Number(c.orderStats.reduce((sum, s) => sum + (s.totalRefunded ?? 0), 0)).toFixed(2);
     case "lastOrderAt":
       return fmtDate(c.lastOrderAt);
     case "createdAt":
@@ -209,6 +214,7 @@ const FIELD_ORDER: CustomerExportFieldId[] = [
   "rideSpent",
   "totalOrders",
   "totalSpent",
+  "totalRefunded",
   "lastOrderAt",
   "createdAt",
 ];

@@ -1,4 +1,4 @@
-import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { getGeoServiceAvailability } from "@/services/geoServices.service";
 import { pollIntervalWithBackoff } from "@/lib/query-poll-backoff";
 import { merchantsGeoBucket } from "@/lib/merchantsListCache";
@@ -76,9 +76,21 @@ export function useGeoServiceAvailability(args: {
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
-    // Keep prior coverage while coords/pincode change so tiles don't flash disabled
-    // and remount (which was blanking service-card images on Android).
-    placeholderData: keepPreviousData,
+    // Show this pin's coverage as soon as it arrives. Prior-location coverage
+    // must not stay on the tiles after the location changes.
+    placeholderData: (previousData, previousQuery) => {
+      const prevKey = previousQuery?.queryKey;
+      if (
+        previousData &&
+        Array.isArray(prevKey) &&
+        prevKey[2] === pincode &&
+        prevKey[3] === state &&
+        (pincode || state)
+      ) {
+        return previousData;
+      }
+      return undefined;
+    },
   });
 
   const enabledServices: GeoEnabledServices = (() => {

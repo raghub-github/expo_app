@@ -23,6 +23,11 @@ import {
   buildCustomerFraudReasons,
   type CustomerFraudAlertRow,
 } from "@/lib/customers/fraud-reason";
+import {
+  customerOrderCapturedAmountSql,
+  customerOrderMoneyJoins,
+  customerOrderRefundedAmountSql,
+} from "@/lib/customers/customer-order-money";
 export interface CustomerFilters {
   page?: number;
   limit?: number;
@@ -40,7 +45,10 @@ export interface CustomerFilters {
 export interface CustomerOrderStats {
   orderType: "food" | "parcel" | "person_ride" | null;
   totalOrders: number;
+  /** Amount actually captured / received. Failed and unpaid orders are excluded. */
   totalSpent: number;
+  /** Settled refunds for this order type. */
+  totalRefunded: number;
   lastOrderAt: Date | null;
 }
 
@@ -524,37 +532,25 @@ export async function listCustomers(filters: CustomerFilters = {}) {
     // Apply pagination
   const customerList = await query.limit(limit).offset(offset);
   
-  // Get order statistics for each customer (firstName/lastName omitted from select if not in DB)
-  const customersWithStats: CustomerWithStats[] = await Promise.all(
-    customerList.map(async (customer) => {
-      const stats = await getCustomerOrderStats(customer.id, orderTypeFilter || undefined);
-      const trustRaw = customer.trustScore;
-      const trustScore =
-        trustRaw === null || trustRaw === undefined
-          ? null
-          : typeof trustRaw === "number"
-            ? trustRaw
-            : Number(trustRaw);
-      const wbRaw = customer.walletBalance;
-      const walletBalance =
-        wbRaw === null || wbRaw === undefined
-          ? null
-          : typeof wbRaw === "number"
-            ? wbRaw
-            : Number(wbRaw);
-      return {
-        ...customer,
-        trustScore:
-          customer.trustScore == null ? null : Number(customer.trustScore),
-        trustTier: customer.trustTier ?? null,
-        walletBalance:
-          customer.walletBalance == null ? null : Number(customer.walletBalance),
-        firstName: null,
-        lastName: null,
-        orderStats: stats,
-      };
-    })
+  // One batched stats query for the page (captured spend + settled refunds).
+  const statsByCustomer = await getCustomerOrderStatsByCustomerIds(
+    customerList.map((customer) => Number(customer.id)),
+    orderTypeFilter || undefined
   );
+  const customersWithStats: CustomerWithStats[] = customerList.map((customer) => {
+    const stats = statsByCustomer.get(Number(customer.id)) ?? [];
+    return {
+      ...customer,
+      trustScore:
+        customer.trustScore == null ? null : Number(customer.trustScore),
+      trustTier: customer.trustTier ?? null,
+      walletBalance:
+        customer.walletBalance == null ? null : Number(customer.walletBalance),
+      firstName: null,
+      lastName: null,
+      orderStats: stats,
+    };
+  });
   
   return {
     customers: customersWithStats,
@@ -567,36 +563,75 @@ export async function listCustomers(filters: CustomerFilters = {}) {
   };
 }
 
+function executeRows(result: unknown): Array<Record<string, unknown>> {
+  if (Array.isArray(result)) return result as Array<Record<string, unknown>>;
+  const rows = (result as { rows?: unknown[] } | null)?.rows;
+  return Array.isArray(rows) ? (rows as Array<Record<string, unknown>>) : [];
+}
+
+function mapOrderStatsRow(stat: Record<string, unknown>): CustomerOrderStats {
+  return {
+    orderType: (stat.order_type as "food" | "parcel" | "person_ride" | null) ?? null,
+    totalOrders: Number(stat.total_orders ?? 0),
+    totalSpent: Number(stat.total_spent ?? 0),
+    totalRefunded: Number(stat.total_refunded ?? 0),
+    lastOrderAt: (stat.last_order_at as Date | null) ?? null,
+  };
+}
+
 /**
- * Get order statistics for a customer
+ * Captured spend + settled refunds for many customers in one query.
+ */
+export async function getCustomerOrderStatsByCustomerIds(
+  customerIds: number[],
+  orderType?: "food" | "parcel" | "person_ride"
+): Promise<Map<number, CustomerOrderStats[]>> {
+  const byCustomer = new Map<number, CustomerOrderStats[]>();
+  const ids = [...new Set(customerIds.filter((id) => Number.isFinite(id) && id > 0))];
+  if (ids.length === 0) return byCustomer;
+
+  const db = getDb();
+  const idList = sql.join(
+    ids.map((id) => sql`${id}`),
+    sql`, `
+  );
+  const typeFilter = orderType ? sql`AND oc.order_type = ${orderType}` : sql``;
+
+  const result = await db.execute(sql`
+    SELECT
+      oc.customer_id,
+      oc.order_type,
+      COUNT(*)::int AS total_orders,
+      COALESCE(SUM(${customerOrderCapturedAmountSql}), 0) AS total_spent,
+      COALESCE(SUM(${customerOrderRefundedAmountSql}), 0) AS total_refunded,
+      MAX(oc.created_at) AS last_order_at
+    FROM orders_core oc
+    ${customerOrderMoneyJoins}
+    WHERE oc.customer_id IN (${idList})
+    ${typeFilter}
+    GROUP BY oc.customer_id, oc.order_type
+  `);
+
+  for (const row of executeRows(result)) {
+    const customerId = Number(row.customer_id);
+    if (!Number.isFinite(customerId)) continue;
+    const list = byCustomer.get(customerId) ?? [];
+    list.push(mapOrderStatsRow(row));
+    byCustomer.set(customerId, list);
+  }
+  return byCustomer;
+}
+
+/**
+ * Get order statistics for a customer.
+ * Spent counts only money actually received; failed / unpaid amounts are excluded.
  */
 export async function getCustomerOrderStats(
   customerId: number,
   orderType?: "food" | "parcel" | "person_ride"
 ): Promise<CustomerOrderStats[]> {
-  const db = getDb();
-
-  const statsConditions: SQL[] = [eq(ordersCore.customerId, customerId)];
-  if (orderType) {
-    statsConditions.push(eq(ordersCore.orderType, orderType));
-  }
-  const stats = await db
-    .select({
-      orderType: ordersCore.orderType,
-      totalOrders: sql<number>`count(*)::int`,
-      totalSpent: sql<number>`coalesce(sum(coalesce(${ordersCore.grandTotal}, ${ordersCore.fareAmount}, ${ordersCore.itemTotal}, 0)), 0)`,
-      lastOrderAt: sql<Date | null>`max(${ordersCore.createdAt})`,
-    })
-    .from(ordersCore)
-    .where(and(...statsConditions)!)
-    .groupBy(ordersCore.orderType);
-  
-  return stats.map((stat) => ({
-    orderType: stat.orderType as "food" | "parcel" | "person_ride" | null,
-    totalOrders: Number(stat.totalOrders),
-    totalSpent: Number(stat.totalSpent),
-    lastOrderAt: stat.lastOrderAt,
-  }));
+  const byCustomer = await getCustomerOrderStatsByCustomerIds([customerId], orderType);
+  return byCustomer.get(customerId) ?? [];
 }
 
 export type CustomerActivityDay = {
@@ -616,18 +651,20 @@ export async function getCustomerActivityDaily(
   since.setHours(0, 0, 0, 0);
   since.setDate(since.getDate() - (safeDays - 1));
 
-  const rows = await db
-    .select({
-      day: sql<string>`to_char(date_trunc('day', ${ordersCore.createdAt}), 'YYYY-MM-DD')`,
-      orders: sql<number>`count(*)::int`,
-      spending: sql<number>`coalesce(sum(coalesce(${ordersCore.grandTotal}, ${ordersCore.fareAmount}, 0)), 0)`,
-    })
-    .from(ordersCore)
-    .where(and(eq(ordersCore.customerId, customerId), gte(ordersCore.createdAt, since))!)
-    .groupBy(sql`date_trunc('day', ${ordersCore.createdAt})`)
-    .orderBy(sql`date_trunc('day', ${ordersCore.createdAt})`);
+  const result = await db.execute(sql`
+    SELECT
+      to_char(date_trunc('day', oc.created_at), 'YYYY-MM-DD') AS day,
+      COUNT(*)::int AS orders,
+      COALESCE(SUM(${customerOrderCapturedAmountSql}), 0) AS spending
+    FROM orders_core oc
+    ${customerOrderMoneyJoins}
+    WHERE oc.customer_id = ${customerId}
+      AND oc.created_at >= ${since.toISOString()}
+    GROUP BY date_trunc('day', oc.created_at)
+    ORDER BY date_trunc('day', oc.created_at)
+  `);
 
-  return rows.map((r) => ({
+  return executeRows(result).map((r) => ({
     date: String(r.day),
     orders: Number(r.orders),
     spending: Number(r.spending),

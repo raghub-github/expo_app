@@ -10,6 +10,7 @@ import { useRouter, useSegments } from "expo-router";
 import {
   HOME_TAB_FALLBACK,
   foodHomeRouterBack,
+  groceryHomeRouterBack,
   resolveAndroidBackFallback,
   safeRouterBack,
   applySafeBackFallback,
@@ -80,6 +81,12 @@ export function AndroidBackHandler({ fallback, preferFallback = false }: Android
         (segments.length === 1 || segments[1] === "index")
       ) {
         foodHomeRouterBack(router);
+        return true;
+      }
+
+      // Grocery overlay — one press must leave the whole /home stack (not /home/index).
+      if (root === "home" && segments[1] === "grocery") {
+        groceryHomeRouterBack(router);
         return true;
       }
 

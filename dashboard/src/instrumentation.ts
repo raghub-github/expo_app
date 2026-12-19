@@ -79,6 +79,33 @@ function isBenignAbortNoise(value: unknown): boolean {
   );
 }
 
+function isTransientDbDrop(value: unknown): boolean {
+  if (value == null) return false;
+  const err = value as { code?: unknown; errno?: unknown; message?: unknown; cause?: unknown };
+  const code = String(err.code ?? err.errno ?? "").toUpperCase();
+  const msg = String(err.message ?? value).toLowerCase();
+  if (
+    code === "CONNECTION_DESTROYED" ||
+    code === "CONNECT_TIMEOUT" ||
+    code === "ECONNRESET" ||
+    code === "ENOTFOUND" ||
+    code === "ETIMEDOUT" ||
+    code === "EPIPE"
+  ) {
+    return true;
+  }
+  if (
+    msg.includes("connection_destroyed") ||
+    msg.includes("read econnreset") ||
+    msg.includes("connect_timeout") ||
+    msg.includes("enotfound")
+  ) {
+    return true;
+  }
+  if (err.cause && err.cause !== value) return isTransientDbDrop(err.cause);
+  return false;
+}
+
 function isBenignRefreshTokenNoise(value: unknown): boolean {
   if (value == null) return false;
   const r = value as { name?: string; message?: string; code?: string };
@@ -161,7 +188,7 @@ export async function register() {
     };
 
     process.on("unhandledRejection", (reason: unknown) => {
-      if (isBenignAbortNoise(reason) || isBenignRefreshTokenNoise(reason)) return;
+      if (isBenignAbortNoise(reason) || isBenignRefreshTokenNoise(reason) || isTransientDbDrop(reason)) return;
       if (isStaleWebpackPackError(reason)) {
         originalWarn(
           "[instrumentation] Webpack cache pack missing (ignored; restart with a clean cache if compiles keep failing)."

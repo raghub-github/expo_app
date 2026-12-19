@@ -5,7 +5,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { authFailureResponse, getAuthenticatedApiUser } from "@/lib/auth/api-session";
 import { getDb } from "@/lib/db/client";
 import { rowsFromExecute } from "@/lib/db/execute-rows";
 import { checkPermission, isSuperAdmin } from "@/lib/permissions/engine";
@@ -51,7 +51,7 @@ type RoleRow = {
 };
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -61,15 +61,9 @@ export async function GET(
       return NextResponse.json({ success: false, error: "Invalid id" }, { status: 400 });
     }
 
-    const supabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-      error: userError,
-    } = await supabase.auth.getUser();
-
-    if (userError || !user) {
-      return NextResponse.json({ success: false, error: "Not authenticated" }, { status: 401 });
-    }
+    const auth = await getAuthenticatedApiUser(request);
+    if (!auth.ok) return authFailureResponse(auth);
+    const user = auth.user;
 
     const canView =
       (await isSuperAdmin(user.id, user.email ?? "")) ||
@@ -149,15 +143,9 @@ export async function PATCH(
       return NextResponse.json({ success: false, error: "Invalid id" }, { status: 400 });
     }
 
-    const supabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-      error: userError,
-    } = await supabase.auth.getUser();
-
-    if (userError || !user) {
-      return NextResponse.json({ success: false, error: "Not authenticated" }, { status: 401 });
-    }
+    const auth = await getAuthenticatedApiUser(request);
+    if (!auth.ok) return authFailureResponse(auth);
+    const user = auth.user;
 
     if (!(await isSuperAdmin(user.id, user.email ?? ""))) {
       return NextResponse.json({ success: false, error: "Super admin access required" }, { status: 403 });

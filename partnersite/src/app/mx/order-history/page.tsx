@@ -77,13 +77,15 @@ function formatItemsSummary(order: OrdersFoodRow): string {
   const raw = order.items;
   const totalQty = computeOrderItemQuantityCount(order);
   if (Array.isArray(raw) && raw.length > 0) {
-    const it = raw[0] as Record<string, unknown>;
-    const name = String(it.name ?? it.item_name ?? 'Item').trim();
-    const qty = Number(it.quantity ?? 1) || 1;
-    const moreLines = raw.length > 1 ? ` +${raw.length - 1} more` : '';
+    const shown = raw.map((row) => {
+      const it = row as Record<string, unknown>;
+      const name = String(it.name ?? it.item_name ?? 'Item').trim() || 'Item';
+      const qty = Number(it.quantity ?? 1) || 1;
+      return `${qty} × ${name}`;
+    });
     const countSuffix =
       totalQty > 0 ? ` · ${totalQty} item${totalQty === 1 ? '' : 's'}` : '';
-    return `${qty} × ${name}${moreLines}${countSuffix}`;
+    return `${shown.join(', ')}${countSuffix}`;
   }
   return totalQty > 0 ? `${totalQty} item${totalQty === 1 ? '' : 's'}` : '—';
 }
@@ -930,7 +932,7 @@ function OrderHistoryInner() {
                     </div>
                     <p className="text-xs font-semibold text-gray-900">ID: {o.formatted_order_id || o.order_id}</p>
                     {o.customer_name && <p className="text-xs text-gray-600 mt-0.5">By {o.customer_name}</p>}
-                    <p className="text-xs text-gray-500 mt-1 line-clamp-2">{formatItemsSummary(o)}</p>
+                    <p className="mt-1 truncate whitespace-nowrap text-xs text-gray-500">{formatItemsSummary(o)}</p>
                     <p className="text-sm font-bold text-gray-900 text-right mt-2">
                       ₹{resolveMerchantCtm(o).toFixed(2)}
                     </p>

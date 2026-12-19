@@ -91,6 +91,9 @@ config.resolver.disableHierarchicalLookup = true;
     /[/\\]ios[/\\](build|Pods)[/\\].*/,
     /[/\\]apps[/\\]customer_app[/\\].*/,
     /[/\\]apps[/\\]gatimitra-riderApp[/\\].*/,
+    // Node tests colocated under app/ are picked up by Expo Router's require.context.
+    // They use import.meta and node:test, which Hermes cannot bundle.
+    /[/\\][^/\\]+\.test\.[jt]sx?$/,
     // Optional @unrs native bindings (incl. wasm32-wasi) — OneDrive often leaves broken nested paths → Metro ENOENT.
     /[/\\]node_modules[/\\]@unrs[/\\]resolver-binding-(?!win32-x64-msvc)[^/\\]+([/\\].*)?$/,
     // Optional @next/swc platform packages. Only the Windows binary is installed; watching

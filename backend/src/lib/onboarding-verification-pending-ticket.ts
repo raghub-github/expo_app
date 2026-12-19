@@ -6,7 +6,7 @@
 
 import { getSql } from "../db/client.js";
 import { getDb } from "../db/client.js";
-import { desc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { onboardingPayments, riderDocuments, riders } from "../db/schema.js";
 import { resolveRcVerificationState } from "./rider-rc-verification-state.js";
 import { resolveTicketTitleForUnifiedTicketsInsert } from "../modules/merchant-partner/unified-ticket-title-for-insert.js";
@@ -279,12 +279,11 @@ export async function ensureOnboardingVerificationPendingTicket(
     }
 
     const [payment] = await db
-      .select({ status: onboardingPayments.status })
+      .select({ id: onboardingPayments.id })
       .from(onboardingPayments)
-      .where(eq(onboardingPayments.riderId, riderId))
-      .orderBy(desc(onboardingPayments.createdAt))
+      .where(and(eq(onboardingPayments.riderId, riderId), eq(onboardingPayments.status, "completed")))
       .limit(1);
-    if (String(payment?.status || "").toLowerCase() !== "completed") {
+    if (!payment) {
       return { created: false, skipped: true, reason: "payment_incomplete" };
     }
 

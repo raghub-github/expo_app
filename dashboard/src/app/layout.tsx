@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { RedactConsoleSecrets } from "@/components/RedactConsoleSecrets";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -27,7 +28,10 @@ export default function RootLayout({
         <link rel="shortcut icon" href="/favicon.png?v=1" type="image/png" />
         <link rel="apple-touch-icon" href="/favicon.png?v=1" />
       </head>
-      <body className="antialiased">{children}</body>
+      <body className="antialiased">
+        <RedactConsoleSecrets />
+        {children}
+      </body>
     </html>
   );
 }

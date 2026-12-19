@@ -7,11 +7,13 @@ export function normHistoryStatus(s: string | null | undefined) {
 export function formatItemsSummary(order: OrdersFoodRow): string {
   const raw = order.items;
   if (Array.isArray(raw) && raw.length > 0) {
-    const it = raw[0] as Record<string, unknown>;
-    const name = String(it.name ?? it.item_name ?? 'Item').trim();
-    const qty = Number(it.quantity ?? 1) || 1;
-    const more = raw.length > 1 ? ` +${raw.length - 1} more` : '';
-    return `${qty} × ${name}${more}`;
+    const shown = raw.map((row) => {
+      const it = row as Record<string, unknown>;
+      const name = String(it.name ?? it.item_name ?? 'Item').trim() || 'Item';
+      const qty = Number(it.quantity ?? 1) || 1;
+      return `${qty} × ${name}`;
+    });
+    return shown.join(', ');
   }
   const n = order.food_items_count ?? 0;
   return n ? `${n} item${n === 1 ? '' : 's'}` : '—';

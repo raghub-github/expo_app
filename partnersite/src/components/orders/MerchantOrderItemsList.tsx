@@ -1,17 +1,15 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
-import { ChevronDown, UtensilsCrossed } from 'lucide-react';
-import type { NormalizedOrderLineItem } from '@/lib/orderLineItems';
+import { type ReactNode } from 'react';
+import { UtensilsCrossed } from 'lucide-react';
+import { orderItemCategoryPath, type NormalizedOrderLineItem } from '@/lib/orderLineItems';
 import {
   formatOrderRs,
   merchantItemCatalogAndNet,
   orderItemCookingNote,
   orderItemCustomizationRows,
-  orderItemHasBreakdown,
   orderItemVariantLabel,
 } from '@/lib/merchant-order-item-display';
-import { OrderItemPriceBreakdownModal } from '@/components/orders/OrderItemPriceBreakdownModal';
 
 function VegMark({ vegNonveg, name }: { vegNonveg?: string | null; name?: string | null }) {
   const t = (vegNonveg ?? '').toLowerCase();
@@ -82,7 +80,6 @@ export function MerchantOrderItemsList({
   onViewMore,
   showOrderItemsHeader = false,
 }: Props) {
-  const [breakdownItem, setBreakdownItem] = useState<NormalizedOrderLineItem | null>(null);
   const preview = maxItems != null && maxItems > 0 ? items.slice(0, maxItems) : items;
   const lineCount = totalLineCount ?? items.length;
   const more =
@@ -140,7 +137,6 @@ export function MerchantOrderItemsList({
                 offerBadge,
                 offerKind,
               } = merchantItemCatalogAndNet(item);
-              const clickable = orderItemHasBreakdown(item);
               const custRowsAll = orderItemCustomizationRows(item);
               const custHidden =
                 compact && custRowsAll.length > COMPACT_MAX_CUST_ROWS
@@ -187,7 +183,7 @@ export function MerchantOrderItemsList({
                           <button
                             type="button"
                             onClick={() => onItemClick(item)}
-                            className={`block text-left font-semibold text-stone-900 underline decoration-stone-300 underline-offset-2 hover:decoration-emerald-600 ${
+                            className={`inline-block max-w-full cursor-pointer text-left font-semibold text-stone-900 underline decoration-stone-300 decoration-dashed underline-offset-2 hover:decoration-emerald-600 ${
                               compact ? 'text-[13px]' : 'text-sm font-bold'
                             }`}
                           >
@@ -212,6 +208,11 @@ export function MerchantOrderItemsList({
                             {item.name || `Item ${i + 1}`}
                           </span>
                         )}
+                        {orderItemCategoryPath(item) ? (
+                          <p className="mt-[3px] truncate text-[11px] font-medium leading-[14px] text-[#64748B]">
+                            {orderItemCategoryPath(item)}
+                          </p>
+                        ) : null}
                         {cookingNote ? (
                           <p className="mt-1 text-[11px] font-semibold leading-snug text-amber-800">
                             Cooking: {cookingNote}
@@ -264,41 +265,20 @@ export function MerchantOrderItemsList({
                       </div>
                     ) : null}
 
-                    {clickable ? (
-                      <button
-                        type="button"
-                        onClick={() => setBreakdownItem(item)}
-                        className={`incoming-num inline-flex shrink-0 flex-col items-end gap-0.5 text-sm font-bold text-stone-900 hover:text-emerald-800 ${
-                          showQuantityColumn ? 'w-full min-w-0 justify-self-end overflow-hidden' : ''
-                        }`}
-                        aria-label={`View price breakdown for ${item.name}`}
-                      >
-                        {showOfferStrike ? (
-                          <span className="block max-w-full truncate text-[11px] font-semibold text-stone-400 line-through">
-                            {formatOrderRs(catalogTotal)}
-                          </span>
-                        ) : null}
-                        <span className="inline-flex max-w-full items-center gap-0.5">
-                          <span className="truncate">{formatOrderRs(netTotal)}</span>
-                          <ChevronDown size={14} className="text-stone-500 opacity-80" />
+                    <span
+                      className={`incoming-num inline-flex min-h-7 shrink-0 flex-col items-end justify-center self-center py-0.5 ${
+                        showQuantityColumn ? 'w-full min-w-0 justify-self-end overflow-hidden' : ''
+                      }`}
+                    >
+                      {showOfferStrike ? (
+                        <span className="block max-w-full truncate text-[11px] font-semibold text-stone-400 line-through">
+                          {formatOrderRs(catalogTotal)}
                         </span>
-                      </button>
-                    ) : (
-                      <span
-                        className={`incoming-num inline-flex shrink-0 flex-col items-end self-start pt-0.5 ${
-                          showQuantityColumn ? 'w-full min-w-0 justify-self-end overflow-hidden' : ''
-                        }`}
-                      >
-                        {showOfferStrike ? (
-                          <span className="block max-w-full truncate text-[11px] font-semibold text-stone-400 line-through">
-                            {formatOrderRs(catalogTotal)}
-                          </span>
-                        ) : null}
-                        <span className="block max-w-full truncate text-sm font-bold tabular-nums text-stone-900">
-                          {formatOrderRs(netTotal)}
-                        </span>
+                      ) : null}
+                      <span className="block max-w-full truncate text-sm font-bold tabular-nums text-stone-900">
+                        {formatOrderRs(netTotal)}
                       </span>
-                    )}
+                    </span>
                   </div>
                 </div>
               );
@@ -321,10 +301,6 @@ export function MerchantOrderItemsList({
         <p className="mt-2 text-xs font-semibold text-blue-600">+{more} more items</p>
       ) : null}
 
-      <OrderItemPriceBreakdownModal
-        item={breakdownItem}
-        onClose={() => setBreakdownItem(null)}
-      />
     </div>
   );
 }

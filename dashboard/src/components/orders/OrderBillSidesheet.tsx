@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
+import { OrderItemDetailModal, type OrderLineItem } from '@/components/orders/OrderItemDetailModal';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import type { OrdersFoodRow } from '@/lib/types/food-orders';
 import {
   normalizeOrderItems,
+  orderItemCategoryPath,
   type OrderPricingBreakdown,
   type NormalizedOrderLineItem,
 } from '@/lib/orderLineItems';
@@ -77,9 +79,11 @@ function SummaryRow({
 function ItemRows({
   items,
   headerLabel,
+  onItemClick,
 }: {
   items: NormalizedOrderLineItem[];
   headerLabel: string;
+  onItemClick?: (item: NormalizedOrderLineItem) => void;
 }) {
   if (items.length === 0) {
     return <p className="text-sm text-gray-500 py-2">No line items</p>;
@@ -115,9 +119,24 @@ function ItemRows({
                       <span className="truncate">{offerBadge}</span>
                     </span>
                   ) : null}
-                  <span className="block min-w-0 font-bold leading-snug text-gray-900">
-                    {displayName}
-                  </span>
+                  {onItemClick ? (
+                    <button
+                      type="button"
+                      onClick={() => onItemClick(item)}
+                      className="block min-w-0 cursor-pointer text-left font-bold leading-snug text-gray-900 underline decoration-stone-300 decoration-dashed underline-offset-2 hover:decoration-emerald-600"
+                    >
+                      {displayName}
+                    </button>
+                  ) : (
+                    <span className="block min-w-0 font-bold leading-snug text-gray-900">
+                      {displayName}
+                    </span>
+                  )}
+                  {orderItemCategoryPath(item) ? (
+                    <p className="mt-[3px] truncate text-[11px] font-medium leading-[14px] text-[#64748B]">
+                      {orderItemCategoryPath(item)}
+                    </p>
+                  ) : null}
                   {cookingNote ? (
                     <p className="mt-1 text-[11px] font-semibold leading-snug text-amber-800">
                       Cooking: {cookingNote}
@@ -130,7 +149,7 @@ function ItemRows({
                   {qty}
                 </span>
               </div>
-              <AmountCell className="justify-self-end font-bold text-gray-900">
+              <AmountCell className="inline-flex min-h-7 items-center justify-end justify-self-end self-center py-0.5 font-bold text-gray-900">
                 {showStrike ? (
                   <span className="flex min-w-0 flex-col items-end leading-tight">
                     <span className="block max-w-full truncate text-[11px] font-medium text-gray-400 line-through">
@@ -199,6 +218,7 @@ export type OrderBillSidesheetProps = {
   pricing: OrderPricingBreakdown;
   lineSum: number;
   allItemsOnly?: boolean;
+  storeId?: string | number | null;
 };
 
 export function OrderBillSidesheet({
@@ -208,15 +228,22 @@ export function OrderBillSidesheet({
   pricing,
   lineSum: _lineSum,
   allItemsOnly = false,
+  storeId,
 }: OrderBillSidesheetProps) {
+  const [selectedItem, setSelectedItem] = useState<OrderLineItem | null>(null);
+
+  useEffect(() => {
+    if (!open) setSelectedItem(null);
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && selectedItem == null) onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, onClose, selectedItem]);
 
   if (!open || !order || typeof document === 'undefined') return null;
 
@@ -225,7 +252,9 @@ export function OrderBillSidesheet({
   const itemQtyCount = computeOrderItemQuantityCount(order);
   const title = allItemsOnly ? 'All items' : 'Bill details';
 
-  return createPortal(
+  return (
+    <>
+    {createPortal(
     <div className="fixed inset-0 z-[2400] flex justify-end" role="presentation">
       <div
         className="absolute inset-0 bg-black/40 backdrop-blur-[1px]"
@@ -260,6 +289,7 @@ export function OrderBillSidesheet({
             <ItemRows
               items={items}
               headerLabel={allItemsOnly ? 'Items to be packed' : 'Item'}
+              onItemClick={(item) => setSelectedItem(item)}
             />
           </section>
 
@@ -309,5 +339,13 @@ export function OrderBillSidesheet({
       </aside>
     </div>,
     document.body
+    )}
+    <OrderItemDetailModal
+      open={selectedItem != null}
+      onClose={() => setSelectedItem(null)}
+      item={selectedItem}
+      storeId={storeId ?? order.merchant_store_id}
+    />
+    </>
   );
 }

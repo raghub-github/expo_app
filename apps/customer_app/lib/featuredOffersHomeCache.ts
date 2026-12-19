@@ -4,6 +4,7 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 import { STORAGE_KEYS } from "@/constants";
+import { getActiveCustomerScopeId } from "@/lib/customerScope";
 import { fastGetString, fastSetString, hydrateFastKvFromAsyncStorage } from "@/lib/fastKv";
 import {
   normalizeOfferLocationParams,
@@ -26,9 +27,11 @@ type FeaturedOffersCacheBlob = Record<string, CachedFeaturedOffersEntry>;
 const memoryByGeo = new Map<string, CachedFeaturedOffersEntry>();
 const MAX_BUCKETS = 6;
 
+/** Scope by customer so first-order FD banners cannot leak across accounts. */
 function geoKey(params: OfferLocationParams): string {
   const p = normalizeOfferLocationParams(params);
-  return [p.lat ?? "", p.lng ?? "", p.pincode ?? "", p.state ?? "", p.city ?? ""].join("|");
+  const customerId = getActiveCustomerScopeId() ?? "anon";
+  return [customerId, p.lat ?? "", p.lng ?? "", p.pincode ?? "", p.state ?? "", p.city ?? ""].join("|");
 }
 
 function parseBlob(raw: string | null | undefined): FeaturedOffersCacheBlob {
@@ -60,7 +63,8 @@ void hydrateFastKvFromAsyncStorage([STORAGE_KEYS.FEATURED_OFFERS_HOME_CACHE]).th
 
 export function featuredOffersHomeQueryKey(params: FeaturedOffersHomeParams) {
   const p = normalizeOfferLocationParams(params);
-  return ["featured-offers-home", p.lat, p.lng, p.pincode, p.state, p.city] as const;
+  const customerId = getActiveCustomerScopeId() ?? "anon";
+  return ["featured-offers-home", customerId, p.lat, p.lng, p.pincode, p.state, p.city] as const;
 }
 
 export function featuredOffersHomeQueryOptions(params: FeaturedOffersHomeParams) {
@@ -83,8 +87,11 @@ export function readSyncFeaturedOffersHome(
   const key = geoKey(params);
   const exact = memoryByGeo.get(key);
   if (exact?.data?.offers?.length) return exact.data;
+  // Same customer only — never reuse another account's first-order banners.
+  const customerPrefix = `${getActiveCustomerScopeId() ?? "anon"}|`;
   let best: CachedFeaturedOffersEntry | undefined;
-  for (const entry of memoryByGeo.values()) {
+  for (const [entryKey, entry] of memoryByGeo.entries()) {
+    if (!entryKey.startsWith(customerPrefix)) continue;
     if (!entry?.data?.offers?.length) continue;
     if (!best || (entry.cachedAt ?? 0) > (best.cachedAt ?? 0)) best = entry;
   }

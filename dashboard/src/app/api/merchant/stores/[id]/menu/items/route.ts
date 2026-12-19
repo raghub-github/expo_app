@@ -3,12 +3,8 @@
  * POST /api/merchant/stores/[id]/menu/items
  */
 import { NextRequest, NextResponse } from "next/server";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { getMerchantAccess } from "@/lib/permissions/merchant-access";
-import { resolveMerchantListAreaManagerId } from "@/lib/merchants/resolve-merchant-list-scope";
+import { assertStoreAccess } from "../assert-store-access";
 import { logActionByAuth, getIpAddress, getUserAgent } from "@/lib/audit/logger";
-import { getSystemUserByEmail } from "@/lib/auth/user-mapping";
-import { getMerchantStoreById } from "@/lib/db/operations/merchant-stores";
 import { getSql } from "@/lib/db/client";
 import {
   bodyBool,
@@ -37,26 +33,14 @@ export async function POST(
       return NextResponse.json({ success: false, error: "Invalid store id" }, { status: 400 });
     }
 
-    const supabase = await createServerSupabaseClient();
-    const { data: { user }, error } = await supabase.auth.getUser();
-    if (error || !user?.email) {
-      return NextResponse.json({ success: false, error: "Not authenticated" }, { status: 401 });
+    const storeAccess = await assertStoreAccess(storeId, request);
+    if (!storeAccess.ok) {
+      return NextResponse.json({ success: false, error: storeAccess.error }, { status: storeAccess.status });
     }
-    const access = await getMerchantAccess(user.id, user.email);
-    if (!access) {
-      return NextResponse.json({ success: false, error: "Merchant access required" }, { status: 403 });
-    }
+    const access = storeAccess.access;
+    const user = storeAccess.user;
     if (!access.can_update_menu) {
       return NextResponse.json({ success: false, error: "Menu update permission required" }, { status: 403 });
-    }
-
-    const areaManagerId = await resolveMerchantListAreaManagerId({
-      supabaseAuthId: user.id,
-      email: user.email,
-    });
-    const store = await getMerchantStoreById(storeId, areaManagerId);
-    if (!store) {
-      return NextResponse.json({ success: false, error: "Store not found" }, { status: 404 });
     }
 
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
@@ -123,15 +107,20 @@ export async function POST(
 
     const sql = getSql();
     await collapseDuplicateMenuItems(sql, storeId);
-    const liveItems = await sql<{ id: number; item_id: string; item_name: string }[]>`
-      SELECT id, item_id, item_name
+    const liveItems = await sql<{ id: number; item_id: string; item_name: string; category_id: number | null }[]>`
+      SELECT id, item_id, item_name, category_id
       FROM merchant_menu_items
       WHERE store_id = ${storeId}
         AND COALESCE(is_deleted, FALSE) = FALSE
       ORDER BY id ASC
     `;
     const wantKey = itemNameMatchKey(item_name);
-    const existing = liveItems.find((r) => itemNameMatchKey(String(r.item_name ?? "")) === wantKey);
+    // Same name is allowed when the category or subcategory id differs.
+    const existing = liveItems.find(
+      (r) =>
+        Number(r.category_id ?? 0) === Number(category_id) &&
+        itemNameMatchKey(String(r.item_name ?? "")) === wantKey
+    );
     if (existing) {
       const existingId = Number(existing.id);
       await sql`
@@ -281,7 +270,7 @@ export async function POST(
     const code = e && typeof e === "object" && "code" in e ? String((e as { code?: string }).code ?? "") : "";
     if (code === "23505") {
       return NextResponse.json(
-        { success: false, error: "An item with this name already exists. Open it and edit instead of adding a duplicate." },
+        { success: false, error: "An item with this name already exists in this subcategory. Open it and edit instead of adding a duplicate." },
         { status: 409 }
       );
     }

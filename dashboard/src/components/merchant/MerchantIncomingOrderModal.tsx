@@ -21,6 +21,7 @@ import {
 import { resolvePartnerPipeline } from '@/lib/partner-orders-unify';
 import { merchantFoodRowId, merchantOrderApiId } from '@/lib/merchantOrderApiId';
 import { useStoreContext } from '@/app/dashboard/merchants/stores/[id]/StoreContext';
+import { useMerchantDashboardAccess } from '@/hooks/useMerchantDashboardAccess';
 import { fetchMerchantStoreApi } from '@/lib/fetch-merchant-store-api';
 import { subscribeMenuItemFormModalOpen } from '@/lib/merchant-menu-form-modal-bus';
 import {
@@ -167,6 +168,11 @@ function isInvalidOrderTransitionError(message: string): boolean {
 export function MerchantIncomingOrderModal() {
   const { storeId, store } = useStoreContext();
   const { toast } = useToast();
+  const { canOperateStore, isViewOnly, canShowPortalToggle, hasAdminMerchantAccess, isSuperAdmin } =
+    useMerchantDashboardAccess();
+  const canActOnOrders =
+    !isViewOnly &&
+    (canOperateStore || canShowPortalToggle || hasAdminMerchantAccess || isSuperAdmin);
   const storeInternalId = parseInt(storeId, 10);
   const merchantPublicStoreId = (store?.store_id as string | undefined)?.trim() || null;
   const alertStoreKey = merchantPublicStoreId || storeId;
@@ -376,10 +382,8 @@ export function MerchantIncomingOrderModal() {
       const deadlineMs = Number.isFinite(snapDeadline)
         ? snapDeadline
         : new Date(full.created_at).getTime() + acceptWindowMs;
-      // Past snapshotted deadline: do not open. Backend cron cancels — never dismiss permanently here.
-      if (Number.isFinite(deadlineMs) && Date.now() >= deadlineMs) {
-        return false;
-      }
+      // Past the store timer, still open while CREATED so an admin can accept or reject
+      // when the store is unavailable. Backend cron still cancels if nobody acts.
 
       shownInsertIds.current.add(dedupeKey);
       setIncomingOrderModalOpen(true);
@@ -731,6 +735,10 @@ export function MerchantIncomingOrderModal() {
     mode: 'auto' | 'manual' = 'manual'
   ) => {
     if (!storeId || !modalOrder) return;
+    if (!canActOnOrders) {
+      toast('View-only access — order actions are disabled', 'error');
+      return;
+    }
     const foodRowId = merchantFoodRowId(modalOrder);
     const coreId = merchantOrderApiId(modalOrder);
     const actingOrder = modalOrder;
@@ -929,7 +937,7 @@ export function MerchantIncomingOrderModal() {
                   }}
                   actionLoading={actionLoading}
                   acceptLabel={`Accept order (${mmss})`}
-                  acceptDisabled={secondsLeft <= 0}
+                  acceptDisabled={!canActOnOrders}
                   acceptProgressPct={
                     Math.min(
                       100,

@@ -22,6 +22,7 @@ export type NormalizedOrderLineItem = {
   variantName?: string | null;
   variantTag?: string | null;
   categoryName?: string | null;
+  subcategoryName?: string | null;
   description?: string | null;
   imageUrl?: string | null;
   customizationLines?: OrderItemCustomizationLine[];
@@ -153,6 +154,10 @@ export function normalizeOrderItems(rawItems: unknown): NormalizedOrderLineItem[
       null;
     const categoryName =
       String(row.category_name ?? row.categoryName ?? snap?.category_name ?? '').trim() || null;
+    const subcategoryName =
+      String(
+        row.subcategory_name ?? row.subcategoryName ?? snap?.subcategory_name ?? ''
+      ).trim() || null;
     const description =
       String(row.item_description ?? row.description ?? snap?.item_description ?? '').trim() || null;
     const imageUrl =
@@ -200,6 +205,9 @@ export function normalizeOrderItems(rawItems: unknown): NormalizedOrderLineItem[
       categoryName:
         String(row.category_name ?? row.categoryName ?? categoryName ?? '').trim() ||
         categoryName,
+      subcategoryName:
+        String(row.subcategory_name ?? row.subcategoryName ?? subcategoryName ?? '').trim() ||
+        subcategoryName,
       description,
       imageUrl,
       customizationLines: customizationLines?.length ? customizationLines : undefined,
@@ -344,6 +352,23 @@ export function mapCoreDbItemsToRaw(
         0,
     };
   });
+}
+
+/** Same gray path as merchant app order cards: Category › Subcategory. */
+export function orderItemCategoryPath(item: {
+  categoryName?: string | null;
+  subcategoryName?: string | null;
+  category_name?: string | null;
+  subcategory_name?: string | null;
+}): string | null {
+  const category =
+    String(item.categoryName ?? item.category_name ?? '').trim() || null;
+  const subcategory =
+    String(item.subcategoryName ?? item.subcategory_name ?? '').trim() || null;
+  if (category && subcategory && category !== subcategory) {
+    return `${category} › ${subcategory}`;
+  }
+  return category || subcategory;
 }
 
 export function parseMerchantBillingBreakdown(

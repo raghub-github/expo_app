@@ -18,7 +18,7 @@ import {
   historyBadgeClass,
   historyStatusLabel,
 } from "@/app/dashboard/merchants/stores/[id]/orders/orders-page-ui";
-import { OrderHistoryItemDetailsModal } from "@/components/merchant/OrderHistoryItemDetailsModal";
+import { OrderItemDetailModal, type OrderLineItem } from "@/components/orders/OrderItemDetailModal";
 import type { NormalizedOrderLineItem } from "@/lib/orderLineItems";
 
 export type UserInsightsOrderDetailsSidesheetProps = {
@@ -92,8 +92,7 @@ export function UserInsightsOrderDetailsSidesheet({
     otp_type?: string;
     verified_at?: string | null;
   } | null>(null);
-  const [itemDetailModal, setItemDetailModal] =
-    useState<NormalizedOrderLineItem | null>(null);
+  const [itemDetailModal, setItemDetailModal] = useState<OrderLineItem | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -476,10 +475,10 @@ export function UserInsightsOrderDetailsSidesheet({
         </div>
       </aside>
 
-      <OrderHistoryItemDetailsModal
+      <OrderItemDetailModal
         open={itemDetailModal != null}
         onClose={() => setItemDetailModal(null)}
-        lineItem={itemDetailModal}
+        item={itemDetailModal}
         storeId={storeId}
       />
     </div>,

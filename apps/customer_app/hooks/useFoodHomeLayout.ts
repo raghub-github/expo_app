@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { extractCustomerGeoHints } from "@/lib/customer-geo-hints";
+import { layoutHintsForCurrentPin } from "@/lib/layoutHintsForCurrentPin";
 import {
   DEFAULT_GRID_FIRST_SUBSCRIPTION_ROW,
   DEFAULT_GRID_FIRST_UNDER_250,
@@ -44,7 +44,7 @@ export function useFoodHomeLayout(
   const stateHint = address?.state ?? null;
 
   const hints = useMemo(
-    () => extractCustomerGeoHints(address, roundedCoords),
+    () => layoutHintsForCurrentPin(address, roundedCoords),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [pincodeHint, stateHint, address?.fullAddress, address?.secondary, lat, lng]
   );
@@ -69,7 +69,10 @@ export function useFoodHomeLayout(
       queryClient.setQueryData(queryKey, (prev) => prev ?? memoryHit);
       prefetchGridFirstHeroMedia(memoryHit.gridFirstHeroMedia);
       prefetchMealsUnder250HeroMedia(memoryHit);
+      return;
     }
+    // New place has no cached layout yet. Do not keep the previous location's layout.
+    setBootLayout(undefined);
   }, [canQuery, hints, queryClient, queryKey]);
 
   useEffect(() => {
@@ -86,8 +89,24 @@ export function useFoodHomeLayout(
     retry: 1,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
-    placeholderData: (previousData) => previousData,
-    initialData: syncCached ?? bootLayout,
+    placeholderData: (previousData, previousQuery) => {
+      const cached = readSyncFoodHomeLayout(hints);
+      if (cached?.layoutKey) return cached;
+      const prevKey = previousQuery?.queryKey;
+      // Keep the current layout only while the same place is refining its pin.
+      if (
+        previousData &&
+        Array.isArray(prevKey) &&
+        prevKey[1] === hints.pincode &&
+        prevKey[2] === hints.state &&
+        (hints.pincode || hints.state)
+      ) {
+        return previousData;
+      }
+      return undefined;
+    },
+    // Only the cache for this place. Seeding the previous layout would stick for the stale window.
+    initialData: syncCached,
   });
 
   const effectiveLayout = (query.data ?? bootLayout) as FoodHomeLayoutResult | undefined;

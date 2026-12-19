@@ -42,7 +42,12 @@ import {
   onboardingHeaderPaddingTop,
   onboardingStickyScrollPadding,
 } from "@/src/components/onboarding/OnboardingFormUi";
-import { nextOnboardingRoute } from "@/src/lib/onboarding-routes";
+import {
+  isWorkLocationConfirmed,
+  nextOnboardingRoute,
+  resolveOnboardingHref,
+} from "@/src/lib/onboarding-routes";
+import { normalizeRiderId, riderIdFromSession } from "@/src/utils/normalizeRiderId";
 import { openOnboardingIssueSupportTicket } from "@/src/lib/rider-support-navigation";
 import { useRiderStatus } from "@/src/hooks/useOnboarding";
 import { useQueryClient } from "@tanstack/react-query";
@@ -120,7 +125,11 @@ export default function LocationScreen() {
   const session = useSessionStore((s) => s.session);
   const { data, setData } = useOnboardingStore();
   const queryClient = useQueryClient();
-  const { data: riderStatus } = useRiderStatus(data.riderId);
+  const statusRiderId = normalizeRiderId(data.riderId) ?? riderIdFromSession(session) ?? undefined;
+  const { data: riderStatus, isError: riderStatusError, refetch: refetchRiderStatus } =
+    useRiderStatus(statusRiderId);
+  const leftConfirmedLocationRef = React.useRef(false);
+  const retriedStatusRef = React.useRef(false);
 
   const [detecting, setDetecting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -196,15 +205,7 @@ export default function LocationScreen() {
           setHiringSheetOpen(true);
         }
       } catch {
-        // Keep prior status if known; otherwise fail closed so OFF districts never look hireable.
-        setHiring((prev) =>
-          prev ?? {
-            success: false,
-            hiringAllowed: false,
-            status: "NOT_HIRING",
-            source: "none",
-          },
-        );
+        // A failed status check must not freeze Next. Saving still rejects a real NOT_HIRING area.
       }
     },
     [token, data.riderId],
@@ -386,6 +387,39 @@ export default function LocationScreen() {
     },
     [setData],
   );
+
+  useEffect(() => {
+    if (!riderStatusError || retriedStatusRef.current) return;
+    retriedStatusRef.current = true;
+    void refetchRiderStatus();
+  }, [riderStatusError, refetchRiderStatus]);
+
+  // Location already saved (rider app or area manager) must not trap this screen.
+  // Cold start can land here before status returns; leave as soon as it is confirmed.
+  useEffect(() => {
+    if (isWorkingUpdate || leftConfirmedLocationRef.current) return;
+    if (!riderStatus || !isWorkLocationConfirmed(riderStatus)) return;
+    const href = resolveOnboardingHref(
+      riderStatus.onboardingStatus,
+      data.currentStep,
+      riderStatus.nextOnboardingStep,
+      {
+        vehicleChoice: riderStatus.vehicleChoice || undefined,
+        vehicleOnboardingFlow: riderStatus.vehicleOnboardingFlow || undefined,
+        vehicleOnboardingSubmittedFor: riderStatus.vehicleDocsSubmittedFor || undefined,
+        bankAccountOnboardingDone: riderStatus.bankAccountOnboardingDone,
+        accountStatus: riderStatus.accountStatus,
+        completedOnboardingSteps: riderStatus.completedOnboardingSteps,
+        approvalStatus: riderStatus.approvalStatus,
+        paymentCompleted: riderStatus.paymentCompleted,
+        workLocationConfirmed: true,
+        rcVerificationState: riderStatus.rcVerificationState,
+      },
+    );
+    if (!href || href === "/(onboarding)/location") return;
+    leftConfirmedLocationRef.current = true;
+    router.replace(href);
+  }, [isWorkingUpdate, riderStatus, data.currentStep]);
 
   // Hydrate once from persisted store / server — never overwrite MANUAL with GPS.
   useEffect(() => {
@@ -796,7 +830,7 @@ export default function LocationScreen() {
         locationOtherDistrict: payload.locationOtherDistrict || undefined,
       });
       if (data.riderId) {
-        await queryClient.invalidateQueries({ queryKey: ["rider", data.riderId] });
+        await queryClient.refetchQueries({ queryKey: ["rider", data.riderId] });
       }
       // Post-duty mismatch: save working location then return so rider can turn ON-DUTY.
       if (isWorkingUpdate) {

@@ -1,12 +1,15 @@
 /**
  * GET /api/transactions
  * Central transactions list across Customer / Merchant / Rider apps.
- * Read-only aggregation over existing payment sources. Super-admin only.
+ * Read-only aggregation over existing payment sources.
+ * Super Admin sees every status. Other users need Transactions access, and only
+ * the payment statuses granted on User Details.
  * Server-side pagination (keyset cursor) + filters + exact-id search.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedApiUser, authFailureResponse } from "@/lib/auth/api-session";
-import { isSuperAdmin } from "@/lib/permissions/engine";
+import { resolveTransactionViewerAccess } from "@/lib/permissions/transaction-access";
+import { transactionStatusFilter } from "@/lib/permissions/transaction-access-statuses";
 import {
   listTransactions,
   type TxnApp,
@@ -26,9 +29,10 @@ export async function GET(request: NextRequest) {
     if (!auth.ok) return authFailureResponse(auth);
     const { user } = auth;
 
-    if (!(await isSuperAdmin(user.id, user.email ?? ""))) {
+    const access = await resolveTransactionViewerAccess(user.id, user.email ?? "");
+    if (!access.allowed) {
       return NextResponse.json(
-        { success: false, error: "Insufficient permissions. Transactions access requires Super Admin." },
+        { success: false, error: "Insufficient permissions. Transactions access is required." },
         { status: 403 },
       );
     }
@@ -36,6 +40,21 @@ export async function GET(request: NextRequest) {
     const sp = request.nextUrl.searchParams;
     const appRaw = (sp.get("app") ?? "").toLowerCase();
     const statusRaw = (sp.get("status") ?? "").toLowerCase();
+    const statusFilter = transactionStatusFilter(
+      NORM_STATUSES.has(statusRaw) ? [statusRaw] : null,
+      access.statuses
+    );
+    if (statusFilter.empty) {
+      return NextResponse.json({
+        success: true,
+        rows: [],
+        nextCursor: null,
+        hasMore: false,
+        total: 0,
+        page: 1,
+        pageSize: 20,
+      });
+    }
     const num = (v: string | null): number | null => {
       if (v == null || v.trim() === "") return null;
       const n = Number(v);
@@ -45,7 +64,8 @@ export async function GET(request: NextRequest) {
     const params: ListTransactionsParams = {
       app: APPS.has(appRaw) ? (appRaw as TxnApp) : null,
       service: sp.get("service") || null,
-      normStatus: NORM_STATUSES.has(statusRaw) ? (statusRaw as TxnNormStatus) : null,
+      normStatus: statusFilter.normStatus as TxnNormStatus | null,
+      paymentStatuses: statusFilter.paymentStatuses,
       paymentMode: sp.get("mode") || null,
       search: sp.get("q") || null,
       dateFrom: sp.get("dateFrom") || null,

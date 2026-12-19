@@ -21,6 +21,14 @@ export function isWithinSupportHours(now = new Date()): boolean {
   }
 }
 
+/** Digits-only WhatsApp number. 10-digit Indian mobiles get a 91 prefix. */
+export function toWhatsAppPhone(mobile: string | null | undefined): string | null {
+  const digits = (mobile ?? "").replace(/\D/g, "");
+  if (digits.length < 10) return null;
+  if (digits.length === 10) return `91${digits}`;
+  return digits;
+}
+
 export function buildTeamLeaderWhatsAppMessage(params: {
   riderName: string | null | undefined;
   riderId: string | null | undefined;

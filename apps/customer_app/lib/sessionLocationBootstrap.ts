@@ -18,6 +18,7 @@ import { coordsMovedSignificantly } from "@gatimitra/expo-location-kit";
 import { debouncedInvalidateFoodHomeListingQueries } from "@/lib/invalidateFoodHomeLocationQueries";
 import { restoreAndPrefetchLocationWeather } from "@/hooks/useLocationWeather";
 import { startupLaunchLog } from "@/lib/startupPerf";
+import { isSplashExited } from "@/lib/splashLifecycle";
 
 let stageAStarted = false;
 let stageBStarted = false;
@@ -110,7 +111,10 @@ export async function kickEarlyFreshGpsIfReady(): Promise<void> {
       message: e instanceof Error ? e.message : "unknown",
       blocksHome: false,
     });
-    // Do not mark kicked — retry after auth / splash.
+    // A stalled permission probe must not delay the first pin. The fetch path
+    // checks permission itself and paints last-known as soon as the OS answers.
+    earlyGpsKicked = true;
+    void useLocationStore.getState().requestPermissionAndFetch({ forceDevice: false });
     return;
   }
   if (!readiness.isReady) {
@@ -212,7 +216,8 @@ export async function bootstrapFreshDeviceLocation(queryClient: QueryClient): Pr
   startupLaunchLog("LOCATION_INIT_START", { stage: "fresh_gps", blocksHome: false });
 
   await runExclusiveActiveLocationReconcile(async () => {
-    await useLocationStore.getState().hydrate();
+    // Hydrate paints cache in parallel. GPS must not wait for a slow disk read.
+    void useLocationStore.getState().hydrate();
 
     // Hard ceiling — never delay the location sheet / Home on a wedged OS probe.
     let readiness;
@@ -220,15 +225,25 @@ export async function bootstrapFreshDeviceLocation(queryClient: QueryClient): Pr
       readiness = await Promise.race([
         getDeviceLocationReadiness({ force: true }),
         new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("readiness_timeout")), 2_500)
+          setTimeout(() => reject(new Error("readiness_timeout")), 1_600)
         ),
       ]);
     } catch {
+      const known = useLocationStore.getState().permissionStatus;
       readiness = {
-        permissionStatus: useLocationStore.getState().permissionStatus,
-        servicesEnabled: false,
-        isReady: false,
+        permissionStatus: known,
+        // A timed-out probe is not proof that location is off. Try GPS when
+        // permission was already granted, or when the OS has not answered yet.
+        servicesEnabled: known !== "denied",
+        isReady: known !== "denied" && known !== "undetermined",
       };
+      if (!readiness.isReady && known !== "denied") {
+        readiness = {
+          permissionStatus: known,
+          servicesEnabled: true,
+          isReady: true,
+        };
+      }
     }
     startupLaunchLog("LOCATION_PERMISSION_RESULT", {
       status: readiness.permissionStatus,
@@ -239,6 +254,15 @@ export async function bootstrapFreshDeviceLocation(queryClient: QueryClient): Pr
 
     // Permission already on → start GPS now. SMS must never hold a granted refine.
     if (!readiness.isReady) {
+      // Keep the enable sheet off the branded splash; retry once splash exits.
+      if (!isSplashExited()) {
+        stageBStarted = false;
+        startupLaunchLog("LOCATION_PERMISSION_RESULT", {
+          deferred: "splash_visible",
+          blocksHome: false,
+        });
+        return "deferred";
+      }
       // SMS sheet owns the screen first — keep last-known painted; resume after SMS.
       if (useSmsPermissionStore.getState().allowInFlight) {
         stageBStarted = false; // allow retry when SMS clears
