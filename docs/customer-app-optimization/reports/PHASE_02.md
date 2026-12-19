@@ -30,16 +30,17 @@ menu went over the wire as-is). This phase:
 ## Before / after
 
 Production, measured from a PC in India with curl (method: `bench.sh`, 10 runs, new TLS
-connection per run). "After" is measured after deploy and recorded in PERFORMANCE_RESULTS.
+connection per run; 10 runs, so p95 ≈ slowest run). After = merge `625dbe33`, ~5 minutes
+after deploy. Reused-connection numbers: PERFORMANCE_RESULTS.
 
-| Endpoint | Before p50 / p95 (steady) | Before bytes | After |
+| Endpoint | Before p50 / p95 (steady) | After p50 / p95 (steady) | Bytes before → after |
 |---|---|---|---|
-| Home — nearby stores | 0.36 s / 6.54 s | 1,307 B | See PERFORMANCE_RESULTS |
-| Store list — road | 0.46 s / 4.79 s | 10,158 B | See PERFORMANCE_RESULTS |
-| Store list — air | 0.43 s / 0.63 s | 10,158 B | See PERFORMANCE_RESULTS |
-| Store menu (118 KB store) | 1.26 s / 6.49 s | 118,707 B | See PERFORMANCE_RESULTS |
-| Food home layout | 0.39 s / 2.57 s | 1,349 B | Unchanged code |
-| Geo services | 0.42 s / 0.64 s | 373 B | Unchanged code |
+| Home — nearby stores | 0.36 s / 6.54 s | 0.36 s / 0.50 s | 1,307 → 617 |
+| Store list — road | 0.46 s / 4.79 s | 0.40 s / 2.54 s | 10,158 → 1,619 |
+| Store list — air | 0.43 s / 0.63 s | 0.41 s / 0.64 s | 10,158 → 1,614 |
+| Store menu (118 KB store) | 1.26 s / 6.49 s | 0.50 s / 0.94 s | 118,707 → 7,674 |
+| Food home layout (unchanged code) | 0.39 s / 2.57 s | 0.40 s / 0.46 s | 1,349 → 516 |
+| Geo services (unchanged code) | 0.42 s / 0.64 s | 0.38 s / 1.83 s (one slow run) | 373 → 373 |
 
 Local A/B (same machine, same production data, old code vs new code, in-process requests;
 network to the database is slower than from the server, so only the direction is
@@ -109,6 +110,6 @@ runs must not mount that route against production.
 
 ## Completion decision
 
-Automated tests passed. Production after-numbers recorded after deploy. Device
-verification pending (EAS build). DB-01 and PERF-ETAG-01 are open and need owner approval
+Merged (#369, `625dbe33`) and deployed 2026-12-19; production check passed (compression,
+Server-Timing, numbers above). Device verification pending (EAS build). DB-01 and PERF-ETAG-01 are open and need owner approval
 for their fixes (they change shared database behaviour and menu caching).
