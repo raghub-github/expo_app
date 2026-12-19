@@ -3,9 +3,9 @@
  * Role-based dashboard counts: Merchant AM = stores; Rider AM = riders + availability
  */
 
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { requireAreaManagerApiAuth } from "@/lib/area-manager/auth";
+import { requireAreaManagerApiAuth, getAreaManagerPortalAccess } from "@/lib/area-manager/auth";
 import { countMerchantStoresByStatus, countMerchantParents, countMerchantParentsWithFilters, countChildStores } from "@/lib/db/operations/merchant-stores";
 import {
   countRidersByStatus,
@@ -19,7 +19,7 @@ export const runtime = "nodejs";
 const LOW_AVAILABILITY_THRESHOLD = 2;
 const ZERO_COVERAGE = 0;
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     const supabase = await createServerSupabaseClient();
     const getAuthUser = async () => {
@@ -36,7 +36,18 @@ export async function GET() {
         ? resolved.areaManager.id
         : null;
 
-    if (resolved.managerType === "MERCHANT") {
+    const requestedView = request.nextUrl.searchParams.get("view");
+    const portal = await getAreaManagerPortalAccess(resolved);
+    const managerType: "MERCHANT" | "RIDER" =
+      requestedView === "RIDER" && portal.rider
+        ? "RIDER"
+        : requestedView === "MERCHANT" && portal.merchant
+          ? "MERCHANT"
+          : portal.rider && !portal.merchant
+            ? "RIDER"
+            : "MERCHANT";
+
+    if (managerType === "MERCHANT") {
       const counts = await countMerchantStoresByStatus(areaManagerId);
       // Superadmin: complete parent count (all merchant_parents). Area manager: parents that have at least one child under them.
       const parentCount = resolved.isSuperAdmin
@@ -48,6 +59,8 @@ export async function GET() {
         data: {
           managerType: "MERCHANT",
           isSuperAdmin: !!resolved.isSuperAdmin,
+          canMerchant: portal.merchant,
+          canRider: portal.rider,
           stores: {
             total: counts.total,
             verified: counts.verified,
@@ -90,6 +103,8 @@ export async function GET() {
       data: {
         managerType: "RIDER",
         isSuperAdmin: !!resolved.isSuperAdmin,
+        canMerchant: portal.merchant,
+        canRider: portal.rider,
         riders: {
           total: riderCounts.total,
           active: riderCounts.active,

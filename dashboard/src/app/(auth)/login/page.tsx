@@ -13,7 +13,7 @@ import { postSetCookieWithTokens } from "@/lib/auth/sync-server-session";
 import { clearStaleClientAuthStorage, readClientSessionFromStorage } from "@/lib/auth/client-session-storage";
 import { markDashboardFreshLogin } from "@/lib/dashboard-auth-client-state";
 
-const OTP_LENGTH = 8;
+const DEFAULT_OTP_LENGTH = 8;
 const TOAST_MS = 2000;
 
 function showLoginError(msg: string) {
@@ -33,7 +33,9 @@ function showLoginError(msg: string) {
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
-  const [otpDigits, setOtpDigits] = useState<string[]>(() => Array(OTP_LENGTH).fill(""));
+  const [otpLength, setOtpLength] = useState(DEFAULT_OTP_LENGTH);
+  const [verificationType, setVerificationType] = useState<"email" | "magiclink" | "signup">("email");
+  const [otpDigits, setOtpDigits] = useState<string[]>(() => Array(DEFAULT_OTP_LENGTH).fill(""));
   const otpInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const [loginTab, setLoginTab] = useState<DashboardLoginTab>("google");
   const [otpSent, setOtpSent] = useState(false);
@@ -161,6 +163,14 @@ export default function LoginPage() {
       const result = await requestEmailOTP(email);
 
       if (result.success) {
+        const sentLength = Number(result.data?.otpLength);
+        const nextLength = sentLength >= 4 && sentLength <= 10 ? sentLength : DEFAULT_OTP_LENGTH;
+        const sentType = result.data?.verificationType;
+        setOtpLength(nextLength);
+        setOtpDigits(Array(nextLength).fill(""));
+        setVerificationType(
+          sentType === "magiclink" || sentType === "signup" ? sentType : "email"
+        );
         setOtpSent(true);
         toast.success(`We sent a verification code to ${email.trim()}`, {
           duration: TOAST_MS,
@@ -183,10 +193,10 @@ export default function LoginPage() {
       next[index] = digit;
       return next;
     });
-    if (digit && index < OTP_LENGTH - 1) {
+    if (digit && index < otpLength - 1) {
       otpInputRefs.current[index + 1]?.focus();
     }
-  }, []);
+  }, [otpLength]);
 
   const handleOtpKeyDown = useCallback((index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Backspace" && !otpDigits[index] && index > 0) {
@@ -201,27 +211,27 @@ export default function LoginPage() {
 
   const handleOtpPaste = useCallback((e: React.ClipboardEvent) => {
     e.preventDefault();
-    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, OTP_LENGTH);
+    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, otpLength);
     const chars = pasted.split("");
     setOtpDigits((prev) => {
       const next = [...prev];
-      chars.forEach((c, i) => { if (i < OTP_LENGTH) next[i] = c; });
+      chars.forEach((c, i) => { if (i < otpLength) next[i] = c; });
       return next;
     });
-    const focusIndex = Math.min(pasted.length, OTP_LENGTH) - 1;
+    const focusIndex = Math.min(pasted.length, otpLength) - 1;
     otpInputRefs.current[focusIndex]?.focus();
-  }, []);
+  }, [otpLength]);
 
   const handleVerifyOTP = async (e: React.FormEvent) => {
     e.preventDefault();
     const otp = otpDigits.join("");
-    if (otp.length !== OTP_LENGTH) return;
+    if (otp.length !== otpLength) return;
     if (otpVerifyInFlightRef.current || loading || googleLoading) return;
     otpVerifyInFlightRef.current = true;
     setLoading(true);
 
     try {
-      const result = await verifyOTP(email, otp, "email");
+      const result = await verifyOTP(email, otp, "email", verificationType);
 
       if (result.success && result.data?.session) {
       // Set cookies on the server so middleware can see the session
@@ -413,7 +423,7 @@ export default function LoginPage() {
                       Enter Verification Code
                     </label>
                     <div className="flex justify-between gap-1.5 sm:gap-2">
-                      {Array.from({ length: OTP_LENGTH }).map((_, i) => (
+                      {Array.from({ length: otpLength }).map((_, i) => (
                         <input
                           key={i}
                           ref={(el) => { otpInputRefs.current[i] = el; }}
@@ -427,7 +437,7 @@ export default function LoginPage() {
                           onPaste={i === 0 ? handleOtpPaste : undefined}
                           className="h-11 w-9 flex-1 max-w-[2.75rem] rounded-lg border border-slate-200 bg-white text-center text-lg font-mono font-semibold text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all focus:border-[#00A88F] focus:outline-none focus:ring-2 focus:ring-[#00A88F]/25 sm:h-12 sm:max-w-[3rem]"
                           style={{ color: "#111827" }}
-                          aria-label={`Digit ${i + 1} of ${OTP_LENGTH}`}
+                          aria-label={`Digit ${i + 1} of ${otpLength}`}
                         />
                       ))}
                     </div>
@@ -438,7 +448,7 @@ export default function LoginPage() {
                       type="button"
                       onClick={() => {
                         setOtpSent(false);
-                        setOtpDigits(Array(OTP_LENGTH).fill(""));
+                        setOtpDigits(Array(otpLength).fill(""));
                       }}
                       className="shrink-0 text-left text-sm font-medium text-[#00A88F] hover:text-[#009078] hover:underline"
                     >
@@ -446,7 +456,7 @@ export default function LoginPage() {
                     </button>
                     <button
                       type="submit"
-                      disabled={loading || googleLoading || otpValue.length !== OTP_LENGTH}
+                      disabled={loading || googleLoading || otpValue.length !== otpLength}
                       className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#00A88F] px-5 py-3 text-sm font-semibold text-white transition-all duration-200 hover:bg-[#009078] focus:outline-none focus:ring-2 focus:ring-[#00A88F]/40 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none sm:min-w-[160px]"
                     >
                       {loading ? (

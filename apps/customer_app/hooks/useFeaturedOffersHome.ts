@@ -33,6 +33,13 @@ export function useFeaturedOffersHome(
     enabled,
     initialData: initial,
     initialDataUpdatedAt: initial ? getFeaturedOffersHomeCachedAt(params) ?? Date.now() : undefined,
-    placeholderData: (prev) => prev,
+    placeholderData: (prev, previousQuery) => {
+      const prevKey = previousQuery?.queryKey;
+      const nextKey = featuredOffersHomeQueryKey(params);
+      if (prev && Array.isArray(prevKey) && JSON.stringify(prevKey) === JSON.stringify(nextKey)) {
+        return prev;
+      }
+      return undefined;
+    },
   });
 }

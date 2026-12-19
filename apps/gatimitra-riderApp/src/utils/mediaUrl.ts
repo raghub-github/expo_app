@@ -177,6 +177,10 @@ export function resolveOnboardingPhotoDisplayUrl(opts: {
       lower === "na" ||
       lower === "pan_number_submitted" ||
       lower.includes("electronic_verified") ||
+      lower.includes("cashfree_rc_verified") ||
+      lower.includes("cashfree_dl_verified") ||
+      lower.includes("cashfree_pan_verified") ||
+      lower.includes("aadhaar_masking_verified") ||
       lower.includes("digilocker")
     ) {
       continue;

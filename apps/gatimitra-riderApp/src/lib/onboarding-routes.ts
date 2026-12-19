@@ -410,6 +410,29 @@ export function shouldForwardFromOnboardingScreen(
  * screen itself redirects to Aadhaar when the service is off. Once the rider
  * has handled the prompt (or already started KYC), go straight to Aadhaar.
  */
+/** Saved State/District from the rider app or the area-manager sheet counts as confirmed. */
+export function isWorkLocationConfirmed(status?: {
+  workLocationConfirmed?: boolean | null;
+  homeAddress?: {
+    locationSource?: string | null;
+    state?: string | null;
+    district?: string | null;
+    districtId?: string | null;
+    locationOtherDistrict?: string | null;
+  } | null;
+} | null): boolean {
+  if (status?.workLocationConfirmed === true) return true;
+  const address = status?.homeAddress;
+  if (!address) return false;
+  if (String(address.locationSource || "").trim()) return true;
+  return Boolean(
+    String(address.state || "").trim() &&
+      (String(address.district || "").trim() ||
+        String(address.districtId || "").trim() ||
+        String(address.locationOtherDistrict || "").trim()),
+  );
+}
+
 export function resolveNewRiderDocsEntryHref(options?: {
   referralPromptHandled?: boolean | null;
   completedOnboardingSteps?: string[] | null;

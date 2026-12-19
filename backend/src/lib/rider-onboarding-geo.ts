@@ -319,6 +319,45 @@ export async function getRegionForDistrict(districtId: string): Promise<{
   return { regionId: row.region_id, regionName: row.region_name };
 }
 
+/** Fill missing State/District UUIDs from the names the rider app already shows. */
+export async function resolveNamedWorkLocationIds(args: {
+  stateId?: string | null;
+  regionId?: string | null;
+  districtId?: string | null;
+  stateName?: string | null;
+  districtName?: string | null;
+  cityName?: string | null;
+}): Promise<{
+  stateId: string | null;
+  regionId: string | null;
+  districtId: string | null;
+  stateName: string | null;
+  districtName: string | null;
+}> {
+  let stateId = args.stateId?.trim() || null;
+  let regionId = args.regionId?.trim() || null;
+  let districtId = args.districtId?.trim() || null;
+  let stateName = args.stateName?.trim() || null;
+  let districtName = args.districtName?.trim() || null;
+
+  if (!stateId && stateName) {
+    const state = await matchStateByName(stateName);
+    if (state) {
+      stateId = state.id;
+      stateName = state.name;
+    }
+  }
+  if (stateId && !districtId && (districtName || args.cityName)) {
+    const district = await matchDistrictUnderState(stateId, districtName, args.cityName);
+    if (district) {
+      districtId = district.id;
+      districtName = district.name;
+      if (!regionId) regionId = district.regionId;
+    }
+  }
+  return { stateId, regionId, districtId, stateName, districtName };
+}
+
 export async function resolveOnboardingWorkLocation(args: {
   lat?: number | null;
   lng?: number | null;

@@ -108,25 +108,49 @@ export function getUserAppCategoriesCachedAt(storeType: string): number | undefi
   return memoryByStoreType.get(storeType)?.cachedAt;
 }
 
+/** Normalize FOOD / GROCERY so rails never share last-good / file cache slots. */
+export function normalizeUserAppStoreType(storeType?: string | null): "FOOD" | "GROCERY" {
+  return String(storeType ?? "FOOD").trim().toUpperCase() === "GROCERY" ? "GROCERY" : "FOOD";
+}
+
+/**
+ * Stable chip cache key — always store-type scoped so grocery All / cakes never
+ * collide with food rail artwork (shared keys left grocery chips blank).
+ */
+export function categoryTabImageCacheKey(
+  storeType: string | null | undefined,
+  id: "all" | "under-price" | string | number
+): string {
+  const st = normalizeUserAppStoreType(storeType);
+  if (id === "all") return `tab-category-all:${st}`;
+  if (id === "under-price") return `tab-category-under-price:${st}`;
+  return `tab-category-${id}:${st}`;
+}
+
 /** Every rail that paints the same CMS artwork must share these cache keys. */
-function categoryImageAliasKeys(itemId: number | string): string[] {
+function categoryImageAliasKeys(storeType: string, itemId: number | string): string[] {
+  const st = normalizeUserAppStoreType(storeType);
   const id = String(itemId);
   return [
-    `tab-category-${id}`,
-    `category-${id}`,
-    `classic-category-${id}`,
-    `grid-category-${id}`,
-    `discovery-cat-${id}`,
+    categoryTabImageCacheKey(st, id),
+    `category-${id}:${st}`,
+    `classic-category-${id}:${st}`,
+    `grid-category-${id}:${st}`,
+    `discovery-cat-${id}:${st}`,
   ];
 }
 
-function rememberCategoryImagesFromResponse(response: UserAppCategoriesResponse): void {
+function rememberCategoryImagesFromResponse(
+  storeType: string,
+  response: UserAppCategoriesResponse
+): void {
+  const st = normalizeUserAppStoreType(storeType);
   const fileEntries: Array<{ cacheKey: string; imageUrl: string | null | undefined }> = [];
   if (response.allTab?.imageUrl) {
     const allKeys = [
-      "tab-category-all",
-      "classic-category-all",
-      "browse-category-all",
+      categoryTabImageCacheKey(st, "all"),
+      `classic-category-all:${st}`,
+      `browse-category-all:${st}`,
     ];
     for (const cacheKey of allKeys) {
       rememberCategoryImageLastGood(cacheKey, response.allTab.imageUrl);
@@ -135,7 +159,7 @@ function rememberCategoryImagesFromResponse(response: UserAppCategoriesResponse)
   }
   for (const item of response.items ?? []) {
     if (item.imageUrl) {
-      for (const cacheKey of categoryImageAliasKeys(item.id)) {
+      for (const cacheKey of categoryImageAliasKeys(st, item.id)) {
         rememberCategoryImageLastGood(cacheKey, item.imageUrl);
         fileEntries.push({ cacheKey, imageUrl: item.imageUrl });
       }
@@ -146,7 +170,7 @@ function rememberCategoryImagesFromResponse(response: UserAppCategoriesResponse)
 
 function applyCachedEntry(storeType: string, entry: CachedUserAppCategoriesEntry): void {
   memoryByStoreType.set(storeType, entry);
-  rememberCategoryImagesFromResponse(entry.response);
+  rememberCategoryImagesFromResponse(storeType, entry.response);
   // Fire-and-forget decode into expo-image disk/memory — do not await on first paint.
   void prefetchUserAppCategoryImagesAwait(
     entry.response.items,
@@ -252,7 +276,7 @@ export async function writeCachedUserAppCategories(
     items: mergedItems,
   };
 
-  rememberCategoryImagesFromResponse(merged);
+  rememberCategoryImagesFromResponse(storeType, merged);
 
   const entry: CachedUserAppCategoriesEntry = { response: merged, cachedAt: Date.now() };
   memoryByStoreType.set(storeType, entry);

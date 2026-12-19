@@ -22,7 +22,7 @@ const SOCIAL_LINKS: SocialIcon[] = [
   {
     id: "instagram",
     label: "Instagram",
-    url: "https://www.instagram.com/gatimitra_on_demand/",
+    url: "https://www.instagram.com/thegatimitra/",
     icon: "logo-instagram",
     color: "#E1306C",
   },

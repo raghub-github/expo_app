@@ -32,6 +32,7 @@ import {
 } from "@/src/hooks/useOnboarding";
 import { useOnboardingEstablishedRedirect } from "@/src/hooks/useOnboardingEstablishedRedirect";
 import { goBackFromOnboardingEntry } from "@/src/lib/onboarding-navigation";
+import { isWorkLocationConfirmed } from "@/src/lib/onboarding-routes";
 import { notifyOnboardingToast } from "@/src/lib/rider-onboarding-toast";
 import { useSessionStore } from "@/src/stores/sessionStore";
 import { uploadToR2, deleteFromR2, buildRiderDocumentKey } from "@/src/services/storage/cloudflareR2";
@@ -377,7 +378,7 @@ export default function AadhaarScreen() {
   // Work location must be server-confirmed before Aadhaar (geo-scoped methods + hiring gate).
   useEffect(() => {
     if (riderStatus === undefined || riderStatus === null) return;
-    if (riderStatus.workLocationConfirmed !== true) {
+    if (!isWorkLocationConfirmed(riderStatus)) {
       router.replace("/(onboarding)/location");
     }
   }, [riderStatus]);

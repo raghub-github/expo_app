@@ -293,7 +293,7 @@ export default function CategoryBrowseScreen() {
     gridFirstUnder250Enabled,
     gridFirstUnder250FilterLabel,
     gridFirstUnder250MaxPrice,
-  } = useFoodHomeLayout(address, debouncedCoords);
+  } = useFoodHomeLayout(address, coords);
   const isDiscoveryDark = (layoutKey ?? cachedLayoutKey) === "discovery";
   const accent = isDiscoveryDark ? DiscoveryColors.teal : TEAL;
   const pageBg = isDiscoveryDark ? DiscoveryColors.bg : BG;

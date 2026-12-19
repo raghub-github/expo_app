@@ -20,6 +20,7 @@ import {
   Platform,
   Alert,
   useWindowDimensions,
+  Dimensions,
   KeyboardAvoidingView,
   Animated as RNAnimated,
   StatusBar as RNStatusBar,
@@ -84,7 +85,7 @@ import { merchantService, type MerchantSummary, type MenuItem } from "@/services
 import { formatMenuOptionDisplayName, formatMenuPortionLabel } from "@/lib/format-menu-portion-label";
 import { ItemCustomizationSheet } from "@/components/ItemCustomizationSheet";
 import { GatiMitraColors } from "@/constants/gatimitra";
-import { DEFAULT_STATUS_BAR_HEIGHT, STATUS_BAR_TO_HEADER_GAP } from "@/constants/layout";
+import { resolveCheckoutHeaderTopPadding } from "@/lib/checkoutHeaderInset";
 import { GMSkeleton } from "@/components/ShimmerSkeleton";
 import { haversineKm, SERVICE_RADIUS_KM } from "@/lib/billSummary";
 import { formatMerchantDistanceKm } from "@/lib/merchantDistance";
@@ -1238,12 +1239,24 @@ function CheckoutScreen() {
   const isDiscoveryDark = useDiscoveryLayout();
   const insets = useAppSafeAreaInsets();
   const rawInsets = useSafeAreaInsets();
-  const checkoutHeaderTopPadding = useMemo(() => {
-    const statusBarTopInset = rawInsets.top > 0 ? rawInsets.top : DEFAULT_STATUS_BAR_HEIGHT;
-    return statusBarTopInset + (isCheckoutSheet ? 12 : STATUS_BAR_TO_HEADER_GAP);
-  }, [isCheckoutSheet, rawInsets.top]);
-  const footerBottomInset = Math.max(resolveTabBarBottomInset(rawInsets.bottom), 8);
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const checkoutHeaderTopPadding = useMemo(
+    () =>
+      resolveCheckoutHeaderTopPadding({
+        insetsTop: rawInsets.top,
+        isSheet: isCheckoutSheet,
+        platform: Platform.OS,
+        apiLevel: typeof Platform.Version === "number" ? Platform.Version : 0,
+        screenHeight: Dimensions.get("screen").height,
+        windowHeight,
+        statusBarHeight: Platform.OS === "android" ? RNStatusBar.currentHeight ?? 0 : 0,
+      }),
+    [isCheckoutSheet, rawInsets.top, windowHeight]
+  );
+  const resolvedFooterBottom = resolveTabBarBottomInset(rawInsets.bottom);
+  // Keep the footer clear of the system nav without letting an oversized inset stretch it.
+  const footerBottomInset =
+    resolvedFooterBottom <= 0 ? 8 : Math.min(Math.max(resolvedFooterBottom, 8), 56);
   const queryClient = useQueryClient();
   const scrollRef = useRef<ScrollView>(null);
   const missedOfferSheetPromptKeyRef = useRef<string | null>(null);
@@ -6964,6 +6977,7 @@ function CheckoutScreen() {
                 { color: isDiscoveryDark ? DiscoveryColors.text : "#4B5563" },
               ]}
               numberOfLines={1}
+              maxFontSizeMultiplier={1.15}
             >
               {merchantName ?? storeFullAddress}
             </CheckoutText>
@@ -6978,6 +6992,7 @@ function CheckoutScreen() {
               <CheckoutText
                 style={[styles.headerEtaText, isDiscoveryDark && { color: DiscoveryColors.text }]}
                 numberOfLines={1}
+                maxFontSizeMultiplier={1.15}
               >
                 <CheckoutText style={[styles.headerEtaStrong, isDiscoveryDark && { color: DiscoveryColors.teal }]}>
                   {deliveryEta}
@@ -8037,7 +8052,7 @@ function CheckoutScreen() {
             ]}
           >
             <View style={[styles.ctaSolid, styles.footerAddressCta]} collapsable={false}>
-              <CheckoutText style={styles.ctaSolidTitle} bold numberOfLines={1}>
+              <CheckoutText style={styles.ctaSolidTitle} bold numberOfLines={1} maxFontSizeMultiplier={1.15}>
                 Select Address to Continue Ordering
               </CheckoutText>
             </View>
@@ -8071,13 +8086,13 @@ function CheckoutScreen() {
             <View style={styles.footerCtaCol}>
             {isStoreClosed ? (
               <View style={[styles.ctaSolid, styles.ctaSolidMuted]} collapsable={false}>
-                <CheckoutText style={styles.ctaSolidTitle} bold>
+                <CheckoutText style={styles.ctaSolidTitle} bold maxFontSizeMultiplier={1.15}>
                   Store closed
                 </CheckoutText>
               </View>
             ) : items.length === 0 ? (
               <View style={[styles.ctaSolid, styles.ctaSolidMuted]} collapsable={false}>
-                <CheckoutText style={styles.ctaSolidTitle} bold>
+                <CheckoutText style={styles.ctaSolidTitle} bold maxFontSizeMultiplier={1.15}>
                   Add items
                 </CheckoutText>
               </View>
@@ -8169,6 +8184,7 @@ function CheckoutScreen() {
                           style={styles.ctaSolidStrike}
                           bold
                           numberOfLines={1}
+                          maxFontSizeMultiplier={1.15}
                         />
                       ) : null}
                       <AnimatedRupeeAmount
@@ -8177,6 +8193,7 @@ function CheckoutScreen() {
                         style={styles.ctaSolidAmount}
                         bold
                         numberOfLines={1}
+                        maxFontSizeMultiplier={1.15}
                       />
                         </>
                       )}
@@ -8186,7 +8203,7 @@ function CheckoutScreen() {
                         style={styles.ctaSolidTotal}
                         bold
                         numberOfLines={1}
-                        maxFontSizeMultiplier={1.3}
+                        maxFontSizeMultiplier={1.15}
                       >
                         TOTAL
                       </CheckoutText>
@@ -8195,7 +8212,7 @@ function CheckoutScreen() {
                           style={styles.ctaSolidGatiCashHint}
                           bold
                           numberOfLines={1}
-                          maxFontSizeMultiplier={1.3}
+                          maxFontSizeMultiplier={1.15}
                         >
                           · 100% GatiCash
                         </CheckoutText>
@@ -8217,7 +8234,7 @@ function CheckoutScreen() {
                             style={styles.ctaSolidTitle}
                             bold
                             numberOfLines={1}
-                            maxFontSizeMultiplier={1.3}
+                            maxFontSizeMultiplier={1.15}
                           >
                             Place Order
                           </CheckoutText>
@@ -8226,7 +8243,7 @@ function CheckoutScreen() {
                           ) : null}
                         </View>
                         {!canPlaceOrder || riderBlocksPlaceOrder ? (
-                          <CheckoutText style={styles.ctaSolidHint} bold numberOfLines={1}>
+                          <CheckoutText style={styles.ctaSolidHint} bold numberOfLines={1} maxFontSizeMultiplier={1.15}>
                             {riderBlocksPlaceOrder
                               ? "Riders unavailable"
                               : deliveryType !== "self_pickup" && !hasDeliveryAddress
@@ -9362,15 +9379,18 @@ const styles = StyleSheet.create({
     backgroundColor: CHECKOUT_HEADER_BG,
     zIndex: 20,
     paddingHorizontal: CHECKOUT_PAGE_H_MARGIN,
-    paddingBottom: 8,
+    paddingBottom: 6,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: "#E8E8E8",
+    flexGrow: 0,
+    flexShrink: 0,
     ...GatiMitraColors.elevationShadow,
   },
   headerRow: {
     flexDirection: "row",
     alignItems: "center",
     paddingVertical: 2,
+    flexGrow: 0,
   },
   headerBack: {
     alignSelf: "center",
@@ -9405,14 +9425,33 @@ const styles = StyleSheet.create({
     color: "#111111",
     ...Platform.select({ android: { includeFontPadding: false } }),
   },
-  headerEtaStrong: { fontSize: 12, fontWeight: "700", color: "#278048", lineHeight: 14 },
-  headerEtaSecondary: { fontSize: 12, fontWeight: "700", color: "#111111", lineHeight: 14 },
-  headerAddressSep: { fontSize: 12, color: "#9CA3AF", fontWeight: "400", lineHeight: 14 },
+  headerEtaStrong: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#278048",
+    lineHeight: 14,
+    ...Platform.select({ android: { includeFontPadding: false } }),
+  },
+  headerEtaSecondary: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#111111",
+    lineHeight: 14,
+    ...Platform.select({ android: { includeFontPadding: false } }),
+  },
+  headerAddressSep: {
+    fontSize: 12,
+    color: "#9CA3AF",
+    fontWeight: "400",
+    lineHeight: 14,
+    ...Platform.select({ android: { includeFontPadding: false } }),
+  },
   headerFullAddressInline: {
     fontSize: 12,
     color: "#6B7280",
     fontWeight: "400",
     lineHeight: 14,
+    ...Platform.select({ android: { includeFontPadding: false } }),
   },
   headerChevron: { marginLeft: 2 },
   headerShareIconBtn: {
@@ -12026,12 +12065,13 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     paddingHorizontal: CHECKOUT_PAGE_H_MARGIN,
-    paddingTop: 8,
+    paddingTop: 6,
     backgroundColor: "#F2F2F2",
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: "#E5E7EB",
     zIndex: 50,
     overflow: "visible",
+    flexGrow: 0,
     ...GatiMitraColors.elevationShadow,
   },
   footerRow: {
@@ -12039,7 +12079,8 @@ const styles = StyleSheet.create({
     flexWrap: "nowrap",
     alignItems: "center",
     width: "100%",
-    marginTop: 8,
+    marginTop: 6,
+    flexGrow: 0,
   },
   footerToggleCol: {
     width: CHECKOUT_FOOTER_TOGGLE_WIDTH,
@@ -12135,24 +12176,27 @@ const styles = StyleSheet.create({
   },
   footerPayLabel: { fontSize: 11, fontWeight: "600", color: GatiMitraColors.textPrimary, flexShrink: 1 },
   footerPayChevron: { flexShrink: 0 },
-  /** Hit target only — paint lives on `ctaSolid` View. */
+  /** Hit target only — paint lives on `ctaSolid` View. Height follows content on every device. */
   ctaSolidPressable: {
     width: "100%",
     alignSelf: "stretch",
     borderRadius: CHECKOUT_FOOTER_CTA_RADIUS,
     overflow: "hidden",
-    minHeight: 52,
+    minHeight: 48,
+    flexGrow: 0,
+    flexShrink: 0,
   },
   ctaSolid: {
     width: "100%",
-    minHeight: 52,
+    minHeight: 48,
     borderRadius: CHECKOUT_FOOTER_CTA_RADIUS,
     backgroundColor: CHECKOUT_CTA_GREEN,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingVertical: 10,
+    paddingVertical: 7,
     paddingHorizontal: 12,
+    flexGrow: 0,
   },
   ctaSolidWaiting: {
     backgroundColor: CHECKOUT_CTA_GREEN_WAIT,
@@ -12188,52 +12232,66 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   ctaSolidAmountRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 6,
+    flexDirection: "column",
+    alignItems: "flex-start",
+    justifyContent: "center",
     maxWidth: "100%",
   },
   ctaSolidStrike: {
     fontSize: 12,
+    lineHeight: 15,
     fontFamily: "Lora_700Bold",
     color: "rgba(255,255,255,0.72)",
     textDecorationLine: "line-through",
+    flexShrink: 1,
+    ...Platform.select({ android: { includeFontPadding: false } }),
   },
   ctaSolidAmount: {
     fontSize: 15,
+    lineHeight: 18,
     fontFamily: "Lora_700Bold",
     color: "#FFFFFF",
+    flexShrink: 1,
+    ...Platform.select({ android: { includeFontPadding: false } }),
   },
   ctaSolidTotalRow: {
     flexDirection: "row",
     alignItems: "center",
-    flexWrap: "wrap",
+    flexWrap: "nowrap",
     gap: 4,
     marginTop: 1,
     maxWidth: "100%",
   },
   ctaSolidTotal: {
     fontSize: 10,
+    lineHeight: 13,
     fontFamily: "Lora_700Bold",
     color: "rgba(255,255,255,0.92)",
+    ...Platform.select({ android: { includeFontPadding: false } }),
   },
   ctaSolidGatiCashHint: {
     fontSize: 9,
+    lineHeight: 12,
     fontFamily: "Lora_700Bold",
     color: "rgba(255,255,255,0.88)",
+    flexShrink: 1,
+    ...Platform.select({ android: { includeFontPadding: false } }),
   },
   ctaSolidTitle: {
     fontSize: 13,
+    lineHeight: 16,
     fontFamily: "Lora_700Bold",
     color: "#FFFFFF",
+    ...Platform.select({ android: { includeFontPadding: false } }),
   },
   ctaSolidHint: {
     fontSize: 9,
+    lineHeight: 12,
     fontFamily: "Lora_700Bold",
     color: "rgba(255,255,255,0.9)",
-    marginTop: 2,
+    marginTop: 1,
     textAlign: "right",
+    ...Platform.select({ android: { includeFontPadding: false } }),
   },
   footerCtaPressable: {
     width: "100%",
@@ -12259,7 +12317,7 @@ const styles = StyleSheet.create({
     minHeight: 50,
     overflow: "hidden",
   },
-  checkoutLegalFooter: { marginTop: 4, lineHeight: 16, fontSize: 11 },
+  checkoutLegalFooter: { marginTop: 2, lineHeight: 15, fontSize: 11 },
   cancellationBlock: {
     marginTop: 8,
     marginBottom: 4,

@@ -30,6 +30,7 @@ import {
 } from "@/src/hooks/useOnboarding";
 import { ElectronicVerifyCard, type EvState } from "@/src/components/onboarding/ElectronicVerifyCard";
 import {
+  pickDlHolderName,
   pickRcOwnerName,
   softPersonNamesMatch,
 } from "@/src/lib/pan-aadhaar-name-match";
@@ -616,6 +617,39 @@ export default function DlRcScreen() {
     return out;
   }, [onboardingSummary?.documents]);
 
+  const areaManagerSkippedCodes = useMemo(() => {
+    const out = new Set<string>();
+    const listed = riderStatus?.areaManagerSkippedDocs;
+    const source =
+      listed ??
+      (riderStatus?.skippedOnboardingDocs ?? []).filter((code) => {
+        const norm = String(code || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+        return norm === "dl" || norm === "dl_front" || norm === "dl_back" || norm.includes("driving");
+      });
+    for (const raw of source) {
+      const code = String(raw || "").trim();
+      if (!code) continue;
+      out.add(code);
+      const norm = code.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      if (norm === "dl" || norm === "dl_front" || norm === "dl_back" || norm.includes("driving")) {
+        out.add("dl");
+        out.add("dl_front");
+      }
+    }
+    return out;
+  }, [riderStatus?.areaManagerSkippedDocs, riderStatus?.skippedOnboardingDocs]);
+
+  const skipKeepCodes = useMemo(
+    () => Array.from(new Set([...geoSkippableWizardCodes, ...areaManagerSkippedCodes])),
+    [geoSkippableWizardCodes, areaManagerSkippedCodes],
+  );
+
+  const docMaySkip = useCallback(
+    (code: string, optional?: boolean) =>
+      Boolean(optional) || skipKeepCodes.includes(code) || areaManagerSkippedCodes.has(code),
+    [skipKeepCodes, areaManagerSkippedCodes],
+  );
+
   const isRcWizardStep = useMemo(() => {
     const step = String(wizardStep || "").toLowerCase();
     return step === "rc" || step === "registration_certificate" || step === "vehicle_rc";
@@ -769,7 +803,7 @@ export default function DlRcScreen() {
     const vehicle = findVehicleType(sortedVehicleTypes, vehicleChoice);
     const allDocs = mergeVehicleOnboardingDocSteps(vehicle, documentCatalog);
     const filtered = filterSkippedDocsForVehicle(allDocs, data.skippedOnboardingDocs, {
-      alsoKeep: geoSkippableWizardCodes,
+      alsoKeep: skipKeepCodes,
     });
     const curKey = (data.skippedOnboardingDocs ?? []).join("\0");
     const nextKey = (filtered ?? []).join("\0");
@@ -780,7 +814,7 @@ export default function DlRcScreen() {
     documentCatalog,
     sortedVehicleTypes,
     data.skippedOnboardingDocs,
-    geoSkippableWizardCodes,
+    skipKeepCodes,
     setData,
   ]);
 
@@ -815,6 +849,21 @@ export default function DlRcScreen() {
       );
     }
   }, [wizardStep, currentDocDef, data.dlNumber, data.rcNumber, data.dlPhotoSignedUrl, data.rcPhotoSignedUrl, data.dlBackPhotoSignedUrl, data.documentUploads]);
+
+  useEffect(() => {
+    const looksLikeVerifyStub = (uri: string | null) => {
+      const lower = String(uri || "").trim().toLowerCase();
+      return (
+        lower.includes("cashfree_rc_verified") ||
+        lower.includes("cashfree_dl_verified") ||
+        lower.includes("cashfree_pan_verified") ||
+        lower.includes("electronic_verified") ||
+        lower.includes("digilocker")
+      );
+    };
+    if (looksLikeVerifyStub(docDraftUri)) setDocDraftUri(null);
+    if (looksLikeVerifyStub(docDraftBackUri)) setDocDraftBackUri(null);
+  }, [docDraftUri, docDraftBackUri]);
 
   // Rehydrate DL/RC from server — always prefer last Cashfree/manual verified number
   // so an unverified edit that was never submitted does not stick after reopen.
@@ -988,6 +1037,18 @@ export default function DlRcScreen() {
   const isRemoteDocPhotoUri = (uri: string | null | undefined) => {
     const u = String(uri || "").trim();
     if (!u) return false;
+    const lower = u.toLowerCase();
+    if (
+      lower.includes("cashfree_rc_verified") ||
+      lower.includes("cashfree_dl_verified") ||
+      lower.includes("cashfree_pan_verified") ||
+      lower.includes("electronic_verified") ||
+      lower.includes("digilocker") ||
+      lower === "n/a" ||
+      lower === "pending"
+    ) {
+      return false;
+    }
     if (u.startsWith("file://") || u.startsWith("content://") || u.startsWith("ph://")) {
       return false;
     }
@@ -1022,16 +1083,29 @@ export default function DlRcScreen() {
   const serverRcNormLive = String(riderStatus?.rcNumber || "")
     .replace(/[^A-Z0-9]/gi, "")
     .toUpperCase();
-  const aadhaarNameLive = String(data.fullName || "").trim();
+  const aadhaarNamesLive = [
+    data.fullName,
+    riderStatus?.name,
+    riderStatus?.aadhaarVerifiedData && typeof riderStatus.aadhaarVerifiedData === "object"
+      ? String(
+          (riderStatus.aadhaarVerifiedData as Record<string, unknown>).name ||
+            (riderStatus.aadhaarVerifiedData as Record<string, unknown>).full_name ||
+            (riderStatus.aadhaarVerifiedData as Record<string, unknown>).holder_name ||
+            "",
+        )
+      : "",
+  ]
+    .map((value) => String(value || "").trim())
+    .filter(Boolean);
+  const aadhaarNameLive = aadhaarNamesLive[0] || "";
+  const personMatchesAadhaar = (other: string) =>
+    Boolean(other) && aadhaarNamesLive.some((name) => softPersonNamesMatch(other, name));
   const rcOwnerMatchesLive =
     docEv.phase === "verified"
       ? (() => {
           const owner = pickRcOwnerName(docEv.details);
-          return (
-            Boolean(owner) &&
-            Boolean(aadhaarNameLive) &&
-            softPersonNamesMatch(owner, aadhaarNameLive)
-          );
+          if (!owner || aadhaarNamesLive.length === 0) return true;
+          return personMatchesAadhaar(owner);
         })()
       : true;
   const rcServerNameMismatch =
@@ -1042,34 +1116,53 @@ export default function DlRcScreen() {
     wizardStep === "rc" &&
     riderStatus?.rcVerificationState !== "MANUAL_VERIFIED" &&
     riderStatus?.rcVerificationState !== "MANUAL_REVIEW_PENDING" &&
-    (rcServerNameMismatch ||
-      Boolean(docEv.requirePhoto) ||
-      (docEv.phase === "verified" && !rcOwnerMatchesLive));
+    (!rcOwnerMatchesLive &&
+      (rcServerNameMismatch ||
+        Boolean(docEv.requirePhoto) ||
+        docEv.phase === "verified"));
   const rcVerifiedNeedsPhoto = rcRequiresPhotoLive;
+  const dlHolderMatchesLive =
+    wizardStep === "dl" && docEv.phase === "verified"
+      ? (() => {
+          const holder = pickDlHolderName(docEv.details);
+          if (!holder || aadhaarNamesLive.length === 0) return true;
+          return personMatchesAadhaar(holder);
+        })()
+      : false;
   const dlVerifiedNeedsPhoto =
     wizardStep === "dl" &&
     docEv.phase === "verified" &&
-    Boolean(docEv.requirePhoto);
+    Boolean(docEv.requirePhoto) &&
+    !dlHolderMatchesLive;
   const docVerifiedNeedsPhoto = rcVerifiedNeedsPhoto || dlVerifiedNeedsPhoto;
   const rcUnderManualReview =
     wizardStep === "rc" && riderStatus?.rcVerificationState === "MANUAL_REVIEW_PENDING";
   const rcManualRejected =
     wizardStep === "rc" && riderStatus?.rcVerificationState === "MANUAL_REJECTED";
+  const rcCashfreeReady =
+    wizardStep === "rc" &&
+    docEv.phase === "verified" &&
+    !docEv.requirePhoto &&
+    rcOwnerMatchesLive &&
+    !rcManualRejected;
+  const dlServerVerified =
+    wizardStep === "dl" &&
+    !dlVerifiedNeedsPhoto &&
+    riderStatus?.dlVerified === true &&
+    Boolean(draftNormLive) &&
+    draftNormLive === (lastVerifiedDlRef.current || serverDlNormLive);
+  const rcServerVerified =
+    wizardStep === "rc" &&
+    rcOwnerMatchesLive &&
+    riderStatus?.rcVerified === true &&
+    Boolean(draftNormLive) &&
+    draftNormLive === (lastVerifiedRcRef.current || serverRcNormLive);
   const docVerifiedElectronically =
-    !rcUnderManualReview &&
-    !rcManualRejected &&
-    !rcRequiresPhotoLive &&
-    ((docEv.phase === "verified" && !docEv.requirePhoto) ||
-    (wizardStep === "dl" &&
-      !dlVerifiedNeedsPhoto &&
-      riderStatus?.dlVerified === true &&
-      Boolean(draftNormLive) &&
-      draftNormLive === (lastVerifiedDlRef.current || serverDlNormLive)) ||
-    (wizardStep === "rc" &&
-      rcOwnerMatchesLive &&
-      riderStatus?.rcVerified === true &&
-      Boolean(draftNormLive) &&
-      draftNormLive === (lastVerifiedRcRef.current || serverRcNormLive)));
+    rcCashfreeReady ||
+    (!rcUnderManualReview &&
+      !rcManualRejected &&
+      !rcRequiresPhotoLive &&
+      ((docEv.phase === "verified" && !docEv.requirePhoto) || dlServerVerified || rcServerVerified));
   const needsBackPhoto =
     ((currentDocDef ? docRequiresBackPhoto(currentDocDef) : false) ||
       // Instant Verify failed / manual path for DL → always collect front + back.
@@ -1160,6 +1253,15 @@ export default function DlRcScreen() {
         riderStatus?.rcVerificationState === "NAME_MISMATCH" ||
         Boolean(docDraftUri))
     ) {
+      const owner = pickRcOwnerName(details);
+      const namesMatch =
+        personMatchesAadhaar(owner);
+      if (namesMatch) {
+        if (docEv.phase !== "verified" || docEv.requirePhoto) {
+          setDocEv({ phase: "verified", details, requirePhoto: false });
+        }
+        return;
+      }
       if (docEv.phase !== "verified" || !docEv.details) {
         setDocEv({
           phase: "verified",
@@ -1222,8 +1324,17 @@ export default function DlRcScreen() {
 
   // Keep card requirePhoto in sync with live owner↔Aadhaar check (drives yellow banner + upload).
   useEffect(() => {
-    if (wizardStep !== "rc") return;
+    if (wizardStep !== "rc" && wizardStep !== "dl") return;
     if (docEv.phase !== "verified") return;
+    const holderMatches = wizardStep === "dl" ? dlHolderMatchesLive : rcOwnerMatchesLive;
+    if (holderMatches && docEv.requirePhoto) {
+      setDocEv({
+        phase: "verified",
+        details: docEv.details,
+        requirePhoto: false,
+      });
+      return;
+    }
     if (!rcRequiresPhotoLive) return;
     if (docEv.requirePhoto) return;
     setDocEv({
@@ -1233,7 +1344,7 @@ export default function DlRcScreen() {
       photoHint:
         "Verified successfully, but the authorized name doesn’t match. Please upload a clear image of your RC.",
     });
-  }, [wizardStep, docEv, rcRequiresPhotoLive]);
+  }, [wizardStep, docEv, rcRequiresPhotoLive, rcOwnerMatchesLive, dlHolderMatchesLive]);
 
   useEffect(() => {
     const serverDl = String(riderStatus?.dlNumber || "")
@@ -1482,6 +1593,14 @@ export default function DlRcScreen() {
               Object.keys(lastVerifiedRcDetailsRef.current).length > 0
             ? lastVerifiedRcDetailsRef.current
             : { reg_no: verifiedNorm || draftNorm, status: "VALID" };
+      const owner = pickRcOwnerName(details);
+      const aadhaarName = String(data.fullName || "").trim();
+      if (personMatchesAadhaar(owner)) {
+        if (docEv.phase !== "verified" || docEv.requirePhoto) {
+          setDocEv({ phase: "verified", details, requirePhoto: false });
+        }
+        return;
+      }
       if (docEv.phase !== "verified" || !docEv.requirePhoto) {
         setDocEv({
           phase: "verified",
@@ -1512,15 +1631,12 @@ export default function DlRcScreen() {
           : { reg_no: verifiedNorm, status: "VALID" };
       const ownerName = pickRcOwnerName(details);
       const aadhaarName = String(data.fullName || "").trim();
-      const ownerMatched =
-        Boolean(ownerName) &&
-        Boolean(aadhaarName) &&
-        softPersonNamesMatch(ownerName, aadhaarName);
+      const ownerMatched = personMatchesAadhaar(ownerName);
       // Sticky photo gate: never clear requirePhoto / NAME_MISMATCH just because
       // client soft-match vs store fullName disagrees with Cashfree↔Aadhaar DB.
       // Only MANUAL_VERIFIED may skip the RC image.
       const requirePhoto =
-        rcState === "MANUAL_VERIFIED"
+        rcState === "MANUAL_VERIFIED" || ownerMatched
           ? false
           : rcState === "NAME_MISMATCH" ||
             Boolean(docEv.requirePhoto) ||
@@ -1663,11 +1779,19 @@ export default function DlRcScreen() {
               backLocalUri: null,
             }),
           );
+          const holder = pickDlHolderName(details);
+          const aadhaarName = String(data.fullName || "").trim();
+          const holderMatched =
+            personMatchesAadhaar(holder);
           const requirePhotoFromApi = Boolean(
             (res as { requirePhoto?: boolean }).requirePhoto ||
               (details as { requirePhoto?: boolean }).requirePhoto,
           );
-          if (requirePhotoFromApi) {
+          if (holder && holderMatched) {
+            setDocEv({ phase: "verified", details, requirePhoto: false });
+          } else if (!holder && !requirePhotoFromApi) {
+            setDocEv({ phase: "verified", details });
+          } else if (requirePhotoFromApi || (holder && !holderMatched)) {
             setDocEv({
               phase: "verified",
               details,
@@ -1697,14 +1821,12 @@ export default function DlRcScreen() {
           const ownerName = pickRcOwnerName(details);
           const aadhaarName = String(data.fullName || "").trim();
           const ownerMatched =
-            Boolean(ownerName) &&
-            Boolean(aadhaarName) &&
-            softPersonNamesMatch(ownerName, aadhaarName);
+            personMatchesAadhaar(ownerName);
           const requirePhotoFromApi = Boolean(
             (res as { requirePhoto?: boolean }).requirePhoto ||
               (details as { requirePhoto?: boolean }).requirePhoto,
           );
-          const requirePhoto = requirePhotoFromApi || !ownerMatched;
+          const requirePhoto = !ownerMatched;
           const vehicleMismatchPayload = (
             res as {
               vehicleTypeMismatch?: boolean;
@@ -2273,7 +2395,7 @@ export default function DlRcScreen() {
     const docsForType = mergeVehicleOnboardingDocSteps(type, documentCatalog);
     const nextSkips = vehicleChanged
       ? filterSkippedDocsForVehicle(docsForType, data.skippedOnboardingDocs, {
-          alsoKeep: geoSkippableWizardCodes,
+          alsoKeep: skipKeepCodes,
         })
       : data.skippedOnboardingDocs;
     void setData({
@@ -2333,7 +2455,7 @@ export default function DlRcScreen() {
     const docsForType = mergeVehicleOnboardingDocSteps(modelPickerType, documentCatalog);
     const nextSkips = vehicleChanged
       ? filterSkippedDocsForVehicle(docsForType, data.skippedOnboardingDocs, {
-          alsoKeep: geoSkippableWizardCodes,
+          alsoKeep: skipKeepCodes,
         })
       : data.skippedOnboardingDocs;
     void setData({
@@ -2430,7 +2552,7 @@ export default function DlRcScreen() {
     const skippedOnboardingDocs = filterSkippedDocsForVehicle(
       [...dlRcDocs, ...rentalEvDocs],
       data.skippedOnboardingDocs,
-      { alsoKeep: geoSkippableWizardCodes },
+      { alsoKeep: skipKeepCodes },
     );
     const mergedData = {
       ...data,
@@ -2526,7 +2648,16 @@ export default function DlRcScreen() {
     }
     // Recover Cashfree-verified DL/RC that only stored the number (no photo sides).
     // Otherwise finalize falsely demands a DL back photo after RC name-mismatch upload.
-    let satisfiedData = mergedData;
+    const managerSkips = Array.from(areaManagerSkippedCodes);
+    let satisfiedData =
+      managerSkips.length > 0
+        ? {
+            ...mergedData,
+            skippedOnboardingDocs: Array.from(
+              new Set([...(mergedData.skippedOnboardingDocs ?? []), ...managerSkips]),
+            ),
+          }
+        : mergedData;
     {
       const dlState = getDocUploadState(satisfiedData, "dl");
       const rcState = getDocUploadState(satisfiedData, "rc");
@@ -2572,7 +2703,7 @@ export default function DlRcScreen() {
       isDocStepSatisfied(
         satisfiedData,
         d,
-        Boolean(d.optional) || geoSkippableWizardCodes.includes(d.code),
+        docMaySkip(d.code, d.optional),
       ),
     );
     if (!docsOk) {
@@ -2582,7 +2713,7 @@ export default function DlRcScreen() {
             !isDocStepSatisfied(
               satisfiedData,
               d,
-              Boolean(d.optional) || geoSkippableWizardCodes.includes(d.code),
+              docMaySkip(d.code, d.optional),
             ),
         )
         .map((d) => d.label || d.code)
@@ -2747,7 +2878,7 @@ export default function DlRcScreen() {
       const nextSkips = filterSkippedDocsForVehicle(
         docsForType,
         data.skippedOnboardingDocs,
-        { alsoKeep: geoSkippableWizardCodes },
+        { alsoKeep: skipKeepCodes },
       );
       await saveStep.mutateAsync({
         riderId: data.riderId,
@@ -2834,7 +2965,7 @@ export default function DlRcScreen() {
         !isDocStepSatisfied(
           mergedData,
           d,
-          Boolean(d.optional) || geoSkippableWizardCodes.includes(d.code),
+          docMaySkip(d.code, d.optional),
         ),
     );
     if (onboardingFlow === "rental_ev" && rentalPending) {
@@ -2952,6 +3083,7 @@ export default function DlRcScreen() {
     // Hard stop: RC owner ≠ Aadhaar → never advance to bank / next step without a photo.
     const rcPhotoRequiredNow =
       (wizardStep === "rc" || doc.code === "rc") &&
+      !rcOwnerMatchesLive &&
       (rcRequiresPhotoLive ||
         Boolean(docEv.requirePhoto) ||
         riderStatus?.rcVerificationState === "NAME_MISMATCH");
@@ -3676,6 +3808,7 @@ export default function DlRcScreen() {
                     }
                     hidePhotos={
                       currentDocSkipped ||
+                      rcCashfreeReady ||
                       (docElectronic
                         ? docIsElectronicallyVerified ||
                           !(

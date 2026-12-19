@@ -6,7 +6,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocationStore } from "@/store/locationStore";
-import { useDebouncedCoords } from "@/hooks/useDebouncedCoords";
 import { useAddresses, useActiveLocation } from "@/hooks/useAddresses";
 import { resolveMerchantListingCoords } from "@/lib/resolveMerchantListingCoords";
 import {
@@ -20,12 +19,11 @@ import { useDietaryPreferenceStore } from "@/store/dietaryPreferenceStore";
 export function useNearbyGroceryAvailability() {
   const coords = useLocationStore((s) => s.coords);
   const locationSource = useLocationStore((s) => s.locationSource);
-  const debouncedCoords = useDebouncedCoords(coords);
   const { data: addresses = [] } = useAddresses();
   const { data: activeLocation } = useActiveLocation();
   const vegOnly = useDietaryPreferenceStore((s) => s.vegOnly);
 
-  const listingCoords = locationSource === "selected" ? coords : debouncedCoords;
+  const listingCoords = coords;
   const servicePin = useMemo(
     () =>
       resolveMerchantListingCoords({

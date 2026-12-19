@@ -3,6 +3,7 @@ import { resolveSystemUserForSupabaseAuth } from "@/lib/auth/user-mapping";
 import { hasDashboardAccessByAuth, isSuperAdmin } from "@/lib/permissions/engine";
 import { resolveMerchantListAreaManagerId } from "@/lib/merchants/resolve-merchant-list-scope";
 import { getMerchantStoreById, type MerchantStoreRow } from "@/lib/db/operations/merchant-stores";
+import { supabaseAdmin } from "@/lib/supabase/server";
 
 export type MerchantApiActor =
   | { ok: true; id: string; email: string }
@@ -63,9 +64,46 @@ export async function ensureMerchantStoreDashboardAccess(
     supabaseAuthId: actor.id,
     email: actor.email,
   });
-  const store = await getMerchantStoreById(storeIdParam, areaManagerId);
+  let store: (MerchantStoreRow & { parent?: unknown }) | null = null;
+  try {
+    store = await getMerchantStoreById(storeIdParam, areaManagerId);
+  } catch (err) {
+    // Postgres pool outages previously turned every order poll into HTTP 500.
+    // Order reads/writes use the Supabase admin client, so a scoped REST lookup
+    // keeps accept/reject available while the pooler is unavailable.
+    console.warn("[merchant store access] postgres lookup failed, using REST fallback", err);
+    store = await loadStoreViaSupabase(storeIdParam, areaManagerId);
+    if (!store) {
+      return { error: "Store lookup temporarily unavailable", status: 503 };
+    }
+  }
   if (!store) {
     return { error: "Store not found", status: 404 };
   }
   return { store, user: { id: actor.id, email: actor.email } };
+}
+
+async function loadStoreViaSupabase(
+  storeIdParam: number,
+  areaManagerId: number | null
+): Promise<(MerchantStoreRow & { parent?: unknown }) | null> {
+  if (!supabaseAdmin) return null;
+  const { data, error } = await supabaseAdmin
+    .from("merchant_stores")
+    .select(
+      "id, store_id, parent_id, store_name, store_display_name, store_type, area_manager_id, deleted_at, avg_preparation_time_minutes, status, approval_status, is_active, is_accepting_orders"
+    )
+    .eq("id", storeIdParam)
+    .is("deleted_at", null)
+    .maybeSingle();
+  if (error || !data) return null;
+  const row = data as MerchantStoreRow & { deleted_at?: string | null };
+  if (
+    areaManagerId != null &&
+    row.area_manager_id != null &&
+    Number(row.area_manager_id) !== Number(areaManagerId)
+  ) {
+    return null;
+  }
+  return row;
 }

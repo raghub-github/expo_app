@@ -22,12 +22,13 @@
  * for UI; always enforce in API routes with this engine or actions.ts.
  */
 
-import { getDb, getSql } from "../db/client";
+import { getDb, getSql, isRetryablePgError, withPgRetry } from "../db/client";
 import { eq, and, inArray, or, isNull, sql } from "drizzle-orm";
 import {
   getSystemUserByEmail,
   getSystemUserByAuthId,
   isUserAccountActive,
+  resolveSystemUserForSupabaseAuth,
 } from "../auth/user-mapping";
 import { rememberDashboardIdentity, peekDashboardIdentity } from "../auth/auth-identity-cache";
 import { dashboardAccess, dashboardAccessPoints, type DashboardType, type AccessPointGroup, type ActionType } from "../db/schema";
@@ -420,7 +421,16 @@ async function loadUserPermissions(
     if (process.env.NODE_ENV === "development") {
       console.error("[getUserPermissions] Error:", error);
     }
-    return cachedSuperAdminPerms(supabaseAuthId);
+    const previous = permissionsCache.get(cacheKey);
+    if (previous?.data) return previous.data;
+    const admin = cachedSuperAdminPerms(supabaseAuthId);
+    if (admin) return admin;
+    // A pooler drop is not "no access". Callers treat null as forbidden, which
+    // turned connection failures into 403s and cached that miss.
+    if (isRetryablePgError(error)) {
+      throw error;
+    }
+    return null;
   }
 }
 
@@ -476,7 +486,10 @@ export async function checkPermission(
     const userPerms = await getUserPermissions(supabaseAuthId, email);
     
     if (!userPerms) {
-      return false; // User doesn't exist or account inactive
+      const resolved = await resolveSystemUserForSupabaseAuth(supabaseAuthId, email);
+      const role = String(resolved?.primary_role ?? "").trim().toUpperCase();
+      if (role === "SUPER_ADMIN" || role === "SUPERADMIN") return true;
+      return false;
     }
     
     // 2. Super admin bypass
@@ -585,10 +598,14 @@ export async function isSuperAdmin(
   email?: string | null
 ): Promise<boolean> {
   try {
-    const userPerms = await getUserPermissions(supabaseAuthId, email);
-    return userPerms?.isSuperAdmin || false;
+    const userPerms = await getSuperAdminPermissions(supabaseAuthId, email);
+    if (userPerms?.isSuperAdmin) return true;
+    const resolved = await resolveSystemUserForSupabaseAuth(supabaseAuthId, email);
+    const role = String(resolved?.primary_role ?? "").trim().toUpperCase();
+    return role === "SUPER_ADMIN" || role === "SUPERADMIN";
   } catch (error) {
     console.error("Error checking super admin status:", error);
+    if (isRetryablePgError(error)) throw error;
     return false;
   }
 }
@@ -681,23 +698,26 @@ export async function hasDashboardAccess(
   dashboardType: DashboardType
 ): Promise<boolean> {
   try {
-    const db = getDb();
     const types = relatedDashboardTypes(dashboardType) as DashboardType[];
-    const result = await db
-      .select({ id: dashboardAccess.id })
-      .from(dashboardAccess)
-      .where(
-        and(
-          eq(dashboardAccess.systemUserId, systemUserId),
-          inArray(dashboardAccess.dashboardType, types),
-          eq(dashboardAccess.isActive, true)
+    const result = await withPgRetry(() => {
+      const db = getDb();
+      return db
+        .select({ id: dashboardAccess.id })
+        .from(dashboardAccess)
+        .where(
+          and(
+            eq(dashboardAccess.systemUserId, systemUserId),
+            inArray(dashboardAccess.dashboardType, types),
+            eq(dashboardAccess.isActive, true)
+          )
         )
-      )
-      .limit(1);
-    
+        .limit(1);
+    }, "hasDashboardAccess");
+
     return result.length > 0;
   } catch (error) {
     console.error("Error checking dashboard access:", error);
+    if (isRetryablePgError(error)) throw error;
     return false; // Fail closed
   }
 }
@@ -873,6 +893,7 @@ export async function hasDashboardAccessByAuth(
     return hasDashboardAccess(userPerms.systemUserId, dashboardType);
   } catch (error) {
     console.error("Error checking dashboard access by auth:", error);
+    if (isRetryablePgError(error)) throw error;
     return false;
   }
 }

@@ -551,6 +551,7 @@ export function CustomerDetailPremiumView(props: CustomerDetailPremiumViewProps)
 
   const totalOrders = orderStats.reduce((sum, s) => sum + s.totalOrders, 0);
   const totalSpent = orderStats.reduce((sum, s) => sum + s.totalSpent, 0);
+  const totalRefunded = orderStats.reduce((sum, s) => sum + (s.totalRefunded ?? 0), 0);
   const lastOrderFromStats = orderStats.reduce<Date | string | null>((latest, s) => {
     if (!s.lastOrderAt) return latest;
     if (!latest) return s.lastOrderAt;
@@ -780,6 +781,7 @@ export function CustomerDetailPremiumView(props: CustomerDetailPremiumViewProps)
         />
         <MetricCard label="Total Orders" value={totalOrders} icon={TrendingUp} />
         <MetricCard label="Total Spent" value={formatCurrency(totalSpent)} icon={Package} />
+        <MetricCard label="Refunded" value={formatCurrency(totalRefunded)} icon={Wallet} />
         <MetricCard
           label="Last Order"
           value={lastOrderAt ? formatShortDateTime(lastOrderAt).split(" ")[0] ?? "—" : "—"}

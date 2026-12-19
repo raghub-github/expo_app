@@ -77,6 +77,9 @@ export default function OrdersScreen() {
   const { t } = useTranslation();
   const session = useSessionStore((s) => s.session);
   const isOnDuty = useDutyStore((s) => s.isOnDuty);
+  const areaManagerDutyOff = useDutyStore((s) => s.areaManagerDutyOff);
+  const areaManagerDutyOffReason = useDutyStore((s) => s.areaManagerDutyOffReason);
+  const areaManagerDutyOffNote = useDutyStore((s) => s.areaManagerDutyOffNote);
   const homeFocused = useIsFocused();
   const { setDuty, isPending: dutyPending, dutyGoOnBlocked, onboardingReviewBlocksDuty } =
     useDutyToggle();
@@ -856,6 +859,9 @@ export default function OrdersScreen() {
           <View style={styles.offDutyHost} pointerEvents="box-none" onLayout={onMapDockLayout}>
             <OffDutyBanner
               visible
+              areaManagerDutyOff={areaManagerDutyOff}
+              areaManagerDutyOffReason={areaManagerDutyOffReason}
+              areaManagerDutyOffNote={areaManagerDutyOffNote}
               lockReason={
                 onboardingReviewBlocksDuty
                   ? "onboarding_review"

@@ -33,6 +33,7 @@ import {
   adaptVehicleRc,
 } from "./cashfree/adapters.js";
 import { CashfreeError, isRetryableCategory } from "./cashfree/errors.js";
+import { cashfreeGstinMissing, gstinChecksumLookalikes, gstinChecksumValid } from "./gstin.js";
 import {
   createRequest,
   newVerificationId,
@@ -409,7 +410,19 @@ export async function submitPassport(args: SubmitCommonArgs & { fileNumber: stri
 
 export async function submitGstin(args: SubmitCommonArgs & { gstin: string; businessName?: string }): Promise<SubmitOutcome> {
   return runProviderCall("gstin", args, async (vid) => {
-    const call = await cashfree.verifyGstin({ GSTIN: args.gstin, business_name: args.businessName });
+    const requested = String(args.gstin || "").trim().toUpperCase();
+    let call = await cashfree.verifyGstin({ GSTIN: requested, business_name: args.businessName });
+    // Letter I / digit 1 (and O / 0) are easy to mix up. A checksum-invalid
+    // GSTIN that Cashfree cannot find is retried as the checksum-valid lookalike.
+    if (cashfreeGstinMissing(call.responseBody) && !gstinChecksumValid(requested)) {
+      for (const candidate of gstinChecksumLookalikes(requested)) {
+        const retry = await cashfree.verifyGstin({ GSTIN: candidate, business_name: args.businessName });
+        if (!cashfreeGstinMissing(retry.responseBody)) {
+          call = retry;
+          break;
+        }
+      }
+    }
     return adaptGstin(call as never, common("gstin", vid, args));
   });
 }

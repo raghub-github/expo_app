@@ -2,20 +2,52 @@
  * Branded boot splash — mint background with bold Lora wordmark (no launcher icon).
  * Layout mirrors MerchantBootstrapScreen: title + tagline, no divider rule.
  */
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Platform,
   StatusBar as NativeStatusBar,
   StyleSheet,
-  Text,
   useWindowDimensions,
   View,
 } from "react-native";
+import * as Font from "expo-font";
+import { Lora_700Bold } from "@expo-google-fonts/lora";
 import * as SplashScreen from "expo-splash-screen";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { getTextHost } from "@/lib/textHost";
 import { RiderFonts } from "@/src/theme/fonts";
+
+const LORA_BOLD_KEY = "Lora_700Bold";
+
+/** Release Android paints a system sans if the wordmark mounts before this face. */
+function useLoraBoldReady(): boolean {
+  const [ready, setReady] = useState(() => Font.isLoaded(LORA_BOLD_KEY));
+
+  useEffect(() => {
+    if (Font.isLoaded(LORA_BOLD_KEY)) {
+      setReady(true);
+      return;
+    }
+    let cancelled = false;
+    // Don't sit on the blank native splash forever if the face fails to embed.
+    const cap = setTimeout(() => {
+      if (!cancelled) setReady(true);
+    }, 2500);
+    Font.loadAsync({ [LORA_BOLD_KEY]: Lora_700Bold })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setReady(true);
+      });
+    return () => {
+      cancelled = true;
+      clearTimeout(cap);
+    };
+  }, []);
+
+  return ready;
+}
 
 export const RIDER_SPLASH_BG = "#C4E8D1";
 const TITLE = "#0F172A";
@@ -31,16 +63,22 @@ type Props = {
 export function RiderBootstrapScreen({ statusMessage = null, onSplashReady }: Props) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
+  const loraReady = useLoraBoldReady();
+  const Word = getTextHost();
   const splashReadyFiredRef = useRef(false);
   const onSplashReadyRef = useRef(onSplashReady);
   onSplashReadyRef.current = onSplashReady;
 
-  const handleSplashLayout = useCallback(() => {
-    if (splashReadyFiredRef.current) return;
+  const revealSplash = useCallback(() => {
+    if (!loraReady || splashReadyFiredRef.current) return;
     splashReadyFiredRef.current = true;
     SplashScreen.hideAsync().catch(() => {});
     onSplashReadyRef.current?.();
-  }, []);
+  }, [loraReady]);
+
+  useEffect(() => {
+    revealSplash();
+  }, [revealSplash]);
 
   const statusFallback =
     Platform.OS === "android" ? NativeStatusBar.currentHeight ?? 24 : 44;
@@ -52,25 +90,23 @@ export function RiderBootstrapScreen({ statusMessage = null, onSplashReady }: Pr
     <View
       style={[styles.root, { minHeight: height }]}
       accessibilityLabel="GatiMitra Rider loading"
-      onLayout={handleSplashLayout}
+      onLayout={revealSplash}
     >
       <View
         pointerEvents="none"
         style={[styles.statusFill, { height: topBleed, backgroundColor: RIDER_SPLASH_BG }]}
       />
       <View style={styles.copy} pointerEvents="none">
-        <Text
-          style={styles.title}
-          numberOfLines={1}
-          ellipsizeMode="clip"
-          adjustsFontSizeToFit
-          minimumFontScale={0.55}
-        >
-          GatiMitra Rider
-        </Text>
-        <Text style={styles.subtitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
-          Moving India Forward
-        </Text>
+        {loraReady ? (
+          <>
+            <Word style={styles.title} numberOfLines={1} allowFontScaling={false}>
+              GatiMitra Rider
+            </Word>
+            <Word style={styles.subtitle} numberOfLines={1} allowFontScaling={false}>
+              Moving India Forward
+            </Word>
+          </>
+        ) : null}
       </View>
       <ActivityIndicator
         style={[styles.spinner, { bottom: spinnerBottom }]}
@@ -80,8 +116,8 @@ export function RiderBootstrapScreen({ statusMessage = null, onSplashReady }: Pr
       {statusMessage ? (
         <View pointerEvents="none" style={[styles.statusDock, { bottom: spinnerBottom + 36 }]}>
           <View style={styles.statusRow}>
-            <Text style={styles.statusTitle}>{statusMessage}</Text>
-            <Text style={styles.statusSubtitle}>Please wait...</Text>
+            <Word style={styles.statusTitle}>{statusMessage}</Word>
+            <Word style={styles.statusSubtitle}>Please wait...</Word>
           </View>
         </View>
       ) : null}
@@ -112,23 +148,23 @@ const styles = StyleSheet.create({
   title: {
     fontFamily: RiderFonts.loraBold,
     fontSize: 36,
-    fontWeight: "700",
     color: TITLE,
     letterSpacing: 0.15,
     textAlign: "center",
     width: "100%",
     flexShrink: 0,
+    includeFontPadding: false,
   },
   subtitle: {
     fontFamily: RiderFonts.loraBold,
     fontSize: 13,
-    fontWeight: "700",
     lineHeight: 18,
     color: SUBTITLE,
     letterSpacing: 0.9,
     textAlign: "center",
     width: "100%",
     marginTop: 10,
+    includeFontPadding: false,
   },
   spinner: {
     position: "absolute",
@@ -153,9 +189,9 @@ const styles = StyleSheet.create({
     fontFamily: RiderFonts.loraBold,
     color: "#115E59",
     fontSize: 14,
-    fontWeight: "700",
     textAlign: "center",
     letterSpacing: 0.2,
+    includeFontPadding: false,
   },
   statusSubtitle: {
     fontFamily: RiderFonts.loraRegular,

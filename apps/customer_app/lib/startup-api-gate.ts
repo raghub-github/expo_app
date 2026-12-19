@@ -4,13 +4,19 @@
  *
  * Keep the window short — a 25s / 15s queue was a primary cause of 30s+ home loads.
  * Home-critical reads bypass the gate entirely.
+ *
+ * Parallelism scales with network tier so 2G does not open six sockets at once.
  */
+
+import { getAdaptiveDiscoveryPolicy } from "@/lib/networkQuality";
 
 let startupEndsAt = Date.now() + 8_000;
 let inFlight = 0;
 const waiters: Array<() => void> = [];
 
-const MAX_PARALLEL = 6;
+function maxParallel(): number {
+  return getAdaptiveDiscoveryPolicy().startupApiParallel;
+}
 /** A queued request is never held longer than this, even if releases are lost. */
 const MAX_WAIT_MS = 2_500;
 
@@ -46,6 +52,11 @@ const GATE_BYPASS_URL_PARTS = [
 
 export function shouldBypassStartupGate(url: string | undefined): boolean {
   if (!url) return false;
+  const path = url.split("?")[0] ?? url;
+  // Nearby store list must start as soon as a pin exists, on every network tier.
+  if (path === "/v1/merchants" || path.endsWith("/v1/merchants") || path.includes("/v1/stores/nearby")) {
+    return true;
+  }
   return GATE_BYPASS_URL_PARTS.some((part) => url.includes(part));
 }
 
@@ -68,7 +79,7 @@ export async function enterStartupApiGate(requestUrl?: string): Promise<boolean>
   if (shouldBypassStartupGate(requestUrl)) return false;
   if (Date.now() > startupEndsAt) return false;
 
-  if (inFlight >= MAX_PARALLEL) {
+  if (inFlight >= maxParallel()) {
     await new Promise<void>((resolve) => {
       let settled = false;
       const release = () => {

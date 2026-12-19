@@ -11,6 +11,7 @@ const HARD_SPLASH_CEILING_MS = 8_000;
 import {
   canAccessHomeTabs,
   resolveEstablishedRiderHref,
+  isWorkLocationConfirmed,
   resolveOnboardingHref,
   type ServerOnboardingStep,
 } from "@/src/lib/onboarding-routes";
@@ -390,7 +391,7 @@ export function useOnboardingGate() {
     }
     // Server-confirmed only. Local locationSource is a draft until work-location POST succeeds
     // (and hiring allows it) — otherwise riders skip location and reach payment while NOT_HIRING.
-    const workLocationConfirmed = riderStatus?.workLocationConfirmed === true;
+    const workLocationConfirmed = isWorkLocationConfirmed(riderStatus);
     return resolveOnboardingHref(effectiveOnboardingStatus, currentStep, serverStep, {
       vehicleChoice: vehicleChoice || riderStatus?.vehicleChoice || undefined,
       vehicleOnboardingFlow:

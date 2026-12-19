@@ -22,7 +22,7 @@ import {
   MENU_STEPPER_CONTROL_HEIGHT,
 } from "./StoreMenuCartControls";
 import { getBasePrice, getItemDiet, getSellingPrice, isItemSpicy } from "./storeMenuUtils";
-import { formatMenuPortionLabel } from "@/lib/format-menu-portion-label";
+import { formatMenuOptionDisplayName } from "@/lib/format-menu-portion-label";
 import { useMenuItemCartQty } from "@/hooks/useMenuItemCartQty";
 import { isMenuItemImageReady, ensureMenuItemImageWarm } from "@/lib/prefetchMenuItemImages";
 
@@ -72,24 +72,9 @@ export type StoreMenuItemRowProps = {
 const IMAGE_SIZE = 128;
 const ROW_GAP = 12;
 const TAP_MOVE_SLOP = 8;
-const DESCRIPTION_FIRST_LINE_LENGTH = 40;
-const DESCRIPTION_SECOND_LINE_LENGTH = 35;
-/** Left text ends this far before the row’s right edge so image+ADD always fit. */
-const LEFT_RESERVE = IMAGE_SIZE + ROW_GAP;
 
-function formatRowDescription(description?: string | null) {
-  const normalized = description?.replace(/\s+/g, " ").trim() ?? "";
-  if (normalized.length <= DESCRIPTION_FIRST_LINE_LENGTH) return normalized;
-
-  const firstLine = normalized.slice(0, DESCRIPTION_FIRST_LINE_LENGTH).trimEnd();
-  const remaining = normalized.slice(DESCRIPTION_FIRST_LINE_LENGTH).trimStart();
-  const secondLine = remaining
-    .slice(0, DESCRIPTION_SECOND_LINE_LENGTH)
-    .trimEnd();
-  const suffix =
-    remaining.length > DESCRIPTION_SECOND_LINE_LENGTH ? "..." : "";
-
-  return `${firstLine}\n${secondLine}${suffix}`;
+function formatRowDescription(description?: string | null): string {
+  return description?.replace(/\s+/g, " ").trim() ?? "";
 }
 
 export const StoreMenuItemRow = React.memo(function StoreMenuItemRow({
@@ -261,138 +246,139 @@ export const StoreMenuItemRow = React.memo(function StoreMenuItemRow({
   const showRemoteImage = !!imageUri && !imageFailed;
   const diet = getItemDiet(item);
   const spicy = isItemSpicy(item);
-  const displayName = item.name.replace(/\s+/g, " ").trim();
-  const portionLabel = formatMenuPortionLabel(item.sizeValue, item.sizeUnit, item.sizePreset);
-  const descriptionText = formatRowDescription(
-    portionLabel && item.description
-      ? `${item.description} · ${portionLabel}`
-      : item.description || portionLabel
+  const displayName = formatMenuOptionDisplayName(
+    item.name.replace(/\s+/g, " ").trim(),
+    item.sizeValue != null ? String(item.sizeValue) : null,
+    item.sizeUnit,
+    item.sizePreset
   );
+  const descriptionText = formatRowDescription(item.description);
 
   return (
     <View style={[styles.wrap, highlighted && styles.wrapHighlighted]}>
       {/*
-        Absolute right column + reserved left padding.
-        Parent width drives layout — never use windowWidth (FlashList / insets mismatch).
+        Flex row — description wraps only in the left column (never under/through the image).
       */}
       <View style={styles.row}>
-        <Pressable
-          accessibilityRole={onItemPress ? "button" : undefined}
-          accessibilityLabel={onItemPress ? `View ${item.name} details` : undefined}
-          disabled={!onItemPress}
-          delayPressIn={0}
-          unstable_pressDelay={0}
-          onTouchStart={handleItemTouchStart}
-          onTouchMove={handleItemTouchMove}
-          onPress={handleItemPress}
-          style={({ pressed }) => [
-            styles.leftCol,
-            pressed && onItemPress && styles.itemPressed,
-          ]}
-        >
-          <View style={styles.titleRow}>
-            <View style={styles.titleIcons}>
-              <DietIndicator type={diet} />
-              {spicy ? (
-                <View style={styles.spicyBadge} accessibilityLabel="Spicy">
-                  <AppText style={styles.spicyEmoji}>🌶</AppText>
+        <View style={styles.leftCol}>
+          <Pressable
+            accessibilityRole={onItemPress ? "button" : undefined}
+            accessibilityLabel={onItemPress ? `View ${item.name} details` : undefined}
+            disabled={!onItemPress}
+            delayPressIn={0}
+            unstable_pressDelay={0}
+            onTouchStart={handleItemTouchStart}
+            onTouchMove={handleItemTouchMove}
+            onPress={handleItemPress}
+            style={({ pressed }) => [
+              styles.leftPressable,
+              pressed && onItemPress && styles.itemPressed,
+            ]}
+          >
+            <View style={styles.titleRow}>
+              <View style={styles.titleIcons}>
+                <DietIndicator type={diet} />
+                {spicy ? (
+                  <View style={styles.spicyBadge} accessibilityLabel="Spicy">
+                    <AppText style={styles.spicyEmoji}>🌶</AppText>
+                  </View>
+                ) : null}
+              </View>
+              <AppText
+                style={styles.name}
+                numberOfLines={2}
+                ellipsizeMode="tail"
+              >
+                {displayName}
+              </AppText>
+            </View>
+
+            {isHighlyReordered ? (
+              <View style={styles.reorderRow}>
+                <View style={styles.reorderBarTrack}>
+                  <View style={styles.reorderBarFill} />
                 </View>
-              ) : null}
+                <AppText style={styles.reorderText}>Highly reordered</AppText>
+              </View>
+            ) : null}
+
+            {itemOffer?.kind === "bogo" ? (
+              <View style={styles.offerBadgeSlot}>
+                <View style={styles.bogoBadge}>
+                  <AppText style={styles.bogoBadgeText}>{itemOffer.label}</AppText>
+                </View>
+              </View>
+            ) : itemOffer ? (
+              <View style={styles.offerBadgeSlot}>
+                <View style={styles.boostBadge}>
+                  <AppText style={styles.boostBadgeText}>{itemOffer.label}</AppText>
+                </View>
+              </View>
+            ) : catalogDiscountPct != null ? (
+              <View style={styles.offerBadgeSlot}>
+                <View style={styles.discountPctBadge}>
+                  <AppText style={styles.discountPctBadgeText}>{catalogDiscountPct}% OFF</AppText>
+                </View>
+              </View>
+            ) : null}
+
+            <View style={styles.priceBlock}>
+              {showDiscount && strikeAmount != null ? (
+                <View style={styles.priceOfferRow}>
+                  <AppText style={styles.basePriceStrike}>{formatOfferRupee(strikeAmount)}</AppText>
+                  <AppText style={styles.discountPrice}>
+                    {showOfferPrice
+                      ? `Get for ${formatOfferRupee(payableAmount)}`
+                      : formatOfferRupee(payableAmount)}
+                  </AppText>
+                </View>
+              ) : (
+                <AppText style={styles.basePrice}>{formatOfferRupee(sellingPrice)}</AppText>
+              )}
             </View>
-            <AppText
-              style={styles.name}
-              numberOfLines={2}
-              ellipsizeMode="tail"
+
+            {descriptionText ? (
+              <AppText style={styles.desc}>
+                {descriptionText}
+              </AppText>
+            ) : null}
+
+            {showCouponIneligibleNote ? (
+              <AppText style={styles.couponNote}>NOT ELIGIBLE FOR COUPONS</AppText>
+            ) : null}
+          </Pressable>
+
+          {/* Bookmark / share — under description, still inside left column. */}
+          <View style={styles.actionIcons} collapsable={false}>
+            <Pressable
+              style={({ pressed }) => [styles.circleBtnHit, pressed && styles.circleBtnPressed]}
+              hitSlop={10}
+              onPress={handleBookmarkPress}
+              disabled={!onBookmark}
+              accessibilityRole="button"
+              accessibilityLabel={isBookmarked ? "Remove bookmark" : "Bookmark dish"}
             >
-              {displayName}
-            </AppText>
+              <View style={styles.circleBtn} pointerEvents="none">
+                <Ionicons
+                  name={isBookmarked ? "bookmark" : "bookmark-outline"}
+                  size={14}
+                  color={isBookmarked ? StoreTheme.accentMint : "#6B7280"}
+                />
+              </View>
+            </Pressable>
+            <Pressable
+              style={({ pressed }) => [styles.circleBtnHit, pressed && styles.circleBtnPressed]}
+              hitSlop={10}
+              onPress={handleSharePress}
+              disabled={!onShare}
+              accessibilityRole="button"
+              accessibilityLabel="Share dish"
+            >
+              <View style={styles.circleBtn} pointerEvents="none">
+                <Ionicons name="arrow-redo-outline" size={14} color="#6B7280" />
+              </View>
+            </Pressable>
           </View>
-
-          {isHighlyReordered ? (
-            <View style={styles.reorderRow}>
-              <View style={styles.reorderBarTrack}>
-                <View style={styles.reorderBarFill} />
-              </View>
-              <AppText style={styles.reorderText}>Highly reordered</AppText>
-            </View>
-          ) : null}
-
-          {itemOffer?.kind === "bogo" ? (
-            <View style={styles.offerBadgeSlot}>
-              <View style={styles.bogoBadge}>
-                <AppText style={styles.bogoBadgeText}>{itemOffer.label}</AppText>
-              </View>
-            </View>
-          ) : itemOffer ? (
-            <View style={styles.offerBadgeSlot}>
-              <View style={styles.boostBadge}>
-                <AppText style={styles.boostBadgeText}>{itemOffer.label}</AppText>
-              </View>
-            </View>
-          ) : catalogDiscountPct != null ? (
-            <View style={styles.offerBadgeSlot}>
-              <View style={styles.discountPctBadge}>
-                <AppText style={styles.discountPctBadgeText}>{catalogDiscountPct}% OFF</AppText>
-              </View>
-            </View>
-          ) : null}
-
-          <View style={styles.priceBlock}>
-            {showDiscount && strikeAmount != null ? (
-              <View style={styles.priceOfferRow}>
-                <AppText style={styles.basePriceStrike}>{formatOfferRupee(strikeAmount)}</AppText>
-                <AppText style={styles.discountPrice}>
-                  {showOfferPrice
-                    ? `Get for ${formatOfferRupee(payableAmount)}`
-                    : formatOfferRupee(payableAmount)}
-                </AppText>
-              </View>
-            ) : (
-              <AppText style={styles.basePrice}>{formatOfferRupee(sellingPrice)}</AppText>
-            )}
-          </View>
-
-          {descriptionText ? (
-            <AppText style={styles.desc} numberOfLines={2} ellipsizeMode="tail">
-              {descriptionText}
-            </AppText>
-          ) : null}
-
-          {showCouponIneligibleNote ? (
-            <AppText style={styles.couponNote}>NOT ELIGIBLE FOR COUPONS</AppText>
-          ) : null}
-        </Pressable>
-
-        {/* Bookmark / share — left column under description (reference position). */}
-        <View style={styles.actionIcons} collapsable={false}>
-          <Pressable
-            style={({ pressed }) => [styles.circleBtnHit, pressed && styles.circleBtnPressed]}
-            hitSlop={10}
-            onPress={handleBookmarkPress}
-            disabled={!onBookmark}
-            accessibilityRole="button"
-            accessibilityLabel={isBookmarked ? "Remove bookmark" : "Bookmark dish"}
-          >
-            <View style={styles.circleBtn} pointerEvents="none">
-              <Ionicons
-                name={isBookmarked ? "bookmark" : "bookmark-outline"}
-                size={14}
-                color={isBookmarked ? StoreTheme.accentMint : "#6B7280"}
-              />
-            </View>
-          </Pressable>
-          <Pressable
-            style={({ pressed }) => [styles.circleBtnHit, pressed && styles.circleBtnPressed]}
-            hitSlop={10}
-            onPress={handleSharePress}
-            disabled={!onShare}
-            accessibilityRole="button"
-            accessibilityLabel="Share dish"
-          >
-            <View style={styles.circleBtn} pointerEvents="none">
-              <Ionicons name="arrow-redo-outline" size={14} color="#6B7280" />
-            </View>
-          </Pressable>
         </View>
 
         <View style={styles.rightCol} pointerEvents="box-none" collapsable={false}>
@@ -505,13 +491,19 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(19, 114, 67, 0.045)",
   },
   row: {
-    position: "relative",
+    flexDirection: "row",
+    alignItems: "flex-start",
     width: "100%",
+    gap: ROW_GAP,
     minHeight: IMAGE_SIZE + 8 + MENU_STEPPER_CONTROL_HEIGHT,
   },
   leftCol: {
+    flex: 1,
+    minWidth: 0,
+    borderRadius: 12,
+  },
+  leftPressable: {
     width: "100%",
-    paddingRight: LEFT_RESERVE,
     borderRadius: 12,
   },
   imagePressable: {
@@ -664,6 +656,7 @@ const styles = StyleSheet.create({
     color: StoreTheme.textSecondary,
     lineHeight: 19,
     marginTop: 4,
+    flexShrink: 1,
   },
   couponNote: {
     fontSize: 10,
@@ -672,14 +665,13 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
     marginTop: 6,
   },
-  /** Under description — nudged right to sit mid-left like reference. */
+  /** Under description — left column only (never under the dish image). */
   actionIcons: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
     marginTop: 10,
     marginLeft: 8,
-    paddingRight: LEFT_RESERVE,
     alignSelf: "flex-start",
   },
   circleBtnHit: {
@@ -703,10 +695,8 @@ const styles = StyleSheet.create({
     opacity: 0.72,
   },
   rightCol: {
-    position: "absolute",
-    top: 0,
-    right: 0,
     width: IMAGE_SIZE,
+    flexShrink: 0,
     alignItems: "stretch",
     gap: 8,
   },

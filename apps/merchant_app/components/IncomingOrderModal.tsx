@@ -57,11 +57,10 @@ import {
 } from "@/components/order/IncomingDeliveryBanner";
 import { parseMerchantInstructionsList } from "@/lib/merchant-order-instructions";
 import { isPrepaidOrder } from "@/lib/merchant-order-payment";
-import { IncomingOrderCustomizationSheet } from "@/components/order/IncomingOrderCustomizationSheet";
+import { OrderItemDetailsSheet } from "@/components/order/OrderItemDetailsSheet";
 import { FormattedOrderId } from "@/components/order/FormattedOrderId";
 import { formatPartnerIncomingCustomerLabel } from "@/components/order/orderFormatters";
 import { AnimatedPlacedTime } from "@/components/order/AnimatedPlacedTime";
-import { lineItemHasKitchenDetails } from "@/lib/merchant-order-food-item-display";
 import { GatiMitraMerchant, H_PADDING, CARD_RADIUS, HEADER_HEIGHT } from "@/constants/theme";
 import { merchantIncomingBillPartsFromOrder } from "@/lib/resolveMerchantOrderTotal";
 import { requestMerchantDashboardStatsRefresh } from "@/lib/merchantDashboardStatsBus";
@@ -521,11 +520,11 @@ function compactAddress(raw: string): string {
   return out.join(", ");
 }
 
-function openCustomizationSheet(
+function openItemDetailsSheet(
   item: LineItem,
   setItem: (item: LineItem | null) => void
 ) {
-  if (lineItemHasKitchenDetails(item)) setItem(item);
+  setItem(item);
 }
 
 /**
@@ -1784,10 +1783,11 @@ export default function IncomingOrderModal() {
                               orderVeg={order.vegNonVeg}
                               showPrice
                               showQuantityColumn
+                              portionBelowName
                               showExpandChevron
                               dense
-                              onItemNamePress={() => openCustomizationSheet(item, setCustomizationItem)}
-                              onRowPress={() => openCustomizationSheet(item, setCustomizationItem)}
+                              onItemNamePress={() => openItemDetailsSheet(item, setCustomizationItem)}
+                              onRowPress={() => openItemDetailsSheet(item, setCustomizationItem)}
                             />
                           </View>
                         ))}
@@ -1909,13 +1909,12 @@ export default function IncomingOrderModal() {
             paid={orderIsPaid}
             orderVeg={order.vegNonVeg}
             onClose={() => setAllItemsOpen(false)}
-            onItemPress={(item) => openCustomizationSheet(item, setCustomizationItem)}
+            onItemPress={(item) => openItemDetailsSheet(item, setCustomizationItem)}
           />
 
-          <IncomingOrderCustomizationSheet
+          <OrderItemDetailsSheet
             visible={customizationItem != null}
-            item={customizationItem}
-            orderVeg={order.vegNonVeg}
+            lineItem={customizationItem}
             onClose={() => setCustomizationItem(null)}
           />
 

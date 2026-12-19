@@ -776,6 +776,10 @@ export async function patchCategoryOutOfStock(
 }
 
 export type MenuItemDetail = MenuItemRow & {
+  /** Resolved parent (or sole) category name for this item. */
+  category_name?: string | null;
+  /** Resolved subcategory name when item is under a child category. */
+  subcategory_name?: string | null;
   short_name: string | null;
   spice_level: string | null;
   cuisine_type: string | null;

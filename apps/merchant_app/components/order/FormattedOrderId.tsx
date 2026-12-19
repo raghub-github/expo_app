@@ -1,5 +1,5 @@
 import { AppText as Text } from "@/components/AppText";
-import { View, StyleSheet, Platform } from "react-native";
+import { View, StyleSheet } from "react-native";
 import { formatOrderIdDisplay } from "@/components/order/orderFormatters";
 
 type Props = {
@@ -12,10 +12,11 @@ type Props = {
   showHash?: boolean;
 };
 
-const LAST4_SIZES_MD = [14, 15, 16, 17];
-const LAST4_SIZES_LG = [18, 19, 20, 21];
+/** Last 4 always larger than prefix, and grow left → right. */
+const LAST4_SIZES_MD = [18, 20, 22, 25];
+const LAST4_SIZES_LG = [22, 24, 27, 30];
 
-/** Partner Site `FormattedOrderId` — prefix dark + orange last 4 digits. */
+/** Bold order id with letter-spacing; orange last 4 grow in size. */
 export function FormattedOrderId({
   formattedOrderId,
   fallbackCoreId,
@@ -26,6 +27,7 @@ export function FormattedOrderId({
   const display = formatOrderIdDisplay(formattedOrderId, fallbackCoreId, fallbackFoodId);
   const isLg = size === "lg";
   const last4Sizes = isLg ? LAST4_SIZES_LG : LAST4_SIZES_MD;
+  const prefixStyle = isLg ? styles.prefixLg : styles.prefixMd;
 
   if (display.length > 4) {
     const prefix = display.slice(0, -4);
@@ -33,21 +35,34 @@ export function FormattedOrderId({
     return (
       <View style={[styles.row, isLg ? styles.rowLg : styles.rowMd]}>
         {showHash ? (
-          <Text style={[styles.hash, isLg ? styles.prefixLg : styles.prefixMd]}>#</Text>
+          <Text bold variant="sans" style={[styles.hash, prefixStyle]}>
+            #
+          </Text>
         ) : null}
-        <Text style={[styles.prefix, isLg ? styles.prefixLg : styles.prefixMd]}>{prefix}</Text>
+        <Text bold variant="sans" style={[styles.prefix, prefixStyle]}>
+          {prefix}
+        </Text>
         <View style={styles.last4Row}>
-          {last4.split("").map((digit, idx) => (
-            <Text
-              key={`${digit}-${idx}`}
-              style={[
-                styles.last4Digit,
-                { fontSize: last4Sizes[idx] ?? last4Sizes[last4Sizes.length - 1] },
-              ]}
-            >
-              {digit}
-            </Text>
-          ))}
+          {last4.split("").map((digit, idx) => {
+            const fontSize = last4Sizes[idx] ?? last4Sizes[last4Sizes.length - 1]!;
+            return (
+              <Text
+                key={`${digit}-${idx}`}
+                bold
+                variant="sans"
+                style={[
+                  styles.last4Digit,
+                  {
+                    fontSize,
+                    lineHeight: fontSize + 2,
+                    marginLeft: idx === 0 ? 4 : 2,
+                  },
+                ]}
+              >
+                {digit}
+              </Text>
+            );
+          })}
         </View>
       </View>
     );
@@ -57,14 +72,16 @@ export function FormattedOrderId({
   return (
     <View style={styles.row}>
       {showHash && display ? (
-        <Text style={[styles.hash, isLg ? styles.prefixLg : styles.prefixMd]}>#</Text>
+        <Text bold variant="sans" style={[styles.hash, prefixStyle]}>
+          #
+        </Text>
       ) : null}
-      <Text style={[styles.fallback, isLg ? styles.prefixLg : styles.prefixMd]}>{fallback}</Text>
+      <Text bold variant="sans" style={[styles.fallback, prefixStyle]}>
+        {fallback}
+      </Text>
     </View>
   );
 }
-
-const mono = Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" });
 
 const styles = StyleSheet.create({
   row: {
@@ -73,34 +90,29 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     flexWrap: "wrap",
   },
-  rowLg: { gap: 1 },
-  rowMd: { gap: 0 },
+  rowLg: { gap: 2 },
+  rowMd: { gap: 1 },
   hash: {
-    fontWeight: "800",
     color: "#111827",
-    fontFamily: mono,
+    letterSpacing: 1.4,
+    marginRight: 3,
   },
   prefix: {
-    fontWeight: "800",
     color: "#111827",
-    fontFamily: mono,
-    letterSpacing: 0.3,
+    letterSpacing: 1.4,
   },
-  prefixLg: { fontSize: 20, lineHeight: 24 },
-  prefixMd: { fontSize: 17, lineHeight: 21 },
+  prefixLg: { fontSize: 18, lineHeight: 26 },
+  prefixMd: { fontSize: 15, lineHeight: 22 },
   last4Row: {
     flexDirection: "row",
     alignItems: "baseline",
   },
   last4Digit: {
-    fontWeight: "800",
     color: "#EA580C",
-    fontFamily: mono,
-    letterSpacing: 0.2,
+    letterSpacing: 1,
   },
   fallback: {
-    fontWeight: "800",
     color: "#111827",
-    fontFamily: mono,
+    letterSpacing: 1.4,
   },
 });

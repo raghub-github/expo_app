@@ -96,7 +96,9 @@ function validateDocNumber(docKind: EvDocKind, raw: string): string | null {
       }
       return null;
     case "gstin":
-      if (n.length !== 15) return "Enter a valid 15-character GSTIN.";
+      if (!/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/i.test(n.replace(/\s+/g, ""))) {
+        return "Enter a valid 15-character GSTIN.";
+      }
       return null;
     case "bank_account":
       if (!/^\d{6,20}$/.test(n.replace(/\s+/g, ""))) {
@@ -198,7 +200,7 @@ export function ElectronicVerifyPanel(props: {
   if (verified || !EV_SUPPORTED_KINDS.has(docKind)) return null;
 
   const needsName = !numberOnly && docKind === "pan";
-  const optionalName = docKind === "gstin" || docKind === "bank_account" || docKind === "aadhaar";
+  const optionalName = docKind === "bank_account" || docKind === "aadhaar";
   const needsDob = docKind === "driving_licence" || docKind === "aadhaar";
   const needsIfsc = docKind === "bank_account";
 
@@ -237,13 +239,16 @@ export function ElectronicVerifyPanel(props: {
     setOutcome(null);
     try {
       const n = form.number.trim();
-      const body: Record<string, unknown> = { subjectType, subjectId, docKind };
+      const body: Record<string, unknown> = {
+        subjectType,
+        subjectId: Number(subjectId),
+        docKind,
+      };
       if (docKind === "pan") {
         body.pan = n.toUpperCase();
         if (!numberOnly && form.name.trim()) body.name = form.name.trim();
       } else if (docKind === "gstin") {
-        body.gstin = n.toUpperCase();
-        body.businessName = form.name.trim() || undefined;
+        body.gstin = n.toUpperCase().replace(/\s+/g, "");
       } else if (docKind === "bank_account") {
         body.bankAccount = n.replace(/\D/g, "");
         body.ifsc = form.ifsc.trim().toUpperCase();
@@ -269,7 +274,8 @@ export function ElectronicVerifyPanel(props: {
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok || !d?.success) {
-        setOutcome({ state: "error", message: String(d?.error ?? `HTTP ${res.status}`) });
+        const detail = d?.detail ? ` ${String(d.detail)}` : "";
+        setOutcome({ state: "error", message: `${String(d?.error ?? `HTTP ${res.status}`)}${detail}`.trim() });
         return;
       }
       const o = (d.outcome ?? {}) as {
@@ -314,7 +320,24 @@ export function ElectronicVerifyPanel(props: {
           message: o.status_reason || "DigiLocker link was not returned.",
         });
       } else if (o.kind === "auto") {
-        setOutcome({ state: "rejected", reason: o.status_reason || o.status || "rejected" });
+        const data = o.verified_data ?? {};
+        const legalName = String(data.legal_name_of_business ?? data.trade_name_of_business ?? "").trim();
+        if (docKind === "gstin" && o.status === "manual_review" && legalName) {
+          setOutcome({ state: "verified", data });
+          onVerified?.(data, {
+            numberUsed: n.toUpperCase(),
+            ifscUsed: null,
+            verificationId: o.verification_id ?? null,
+            providerReference: o.provider_reference ?? null,
+            confidence: typeof o.confidence === "number" ? o.confidence : null,
+          });
+          setOpen(false);
+          return;
+        }
+        setOutcome({
+          state: "rejected",
+          reason: o.status_reason || (o.status && o.status !== "rejected" ? o.status : "GST details were not returned"),
+        });
       } else {
         setOutcome({ state: "error", message: o.detail || o.reason || "Provider unavailable." });
       }
@@ -437,6 +460,8 @@ export function ElectronicVerifyPanel(props: {
                     ? "Same as Cashfree Try Vehicle RC: enter Vehicle RC Number, then verify."
                   : docKind === "aadhaar"
                     ? "Enter 12-digit Aadhaar + date of birth. If a card photo is uploaded, Cashfree reads it; otherwise a DigiLocker link is generated for the rider."
+                  : docKind === "gstin"
+                    ? "Enter the 15-character GSTIN, then verify. Legal name and address come back from the GST check."
                   : numberOnly
                     ? "Enter the document number, then run verification."
                     : "Enter the document number first. Verification runs only after a valid number is provided."}
@@ -452,11 +477,7 @@ export function ElectronicVerifyPanel(props: {
                 {optionalName
                   ? input(
                       "name",
-                      docKind === "gstin"
-                        ? "Business name (optional)"
-                        : docKind === "aadhaar"
-                          ? "Name as on Aadhaar (optional)"
-                          : "Holder name (optional)",
+                      docKind === "aadhaar" ? "Name as on Aadhaar (optional)" : "Holder name (optional)",
                       "",
                     )
                   : null}

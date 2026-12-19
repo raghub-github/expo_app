@@ -347,6 +347,7 @@ function LiveOrderCardDefault({
             index={idx + 1}
             orderVeg={order.vegNonVeg}
             showQuantityColumn
+            portionBelowName
             onItemNamePress={() => onItemPress(item)}
             onRowPress={onViewDetail}
             showPrice
@@ -420,7 +421,6 @@ const styles = StyleSheet.create({
     padding: 16,
     borderWidth: 1,
     borderColor: GatiMitraMerchant.border,
-    ...GatiMitraMerchant.shadowSm,
   },
   cardHeaderRow: {
     flexDirection: "row",

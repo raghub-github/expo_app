@@ -45,7 +45,8 @@ export default function DigilockerReturnPage() {
       /* ignore */
     }
 
-    if (returnTo) {
+    const openedAsPopup = Boolean(window.opener && !window.opener.closed);
+    if (returnTo && !openedAsPopup) {
       window.setTimeout(() => {
         try {
           window.location.replace(returnTo);
@@ -61,7 +62,7 @@ export default function DigilockerReturnPage() {
       } catch {
         /* ignore */
       }
-    }, returnTo ? 1500 : 800);
+    }, openedAsPopup ? 100 : returnTo ? 1500 : 800);
     return () => window.clearTimeout(t);
   }, []);
 

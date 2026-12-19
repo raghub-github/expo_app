@@ -71,7 +71,6 @@ export function buildRiderDigilockerReturnHtml(opts?: {
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <meta http-equiv="refresh" content="0;url=${safeDeep}"/>
   <title>${safeTitle}</title>
   <style>
     body { font-family: system-ui, sans-serif; margin: 0; min-height: 100vh; display: flex;
@@ -91,8 +90,19 @@ export function buildRiderDigilockerReturnHtml(opts?: {
     <a href="${safeDeep}">Back to Rider app</a>
   </div>
   <script>
-    try { window.location.replace(${safeDeepJs}); } catch (e) {}
-    setTimeout(function () { try { window.close(); } catch (e) {} }, 1200);
+    (function () {
+      var payload = { type: "gatimitra-digilocker-return" };
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(payload, "*");
+          try { window.opener.focus(); } catch (e) {}
+          window.close();
+          return;
+        }
+      } catch (e) {}
+      try { window.location.replace(${safeDeepJs}); } catch (e) {}
+      setTimeout(function () { try { window.close(); } catch (e) {} }, 600);
+    })();
   </script>
 </body>
 </html>`;

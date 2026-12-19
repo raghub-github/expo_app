@@ -227,6 +227,7 @@ export async function middleware(request: NextRequest) {
       "/api/auth",
       "/api/health",
       "/api/onboarding",
+      "/dashboard/digilocker-return",
     ];
     const isPublicRoute = publicRoutes.some((route) => pathname.startsWith(route));
 

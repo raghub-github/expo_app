@@ -242,7 +242,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingTop: 12,
     paddingBottom: 12,
-    ...GatiMitraMerchant.shadowSm,
   },
   pressed: { opacity: 0.92 },
   topRow: {

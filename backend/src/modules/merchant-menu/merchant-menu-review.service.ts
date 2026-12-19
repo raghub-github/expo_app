@@ -693,6 +693,7 @@ export async function approveReviewRequest(
   const storeIdNum = Number(r.store_id);
   let menuItemId = r.menu_item_id != null ? Number(r.menu_item_id) : null;
 
+
   try {
     await sql.begin(async (trx) => {
       if (r.request_type === "EDIT" && menuItemId != null) {

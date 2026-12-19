@@ -204,6 +204,8 @@ export function RightSidebar({
     cleanPathname.startsWith("/dashboard/orders");
   const [areaManagerType, setAreaManagerType] =
     useState<AreaManagerTypeFilter | null>(null);
+  const [amPortal, setAmPortal] = useState<{ merchant: boolean; rider: boolean } | null>(null);
+  const [amIsSuperAdmin, setAmIsSuperAdmin] = useState<boolean | null>(null);
   const [pendingMenuRequestsCount, setPendingMenuRequestsCount] = useState<number>(0);
   const [storeMenuReviewPendingCount, setStoreMenuReviewPendingCount] = useState<number>(0);
   const [resubmittedDocsCount, setResubmittedDocsCount] = useState<number>(0);
@@ -254,20 +256,26 @@ export function RightSidebar({
   }, [cleanPathname, refreshPendingOnboardingCount]);
 
   useEffect(() => {
-    if (!isAreaManagerDashboard) return;
+    const onRiderDashboard = cleanPathname.startsWith("/dashboard/riders");
+    if (!isAreaManagerDashboard && !onRiderDashboard) return;
     let cancelled = false;
     fetch("/api/area-manager/me")
       .then((r) => r.json())
       .then((body) => {
         if (cancelled || !body?.success) return;
+        setAmIsSuperAdmin(!!body?.data?.isSuperAdmin);
         const t = body?.data?.managerType;
         if (t === "MERCHANT" || t === "RIDER") setAreaManagerType(t);
+        setAmPortal({
+          merchant: !!body?.data?.canMerchant,
+          rider: !!body?.data?.canRider,
+        });
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [isAreaManagerDashboard]);
+  }, [isAreaManagerDashboard, cleanPathname]);
 
   const refreshReviewQueueSummary = useCallback(() => {
     const storeMatch = cleanPathname.match(/^\/dashboard\/merchants\/stores\/(\d+)/);
@@ -353,18 +361,36 @@ export function RightSidebar({
     refreshResubmittedDocsCount,
   ]);
 
+  const effectiveAmSidebarType = useMemo((): AreaManagerTypeFilter | null => {
+    if (!isAreaManagerDashboard) return null;
+    const both =
+      isSuperAdmin || (!!amPortal?.merchant && !!amPortal?.rider);
+    if (both) {
+      if (
+        cleanPathname.startsWith("/dashboard/area-managers/riders") ||
+        searchParams.get("amView") === "rider"
+      ) {
+        return "RIDER";
+      }
+      return "MERCHANT";
+    }
+    if (amPortal?.rider && !amPortal?.merchant) return "RIDER";
+    if (amPortal?.merchant && !amPortal?.rider) return "MERCHANT";
+    if (isSuperAdmin) return "MERCHANT";
+    return areaManagerType;
+  }, [isAreaManagerDashboard, isSuperAdmin, cleanPathname, searchParams, areaManagerType, amPortal]);
+
   const currentSubRoutes = useMemo((): DashboardSubRoute[] => {
     let filtered = rawSubRoutes;
 
-    // Filter Area Manager routes
+    // Filter Area Manager routes by the signed-in manager, or by the header toggle for super admin.
     if (isAreaManagerDashboard && rawSubRoutes.length) {
-      if (areaManagerType !== null) {
-        filtered = rawSubRoutes.filter((r) => {
-          const allowed = r.areaManagerType;
-          if (!allowed || allowed === "BOTH") return true;
-          return allowed === areaManagerType;
-        });
-      }
+      filtered = rawSubRoutes.filter((r) => {
+        const allowed = r.areaManagerType;
+        if (!allowed || allowed === "BOTH") return true;
+        if (effectiveAmSidebarType == null) return false;
+        return allowed === effectiveAmSidebarType;
+      });
     }
 
     // Filter Order dashboard routes based on permissions
@@ -377,8 +403,15 @@ export function RightSidebar({
       });
     }
 
+    if (
+      amIsSuperAdmin === false &&
+      cleanPathname.startsWith("/dashboard/riders")
+    ) {
+      filtered = filtered.filter((route) => route.href !== "/dashboard/riders/pending-onboarding");
+    }
+
     return filtered;
-  }, [isAreaManagerDashboard, isOrderDashboard, rawSubRoutes, areaManagerType, hasDashboardAccess, isSuperAdmin]);
+  }, [isAreaManagerDashboard, isOrderDashboard, rawSubRoutes, effectiveAmSidebarType, hasDashboardAccess, isSuperAdmin, amIsSuperAdmin, cleanPathname]);
 
   // Check if we're in a specific dashboard (not on home)
   const isInSpecificDashboard = Boolean(currentDashboard && cleanPathname !== "/dashboard");
@@ -1041,14 +1074,22 @@ export function RightSidebar({
                     : showRouteBadge
                       ? `${route.name} (${routeBadgeCount} pending)`
                       : route.name;
+                  const bothPortals = isSuperAdmin || (!!amPortal?.merchant && !!amPortal?.rider);
+                  const riderContext =
+                    cleanPathname.startsWith("/dashboard/area-managers/riders") ||
+                    searchParams.get("amView") === "rider";
+                  const linkHref =
+                    bothPortals && riderContext && route.href === "/dashboard/area-managers"
+                      ? "/dashboard/area-managers?amView=rider"
+                      : route.href;
                   return (
                     <Link
                       key={route.href}
-                      href={appendMerchantPortal(appendRiderSearch(route.href))}
+                      href={appendMerchantPortal(appendRiderSearch(linkHref))}
                       prefetch={false}
                       scroll={false}
                       onPointerDown={(event) => {
-                        const href = appendMerchantPortal(appendRiderSearch(route.href));
+                        const href = appendMerchantPortal(appendRiderSearch(linkHref));
                         pushSidebarHref(event, href);
                       }}
                       onClick={(event) => {
@@ -1057,7 +1098,7 @@ export function RightSidebar({
                         event.preventDefault();
                       }}
                       onMouseEnter={() => {
-                        const href = appendMerchantPortal(appendRiderSearch(route.href));
+                        const href = appendMerchantPortal(appendRiderSearch(linkHref));
                         prefetchDashboardSection(getQueryClient(), href);
                       }}
                       className={`group relative cursor-pointer rounded-[10px] transition-colors duration-200 ${
@@ -1131,10 +1172,7 @@ export function RightSidebar({
                 return (
                   <>
                     {currentSubRoutes.map((route) => linkEl(route))}
-                    {isAreaManagerDashboard &&
-                      (areaManagerType === "MERCHANT" ||
-                        areaManagerType === null ||
-                        isSuperAdmin) && (
+                    {isAreaManagerDashboard && effectiveAmSidebarType === "MERCHANT" && (
                       <div className={isOpen ? "mt-2 min-w-0" : "mt-1"}>
                         <OnboardingFailedSummarySidebar collapsed={!isOpen} />
                       </div>

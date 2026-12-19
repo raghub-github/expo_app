@@ -374,6 +374,17 @@ export default function FoodMerchantsScreen() {
       }),
     [locationSource, listingCoords, addresses, activeLocation]
   );
+  /** Layout follows the live pin immediately, without waiting for listing debounce. */
+  const layoutAnchorCoords = useMemo(
+    () =>
+      resolveMerchantListingCoords({
+        locationSource,
+        listingCoords: coords,
+        addresses,
+        activeLocation,
+      }),
+    [locationSource, coords, addresses, activeLocation]
+  );
 
   const { data: weather } = useLocationWeather({
     lat: merchantsAnchorCoords?.latitude,
@@ -409,7 +420,7 @@ export default function FoodMerchantsScreen() {
     discoveryCrazyDealsImageUrl,
     discoveryFreePackagingImageUrl,
     discoveryCtaTiles,
-  } = useFoodHomeLayout(address, merchantsAnchorCoords);
+  } = useFoodHomeLayout(address, layoutAnchorCoords);
 
   const resolvedFoodHomeLayoutKey =
     foodHomeLayoutKeyRaw ??

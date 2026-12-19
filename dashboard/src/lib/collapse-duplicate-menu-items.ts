@@ -4,12 +4,21 @@ import { itemNameMatchKey } from "@/lib/menu-xlsx-import";
 type SqlLike = postgres.Sql | postgres.TransactionSql;
 
 /**
- * Soft-delete extra live items that share a canonical name (e.g. "Chowmein Roll" / "Chowmein Rolls").
+ * Schema changes belong in migrations (0656), not on the menu request path.
+ * Kept as a no-op so existing callers do not issue CREATE/DROP INDEX.
+ */
+export function ensureMenuItemNameUniquePerCategory(_sql: SqlLike): Promise<void> {
+  return Promise.resolve();
+}
+
+/**
+ * Soft-delete extra live items that share a canonical name in the same category
+ * (e.g. "Chowmein Roll" / "Chowmein Rolls"). The same name in another category is kept.
  * Keeps the oldest row (lowest id) in each group.
  */
 export async function collapseDuplicateMenuItems(sql: SqlLike, storeId: number): Promise<number> {
-  const rows = await sql<{ id: number; item_name: string }[]>`
-    SELECT id, item_name
+  const rows = await sql<{ id: number; item_name: string; category_id: number | null }[]>`
+    SELECT id, item_name, category_id
     FROM merchant_menu_items
     WHERE store_id = ${storeId}
       AND COALESCE(is_deleted, FALSE) = FALSE
@@ -18,8 +27,9 @@ export async function collapseDuplicateMenuItems(sql: SqlLike, storeId: number):
   const extras: number[] = [];
   const keepByKey = new Map<string, number>();
   for (const row of rows) {
-    const key = itemNameMatchKey(String(row.item_name ?? ""));
-    if (!key) continue;
+    const nameKey = itemNameMatchKey(String(row.item_name ?? ""));
+    if (!nameKey) continue;
+    const key = `${row.category_id ?? 0}::${nameKey}`;
     if (!keepByKey.has(key)) {
       keepByKey.set(key, Number(row.id));
     } else {

@@ -8,7 +8,7 @@ import { getDb } from "@/lib/db/client";
 import { areaManagers } from "@/lib/db/schema";
 import { eq, and } from "drizzle-orm";
 import { resolveSystemUserForSupabaseAuth } from "@/lib/auth/user-mapping";
-import { isSuperAdmin } from "@/lib/permissions/engine";
+import { isSuperAdmin, getUserAccessPoints } from "@/lib/permissions/engine";
 import type { NextRequest } from "next/server";
 import { getAuthenticatedApiUser, authFailureResponse } from "@/lib/auth/api-session";
 import { getAuthUserSafe } from "@/lib/auth/resolve-supabase-user";
@@ -60,6 +60,22 @@ export function getManagerTypeFromRole(primaryRole: string): ManagerType | null 
   if (primaryRole === "AREA_MANAGER_MERCHANT") return "MERCHANT";
   if (primaryRole === "AREA_MANAGER_RIDER") return "RIDER";
   return null;
+}
+
+/** Which area-manager portals this user may open. Super admin always gets both. */
+export async function getAreaManagerPortalAccess(
+  resolved: ResolvedAreaManager
+): Promise<{ merchant: boolean; rider: boolean }> {
+  if (resolved.isSuperAdmin) return { merchant: true, rider: true };
+  const points = await getUserAccessPoints(resolved.systemUserId, "AREA_MANAGER");
+  const groups = new Set(points.filter((p) => p.isActive).map((p) => p.accessPointGroup));
+  let merchant = groups.has("AREA_MANAGER_MERCHANT") || resolved.managerType === "MERCHANT";
+  let rider = groups.has("AREA_MANAGER_RIDER") || resolved.managerType === "RIDER";
+  if (!merchant && !rider) {
+    merchant = resolved.managerType !== "RIDER";
+    rider = resolved.managerType === "RIDER";
+  }
+  return { merchant, rider };
 }
 
 function isSuperAdminRole(primaryRole: string | null | undefined): boolean {

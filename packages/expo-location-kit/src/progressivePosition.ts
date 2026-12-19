@@ -15,8 +15,12 @@ const DEFAULTS = {
   settleMs: 1_200,
   /** Hard ceiling on GPS use — never hold the radio for minutes indoors. */
   budgetMs: 6_500,
-  /** OS last-known window — instant paint, never labeled as a live GPS fix. */
-  lastKnownMaxAgeMs: 120_000,
+  /**
+   * OS last-known window. A fix from earlier in the day is still the right
+   * neighbourhood often enough to paint and fetch nearby stores immediately.
+   * Live GPS corrects it if the user has moved.
+   */
+  lastKnownMaxAgeMs: 6 * 60 * 60_000,
 } as const;
 
 /** Per-accuracy one-shot ceilings — Android can hang forever without these. */
@@ -151,7 +155,7 @@ export function acquireProgressivePosition(
 
   budgetTimer = setTimeout(finish, budgetMs);
 
-  void withTimeout(Location.getLastKnownPositionAsync({ maxAge: lastKnownMaxAgeMs }), 250)
+  void withTimeout(Location.getLastKnownPositionAsync({ maxAge: lastKnownMaxAgeMs }), 500)
     .then((loc) => consider(loc, "last-known"))
     .catch(() => {
       // no cached fix — the live sources below cover it

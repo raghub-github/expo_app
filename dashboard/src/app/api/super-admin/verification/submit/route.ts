@@ -21,9 +21,11 @@ export const runtime = "nodejs";
  * audit trail, exactly like an automatic submission.
  */
 
+const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/i;
+
 const base = {
   subjectType: z.enum(["rider", "merchant_store", "rider_document", "merchant_document"]),
-  subjectId: z.number().int().positive(),
+  subjectId: z.coerce.number().int().positive(),
 };
 
 const schema = z.discriminatedUnion("docKind", [
@@ -33,7 +35,12 @@ const schema = z.discriminatedUnion("docKind", [
     pan: z.string().regex(/^[A-Z]{5}[0-9]{4}[A-Z]$/i),
     name: z.string().max(100).optional(),
   }),
-  z.object({ ...base, docKind: z.literal("gstin"), gstin: z.string().min(15).max(15), businessName: z.string().max(120).optional() }),
+  z.object({
+    ...base,
+    docKind: z.literal("gstin"),
+    gstin: z.string().trim().toUpperCase().regex(GSTIN_RE),
+    businessName: z.string().max(120).optional(),
+  }),
   z.object({ ...base, docKind: z.literal("bank_account"), bankAccount: z.string().regex(/^\d{6,20}$/), ifsc: z.string().regex(/^[A-Za-z]{4}0[A-Za-z0-9]{6}$/), name: z.string().max(100).optional() }),
   z.object({ ...base, docKind: z.literal("driving_licence"), dlNumber: z.string().min(6).max(24), dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }),
   z.object({ ...base, docKind: z.literal("vehicle_rc"), vehicleNumber: z.string().min(4).max(16) }),
@@ -96,7 +103,7 @@ function toBackendCall(d: z.infer<typeof schema>): { path: string; payload: Reco
 }
 
 export async function POST(req: NextRequest) {
-  const gate = await requireSuperAdminApi();
+  const gate = await requireSuperAdminApi(req);
   if (!gate.ok) return gate.response;
 
   let body: unknown;
@@ -126,9 +133,10 @@ export async function POST(req: NextRequest) {
     );
   }
   if (res.status < 200 || res.status >= 300) {
+    const backendError = String(b.error ?? b.message ?? `Backend HTTP ${res.status}`);
     return NextResponse.json(
-      { success: false, error: String(b.error ?? `Backend HTTP ${res.status}`), detail: b.reason ?? null },
-      { status: 502 },
+      { success: false, error: backendError, detail: b.reason ?? b.detail ?? null },
+      { status: res.status >= 400 && res.status < 500 ? res.status : 502 },
     );
   }
 

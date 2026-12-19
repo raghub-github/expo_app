@@ -198,6 +198,11 @@ export async function PATCH(
         }
       }
     }
+    for (const key of ["pan_document_metadata", "gst_document_metadata"] as const) {
+      if (body[key] !== undefined && body[key] && typeof body[key] === "object") {
+        updates[key] = body[key];
+      }
+    }
     for (const key of DOC_DATE_KEYS) {
       if (body[key] !== undefined) {
         const v = body[key];
@@ -319,6 +324,13 @@ export async function PATCH(
           if (meta.auto_verification) {
             const { auto_verification: _drop, ...rest } = meta;
             updates[metadataKey] = rest;
+          }
+        }
+        if (prefix === "gst") {
+          const summary = asRecord(existing?.extracted_data_summary);
+          if (summary.gstin) {
+            const { gstin: _gstin, ...rest } = summary;
+            updates.extracted_data_summary = rest;
           }
         }
         return;

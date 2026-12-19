@@ -452,6 +452,7 @@ export function OrderPanel({
       </div>
 
       <OrderItemDetailModal
+        storeId={order.merchant_store_id}
         open={selectedItem != null}
         onClose={() => setSelectedItem(null)}
         item={selectedItem}

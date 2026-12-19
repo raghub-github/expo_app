@@ -12,8 +12,24 @@ import {
   listMerchantStores,
 } from "@/lib/db/operations/merchant-stores";
 import { getSystemUserEmailsByIds } from "@/lib/db/operations/users";
+import { getSql } from "@/lib/db/client";
 
 export const runtime = "nodejs";
+
+/** Admin home must list every matching child store, not only the newest page. */
+async function listAllChildStores(
+  filters: Omit<Parameters<typeof listMerchantStores>[0], "limit" | "cursor">
+) {
+  const items: Awaited<ReturnType<typeof listMerchantStores>>["items"] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 50; page++) {
+    const result = await listMerchantStores({ ...filters, limit: 100, cursor });
+    items.push(...result.items);
+    if (!result.nextCursor) break;
+    cursor = result.nextCursor;
+  }
+  return items;
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -58,48 +74,99 @@ export async function GET(request: NextRequest) {
     else if (statusFilter === "rejected") approval_status = "REJECTED";
     else if (statusFilter === "drafted") draftedOnly = true;
 
-    const [growth, verificationTrend, listResult] = await Promise.all([
+    const listFilters = {
+      areaManagerId,
+      filter: "child" as const,
+      storeType,
+      createdFrom: fromDate,
+      createdTo: toDate,
+      approval_status,
+      draftedOnly,
+    };
+    const [growth, verificationTrend, storesPage] = await Promise.all([
       getMerchantGrowthTrend(areaManagerId, trendRange),
       getVerificationTrend(areaManagerId, trendRange),
-      listMerchantStores({
-        areaManagerId,
-        limit: 8,
-        filter: "child",
-        storeType,
-        createdFrom: fromDate,
-        createdTo: toDate,
-        approval_status,
-        draftedOnly,
-      }),
+      listAllChildStores(listFilters),
     ]);
 
     const approvedByIds = [
-      ...new Set(listResult.items.map((s) => s.approved_by).filter((id): id is number => id != null)),
+      ...new Set(
+        storesPage
+          .map((s) => (s.approved_by != null ? Number(s.approved_by) : NaN))
+          .filter((id) => Number.isFinite(id) && id > 0)
+      ),
     ];
     const verifiedByEmails = await getSystemUserEmailsByIds(approvedByIds);
+
+    // Older approvals may not have merchant_stores.approved_by. Use the last agent who verified a step.
+    const missingVerifierStoreIds = storesPage
+      .filter(
+        (s) =>
+          (s.approval_status || "").toUpperCase() === "APPROVED" &&
+          (s.approved_by == null || !verifiedByEmails.get(Number(s.approved_by)))
+      )
+      .map((s) => Number(s.id))
+      .filter((id) => Number.isFinite(id) && id > 0);
+    const stepVerifierByStore = new Map<number, number>();
+    if (missingVerifierStoreIds.length > 0) {
+      try {
+        const sql = getSql();
+        const rows = await sql<{ store_id: number; verified_by: number }[]>`
+          SELECT DISTINCT ON (store_id) store_id, verified_by
+          FROM store_verification_steps
+          WHERE store_id IN ${sql(missingVerifierStoreIds)}
+            AND verified_by IS NOT NULL
+          ORDER BY store_id, verified_at DESC NULLS LAST
+        `;
+        for (const row of Array.isArray(rows) ? rows : []) {
+          const storeId = Number(row.store_id);
+          const verifiedBy = Number(row.verified_by);
+          if (Number.isFinite(storeId) && Number.isFinite(verifiedBy) && verifiedBy > 0) {
+            stepVerifierByStore.set(storeId, verifiedBy);
+          }
+        }
+        const extraIds = [...new Set(stepVerifierByStore.values())].filter((id) => !verifiedByEmails.has(id));
+        if (extraIds.length > 0) {
+          const extraEmails = await getSystemUserEmailsByIds(extraIds);
+          for (const [id, email] of extraEmails) verifiedByEmails.set(id, email);
+        }
+      } catch (e) {
+        console.warn("[admin-overview] verification step verifier lookup failed", e);
+      }
+    }
 
     return NextResponse.json({
       success: true,
       growth,
       verificationTrend,
-      stores: listResult.items.map((s) => ({
-        type: "child" as const,
-        id: s.id,
-        store_id: s.store_id,
-        parent_id: s.parent_id,
-        name: s.store_display_name || s.store_name,
-        city: s.city,
-        state: s.state ?? null,
-        approval_status: s.approval_status,
-        store_type: s.store_type ?? null,
-        onboarding_step: s.current_onboarding_step,
-        onboarding_completed: s.onboarding_completed,
-        store_email: s.store_email ?? null,
-        store_phones: s.store_phones ?? null,
-        created_at: s.created_at ? new Date(s.created_at).toISOString() : null,
-        verified_by_email: s.approved_by != null ? verifiedByEmails.get(s.approved_by) ?? null : null,
-      })),
-      totalListed: listResult.items.length,
+      stores: storesPage.map((s) => {
+        const approved = (s.approval_status || "").toUpperCase() === "APPROVED";
+        const verifierId =
+          approved && s.approved_by != null
+            ? Number(s.approved_by)
+            : approved
+              ? stepVerifierByStore.get(Number(s.id)) ?? null
+              : null;
+        const email = verifierId != null ? verifiedByEmails.get(verifierId)?.trim() || null : null;
+        return {
+          type: "child" as const,
+          id: s.id,
+          store_id: s.store_id,
+          parent_id: s.parent_id,
+          name: s.store_display_name || s.store_name,
+          city: s.city,
+          state: s.state ?? null,
+          approval_status: s.approval_status,
+          store_type: s.store_type ?? null,
+          onboarding_step: s.current_onboarding_step,
+          onboarding_completed: s.onboarding_completed,
+          store_email: s.store_email ?? null,
+          store_phones: s.store_phones ?? null,
+          created_at: s.created_at ? new Date(s.created_at).toISOString() : null,
+          verified_by_email: email,
+        };
+      }),
+      totalListed: storesPage.length,
     });
   } catch (e) {
     console.error("[GET /api/merchant/stores/admin-overview]", e);

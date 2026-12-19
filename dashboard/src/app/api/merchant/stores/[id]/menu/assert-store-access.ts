@@ -29,7 +29,6 @@ export async function assertStoreAccess(
     const mapped = await resolveSystemUserForSupabaseAuth(auth.user.id, undefined);
     email = (mapped?.email ?? "").trim();
   }
-  if (!email) return { ok: false as const, status: 401, error: "Not authenticated" };
 
   const access = await getMerchantAccess(auth.user.id, email);
   if (!access) return { ok: false as const, status: 403, error: "Merchant dashboard access required" };

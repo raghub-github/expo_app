@@ -84,7 +84,7 @@ export default function Footer() {
   const socials = [
     { icon: <Facebook size={16} />, href: "https://www.facebook.com/pratapsons10", label: "Facebook" },
     { icon: <Linkedin size={16} />, href: "https://www.linkedin.com/in/pratapandsons/", label: "LinkedIn" },
-    { icon: <Instagram size={16} />, href: "https://www.instagram.com/gatimitra_on_demand/", label: "Instagram" },
+    { icon: <Instagram size={16} />, href: "https://www.instagram.com/thegatimitra/", label: "Instagram" },
     { icon: <Youtube size={16} />, href: "https://youtube.com/@gatimitrano1?si=RpBFq5tmSjVnOHH3", label: "YouTube" },
     { icon: <Twitter size={16} />, href: "https://twitter.com/gatimitra", label: "Twitter" },
   ];

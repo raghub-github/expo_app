@@ -11,7 +11,6 @@ import { useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { useLocationStore } from "@/store/locationStore";
 import { useStoreStatusStore } from "@/store/storeStatusStore";
-import { useDebouncedCoords } from "@/hooks/useDebouncedCoords";
 import { useAddresses, useActiveLocation } from "@/hooks/useAddresses";
 import { resolveMerchantListingCoords } from "@/lib/resolveMerchantListingCoords";
 import { filterAndSortMerchants } from "@/lib/merchantListing";
@@ -48,10 +47,10 @@ export function useTopStoresNearYou() {
   const coords = useLocationStore((s) => s.coords);
   const locationSource = useLocationStore((s) => s.locationSource);
   const statusMap = useStoreStatusStore((s) => s.statusMap);
-  const debouncedCoords = useDebouncedCoords(coords);
   const { data: addresses = [] } = useAddresses();
   const { data: activeLocation } = useActiveLocation();
-  const listingCoords = locationSource === "selected" ? coords : debouncedCoords;
+  // Follow the pin immediately so the Home rail/grid layout matches this location.
+  const listingCoords = coords;
   const servicePin = useMemo(
     () =>
       resolveMerchantListingCoords({

@@ -7,7 +7,7 @@ import { MessageSquare, MapPin, X, ExternalLink } from 'lucide-react';
 const WHATSAPP_CHANNEL_URL = 'https://whatsapp.com/channel/0029VbBydzu3mFY8rdcgfc1U';
 const TELEGRAM_URL = 'https://t.me/gatimitra';
 /** Same official Instagram the rider app links to. */
-const INSTAGRAM_URL = 'https://www.instagram.com/gatimitra_on_demand/';
+const INSTAGRAM_URL = 'https://www.instagram.com/thegatimitra/';
 
 export default function FloatingActions({ onTrackClick }) {
   const [isGroupsOpen, setIsGroupsOpen] = useState(false);
@@ -166,7 +166,7 @@ export default function FloatingActions({ onTrackClick }) {
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="font-semibold text-sm text-white">Instagram</p>
-                      <p className="text-[11px] text-slate-400 truncate">@gatimitra_on_demand</p>
+                      <p className="text-[11px] text-slate-400 truncate">@thegatimitra</p>
                     </div>
                     <ExternalLink className="w-3.5 h-3.5 text-slate-500 flex-shrink-0" />
                   </a>

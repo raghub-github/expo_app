@@ -485,6 +485,78 @@ export const DASHBOARD_DEFINITIONS: Record<
       },
     ],
   },
+  TRANSACTION: {
+    label: "Transactions",
+    description: "Open the Transactions page. Sub-access controls which payment statuses this user can see.",
+    accessPoints: [
+      {
+        group: "TRANSACTION_VIEW_PAID",
+        label: "Successful",
+        description: "See successful / paid transactions",
+        allowedActions: ["VIEW"],
+      },
+      {
+        group: "TRANSACTION_VIEW_FAILED",
+        label: "Failed",
+        description: "See failed transactions",
+        allowedActions: ["VIEW"],
+      },
+      {
+        group: "TRANSACTION_VIEW_REFUNDED",
+        label: "Refunded",
+        description: "See refunded transactions",
+        allowedActions: ["VIEW"],
+      },
+      {
+        group: "TRANSACTION_VIEW_REFUND_PENDING",
+        label: "Refund pending",
+        description: "See transactions whose refund is still pending",
+        allowedActions: ["VIEW"],
+      },
+      {
+        group: "TRANSACTION_VIEW_REFUND_FAILED",
+        label: "Refund failed",
+        description: "See transactions whose refund failed",
+        allowedActions: ["VIEW"],
+      },
+      {
+        group: "TRANSACTION_VIEW_PENDING",
+        label: "Pending",
+        description: "See pending transactions",
+        allowedActions: ["VIEW"],
+      },
+      {
+        group: "TRANSACTION_VIEW_CREATED",
+        label: "Created",
+        description: "See created transactions that are not paid yet",
+        allowedActions: ["VIEW"],
+      },
+      {
+        group: "TRANSACTION_VIEW_CANCELLED",
+        label: "Cancelled",
+        description: "See cancelled transactions",
+        allowedActions: ["VIEW"],
+      },
+      {
+        group: "TRANSACTION_VIEW_CAPTURED_UNFINALIZED",
+        label: "Captured unfinalized",
+        description: "See captured payments that are not finalized yet",
+        allowedActions: ["VIEW"],
+      },
+      {
+        group: "TRANSACTION_VIEW_RECONCILIATION",
+        label: "Reconciliation required",
+        description: "See transactions that need reconciliation",
+        allowedActions: ["VIEW"],
+      },
+      {
+        group: "TRANSACTION_VIEW_UNKNOWN",
+        label: "Unknown",
+        description: "See transactions whose status could not be classified",
+        allowedActions: ["VIEW"],
+      },
+    ],
+  },
   SYSTEM: {
     label: "System Dashboard",
     description: "System configuration and settings",
@@ -535,6 +607,17 @@ export function DashboardAccessSelector({
     } else {
       // Add dashboard
       onDashboardsChange([...selectedDashboards, dashboardType]);
+      // Transactions starts with every status visible; admin can uncheck any status.
+      if (dashboardType === "TRANSACTION") {
+        const current = selectedAccessPoints.TRANSACTION || [];
+        if (current.length === 0) {
+          onAccessPointsChange(
+            "TRANSACTION",
+            (DASHBOARD_DEFINITIONS.TRANSACTION.accessPoints ?? []).map((point) => point.group)
+          );
+        }
+        setExpandedDashboards((prev) => new Set(prev).add("TRANSACTION"));
+      }
       // Analytics requires an explicit Own vs Overall scope (default Own).
       if (dashboardType === "ANALYTICS") {
         const current = selectedAccessPoints.ANALYTICS || [];
@@ -702,6 +785,11 @@ export function DashboardAccessSelector({
                     {dashboardType === "ANALYTICS" && (
                       <p className="mb-1 text-[11px] text-slate-500">
                         Pick one scope: Own Record or Overall User Record (mutually exclusive).
+                      </p>
+                    )}
+                    {dashboardType === "TRANSACTION" && (
+                      <p className="mb-1 text-[11px] text-slate-500">
+                        Choose which payment statuses this user can see on the Transactions page.
                       </p>
                     )}
                     {config.accessPoints.map((accessPoint) => {

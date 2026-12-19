@@ -60,7 +60,6 @@ export function useOnboardingFeeConfig() {
     },
     enabled: Boolean(session?.accessToken),
     staleTime: 5 * 60_000,
-    placeholderData: FALLBACK,
   });
 }
 

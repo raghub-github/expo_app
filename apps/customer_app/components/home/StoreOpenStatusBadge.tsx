@@ -1,7 +1,11 @@
 import { View, StyleSheet } from "react-native";
 import { AppText } from "@/components/AppText";
 import { buildStoreOpenStatusLabel, formatOpenStatusTagText } from "@/lib/storeOpenStatusLabel";
-import { toTimestamp } from "@/lib/storeScheduleUi";
+import {
+  CLOSING_SOON_WINDOW_MS,
+  OPEN_SOON_WINDOW_MS,
+  toTimestamp,
+} from "@/lib/storeScheduleUi";
 import { useScheduleTick } from "@/hooks/useScheduleTick";
 
 type Props = {
@@ -21,8 +25,17 @@ export function StoreOpenStatusBadge({
   nextCloseAt,
   compact = false,
 }: Props) {
-  const needsTick = toTimestamp(nextOpenAt) != null || toTimestamp(nextCloseAt) != null;
-  const now = useScheduleTick(needsTick);
+  const openTs = toTimestamp(nextOpenAt);
+  const closeTs = toTimestamp(nextCloseAt);
+  const needsTick = openTs != null || closeTs != null;
+  // Live 1s only inside opens/closes-soon windows — otherwise minute tick.
+  const needsLive =
+    needsTick &&
+    ((!isOpen && openTs != null && openTs - Date.now() <= OPEN_SOON_WINDOW_MS) ||
+      (isOpen && closeTs != null && closeTs - Date.now() <= CLOSING_SOON_WINDOW_MS));
+  const coarseNow = useScheduleTick(needsTick && !needsLive);
+  const liveNow = useScheduleTick(needsLive, { live: true });
+  const now = needsLive ? liveNow : coarseNow;
 
   const openStatus = buildStoreOpenStatusLabel({
     isOpen,

@@ -3,8 +3,8 @@ import { withTimeout } from "./coords";
 import type { DeviceLocationReadiness, LocationPermissionStatus } from "./types";
 
 const READINESS_TTL_MS = 5_000;
-const PERM_CHECK_MS = 300;
-const SERVICES_CHECK_MS = 400;
+const PERM_CHECK_MS = 800;
+const SERVICES_CHECK_MS = 800;
 let readinessCache: { at: number; value: DeviceLocationReadiness } | null = null;
 
 function mapPermissionStatus(status: string): LocationPermissionStatus {

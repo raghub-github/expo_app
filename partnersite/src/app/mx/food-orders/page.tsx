@@ -83,6 +83,7 @@ import {
 } from '@/lib/merchantOrderFoodActions';
 import { OrderPanel } from '@/components/orders/OrderPanel';
 import { MerchantOrderItemsList } from '@/components/orders/MerchantOrderItemsList';
+import { OrderItemDetailModal, type OrderLineItem } from '@/components/orders/OrderItemDetailModal';
 import { MerchantOrderBillSummary } from '@/components/orders/MerchantOrderBillSummary';
 import { resolveMerchantInstructionsForDisplay, formatMerchantInstructionsForCard } from '@/lib/merchant-order-instructions';
 import { resolveMerchantCtm } from '@/lib/merchant-order-ctm';
@@ -3280,6 +3281,7 @@ function OrderDetailMobile({
   onPrintBill?: () => void;
 }) {
   const status = order.order_status || 'CREATED';
+  const [selectedItem, setSelectedItem] = useState<OrderLineItem | null>(null);
   const showPastRidersLog = usePastRidersEligibility(order.id, !!onOpenRidersLog);
   const statusColor =
     status === 'CREATED' || status === 'NEW'
@@ -3480,6 +3482,12 @@ function OrderDetailMobile({
             maxItems={ORDER_ITEMS_PREVIEW_MAX}
             compact
             showQuantityColumn
+            onItemClick={(item) => setSelectedItem(item)}
+          />
+          <OrderItemDetailModal
+            open={selectedItem != null}
+            onClose={() => setSelectedItem(null)}
+            item={selectedItem}
           />
           {moreItemsCount > 0 && onOpenAllItems ? (
             <button

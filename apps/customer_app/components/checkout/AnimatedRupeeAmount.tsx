@@ -28,6 +28,7 @@ type Props = {
   style?: StyleProp<TextStyle>;
   bold?: boolean;
   numberOfLines?: number;
+  maxFontSizeMultiplier?: number;
   /** Shown when `value` is null — defaults to an em dash. */
   fallback?: string;
 };
@@ -38,11 +39,17 @@ function AnimatedRupeeAmountInner({
   style,
   bold,
   numberOfLines,
+  maxFontSizeMultiplier,
   fallback = "—",
 }: Props) {
   const animated = useAnimatedCount(value ?? 0, 260, ready);
   return (
-    <CheckoutText style={style} bold={bold} numberOfLines={numberOfLines}>
+    <CheckoutText
+      style={style}
+      bold={bold}
+      numberOfLines={numberOfLines}
+      maxFontSizeMultiplier={maxFontSizeMultiplier}
+    >
       {value != null ? `₹${animated.toFixed(2)}` : fallback}
     </CheckoutText>
   );

@@ -3,40 +3,29 @@
  * Log a field edit during verification (body: { step: number, field_key: string, old_value?: string | null, new_value?: string | null }).
  */
 import { NextRequest, NextResponse } from "next/server";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { hasDashboardAccessByAuth, isSuperAdmin } from "@/lib/permissions/engine";
-import { resolveMerchantListAreaManagerId } from "@/lib/merchants/resolve-merchant-list-scope";
-import { getSystemUserByEmail } from "@/lib/auth/user-mapping";
-import { getMerchantStoreById } from "@/lib/db/operations/merchant-stores";
+import { authenticateMerchantStoreForId } from "@/lib/merchant-store-route-auth";
+import { resolveSystemUserForSupabaseAuth } from "@/lib/auth/user-mapping";
 import { insertStoreVerificationStepEdit } from "@/lib/db/operations/store-verification-steps";
 
 export const runtime = "nodejs";
 
-async function allowStoreAccess(storeId: number) {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user }, error } = await supabase.auth.getUser();
-  if (error || !user?.email) {
-    return { allowed: false as const, status: 401, error: "Not authenticated" };
+async function allowStoreAccess(request: NextRequest, storeId: number) {
+  const access = await authenticateMerchantStoreForId(request, storeId);
+  if (!access.ok) {
+    const body = (await access.response.clone().json().catch(() => null)) as { error?: string } | null;
+    return {
+      allowed: false as const,
+      status: access.response.status,
+      error: body?.error || "Not authenticated",
+    };
   }
-  const allowed =
-    (await isSuperAdmin(user.id, user.email)) ||
-    (await hasDashboardAccessByAuth(user.id, user.email, "MERCHANT"));
-  if (!allowed) {
-    return { allowed: false as const, status: 403, error: "Merchant dashboard access required" };
-  }
-  const areaManagerId = await resolveMerchantListAreaManagerId({
-      supabaseAuthId: user.id,
-      email: user.email,
-    });
-  const store = await getMerchantStoreById(storeId, areaManagerId);
-  if (!store) {
-    return { allowed: false as const, status: 404, error: "Store not found" };
-  }
-  const systemUser = await getSystemUserByEmail(user.email);
+  const email = access.user.email?.trim() || "";
+  const systemUser = await resolveSystemUserForSupabaseAuth(access.user.id, email || undefined);
   return {
     allowed: true as const,
     systemUserId: systemUser?.id ?? null,
-    systemUserName: systemUser?.full_name?.trim() || user.email,  };
+    systemUserName: systemUser?.full_name?.trim() || email || "agent",
+  };
 }
 
 export async function POST(
@@ -52,7 +41,7 @@ export async function POST(
         { status: 400 }
       );
     }
-    const access = await allowStoreAccess(storeId);
+    const access = await allowStoreAccess(request, storeId);
     if (!access.allowed) {
       return NextResponse.json(
         { success: false, error: access.error },

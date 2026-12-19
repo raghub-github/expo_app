@@ -63,8 +63,8 @@ export {
 };
 export type { LocationPermissionStatus, DeviceLocationReadiness };
 
-/** Mapbox reverse-geocode budget — keep under the 5–7s fresh-address SLA. */
-const GEOCODE_MS = 3_500;
+/** Precise-address budget. The header paints earlier via a provisional label. */
+const GEOCODE_MS = 5_000;
 const STORAGE_KEY = "@gatimitra/last_selected_location_v1";
 /** Survives cold start — "Device location not enabled" sheet must not reopen on every entry. */
 const LOCATION_SHEET_DISMISS_KEY = "@gatimitra/cx_location_enable_sheet_dismissed_v1";
@@ -110,9 +110,16 @@ type PersistedSelectedLocation = {
   savedAt: number;
 };
 
-async function geocodeOrFallback(longitude: number, latitude: number): Promise<ReverseGeocodeResult> {
+async function geocodeOrFallback(
+  longitude: number,
+  latitude: number,
+  onProvisional?: (result: ReverseGeocodeResult) => void
+): Promise<ReverseGeocodeResult> {
   try {
-    const result = await withTimeout(reverseGeocode(longitude, latitude), GEOCODE_MS);
+    const result = await withTimeout(
+      reverseGeocode(longitude, latitude, onProvisional ? { onProvisional } : undefined),
+      GEOCODE_MS
+    );
     logLocation("reverse-geocode", {
       latitude,
       longitude,
@@ -168,6 +175,20 @@ let addressCommitSeq = 0;
 
 /** Where the visible address was resolved. The label only describes coords near this. */
 let addressAnchor: { latitude: number; longitude: number } | null = null;
+
+/**
+ * One reverse-geocode in flight. Sharper GPS fixes inside this radius must not cancel
+ * it — that restart loop was what left the header on "Detecting address…".
+ */
+const GEOCODE_COALESCE_M = 80;
+let geocodeFlight: { token: number; latitude: number; longitude: number } | null = null;
+let geocodeFollowUp: {
+  latitude: number;
+  longitude: number;
+  accuracy?: number | null;
+  timestampMs?: number;
+  source?: PersistedDeviceLocation["source"];
+} | null = null;
 
 /** Dev-only performance metrics: app-action → each location milestone (section 26). */
 type LocationMetric =
@@ -256,6 +277,11 @@ export function noteAddressResolvedAt(point: { latitude: number; longitude: numb
   addressAnchor = { latitude: point.latitude, longitude: point.longitude };
 }
 
+/** Where the visible address was resolved. Null for a selected delivery address. */
+export function getAddressAnchor(): { latitude: number; longitude: number } | null {
+  return addressAnchor;
+}
+
 /**
  * Resolve the address for a device coordinate and apply it, unless a newer coordinate or
  * an explicit pick has superseded it. Retries once. When it still fails, a label from a
@@ -281,81 +307,142 @@ export function resolveDeviceAddress(point: {
     return;
   }
 
+  // A lookup for this spot is already running. Restarting it on every sharper GPS
+  // sample was cancelling the address that was about to land, so the header stayed
+  // on "Detecting address…" for the whole satellite lock.
+  if (
+    geocodeFlight &&
+    cur.locationSource !== "selected" &&
+    metresBetween(geocodeFlight.latitude, geocodeFlight.longitude, point.latitude, point.longitude) <
+      GEOCODE_COALESCE_M
+  ) {
+    geocodeFollowUp = point;
+    return;
+  }
+
   const token = ++addressCommitSeq;
+  geocodeFlight = { token, latitude: point.latitude, longitude: point.longitude };
   const startedAt = Date.now();
   startupLaunchLog("REVERSE_GEOCODE_START", { blocksHome: false });
   const superseded = () =>
     token !== addressCommitSeq || useLocationStore.getState().locationSource === "selected";
 
-  void (async () => {
-    let address = await geocodeOrFallback(point.longitude, point.latitude);
-    if (superseded()) return;
-    if (isPlaceholderAddress(address)) {
-      await new Promise((resolve) => setTimeout(resolve, GEOCODE_RETRY_MS));
-      if (superseded()) return;
-      address = await geocodeOrFallback(point.longitude, point.latitude);
-      if (superseded()) return;
-    }
-    logMetric("reverse_geocode_ms", Date.now() - startedAt);
-
-    if (isPlaceholderAddress(address)) {
-      const visible = useLocationStore.getState().address;
-      const visibleStillTrue =
-        !isPlaceholderAddress(visible) && distanceFromAddressAnchorM(point) < LABEL_STILL_NEARBY_M;
-      useLocationStore.setState({
-        address: visibleStillTrue ? visible : namedPlaceholder("Current location"),
-        refining: false,
-      });
-      return;
-    }
-
+  const paint = (address: ReverseGeocodeResult, phase: "provisional" | "final") => {
+    if (superseded() || isPlaceholderAddress(address)) return;
     const visible = useLocationStore.getState().address;
-    // Never let a weak approximate street overwrite a better nearby label (header thrash).
     if (
       address.approximate &&
       !isPlaceholderAddress(visible) &&
       !visible?.approximate &&
       distanceFromAddressAnchorM(point) < LABEL_STILL_NEARBY_M
     ) {
-      logLocation("reverse-geocode-kept-better-nearby", {
-        latitude: point.latitude,
-        longitude: point.longitude,
-        keptPrimary: visible?.primary,
-        rejectedPrimary: address.primary,
-        rejectedDistanceM: address.distanceM,
-      });
-      addressAnchor = { latitude: point.latitude, longitude: point.longitude };
-      useLocationStore.setState({ refining: false, detectingTimedOut: false });
+      if (phase === "final") {
+        useLocationStore.setState({ refining: false, detectingTimedOut: false });
+      }
+      return;
+    }
+    addressAnchor = { latitude: point.latitude, longitude: point.longitude };
+    useLocationStore.setState({
+      address,
+      refining: phase === "provisional",
+      detectingTimedOut: false,
+    });
+    if (phase === "provisional") {
       startupLaunchLog("HOME_LOCATION_VISIBLE", {
-        reason: "kept_better_nearby",
+        reason: "reverse_geocode_provisional",
         durationMs: Date.now() - startedAt,
         blocksHome: false,
       });
-      return;
     }
+  };
 
-    addressAnchor = { latitude: point.latitude, longitude: point.longitude };
-    useLocationStore.setState({ address, refining: false, detectingTimedOut: false });
-    startupLaunchLog("REVERSE_GEOCODE_DONE", {
-      durationMs: Date.now() - startedAt,
-      hasPrimary: Boolean(address.primary),
-      approximate: Boolean(address.approximate),
-      blocksHome: false,
-    });
-    startupLaunchLog("HOME_LOCATION_VISIBLE", {
-      reason: "reverse_geocode",
-      durationMs: Date.now() - startedAt,
-      blocksHome: false,
-    });
-    saveLastKnownLocation({
-      lat: point.latitude,
-      lon: point.longitude,
-      accuracy: point.accuracy ?? useLocationStore.getState().coordsAccuracy,
-      updatedAt: point.timestampMs ?? Date.now(),
-      source: point.source ?? "accurate",
-      // Do not persist approximate as last-known — next cold start would show the wrong street.
-      address: address.approximate ? null : address,
-    });
+  void (async () => {
+    try {
+      let address = await geocodeOrFallback(point.longitude, point.latitude, (provisional) =>
+        paint(provisional, "provisional")
+      );
+      if (superseded()) return;
+      if (isPlaceholderAddress(address)) {
+        await new Promise((resolve) => setTimeout(resolve, GEOCODE_RETRY_MS));
+        if (superseded()) return;
+        address = await geocodeOrFallback(point.longitude, point.latitude, (provisional) =>
+          paint(provisional, "provisional")
+        );
+        if (superseded()) return;
+      }
+      logMetric("reverse_geocode_ms", Date.now() - startedAt);
+
+      if (isPlaceholderAddress(address)) {
+        const visible = useLocationStore.getState().address;
+        const visibleStillTrue =
+          !isPlaceholderAddress(visible) && distanceFromAddressAnchorM(point) < LABEL_STILL_NEARBY_M;
+        useLocationStore.setState({
+          address: visibleStillTrue ? visible : namedPlaceholder("Current location"),
+          refining: false,
+        });
+        return;
+      }
+
+      const visible = useLocationStore.getState().address;
+      if (
+        address.approximate &&
+        !isPlaceholderAddress(visible) &&
+        !visible?.approximate &&
+        distanceFromAddressAnchorM(point) < LABEL_STILL_NEARBY_M
+      ) {
+        logLocation("reverse-geocode-kept-better-nearby", {
+          latitude: point.latitude,
+          longitude: point.longitude,
+          keptPrimary: visible?.primary,
+          rejectedPrimary: address.primary,
+          rejectedDistanceM: address.distanceM,
+        });
+        addressAnchor = { latitude: point.latitude, longitude: point.longitude };
+        useLocationStore.setState({ refining: false, detectingTimedOut: false });
+        startupLaunchLog("HOME_LOCATION_VISIBLE", {
+          reason: "kept_better_nearby",
+          durationMs: Date.now() - startedAt,
+          blocksHome: false,
+        });
+        return;
+      }
+
+      addressAnchor = { latitude: point.latitude, longitude: point.longitude };
+      useLocationStore.setState({ address, refining: false, detectingTimedOut: false });
+      startupLaunchLog("REVERSE_GEOCODE_DONE", {
+        durationMs: Date.now() - startedAt,
+        hasPrimary: Boolean(address.primary),
+        approximate: Boolean(address.approximate),
+        blocksHome: false,
+      });
+      startupLaunchLog("HOME_LOCATION_VISIBLE", {
+        reason: "reverse_geocode",
+        durationMs: Date.now() - startedAt,
+        blocksHome: false,
+      });
+      saveLastKnownLocation({
+        lat: point.latitude,
+        lon: point.longitude,
+        accuracy: point.accuracy ?? useLocationStore.getState().coordsAccuracy,
+        updatedAt: point.timestampMs ?? Date.now(),
+        source: point.source ?? "accurate",
+        // Keep even a coarse label so the next open paints a place immediately.
+        // approximate stays set, so the next session still re-resolves with Mapbox.
+        address,
+      });
+    } finally {
+      if (geocodeFlight?.token === token) geocodeFlight = null;
+      const follow = geocodeFollowUp;
+      geocodeFollowUp = null;
+      if (!follow || superseded()) return;
+      if (
+        metresBetween(point.latitude, point.longitude, follow.latitude, follow.longitude) <
+        ADDRESS_VALID_M
+      ) {
+        return;
+      }
+      resolveDeviceAddress(follow);
+    }
   })();
 }
 
@@ -392,6 +479,29 @@ export function setGpsSavedMatch(match: GpsSavedMatch | null): void {
  * known, so listings react at once. The address follows asynchronously, and only when the
  * user has actually moved away from where the current label was resolved.
  */
+/** Start the nearby store list as soon as a pin exists, without waiting for the address. */
+function prefetchNearbyStores(lat: number, lng: number): void {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  try {
+    const { queryClient } = require("@/lib/queryClient") as typeof import("@/lib/queryClient");
+    const { prefetchMerchantsList } =
+      require("@/lib/merchantsListCache") as typeof import("@/lib/merchantsListCache");
+    const { useDietaryPreferenceStore } =
+      require("@/store/dietaryPreferenceStore") as typeof import("@/store/dietaryPreferenceStore");
+    const vegOnly = useDietaryPreferenceStore.getState().vegOnly === true;
+    void prefetchMerchantsList(queryClient, lat, lng, vegOnly, "FOOD").catch(() => {});
+    void prefetchMerchantsList(queryClient, lat, lng, false, "GROCERY").catch(() => {});
+    const { prefetchFoodHomeLayout } =
+      require("@/lib/foodHomeLayoutCache") as typeof import("@/lib/foodHomeLayoutCache");
+    const address = useLocationStore.getState().address;
+    void prefetchFoodHomeLayout(queryClient, address, { latitude: lat, longitude: lng }).catch(
+      () => {}
+    );
+  } catch {
+    // Listing prefetch must never block a location commit.
+  }
+}
+
 function commitDeviceFix(fix: DeviceFix): void {
   const prev = useLocationStore.getState();
   const wasSelected = prev.locationSource === "selected";
@@ -408,12 +518,14 @@ function commitDeviceFix(fix: DeviceFix): void {
   if (!matchStillHolds) gpsSavedMatch = null;
 
   const labelIsReal = !wasSelected && !isPlaceholderAddress(prev.address);
+  // A coarse on-device label is good enough to show, but not good enough to stop refining.
+  const labelIsExact = labelIsReal && prev.address?.approximate !== true;
   // Same object when the pin holds: zustand subscribers and coordinate-keyed queries see
   // no change, and only the accuracy and age below are updated.
   const heldPin = !wasSelected && prev.coords && pinStillHolds(prev.coords, fix) ? prev.coords : null;
   const needsGeocode = matchStillHolds
     ? false
-    : !labelIsReal || (heldPin == null && distanceFromAddressAnchorM(fix) >= ADDRESS_VALID_M);
+    : !labelIsExact || (heldPin == null && distanceFromAddressAnchorM(fix) >= ADDRESS_VALID_M);
 
   useLocationStore.setState({
     coords: heldPin ?? { latitude: fix.latitude, longitude: fix.longitude },
@@ -437,18 +549,20 @@ function commitDeviceFix(fix: DeviceFix): void {
         : namedPlaceholder(DETECTING_ADDRESS),
   });
 
-  // Persist the label only when it really describes this point, so the next cold start
-  // cannot paint (or seed the geocode cache with) an address from somewhere else.
+  // Keep the last real label on disk while a refine runs, so a relaunch still paints
+  // a place instead of "Detecting address…". A moved pin with no label stores none.
   saveLastKnownLocation({
     lat: fix.latitude,
     lon: fix.longitude,
     accuracy: fix.accuracy,
     updatedAt: fix.timestampMs,
     source: fix.source,
-    address: needsGeocode ? null : prev.address,
+    address: labelIsReal ? prev.address : null,
   });
 
   if (needsGeocode) resolveDeviceAddress(fix);
+  const pin = useLocationStore.getState().coords;
+  if (pin) prefetchNearbyStores(pin.latitude, pin.longitude);
 }
 
 /** Accuracy good enough that a fix under 2 minutes old needs no new GPS session (metres). */
@@ -510,6 +624,7 @@ type DeviceAcquisition = {
   force: boolean;
 };
 
+let hydrateInflight: Promise<void> | null = null;
 let activeAcquisition: DeviceAcquisition | null = null;
 let lastAcquisition: DeviceAcquisition | null = null;
 
@@ -867,7 +982,9 @@ export const useLocationStore = create<LocationState>((set, get) => ({
   detectingTimedOut: false,
 
   hydrate: async () => {
-    const persistDismissed = await readLocationSheetPersistDismissed();
+    if (hydrateInflight) return hydrateInflight;
+    hydrateInflight = (async () => {
+    const persistDismissedPromise = readLocationSheetPersistDismissed();
     const already = get();
     if (
       already.locationHydrated &&
@@ -875,6 +992,8 @@ export const useLocationStore = create<LocationState>((set, get) => ({
       !isPlaceholderAddress(already.address)
     ) {
       AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+      prefetchNearbyStores(already.coords.latitude, already.coords.longitude);
+      const persistDismissed = await persistDismissedPromise;
       if (persistDismissed && !already.locationSheetDismissedSession) {
         set({ locationSheetDismissedSession: true });
       }
@@ -887,9 +1006,40 @@ export const useLocationStore = create<LocationState>((set, get) => ({
     let cached: PersistedDeviceLocation | null = peekLastKnownLocation();
     if (!cached) {
       try {
-        cached = await loadLastKnownLocation();
+        cached = await Promise.race([
+          loadLastKnownLocation(),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 350)),
+        ]);
       } catch {
         cached = null;
+      }
+      if (!cached) {
+        // Do not hold GPS or the store list behind a slow disk read.
+        set({ locationHydrated: true });
+        void loadLastKnownLocation()
+          .then((late) => {
+            if (!late) return;
+            const next = get();
+            if (next.locationSource === "selected" || next.coords) return;
+            if (late.address) {
+              seedReverseGeocodeCache(late.lon, late.lat, late.address);
+              if (!addressAnchor && !isPlaceholderAddress(late.address)) {
+                addressAnchor = { latitude: late.lat, longitude: late.lon };
+              }
+            }
+            set({
+              coords: { latitude: late.lat, longitude: late.lon },
+              address: late.address,
+              coordsAccuracy: late.accuracy,
+              coordsUpdatedAt: late.updatedAt,
+              coordsSource: late.source,
+              locationFreshness: classifyFreshness(late.updatedAt),
+              locationSource: "current",
+              locationHydrated: true,
+            });
+            prefetchNearbyStores(late.lat, late.lon);
+          })
+          .catch(() => {});
       }
     }
     if (cached?.address) {
@@ -908,7 +1058,6 @@ export const useLocationStore = create<LocationState>((set, get) => ({
       sessionSelectionKind: null,
       sessionBoundAddressId: null,
       detectingTimedOut: false,
-      ...(persistDismissed ? { locationSheetDismissedSession: true } : {}),
       ...(fillMissingCoords && cached
         ? {
             coords: { latitude: cached.lat, longitude: cached.lon },
@@ -925,6 +1074,16 @@ export const useLocationStore = create<LocationState>((set, get) => ({
             ? { locationSource: cur.locationSource ?? "current" }
             : {}),
     });
+    const painted = get().coords;
+    if (painted) prefetchNearbyStores(painted.latitude, painted.longitude);
+    const persistDismissed = await persistDismissedPromise;
+    if (persistDismissed && !get().locationSheetDismissedSession) {
+      set({ locationSheetDismissedSession: true });
+    }
+    })().finally(() => {
+      hydrateInflight = null;
+    });
+    return hydrateInflight;
   },
 
   clearPersistedSelection: async () => {
@@ -1084,6 +1243,7 @@ export const useLocationStore = create<LocationState>((set, get) => ({
       sessionSelectionKind: selectionKind,
       sessionBoundAddressId: boundAddressId,
     });
+    prefetchNearbyStores(coords.latitude, coords.longitude);
     if (source === "selected") {
       const payload: PersistedSelectedLocation = {
         coords,

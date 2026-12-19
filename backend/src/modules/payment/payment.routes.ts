@@ -2368,12 +2368,20 @@ export async function paymentRoutes(app: FastifyInstance) {
         throw new Error("Invalid rider ID");
       }
 
-      const paymentRows = await db
+      const completedRows = await db
         .select()
         .from(onboardingPayments)
-        .where(eq(onboardingPayments.riderId, riderIdInt))
+        .where(and(eq(onboardingPayments.riderId, riderIdInt), eq(onboardingPayments.status, "completed")))
         .orderBy(desc(onboardingPayments.createdAt))
         .limit(1);
+      const paymentRows = completedRows.length
+        ? completedRows
+        : await db
+            .select()
+            .from(onboardingPayments)
+            .where(eq(onboardingPayments.riderId, riderIdInt))
+            .orderBy(desc(onboardingPayments.createdAt))
+            .limit(1);
 
       if (paymentRows.length === 0) {
         return { hasPayment: false };
@@ -2432,12 +2440,20 @@ export async function paymentRoutes(app: FastifyInstance) {
         throw new Error("Invalid rider ID");
       }
 
-      const rows = await db
+      const completedRows = await db
         .select()
         .from(onboardingPayments)
-        .where(eq(onboardingPayments.riderId, riderIdInt))
+        .where(and(eq(onboardingPayments.riderId, riderIdInt), eq(onboardingPayments.status, "completed")))
         .orderBy(desc(onboardingPayments.createdAt))
         .limit(1);
+      const rows = completedRows.length
+        ? completedRows
+        : await db
+            .select()
+            .from(onboardingPayments)
+            .where(eq(onboardingPayments.riderId, riderIdInt))
+            .orderBy(desc(onboardingPayments.createdAt))
+            .limit(1);
 
       if (rows.length === 0) {
         return { hasPayment: false };
@@ -2477,6 +2493,60 @@ export async function paymentRoutes(app: FastifyInstance) {
         createdAt: p.createdAt.toISOString(),
         updatedAt: p.updatedAt.toISOString(),
       };
+    },
+  );
+
+  app.post(
+    "/onboarding/area-manager",
+    {
+      config: { skipAuth: true },
+      schema: {
+        body: z.object({
+          action: z.enum(["checkout", "qr", "qr-status", "verify", "order-status"]),
+          riderId: z.number().int().positive(),
+          qrId: z.string().optional(),
+          razorpayOrderId: z.string().optional(),
+          razorpayPaymentId: z.string().optional(),
+          razorpaySignature: z.string().optional(),
+        }),
+      },
+    },
+    async (req, reply) => {
+      const { internalFeeSecretOk, startAreaManagerOnboardingCheckout, startAreaManagerOnboardingQr, verifyAreaManagerOnboardingCheckout, pollAreaManagerOnboardingQr, pollAreaManagerOnboardingOrder } =
+        await import("../../lib/rider-onboarding-fee-desk.js");
+      if (!internalFeeSecretOk(String(req.headers["x-internal-secret"] ?? ""))) {
+        return reply.code(401).send({ error: "unauthorized" });
+      }
+      const body = req.body as {
+        action: "checkout" | "qr" | "qr-status" | "verify" | "order-status";
+        riderId: number;
+        qrId?: string;
+        razorpayOrderId?: string;
+        razorpayPaymentId?: string;
+        razorpaySignature?: string;
+      };
+      try {
+        const result =
+          body.action === "checkout"
+            ? await startAreaManagerOnboardingCheckout(body.riderId)
+            : body.action === "qr"
+              ? await startAreaManagerOnboardingQr(body.riderId)
+              : body.action === "qr-status"
+                ? await pollAreaManagerOnboardingQr(body.riderId, String(body.qrId ?? ""))
+                : body.action === "order-status"
+                  ? await pollAreaManagerOnboardingOrder(body.riderId, String(body.razorpayOrderId ?? ""))
+                : await verifyAreaManagerOnboardingCheckout({
+                    riderId: body.riderId,
+                    razorpayOrderId: String(body.razorpayOrderId ?? ""),
+                    razorpayPaymentId: String(body.razorpayPaymentId ?? ""),
+                    razorpaySignature: String(body.razorpaySignature ?? ""),
+                  });
+        if (result.ok === false) return reply.code(result.status).send(result);
+        return result;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Could not start the payment";
+        return reply.code(502).send({ ok: false, error: "payment_failed", message });
+      }
     },
   );
 }

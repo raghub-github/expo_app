@@ -1,6 +1,15 @@
 "use client";
 
-import { StoreFullDashboard } from "./StoreFullDashboard";
+import dynamic from "next/dynamic";
+import { StoreDashboardSkeleton } from "./StoreDashboardSkeleton";
+
+const StoreFullDashboard = dynamic(
+  () => import("./StoreFullDashboard").then((mod) => mod.StoreFullDashboard),
+  {
+    ssr: true,
+    loading: () => <StoreDashboardSkeleton />,
+  }
+);
 
 export function StoreDashboardClient({ storeId }: { storeId: string }) {
   return (

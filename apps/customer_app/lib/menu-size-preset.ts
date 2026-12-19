@@ -37,6 +37,25 @@ export function sizeModeFromPreset(preset: unknown): SizeMode {
   return parseSizePreset(preset) ?? "MANUAL";
 }
 
+/** "1.00" → "1", "250.50" → "250.5", non-numeric kept as-is. */
+function formatSizeValue(value: string): string {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return value;
+  if (Math.abs(n - Math.round(n)) < 1e-9) return String(Math.round(n));
+  return String(parseFloat(n.toFixed(6)));
+}
+
+function formatPieceCount(value: string, unitLower: string): string | null {
+  if (unitLower !== "piece" && unitLower !== "pieces" && unitLower !== "pc" && unitLower !== "pcs") {
+    return null;
+  }
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  const count = Math.abs(n - Math.round(n)) < 1e-6 ? Math.round(n) : n;
+  const label = Math.abs(count) === 1 ? "Piece" : "Pieces";
+  return `${formatSizeValue(String(count))} ${label}`;
+}
+
 function blankToNull(value: unknown): string | null {
   if (value == null) return null;
   const s = String(value).trim();
@@ -55,10 +74,16 @@ export function formatMenuSize(
   const u = sizeUnit != null ? String(sizeUnit).trim() : "";
   if (v && u) {
     const uLower = u.toLowerCase();
-    if (v.toLowerCase().endsWith(uLower)) return v;
-    return `${v} ${u}`;
+    const pieceLabel = formatPieceCount(v, uLower);
+    if (pieceLabel) return pieceLabel;
+    if (v.toLowerCase().endsWith(uLower)) {
+      const numericPart = v.slice(0, v.length - u.length).trim();
+      const compact = formatSizeValue(numericPart || v);
+      return numericPart ? `${compact}${u}` : compact;
+    }
+    return `${formatSizeValue(v)} ${u}`;
   }
-  if (v) return v;
+  if (v) return formatSizeValue(v);
   if (u) return u;
   return null;
 }

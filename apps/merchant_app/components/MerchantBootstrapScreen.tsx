@@ -144,9 +144,13 @@ export function MerchantBootstrapScreen({
         ]}
         pointerEvents="none"
       >
-        <Text style={styles.title}>GatiMitra Partner</Text>
+        <Text variant="sans" bold style={styles.title}>
+          GatiMitra Partner
+        </Text>
         <View style={styles.rule} />
-        <Text style={styles.subtitle}>Sell More · Earn More · Grow More</Text>
+        <Text variant="sans" bold style={styles.subtitle}>
+          Sell More · Earn More · Grow More
+        </Text>
         <ActivityIndicator
           style={[styles.spinner, { bottom: spinnerBottom }]}
           size="small"
@@ -204,11 +208,11 @@ const styles = StyleSheet.create({
     zIndex: 2,
   },
   title: {
-    fontFamily: LORA_BOLD,
-    fontSize: 36,
+    fontSize: 38,
     fontWeight: "700",
+    lineHeight: 42,
     color: TITLE_COLOR,
-    letterSpacing: 0.15,
+    letterSpacing: -0.6,
     textAlign: "center",
   },
   rule: {
@@ -216,16 +220,15 @@ const styles = StyleSheet.create({
     height: 2,
     borderRadius: 1,
     backgroundColor: RULE_COLOR,
-    marginTop: 8,
+    marginTop: 2,
     marginBottom: 8,
   },
   subtitle: {
-    fontFamily: LORA_BOLD,
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "700",
-    lineHeight: 18,
+    lineHeight: 20,
     color: SUBTITLE_COLOR,
-    letterSpacing: 0.9,
+    letterSpacing: 0.2,
     textAlign: "center",
     marginTop: 0,
   },

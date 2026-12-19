@@ -13,10 +13,11 @@
  * and snap to the backend's width ladder so the derivative cache can't explode.
  */
 import { PixelRatio } from "react-native";
+import { getAdaptiveImagePolicy } from "@/lib/networkQuality";
 
 // Mirror of the backend WIDTH_LADDER (attachments.routes.ts). Requests snap up.
 const WIDTH_LADDER = [64, 96, 128, 160, 200, 240, 320, 400, 480, 640, 800, 1080];
-const MAX_DPR = 2; // 2× is plenty for photos; avoids fetching 3× on flagship phones
+const MAX_DPR_CAP = 2; // hard ceiling; adaptive policy may lower further on 2G/3G
 
 function snapWidth(px: number): number {
   const n = Math.round(px);
@@ -45,14 +46,16 @@ export function sizedImageUrl(
   // Only our proxy URLs can be resized. Leave signed/absolute/data URLs untouched.
   if (!isResizableProxyUrl(u)) return u;
 
-  const dpr = Math.min(PixelRatio.get() || 1, MAX_DPR);
+  const policy = getAdaptiveImagePolicy();
+  const dpr = Math.min(PixelRatio.get() || 1, Math.min(MAX_DPR_CAP, policy.maxDpr));
   const width = snapWidth(wPts * dpr);
+  const quality = opts?.q ?? policy.quality;
 
   try {
     const isAbsolute = /^https?:\/\//i.test(u);
     const parsed = new URL(isAbsolute ? u : `https://local.invalid${u.startsWith("/") ? "" : "/"}${u}`);
     parsed.searchParams.set("w", String(width));
-    if (opts?.q) parsed.searchParams.set("q", String(opts.q));
+    parsed.searchParams.set("q", String(quality));
     parsed.searchParams.set("f", opts?.format ?? "webp");
     return isAbsolute ? parsed.toString() : `${parsed.pathname}${parsed.search}`;
   } catch {

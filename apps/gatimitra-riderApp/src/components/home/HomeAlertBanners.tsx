@@ -353,6 +353,19 @@ type OffDutyBannerProps = {
   lockReason?: "subscription" | "onboarding_review" | null;
   /** @deprecated use lockReason — true maps to subscription */
   dutyLocked?: boolean;
+  /** Latest duty off was recorded by an area manager. */
+  areaManagerDutyOff?: boolean;
+  areaManagerDutyOffReason?: string | null;
+  areaManagerDutyOffNote?: string | null;
+};
+
+const AREA_MANAGER_DUTY_OFF_REASONS: Record<string, string> = {
+  not_responding: "Not responding",
+  vehicle_issue: "Vehicle issue",
+  documents_pending: "Documents pending",
+  misconduct: "Misconduct",
+  shift_ended: "Shift ended",
+  other: "Other",
 };
 
 export function OffDutyBanner({
@@ -361,6 +374,9 @@ export function OffDutyBanner({
   loading,
   lockReason = null,
   dutyLocked = false,
+  areaManagerDutyOff = false,
+  areaManagerDutyOffReason = null,
+  areaManagerDutyOffNote = null,
 }: OffDutyBannerProps) {
   const { t } = useTranslation();
   if (!visible) return null;
@@ -369,12 +385,21 @@ export function OffDutyBanner({
     lockReason ?? (dutyLocked ? "subscription" : null);
   const locked = reason != null;
 
+  const areaManagerReason =
+    areaManagerDutyOff && !locked
+      ? areaManagerDutyOffReason === "other" && areaManagerDutyOffNote
+        ? areaManagerDutyOffNote
+        : AREA_MANAGER_DUTY_OFF_REASONS[areaManagerDutyOffReason ?? ""] ?? null
+      : null;
+
   const title =
     reason === "onboarding_review"
       ? t("home.onboardingReviewDutyStopTitle", "Duty locked — verification pending")
       : reason === "subscription"
         ? t("home.subscriptionDutyStopTitle", "Duty stopped — subscription penalty")
-        : t("home.notReceivingOrders", "Not receiving new orders!");
+        : areaManagerDutyOff
+          ? t("home.areaManagerDutyOffTitle", "Duty turned off by your area manager")
+          : t("home.notReceivingOrders", "Not receiving new orders!");
 
   const sub =
     reason === "onboarding_review"
@@ -387,9 +412,18 @@ export function OffDutyBanner({
             "home.subscriptionDutyStopSub",
             "Clear subscription dues to turn ON duty and receive orders",
           )
-        : loading
-          ? t("home.turningOnDutySub", "Turning ON duty… please wait")
-          : t("home.turnOnDutySub", "Turn ON DUTY to start receiving orders");
+        : areaManagerDutyOff
+          ? areaManagerReason
+            ? t("home.areaManagerDutyOffReason", "Reason: {{reason}}. You can turn duty back on.", {
+                reason: areaManagerReason,
+              })
+            : t(
+                "home.areaManagerDutyOffSub",
+                "Your area manager turned your duty off. You can turn it back on.",
+              )
+          : loading
+            ? t("home.turningOnDutySub", "Turning ON duty… please wait")
+            : t("home.turnOnDutySub", "Turn ON DUTY to start receiving orders");
 
   return (
     <View style={styles.offDutyWrap}>

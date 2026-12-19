@@ -15,6 +15,10 @@ const DUTY_STORE_KEY = "rider_duty_status";
 interface DutyStoreState {
   /** UI / cached display — may be stale until syncPhase is server_*. */
   isOnDuty: boolean;
+  /** Latest duty_logs row was written by an area manager turning duty off. */
+  areaManagerDutyOff: boolean;
+  areaManagerDutyOffReason: string | null;
+  areaManagerDutyOffNote: string | null;
   /** Authoritative sync machine — gates dispatch / WS / duty GPS. */
   syncPhase: DutySyncPhase;
   hydrated: boolean;
@@ -75,6 +79,9 @@ function ensureNetRetryWire() {
 
 export const useDutyStore = create<DutyStoreState>((set, get) => ({
   isOnDuty: false,
+  areaManagerDutyOff: false,
+  areaManagerDutyOffReason: null,
+  areaManagerDutyOffNote: null,
   syncPhase: "unknown",
   hydrated: false,
   actionBusy: false,
@@ -89,10 +96,26 @@ export const useDutyStore = create<DutyStoreState>((set, get) => ({
       set({
         isOnDuty: status,
         syncPhase: dutyPhaseFromServerFlag(status),
+        ...(status
+          ? {
+              areaManagerDutyOff: false,
+              areaManagerDutyOffReason: null,
+              areaManagerDutyOffNote: null,
+            }
+          : {}),
       });
     } else {
       // Local/cache write: update UI only — never promote to server_on.
-      set({ isOnDuty: status });
+      set({
+        isOnDuty: status,
+        ...(status
+          ? {
+              areaManagerDutyOff: false,
+              areaManagerDutyOffReason: null,
+              areaManagerDutyOffNote: null,
+            }
+          : {}),
+      });
     }
     await setItem(DUTY_STORE_KEY, JSON.stringify(status));
   },
@@ -146,6 +169,11 @@ export const useDutyStore = create<DutyStoreState>((set, get) => ({
       try {
         const status = await riderApi.getDutyStatus();
         await get().setDutyStatus(status.isOnDuty, { source: "server" });
+        set({
+          areaManagerDutyOff: !status.isOnDuty && status.areaManagerDutyOff === true,
+          areaManagerDutyOffReason: status.areaManagerDutyOffReason ?? null,
+          areaManagerDutyOffNote: status.areaManagerDutyOffNote ?? null,
+        });
         syncRetryAttempt = 0;
         clearSyncRetryTimer();
       } catch {
@@ -153,6 +181,11 @@ export const useDutyStore = create<DutyStoreState>((set, get) => ({
           await new Promise((resolve) => setTimeout(resolve, 2000));
           const status = await riderApi.getDutyStatus();
           await get().setDutyStatus(status.isOnDuty, { source: "server" });
+          set({
+            areaManagerDutyOff: !status.isOnDuty && status.areaManagerDutyOff === true,
+            areaManagerDutyOffReason: status.areaManagerDutyOffReason ?? null,
+            areaManagerDutyOffNote: status.areaManagerDutyOffNote ?? null,
+          });
           syncRetryAttempt = 0;
           clearSyncRetryTimer();
         } catch (error) {

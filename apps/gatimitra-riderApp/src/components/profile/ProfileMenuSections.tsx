@@ -12,6 +12,7 @@ import {
 import { ProfileListCard } from "@/src/components/profile/ProfileListCard";
 import { useQueryClient } from "@tanstack/react-query";
 import { prefetchRiderVehicles } from "@/src/hooks/useRiderVehicles";
+import { useRiderProfile } from "@/src/hooks/useRiderProfile";
 
 type ProfileMenuSectionsProps = {
   riderName: string;
@@ -32,6 +33,8 @@ export function ProfileMenuSections({
 }: ProfileMenuSectionsProps) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
+  const { data: profile } = useRiderProfile();
+  const teamLeaderName = profile?.teamLeader?.name?.trim() || "";
   const permissions = usePermissionStore((s) => s.permissions);
   const selectedLanguage = useLanguageStore((s) => s.selectedLanguage);
 
@@ -190,11 +193,15 @@ export function ProfileMenuSections({
             iconColor: "#7C3AED",
             iconBg: "#EDE9FE",
             title: t("profile.teamLeader.menu", "Connect with Team Leader"),
-            subtitle: t(
-              "profile.teamLeader.temporarilyUnavailable",
-              "Temporarily unavailable"
-            ),
-            disabled: true,
+            subtitle: teamLeaderName
+              ? t("profile.teamLeader.menuAssigned", "Talk to {{name}}", {
+                  name: teamLeaderName,
+                })
+              : t(
+                  "profile.teamLeader.menuUnassigned",
+                  "Your area manager will appear here"
+                ),
+            onPress: () => router.push("/team-leader"),
           },
         ]}
       />

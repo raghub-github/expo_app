@@ -1,6 +1,7 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
+import { OrderItemDetailModal, type OrderLineItem } from '@/components/orders/OrderItemDetailModal';
 import {
   Bike,
   Clock,
@@ -97,6 +98,7 @@ export function MerchantOrderPipelineCard({
   loading?: boolean;
   nowMs: number;
 }) {
+  const [selectedItem, setSelectedItem] = useState<OrderLineItem | null>(null);
   const status = String(order.order_status || '').toUpperCase();
   const isNew = status === 'CREATED' || status === 'NEW';
   const isPreparing = status === 'PREPARING' || status === 'ACCEPTED';
@@ -259,6 +261,13 @@ export function MerchantOrderPipelineCard({
             utensilsLabel={getUtensilsCustomerLabel(order)}
             compact
             className="border-b border-gray-100 pb-3"
+            onItemClick={(item) => setSelectedItem(item as OrderLineItem)}
+          />
+          <OrderItemDetailModal
+            open={selectedItem != null}
+            onClose={() => setSelectedItem(null)}
+            item={selectedItem}
+            storeId={order.merchant_store_id}
           />
           <div className="mt-3 flex items-center justify-between">
             <span className="text-sm font-medium text-gray-700">Total Bill</span>

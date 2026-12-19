@@ -8,7 +8,7 @@ import { useHydrated } from "@/hooks/useHydrated";
 
 function UsersLoadingShell() {
   return (
-    <div className="flex h-full min-h-0 w-full max-w-full flex-1 flex-col overflow-hidden">
+    <div className="flex h-full min-h-0 w-full max-w-full flex-1 flex-col overflow-hidden bg-[#F7F8FA]">
       <div className="text-gray-500">Loading...</div>
     </div>
   );
@@ -53,7 +53,7 @@ export default function UsersPage() {
   }
 
   return (
-    <div className="flex h-full min-h-0 w-full max-w-full flex-1 flex-col overflow-hidden">
+    <div className="flex h-full min-h-0 w-full max-w-full flex-1 flex-col overflow-hidden bg-[#F7F8FA] px-1">
       <UserList showActions={true} />
     </div>
   );

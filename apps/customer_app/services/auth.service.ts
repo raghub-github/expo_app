@@ -18,6 +18,11 @@ import { getConfig } from "@/config/env";
 import { getSupabaseAuth, getSupabaseOtpEnvDebugInfo } from "@/lib/supabaseClient";
 import { getItem, setItem, removeItem } from "@/utils/storage";
 import { OTP_REQUEST_TIMEOUT_MS, STORAGE_KEYS } from "@/constants";
+import { getAdaptiveTimeouts } from "@/lib/networkQuality";
+
+function otpTimeoutMs(): number {
+  return getAdaptiveTimeouts().otpMs || OTP_REQUEST_TIMEOUT_MS;
+}
 import {
   fastGetString,
   fastRemove,
@@ -139,7 +144,7 @@ export const authService = {
           appType: "customer",
           ...(backendOnly ? {} : { supabaseHandoff: true }),
         },
-        { timeout: 15000 },
+        { timeout: otpTimeoutMs() },
       );
       const rid = typeof data?.requestId === "string" ? data.requestId : "";
       if (rid) {
@@ -259,7 +264,7 @@ export const authService = {
           deviceId: payload.deviceId,
           appType: "customer",
         },
-        { timeout: OTP_REQUEST_TIMEOUT_MS },
+        { timeout: otpTimeoutMs() },
       );
       _lastBackendOtpRequestId = null;
       if (!data?.accessToken || data.role !== "customer") {
@@ -288,7 +293,7 @@ export const authService = {
         token: payload.otp,
         type: "sms",
       }),
-      OTP_REQUEST_TIMEOUT_MS,
+      otpTimeoutMs(),
       "OTP verification timed out. Check your connection and try again.",
     );
 
@@ -308,7 +313,7 @@ export const authService = {
     const { data: session } = await api.post<Session>(
       `${AUTH_PREFIX}/supabase/exchange-customer`,
       { accessToken: sbToken, phoneE164: normalizedPhone, deviceId: payload.deviceId },
-      { timeout: OTP_REQUEST_TIMEOUT_MS },
+      { timeout: otpTimeoutMs() },
     );
 
     if (__DEV__) {
@@ -344,7 +349,7 @@ export const authService = {
         phoneE164: normalizedPhone,
         deviceId: payload.deviceId,
       },
-      { timeout: 15000 },
+      { timeout: otpTimeoutMs() },
     );
     return session;
   },

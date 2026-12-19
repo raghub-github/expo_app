@@ -4,11 +4,8 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { ulid } from "ulid";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { getMerchantAccess } from "@/lib/permissions/merchant-access";
-import { resolveMerchantListAreaManagerId } from "@/lib/merchants/resolve-merchant-list-scope";
 import { logActionByAuth, getIpAddress, getUserAgent } from "@/lib/audit/logger";
-import { getMerchantStoreById } from "@/lib/db/operations/merchant-stores";
+import { getMerchantStoreByIdOnly } from "@/lib/db/operations/merchant-stores";
 import { getSql } from "@/lib/db/client";
 import { logStoreActivity } from "@/lib/db/operations/store-activity-feed";
 import {
@@ -19,7 +16,7 @@ import {
   CategoryRuleError,
   enforceStorePlanLimits,
 } from "@/lib/db/operations/menu-category-rules";
-import { genId } from "../assert-store-access";
+import { assertStoreAccess, genId } from "../assert-store-access";
 import { MENU_XLSX_LIMITS, itemNameMatchKey, normKey, type MenuBulkImportPayload } from "@/lib/menu-xlsx-import";
 import { collapseDuplicateMenuItems } from "@/lib/collapse-duplicate-menu-items";
 
@@ -27,6 +24,11 @@ export const runtime = "nodejs";
 
 function itemJoinKey(name: string, category: string | null | undefined): string {
   return `${normKey(name)}||${normKey(category ?? "")}`;
+}
+
+/** Same canonical name is the same item only inside one category. */
+function itemCategoryMatchKey(name: string, category: string | null | undefined): string {
+  return `mk:${normKey(category ?? "")}::${itemNameMatchKey(name)}`;
 }
 
 function asArray<T>(v: unknown): T[] {
@@ -101,29 +103,14 @@ export async function POST(
       return NextResponse.json({ success: false, error: "Invalid store id" }, { status: 400 });
     }
 
-    const supabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-      error,
-    } = await supabase.auth.getUser();
-    if (error || !user?.email) {
-      return NextResponse.json({ success: false, error: "Not authenticated" }, { status: 401 });
+    const storeAccess = await assertStoreAccess(storeId, request);
+    if (!storeAccess.ok) {
+      return NextResponse.json({ success: false, error: storeAccess.error }, { status: storeAccess.status });
     }
-    const access = await getMerchantAccess(user.id, user.email);
-    if (!access) {
-      return NextResponse.json({ success: false, error: "Merchant access required" }, { status: 403 });
-    }
+    const access = storeAccess.access;
+    const user = storeAccess.user;
     if (!access.can_update_menu) {
       return NextResponse.json({ success: false, error: "Menu update permission required" }, { status: 403 });
-    }
-
-    const areaManagerId = await resolveMerchantListAreaManagerId({
-      supabaseAuthId: user.id,
-      email: user.email,
-    });
-    const store = await getMerchantStoreById(storeId, areaManagerId);
-    if (!store) {
-      return NextResponse.json({ success: false, error: "Store not found" }, { status: 404 });
     }
 
     const body = (await request.json().catch(() => ({}))) as Partial<MenuBulkImportPayload>;
@@ -211,13 +198,15 @@ export async function POST(
       const n = String(cat.cuisine ?? "").trim();
       if (n) cuisineNames.add(n);
     }
-    const parentId = Number(store.parent_id);
+    const store = await getMerchantStoreByIdOnly(storeId);
+    const parentId = Number(store?.parent_id);
     for (const cuisineName of cuisineNames) {
       if (cuisineByName.has(normKey(cuisineName))) continue;
       const linked = await createCustomCuisine({
         parentId: Number.isFinite(parentId) && parentId > 0 ? parentId : storeId,
         storeIdNum: storeId,
         name: cuisineName,
+        skipPlanLimits: true,
       });
       cuisineByName.set(normKey(cuisineName), linked.id);
     }
@@ -266,13 +255,8 @@ export async function POST(
     const existingItemByKey = new Map<string, (typeof existingItemRows)[number]>();
     for (const row of existingItemRows) {
       existingItemByKey.set(itemJoinKey(row.item_name, row.category_name), row);
-      if (!existingItemByKey.has(`${normKey(row.item_name)}||`)) {
-        existingItemByKey.set(`${normKey(row.item_name)}||`, row);
-      }
-      const mk = itemNameMatchKey(String(row.item_name ?? ""));
-      if (mk && !existingItemByKey.has(`mk:${mk}`)) {
-        existingItemByKey.set(`mk:${mk}`, row);
-      }
+      const mk = itemCategoryMatchKey(row.item_name, row.category_name);
+      if (!existingItemByKey.has(mk)) existingItemByKey.set(mk, row);
     }
 
     const existingVariantNames = new Set<string>();
@@ -314,8 +298,7 @@ export async function POST(
       const cat = String(it.category_name ?? "").trim();
       const exists =
         existingItemByKey.has(itemJoinKey(name, cat)) ||
-        existingItemByKey.has(`${normKey(name)}||`) ||
-        existingItemByKey.has(`mk:${itemNameMatchKey(name)}`);
+        existingItemByKey.has(itemCategoryMatchKey(name, cat));
       if (exists) continue;
       if (!Number.isFinite(Number(it.base_price)) || Number(it.base_price) <= 0) {
         return NextResponse.json({ success: false, error: `Row ${it.row}: valid base price required` }, { status: 400 });
@@ -421,13 +404,8 @@ export async function POST(
       for (const row of existingItemRows) {
         const pk = Number(row.id);
         itemIdByKey.set(itemJoinKey(row.item_name, row.category_name), pk);
-        if (!itemIdByKey.has(`${normKey(row.item_name)}||`)) {
-          itemIdByKey.set(`${normKey(row.item_name)}||`, pk);
-        }
-        const mk = itemNameMatchKey(String(row.item_name ?? ""));
-        if (mk && !itemIdByKey.has(`mk:${mk}`)) {
-          itemIdByKey.set(`mk:${mk}`, pk);
-        }
+        const mk = itemCategoryMatchKey(row.item_name, row.category_name);
+        if (!itemIdByKey.has(mk)) itemIdByKey.set(mk, pk);
       }
       let itemsCreated = 0;
       let itemsFilled = 0;
@@ -436,25 +414,21 @@ export async function POST(
         const item_name = String(it.item_name).trim();
         const category_name = String(it.category_name).trim();
         const joinKey = itemJoinKey(item_name, category_name);
-        const nameKey = `${normKey(item_name)}||`;
-        const matchKey = `mk:${itemNameMatchKey(item_name)}`;
+        const matchKey = itemCategoryMatchKey(item_name, category_name);
         const category_id =
           catIdByKey.get(`${normKey(category_name)}||`) ??
           catIdByKey.get(itemJoinKey(category_name, null));
         if (!category_id) throw new Error(`Category "${category_name}" was not found for item "${item_name}"`);
 
-        const existingItem =
-          existingItemByKey.get(joinKey) ??
-          existingItemByKey.get(nameKey) ??
-          existingItemByKey.get(matchKey) ??
-          null;
-        const alreadyPk = itemIdByKey.get(joinKey) ?? itemIdByKey.get(nameKey) ?? itemIdByKey.get(matchKey) ?? null;
+        const existingItem = existingItemByKey.get(joinKey) ?? existingItemByKey.get(matchKey) ?? null;
+        const alreadyPk = itemIdByKey.get(joinKey) ?? itemIdByKey.get(matchKey) ?? null;
         if (existingItem) {
           const pk = Number(existingItem.id);
           const extraIds = existingItemRows
             .filter(
               (row) =>
                 Number(row.id) !== pk &&
+                Number(row.category_id) === Number(category_id) &&
                 itemNameMatchKey(String(row.item_name ?? "")) === itemNameMatchKey(item_name)
             )
             .map((row) => Number(row.id));
@@ -538,7 +512,6 @@ export async function POST(
             WHERE id = ${pk} AND store_id = ${storeId}
           `;
           itemIdByKey.set(joinKey, pk);
-          itemIdByKey.set(nameKey, pk);
           itemIdByKey.set(matchKey, pk);
           itemsFilled += 1;
           continue;
@@ -632,12 +605,11 @@ export async function POST(
         `;
         } catch (ins: unknown) {
           if (pgErrorCode(ins) !== "23505") throw ins;
-          throw new Error(`Item "${item_name}" already exists in this store`);
+          throw new Error(`Item "${item_name}" already exists in this subcategory`);
         }
         const newId = Number(row?.id);
         if (!Number.isFinite(newId)) throw new Error(`Failed to create item "${item_name}"`);
         itemIdByKey.set(joinKey, newId);
-        itemIdByKey.set(nameKey, newId);
         itemIdByKey.set(matchKey, newId);
         itemsCreated += 1;
       }
@@ -645,10 +617,13 @@ export async function POST(
       const resolveItemPk = (item_name: string, category_name: string | null | undefined): number => {
         const exact = itemIdByKey.get(itemJoinKey(item_name, category_name));
         if (exact) return exact;
-        const loose = itemIdByKey.get(`${normKey(item_name)}||`);
-        if (loose) return loose;
-        const stemmed = itemIdByKey.get(`mk:${itemNameMatchKey(item_name)}`);
+        const stemmed = itemIdByKey.get(itemCategoryMatchKey(item_name, category_name));
         if (stemmed) return stemmed;
+        if (!normKey(category_name ?? "")) {
+          const stem = itemNameMatchKey(item_name);
+          const hits = [...itemIdByKey.entries()].filter(([key]) => key.startsWith("mk:") && key.endsWith(`::${stem}`));
+          if (hits.length === 1) return hits[0][1];
+        }
         throw new Error(`Item "${item_name}" was not created`);
       };
 
@@ -787,7 +762,7 @@ export async function POST(
       return NextResponse.json(
         {
           success: false,
-          error: "An item with this name already exists in this store. Duplicate names were skipped.",
+          error: "An item with this name already exists in this subcategory. Duplicate names in the same subcategory were skipped.",
         },
         { status: 400 }
       );

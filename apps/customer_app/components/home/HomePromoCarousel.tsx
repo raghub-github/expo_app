@@ -15,7 +15,6 @@ import {
 } from "react-native";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
-import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import type { HomeBannerOffer } from "@/services/offers.service";
 import { GatiMitraColors } from "@/constants/gatimitra";
@@ -81,8 +80,6 @@ function shouldShowLimitedTimeBadge(validTill: string | null | undefined): boole
 
 const BADGE_BG = "#FFFFFF";
 const BADGE_TEXT = "#15803D";
-const CTA_BG = "#FFFFFF";
-const CTA_TEXT = "#0F6B45";
 const DOT_ACTIVE = GatiMitraColors.splashMint;
 
 type Slide = {
@@ -93,6 +90,8 @@ type Slide = {
   showLimitedBadge: boolean;
   title: string;
   sub: string;
+  /** Coupon from DB — shown as "Use code: XXX" (reference promo layout). */
+  couponCode: string | null;
   cta: string;
   storeId: string;
   /** Merchant custom banner from merchant_offers.offer_image_url; null → default GatiMitra art. */
@@ -106,7 +105,8 @@ const DEFAULT_FALLBACK_SLIDES: Slide[] = [
     offerType: null,
     showLimitedBadge: false,
     title: "Offers for you",
-    sub: "Get deals on your first order",
+    sub: "Explore deals near you",
+    couponCode: null,
     cta: "Explore now",
     storeId: "",
     imageUrl: null,
@@ -118,6 +118,7 @@ const DEFAULT_FALLBACK_SLIDES: Slide[] = [
     showLimitedBadge: false,
     title: "Flat deals nearby",
     sub: "Explore restaurants on GatiMitra",
+    couponCode: null,
     cta: "Explore now",
     storeId: "",
     imageUrl: null,
@@ -227,6 +228,7 @@ function offerToSlide(offer: HomeBannerOffer, mode: "home" | "food" | "ride"): S
   const rawImage =
     offer.kind === "merchant" ? offer.offer_image_url?.trim() || null : null;
   const imageUrl = rawImage ? toAbsoluteImageUrl(rawImage) ?? rawImage : null;
+  const couponCode = offer.coupon_code?.trim() || null;
   return {
     id: offer.id,
     kind: offer.kind,
@@ -234,6 +236,7 @@ function offerToSlide(offer: HomeBannerOffer, mode: "home" | "food" | "ride"): S
     showLimitedBadge: shouldShowLimitedTimeBadge(offer.valid_till),
     title: parseTitle(offer.title, offer),
     sub: buildSubline(offer, mode),
+    couponCode,
     cta: mode === "ride" ? "Book now" : "Explore now",
     storeId: offer.store_id?.trim() ?? "",
     imageUrl,
@@ -253,7 +256,6 @@ type PromoSlideCardProps = {
 function PromoSlideCard({ slide, index, cardHeight, mode, decodeImage, onPress }: PromoSlideCardProps) {
   const [imageFailed, setImageFailed] = useState(false);
   const customBanner = hasCustomMerchantBanner(slide, imageFailed);
-  const showParty = slide.sub.toLowerCase().includes("first order");
   const bgSource = slideBackgroundSource(slide, index, imageFailed, mode);
   useAppAssetsStore((s) => s.assets);
 
@@ -284,27 +286,34 @@ function PromoSlideCard({ slide, index, cardHeight, mode, decodeImage, onPress }
       )}
 
       <View style={styles.promoTextCol}>
-        {slide.showLimitedBadge ? (
-          <View style={styles.promoLimitedBadge}>
-            <AppText style={styles.promoLimitedText}>LIMITED TIME</AppText>
-          </View>
-        ) : null}
+        {/* Title + sub sit higher; Use code stays pinned near the bottom. */}
+        <View style={styles.promoTextTop}>
+          {slide.showLimitedBadge ? (
+            <View style={styles.promoLimitedBadge}>
+              <AppText style={styles.promoLimitedText}>LIMITED TIME</AppText>
+            </View>
+          ) : null}
 
-        <AppText bold style={styles.promoTitle} numberOfLines={2}>
-          {slide.title}
-        </AppText>
-
-        {slide.sub ? (
-          <AppText style={styles.promoSub} numberOfLines={2}>
-            {slide.sub}
-            {showParty ? " 🎉" : ""}
+          <AppText bold style={styles.promoTitle} numberOfLines={2}>
+            {slide.title}
           </AppText>
-        ) : null}
 
-        <View style={styles.promoBtn}>
-          <AppText bold style={styles.promoBtnText}>{slide.cta}</AppText>
-          <Ionicons name="arrow-forward" size={14} color={CTA_TEXT} />
+          {slide.sub ? (
+            <AppText bold style={styles.promoSub} numberOfLines={2}>
+              {slide.sub}
+            </AppText>
+          ) : null}
         </View>
+
+        {slide.couponCode ? (
+          <AppText bold style={styles.promoCodeLine} numberOfLines={1}>
+            Use code: {slide.couponCode}
+          </AppText>
+        ) : (
+          <AppText bold style={styles.promoCodeLine} numberOfLines={1}>
+            {slide.cta}
+          </AppText>
+        )}
       </View>
     </>
   );
@@ -550,10 +559,13 @@ const styles = StyleSheet.create({
     maxWidth: "64%",
     paddingLeft: 18,
     paddingRight: 10,
-    paddingTop: 14,
+    paddingTop: 12,
     paddingBottom: 14,
-    justifyContent: "center",
+    justifyContent: "space-between",
     zIndex: 2,
+  },
+  promoTextTop: {
+    paddingTop: 2,
   },
   promoLimitedBadge: {
     alignSelf: "flex-start",
@@ -572,33 +584,26 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
   },
   promoTitle: {
-    fontSize: 22,
+    fontSize: 26,
     color: "#FFFFFF",
-    letterSpacing: -0.3,
-    lineHeight: 26,
+    letterSpacing: -0.4,
+    lineHeight: 30,
     marginBottom: 4,
     includeFontPadding: false,
   },
   promoSub: {
-    fontSize: 13,
-    color: "rgba(255,255,255,0.92)",
-    lineHeight: 18,
-    marginBottom: 12,
+    fontSize: 16,
+    color: "#FFFFFF",
+    lineHeight: 22,
+    marginBottom: 0,
     includeFontPadding: false,
   },
-  promoBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    alignSelf: "flex-start",
-    backgroundColor: CTA_BG,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    gap: 6,
-  },
-  promoBtnText: {
+  /** Bottom line — stays low; whole "Use code: …" is bold. */
+  promoCodeLine: {
     fontSize: 13,
-    color: CTA_TEXT,
+    color: "#FFFFFF",
+    lineHeight: 18,
+    marginTop: 8,
     includeFontPadding: false,
   },
   dotsRow: {

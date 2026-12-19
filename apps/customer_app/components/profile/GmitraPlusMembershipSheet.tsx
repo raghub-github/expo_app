@@ -7,6 +7,7 @@ import { ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
 import { AppText } from "@/components/AppText";
 import { MaterialCommunityIcons, Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { androidNavigationBarOverlap } from "@/hooks/useModalSheetBottomInset";
 import { StoreBottomSheetShell } from "@/components/store/StoreBottomSheetShell";
 import { GatiMitraColors } from "@/constants/gatimitra";
 
@@ -71,7 +72,9 @@ export function GmitraPlusMembershipSheet({
   onJoin,
   joining = false,
 }: GmitraPlusMembershipSheetProps) {
+  // Modal draws under Android system nav — pad footer above gesture / 3-button bar.
   const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(insets.bottom, androidNavigationBarOverlap(), 0) + 16;
   const displayName = planName?.trim() || "GMitra Plus";
   const benefitLines =
     benefits.length > 0
@@ -190,7 +193,7 @@ export function GmitraPlusMembershipSheet({
         )}
       </View>
 
-      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+      <View style={[styles.footer, { paddingBottom: bottomInset }]}>
         <TouchableOpacity
           style={[styles.primaryBtn, joining && styles.primaryBtnDisabled]}
           onPress={handlePrimary}

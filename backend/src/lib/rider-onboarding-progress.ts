@@ -226,7 +226,23 @@ function readCashfreeVerifiedData(
     const meta = doc.metadata as Record<string, unknown>;
     const raw = meta.cashfreeVerifiedData ?? meta.verifiedData ?? meta.verified_data;
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-      return raw as Record<string, unknown>;
+      const details = { ...(raw as Record<string, unknown>) };
+      const verified = meta.verifiedDetails && typeof meta.verifiedDetails === "object" ? (meta.verifiedDetails as Record<string, unknown>) : {};
+      if (docType === "rc") {
+        const current = String(details.owner ?? details.owner_name ?? "").trim();
+        const plain = [verified.owner, verified.owner_name, meta.rcOwnerName]
+          .map((value) => String(value ?? "").trim())
+          .find((value) => value && !value.includes("*"));
+        if (plain && (!current || current.includes("*"))) details.owner = plain;
+      }
+      if (docType === "dl") {
+        const current = String(details.name ?? details.holder_name ?? "").trim();
+        const plain = [verified.name, verified.holder_name, verified.full_name, meta.fullName]
+          .map((value) => String(value ?? "").trim())
+          .find((value) => value && !value.includes("*"));
+        if (plain && (!current || current.includes("*"))) details.name = plain;
+      }
+      return details;
     }
   }
   // Fallback after older save-step wipes that cleared metadata.cashfreeVerifiedData.
@@ -402,6 +418,16 @@ async function readRequiredDocsForVehicleChoice(
   return required.filter((code): code is string => typeof code === "string" && code.length > 0);
 }
 
+function readAreaManagerSkippedDocs(docs: { docType: string; metadata: unknown }[]): string[] {
+  const row = docs.find((d) => d.docType === "onboarding_vehicle_selection");
+  if (!row?.metadata || typeof row.metadata !== "object") return [];
+  const skips = (row.metadata as { areaManagerSkips?: unknown }).areaManagerSkips;
+  if (!skips || typeof skips !== "object" || Array.isArray(skips)) return [];
+  return Object.keys(skips)
+    .map((code) => String(code || "").trim())
+    .filter(Boolean);
+}
+
 function readSkippedOnboardingDocs(docs: { docType: string; metadata: unknown }[]): string[] {
   const row = docs.find((d) => d.docType === "onboarding_vehicle_selection");
   if (!row?.metadata || typeof row.metadata !== "object") return [];
@@ -556,6 +582,8 @@ export async function getRiderOnboardingProgress(riderId: number): Promise<{
   vehicleDocsSubmittedFor: string | null;
   /** Rider intentionally skipped optional geo DL/RC during onboarding. */
   skippedOnboardingDocs: string[];
+  /** Document codes an area manager skipped during assisted onboarding. */
+  areaManagerSkippedDocs: string[];
   bankAccountOnboardingDone: boolean;
   /** True when bank step was skipped (no payment method linked yet). */
   bankAccountOnboardingSkipped: boolean;
@@ -598,6 +626,7 @@ export async function getRiderOnboardingProgress(riderId: number): Promise<{
     vehicleOnboardingFlow: null as "dl_rc" | "rental_ev" | "payment" | null,
     vehicleDocsSubmittedFor: null as string | null,
     skippedOnboardingDocs: [] as string[],
+    areaManagerSkippedDocs: [] as string[],
     bankAccountOnboardingDone: false,
     bankAccountOnboardingSkipped: false,
   };
@@ -674,13 +703,15 @@ export async function getRiderOnboardingProgress(riderId: number): Promise<{
   const vehicleChoice = readVehicleChoice(docs);
   const vehicleDocsSubmittedFor = readVehicleDocsSubmittedFor(docs);
   const skippedOnboardingDocsRaw = readSkippedOnboardingDocs(docs);
+  const areaManagerSkippedDocs = readAreaManagerSkippedDocs(docs);
   const vehicleDocRequirements = await loadVehicleDocRequirements(vehicleChoice);
   // Keep intentional onboarding soft-skips (geo/optional) so payment is not blocked
   // when Parcel/Ride stay "Later" and Food is unlocked after pay.
+  // Area-manager skips stay valid even when the rider's own geo would not allow Skip.
   const skippedOnboardingDocs = filterSkippableOnboardingDocs(
     vehicleDocRequirements,
     skippedOnboardingDocsRaw,
-    { allowOnboardingSoftSkips: true },
+    { allowOnboardingSoftSkips: true, alwaysKeep: areaManagerSkippedDocs },
   );
   const configuredRequiredDocs = await readRequiredDocsForVehicleChoice(vehicleChoice);
   const vehicleDocsSatisfied = configuredRequiredDocs?.length
@@ -885,12 +916,11 @@ export async function getRiderOnboardingProgress(riderId: number): Promise<{
   };
 
   const [payment] = await db
-    .select({ status: onboardingPayments.status })
+    .select({ id: onboardingPayments.id })
     .from(onboardingPayments)
-    .where(eq(onboardingPayments.riderId, riderId))
-    .orderBy(desc(onboardingPayments.createdAt))
+    .where(and(eq(onboardingPayments.riderId, riderId), eq(onboardingPayments.status, "completed")))
     .limit(1);
-  const paymentCompleted = payment?.status === "completed";
+  const paymentCompleted = Boolean(payment);
 
   const [bankMethod] = await db
     .select({ verificationStatus: riderPaymentMethods.verificationStatus })
@@ -915,6 +945,7 @@ export async function getRiderOnboardingProgress(riderId: number): Promise<{
     vehicleOnboardingFlow: vehicleFlow,
     vehicleDocsSubmittedFor,
     skippedOnboardingDocs,
+    areaManagerSkippedDocs,
     bankAccountOnboardingDone,
     bankAccountOnboardingSkipped,
   };

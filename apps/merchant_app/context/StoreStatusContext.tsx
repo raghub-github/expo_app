@@ -24,6 +24,8 @@ import {
   getMerchantStoreDelistSnapshot,
   subscribeMerchantStoreDelist,
 } from "@/lib/merchantStoreDelistBus";
+import { isStoreUnderReview } from "@/lib/merchantStoreEntry";
+import { openStoreReviewSheet } from "@/lib/storeReviewSheetBus";
 const STATUS_CACHE_KEY_PREFIX = "merchant_store_status_";
 
 /** Poll interval for status (schedule / auto open-close). Realtime + resume cover the rest. */
@@ -463,6 +465,10 @@ export function StoreStatusProvider({ children }: { children: ReactNode }) {
       showStoreDelistedAlert(goToDelistSupport);
       return;
     }
+    if (next && isStoreUnderReview(selectedStore)) {
+      openStoreReviewSheet();
+      return;
+    }
     if (next && licenseBlocked) {
       const e = new Error(
         "You cannot go online until expired documents are uploaded and verified by GatiMitra."
@@ -518,7 +524,7 @@ export function StoreStatusProvider({ children }: { children: ReactNode }) {
       Alert.alert("Could not change status", msg);
       throw e;
     }
-  }, [token, storeId, isOnline, isDelisted, licenseBlocked, refresh, goToDelistSupport]);
+  }, [token, storeId, isOnline, isDelisted, licenseBlocked, refresh, goToDelistSupport, selectedStore]);
 
   const closeStore = useCallback(
     async (closeOptions: CloseStoreOptions) => {

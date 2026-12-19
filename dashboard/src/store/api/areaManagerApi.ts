@@ -37,6 +37,8 @@ export interface AreaManagerListItem {
   status: string;
   fullName: string | null;
   email: string | null;
+  systemUserId?: string | null;
+  primaryRole?: string | null;
 }
 
 export interface AreaManagerCounts {

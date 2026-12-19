@@ -42,6 +42,47 @@ import {
   rideParcelPromoPreviewTitle,
   type RideParcelPromoConfig,
 } from "../billing/rideParcelPromo.js";
+import {
+  countDeliveredFoodOrdersForCustomer,
+  countFirstOrderFreeDeliveryUsagesForCustomer,
+  platformOfferRequiresFirstOrderFreeDelivery,
+} from "../billing/platformOfferFirstOrderFood.js";
+import type { PlatformOfferRow } from "../billing/types.js";
+
+/** Minimal row for first-order FREE_DELIVERY detection (banner / store listing). */
+function isFirstOrderFreeDeliveryCampaign(o: {
+  offerKind?: string | null;
+  customerSegment?: string | null;
+  conditions?: unknown;
+}): boolean {
+  const conditions =
+    o.conditions && typeof o.conditions === "object" && !Array.isArray(o.conditions)
+      ? (o.conditions as Record<string, unknown>)
+      : {};
+  return platformOfferRequiresFirstOrderFreeDelivery({
+    offerKind: String(o.offerKind ?? "DISCOUNT"),
+    customerSegment: String(o.customerSegment ?? "ALL"),
+    conditions,
+  } as PlatformOfferRow);
+}
+
+/**
+ * Same gates as checkout: zero delivered FOOD orders + no prior first-order FD redemption.
+ * Fail closed when the customer is unknown or usage history cannot be evaluated.
+ */
+async function customerEligibleForFirstOrderFreeDelivery(
+  customerPk: number | null | undefined
+): Promise<boolean> {
+  if (customerPk == null || !(customerPk > 0)) return false;
+  const db = getDb();
+  const [foodCount, familyUses] = await Promise.all([
+    countDeliveredFoodOrdersForCustomer(db, customerPk),
+    countFirstOrderFreeDeliveryUsagesForCustomer(db, customerPk),
+  ]);
+  if (foodCount > 0) return false;
+  if (familyUses == null || familyUses > 0) return false;
+  return true;
+}
 
 /** Merchant upload is stored in merchant_offers.offer_image_url (R2 proxy path or https URL). */
 function resolveMerchantOfferImageUrl(
@@ -668,6 +709,7 @@ async function fetchPlatformOffers(
   latitude?: number | null,
   longitude?: number | null,
   storeInternalId?: number | null,
+  customerPk: number | null = null,
 ): Promise<Array<{
   id: number; name: string | null; offer_kind: string;
   label: string; sub_label: string; is_geo_bound: boolean;
@@ -712,10 +754,22 @@ async function fetchPlatformOffers(
       startsAt:           billingPlatformOffers.startsAt,
       endsAt:             billingPlatformOffers.endsAt,
       priority:           billingPlatformOffers.priority,
+      conditions:         billingPlatformOffers.conditions,
     })
     .from(billingPlatformOffers)
     .where(and(eq(billingPlatformOffers.isActive, true), eq(billingPlatformOffers.isHidden, false)))
     .orderBy(asc(billingPlatformOffers.priority));
+
+  const hasFirstOrderFd = rows.some((o) =>
+    isFirstOrderFreeDeliveryCampaign({
+      offerKind: o.offerKind,
+      customerSegment: o.customerSegment,
+      conditions: o.conditions,
+    })
+  );
+  const eligibleFirstOrderFd = hasFirstOrderFd
+    ? await customerEligibleForFirstOrderFreeDelivery(customerPk)
+    : false;
 
   const result: Array<{
     id: number; name: string | null; offer_kind: string;
@@ -739,6 +793,17 @@ async function fetchPlatformOffers(
     // Time window gate
     if (o.startsAt && new Date() < o.startsAt) continue;
     if (o.endsAt && new Date() > o.endsAt) continue;
+
+    if (
+      isFirstOrderFreeDeliveryCampaign({
+        offerKind: o.offerKind,
+        customerSegment: o.customerSegment,
+        conditions: o.conditions,
+      }) &&
+      !eligibleFirstOrderFd
+    ) {
+      continue;
+    }
 
     // Geo gate: platform offers are customer-visible only with an effective
     // geo_platform_offer_bindings match at the customer's location.
@@ -978,7 +1043,8 @@ async function fetchPlatformBannerOffers(
   cityName: string | null,
   latitude: number | null,
   longitude: number | null,
-  nearby: NearbyStoreRef[]
+  nearby: NearbyStoreRef[],
+  customerPk: number | null = null
 ): Promise<HomeBannerOffer[]> {
   const db = getDb();
   const st = serviceType.toUpperCase();
@@ -1013,10 +1079,22 @@ async function fetchPlatformBannerOffers(
       startsAt: billingPlatformOffers.startsAt,
       endsAt: billingPlatformOffers.endsAt,
       priority: billingPlatformOffers.priority,
+      conditions: billingPlatformOffers.conditions,
     })
     .from(billingPlatformOffers)
     .where(and(eq(billingPlatformOffers.isActive, true), eq(billingPlatformOffers.isHidden, false)))
     .orderBy(asc(billingPlatformOffers.priority));
+
+  const hasFirstOrderFd = rows.some((o) =>
+    isFirstOrderFreeDeliveryCampaign({
+      offerKind: o.offerKind,
+      customerSegment: o.customerSegment,
+      conditions: o.conditions,
+    })
+  );
+  const eligibleFirstOrderFd = hasFirstOrderFd
+    ? await customerEligibleForFirstOrderFreeDelivery(customerPk)
+    : false;
 
   const banners: HomeBannerOffer[] = [];
 
@@ -1026,6 +1104,17 @@ async function fetchPlatformBannerOffers(
     if (String(o.offerAudience ?? "CUSTOMER").toUpperCase() !== "CUSTOMER") continue;
     if (o.startsAt && new Date() < o.startsAt) continue;
     if (o.endsAt && new Date() > o.endsAt) continue;
+
+    if (
+      isFirstOrderFreeDeliveryCampaign({
+        offerKind: o.offerKind,
+        customerSegment: o.customerSegment,
+        conditions: o.conditions,
+      }) &&
+      !eligibleFirstOrderFd
+    ) {
+      continue;
+    }
 
     const scope = String(o.targetScope ?? "GLOBAL").toUpperCase();
     // Every customer-facing platform banner requires an effective geo binding.
@@ -1330,6 +1419,7 @@ async function fetchHomeFeaturedOffers(params: {
   longitude: number | null;
   serviceType: string;
   limit: number;
+  customerPk?: number | null;
 }): Promise<HomeBannerOffer[]> {
   if (params.serviceType.toUpperCase() === "RIDE") {
     return fetchRideFeaturedOffersFast({
@@ -1364,7 +1454,8 @@ async function fetchHomeFeaturedOffers(params: {
     params.cityName,
     params.latitude,
     params.longitude,
-    nearby
+    nearby,
+    params.customerPk ?? null
   );
   const geo = await resolveGeoLocation({
     livePincode: params.pincode,
@@ -1477,16 +1568,25 @@ export async function offersRoutes(app: FastifyInstance) {
         return reply.status(404).send({ error: "Store not found" });
       }
 
-      const [merchant_offers, platform_offers_raw] = [
-        await fetchMerchantOffers(storeInternalId),
-        await fetchPlatformOffers(pincode, serviceType, stateName, cityName, latitude, longitude, storeInternalId),
-      ];
-
-      let platform_offers = platform_offers_raw;
       const customerPk =
         req.auth?.role === "customer"
           ? await resolveCustomerPkForRequest(req.auth, req)
           : null;
+      const [merchant_offers, platform_offers_raw] = [
+        await fetchMerchantOffers(storeInternalId),
+        await fetchPlatformOffers(
+          pincode,
+          serviceType,
+          stateName,
+          cityName,
+          latitude,
+          longitude,
+          storeInternalId,
+          customerPk
+        ),
+      ];
+
+      let platform_offers = platform_offers_raw;
       if (customerPk != null && customerPk > 0) {
         const flashIds = platform_offers
           .filter((o) => String(o.offer_kind ?? "").toUpperCase() === "FLASH_SALE")
@@ -1567,6 +1667,10 @@ export async function offersRoutes(app: FastifyInstance) {
       const longitude   = q.lng ?? null;
       const serviceType = q.serviceType ?? "FOOD";
       const limit       = Number(q.limit ?? 6);
+      const customerPk =
+        req.auth?.role === "customer"
+          ? await resolveCustomerPkForRequest(req.auth, req)
+          : null;
 
       const offers = await withDbSlot(
         () =>
@@ -1579,6 +1683,7 @@ export async function offersRoutes(app: FastifyInstance) {
               longitude,
               serviceType,
               limit,
+              customerPk,
             })
           ),
         req

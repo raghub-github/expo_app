@@ -62,7 +62,7 @@ export function useSystemRolesListQuery(params: SystemRolesListQueryParams) {
   return useQuery({
     queryKey: ["system-roles", "list", rest],
     queryFn: async () => {
-      const res = await fetch(`/api/system-roles${qs}`);
+      const res = await fetch(`/api/system-roles${qs}`, { credentials: "include" });
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.error || "Failed to load roles");
       const roles = (json.data?.roles ?? []) as SystemRoleListRow[];

@@ -8,18 +8,105 @@ import { ItemVegMark } from "@/components/order/ItemVegMark";
 import { MerchantBottomSheetShell } from "@/components/order/MerchantBottomSheetShell";
 import { OutOfStockModal, type OutOfStockPayload } from "@/components/OutOfStockModal";
 import {
+  fetchMenuCategories,
   fetchMenuItem,
   patchItemOutOfStock,
+  type MenuCategory,
   type MenuItemDetail,
   type OutOfStockMode,
 } from "@/services/menuApi";
 import { resolveImageUrl } from "@/services/outletApi";
-import { merchantBasePriceForLineItem, formatMerchantRs } from "@/lib/merchant-line-total";
+import {
+  merchantFoodItemCatalogAndNet,
+  formatMerchantRs,
+} from "@/lib/merchant-line-total";
 import { getCachedMenuItem, setCachedMenuItem } from "@/lib/menuItemCache";
+import { formatMenuItemNameWithPortion, formatMenuSize } from "@/lib/menu-size-preset";
 import type { LineItem } from "@/hooks/useOrders";
 import { GatiMitraMerchant, CARD_RADIUS } from "@/constants/theme";
-import { resolveLineItemCookingNote } from "@/lib/merchant-order-food-item-display";
+import {
+  foodOrderVariantLabel,
+  resolveLineItemCookingNote,
+} from "@/lib/merchant-order-food-item-display";
 import { OrderLineAddImagePrompt } from "@/components/order/OrderLineAddImagePrompt";
+import type { ApiFoodOrderItem } from "@/services/ordersApi";
+
+function resolveCategoryLabels(
+  menu: MenuItemDetail | null,
+  categories: MenuCategory[]
+): { categoryName: string | null; subcategoryName: string | null } {
+  const fromApiCategory = menu?.category_name?.trim() || null;
+  const fromApiSub = menu?.subcategory_name?.trim() || null;
+  if (fromApiCategory || fromApiSub) {
+    return { categoryName: fromApiCategory, subcategoryName: fromApiSub };
+  }
+
+  const categoryId = menu?.category_id;
+  if (categoryId == null || !Number.isFinite(Number(categoryId))) {
+    return { categoryName: null, subcategoryName: null };
+  }
+  const linked =
+    categories.find((c) => Number(c.id) === Number(categoryId)) ?? null;
+  if (!linked) return { categoryName: null, subcategoryName: null };
+
+  const linkedName = linked.category_name?.trim() || null;
+  if (linked.parent_category_id != null && Number.isFinite(Number(linked.parent_category_id))) {
+    const parent =
+      categories.find((c) => Number(c.id) === Number(linked.parent_category_id)) ?? null;
+    return {
+      categoryName: parent?.category_name?.trim() || null,
+      subcategoryName: linkedName,
+    };
+  }
+  return { categoryName: linkedName, subcategoryName: null };
+}
+
+type PortionChip = { key: string; label: string; tone?: "accent" | "default" };
+
+function isDistinctSizeVariant(variant: string, itemName: string): boolean {
+  const v = variant.trim().toLowerCase().replace(/\s+/g, " ");
+  const n = itemName.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!v || !n) return false;
+  if (v === n || v.includes(n) || n.includes(v)) return false;
+  // True size choices: Half / Full / Plate / Regular — not a restated item title.
+  return v.length <= 24 && v.split(" ").length <= 3;
+}
+
+/** Half / Full / other ordered or available variants only — never serves / base size. */
+function resolveVariantChips(
+  menu: MenuItemDetail | null,
+  lineItem: LineItem | null
+): PortionChip[] {
+  const chips: PortionChip[] = [];
+  if (!menu && !lineItem) return chips;
+
+  const itemName = menu?.item_name ?? lineItem?.name ?? "";
+  const orderedVariant = lineItem
+    ? foodOrderVariantLabel(lineItem as ApiFoodOrderItem)
+    : null;
+  if (orderedVariant && isDistinctSizeVariant(orderedVariant, itemName)) {
+    chips.push({ key: "ordered", label: orderedVariant, tone: "accent" });
+  }
+
+  const orderedNorm = orderedVariant?.trim().toLowerCase() ?? "";
+  for (const v of menu?.variants ?? []) {
+    const name = String(v.variant_name ?? "").trim();
+    if (!name) continue;
+    if (orderedNorm && name.toLowerCase() === orderedNorm) continue;
+    if (!isDistinctSizeVariant(name, itemName)) continue;
+    const variantSize = formatMenuSize(
+      (v as { size_preset?: string | null }).size_preset,
+      (v as { variant_size_value?: string | number | null }).variant_size_value,
+      (v as { variant_size_unit?: string | null }).variant_size_unit
+    );
+    chips.push({
+      key: `variant-${v.id ?? name}`,
+      label: variantSize ? `${name} · ${variantSize}` : name,
+    });
+  }
+
+  return chips;
+}
 
 type Props = {
   visible: boolean;
@@ -33,21 +120,24 @@ function itemInStock(menu: MenuItemDetail | null): boolean {
   return menu.in_stock !== false;
 }
 
-function resolveMerchantItemPrice(lineItem: LineItem, menu: MenuItemDetail | null): number {
-  const fromOrder = merchantBasePriceForLineItem(lineItem);
-  if (fromOrder > 0) return fromOrder;
-  const qty = Math.max(1, lineItem.qty || 1);
-  const menuUnit = Number(menu?.base_price ?? menu?.selling_price ?? 0);
-  if (menuUnit > 0) return Math.round(menuUnit * qty);
-  return 0;
+/** Same amount as order-card Price column — never live menu catalog. */
+function resolveMerchantItemPrice(lineItem: LineItem): number {
+  const { net } = merchantFoodItemCatalogAndNet(lineItem as ApiFoodOrderItem);
+  if (net > 0) return net;
+  const stored = Number(lineItem.price) || 0;
+  return stored > 0 ? Math.round(stored) : 0;
 }
 
 export function OrderItemDetailsSheet({ visible, lineItem, onClose }: Props) {
   const { token } = useAuth();
   const { selectedStore } = useSelectedStore();
-  const storeId = selectedStore?.id ?? null;
+  // Menu APIs expect public store_id (e.g. GMMC1026); numeric id also works as fallback.
+  const storeId =
+    selectedStore?.store_id ??
+    (selectedStore?.id != null ? String(selectedStore.id) : null);
 
   const [menu, setMenu] = useState<MenuItemDetail | null>(null);
+  const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [imageFailed, setImageFailed] = useState(false);
   const [oosModalOpen, setOosModalOpen] = useState(false);
   const [oosBusy, setOosBusy] = useState(false);
@@ -58,44 +148,72 @@ export function OrderItemDetailsSheet({ visible, lineItem, onClose }: Props) {
   } | null>(null);
 
   const menuItemId = lineItem?.menuItemId ?? null;
+  const menuItemIdNum =
+    menuItemId != null && Number.isFinite(Number(menuItemId)) ? Number(menuItemId) : null;
 
   useEffect(() => {
     if (!visible || !lineItem) {
       setMenu(null);
+      setCategories([]);
       setImageFailed(false);
       return;
     }
-    if (!storeId || !token || menuItemId == null || !Number.isFinite(menuItemId)) {
+    if (!storeId || !token || menuItemIdNum == null) {
       setMenu(null);
       return;
     }
 
-    const cached = getCachedMenuItem(storeId, menuItemId);
-    if (cached) {
-      setMenu(cached);
-      return;
-    }
+    const cached =
+      getCachedMenuItem(storeId, menuItemIdNum) ??
+      (selectedStore?.id != null
+        ? getCachedMenuItem(selectedStore.id, menuItemIdNum)
+        : null);
+    if (cached) setMenu(cached);
 
     let cancelled = false;
-    void fetchMenuItem(String(storeId), menuItemId, token)
-      .then((detail) => {
-        if (cancelled || !detail) return;
-        setCachedMenuItem(storeId, menuItemId, detail);
+    void Promise.all([
+      fetchMenuItem(storeId, menuItemIdNum, token).catch(() => null),
+      fetchMenuCategories(storeId, token).catch(() => ({ categories: [] as MenuCategory[] })),
+    ]).then(([detail, catsRes]) => {
+      if (cancelled) return;
+      if (detail) {
+        setCachedMenuItem(storeId, menuItemIdNum, detail);
+        if (selectedStore?.id != null) {
+          setCachedMenuItem(selectedStore.id, menuItemIdNum, detail);
+        }
         setMenu(detail);
-      })
-      .catch(() => {
-        if (!cancelled) setMenu(null);
-      });
+      } else if (!cached) {
+        setMenu(null);
+      }
+      setCategories(catsRes?.categories ?? []);
+    });
     return () => {
       cancelled = true;
     };
-  }, [visible, lineItem, storeId, token, menuItemId]);
+  }, [visible, lineItem, storeId, token, menuItemIdNum, selectedStore?.id]);
 
-  const displayName = menu?.item_name ?? lineItem?.name ?? "Item";
-  const displayPrice = lineItem ? resolveMerchantItemPrice(lineItem, menu) : 0;
+  const rawDisplayName = menu?.item_name ?? lineItem?.name ?? "Item";
+  const displayName = formatMenuItemNameWithPortion(
+    rawDisplayName,
+    menu?.size_preset,
+    menu?.item_size_value,
+    menu?.item_size_unit
+  );
+  const displayPrice = lineItem ? resolveMerchantItemPrice(lineItem) : 0;
   const description =
     (menu?.item_description && menu.item_description.trim()) || null;
   const foodType = menu?.food_type ?? lineItem?.vegNonveg ?? null;
+  const { categoryName, subcategoryName } = useMemo(
+    () => resolveCategoryLabels(menu, categories),
+    [menu, categories]
+  );
+  const variantChips = useMemo(
+    () => resolveVariantChips(menu, lineItem),
+    [menu, lineItem]
+  );
+  const categoryPath = useMemo(() => {
+    return [categoryName, subcategoryName].filter(Boolean).join(" › ");
+  }, [categoryName, subcategoryName]);
   const imageUri = useMemo(() => {
     const raw = menu?.item_image_url ?? null;
     if (!raw) return null;
@@ -103,24 +221,24 @@ export function OrderItemDetailsSheet({ visible, lineItem, onClose }: Props) {
   }, [menu?.item_image_url]);
 
   const inStock = itemInStock(menu);
-  const canManageStock = menu != null && menuItemId != null;
+  const canManageStock = menu != null && menuItemIdNum != null;
 
   const refreshMenu = useCallback(async () => {
-    if (!storeId || !token || menuItemId == null) return;
+    if (!storeId || !token || menuItemIdNum == null) return;
     try {
-      const detail = await fetchMenuItem(String(storeId), menuItemId, token);
+      const detail = await fetchMenuItem(storeId, menuItemIdNum, token);
       if (detail) {
-        setCachedMenuItem(storeId, menuItemId, detail);
+        setCachedMenuItem(storeId, menuItemIdNum, detail);
         setMenu(detail);
       }
     } catch {
       // keep previous
     }
-  }, [storeId, token, menuItemId]);
+  }, [storeId, token, menuItemIdNum]);
 
   const handleConfirmOos = useCallback(
     async (payload: OutOfStockPayload) => {
-      if (!storeId || !token || menuItemId == null) return;
+      if (!storeId || !token || menuItemIdNum == null) return;
       setOosBusy(true);
       try {
         const mode: OutOfStockMode =
@@ -131,7 +249,7 @@ export function OrderItemDetailsSheet({ visible, lineItem, onClose }: Props) {
               : payload.mode === "CUSTOM"
                 ? "CUSTOM"
                 : "MANUAL";
-        await patchItemOutOfStock(String(storeId), menuItemId, token, {
+        await patchItemOutOfStock(storeId, menuItemIdNum, token, {
           mode,
           hours: payload.mode === "HOURS" ? payload.hours : undefined,
           until: payload.mode === "CUSTOM" ? payload.until : undefined,
@@ -145,14 +263,14 @@ export function OrderItemDetailsSheet({ visible, lineItem, onClose }: Props) {
         setOosModalOpen(false);
       }
     },
-    [storeId, token, menuItemId, refreshMenu]
+    [storeId, token, menuItemIdNum, refreshMenu]
   );
 
   const restoreInStock = useCallback(async () => {
-    if (!storeId || !token || menuItemId == null) return;
+    if (!storeId || !token || menuItemIdNum == null) return;
     setOosBusy(true);
     try {
-      await patchItemOutOfStock(String(storeId), menuItemId, token, { mode: "CLEAR" });
+      await patchItemOutOfStock(storeId, menuItemIdNum, token, { mode: "CLEAR" });
       await refreshMenu();
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Could not restore stock";
@@ -161,7 +279,7 @@ export function OrderItemDetailsSheet({ visible, lineItem, onClose }: Props) {
       setOosBusy(false);
       setRestoreConfirm(null);
     }
-  }, [storeId, token, menuItemId, refreshMenu]);
+  }, [storeId, token, menuItemIdNum, refreshMenu]);
 
   const handleStockToggle = useCallback(
     (nextInStock: boolean) => {
@@ -208,7 +326,7 @@ export function OrderItemDetailsSheet({ visible, lineItem, onClose }: Props) {
                 done, the item will not be available for future orders.
               </Text>
             </View>
-          ) : menuItemId == null ? (
+          ) : menuItemIdNum == null ? (
             <View style={styles.stockFooter}>
               <Text style={styles.unlinkedNote}>
                 This item is not linked to your menu — stock cannot be updated here.
@@ -254,16 +372,44 @@ export function OrderItemDetailsSheet({ visible, lineItem, onClose }: Props) {
             <View style={styles.titleRow}>
               <View style={styles.titleLeft}>
                 <ItemVegMark vegNonveg={foodType} name={displayName} size={16} />
-                <Text style={styles.itemName} numberOfLines={3}>
-                  {displayName}
-                </Text>
+                <View style={styles.titleTextCol}>
+                  <Text style={styles.itemName} numberOfLines={3}>
+                    {displayName}
+                  </Text>
+                  {categoryPath ? (
+                    <Text style={styles.categoryPath} numberOfLines={1}>
+                      {categoryPath}
+                    </Text>
+                  ) : null}
+                </View>
               </View>
               <Text style={styles.itemPrice}>{formatMerchantRs(displayPrice)}</Text>
             </View>
 
-            <Text style={[styles.description, !description && styles.descriptionEmpty]}>
-              {description || "No description added"}
-            </Text>
+            {variantChips.length > 0 ? (
+              <View style={styles.chipRow}>
+                {variantChips.map((chip) => (
+                  <View
+                    key={chip.key}
+                    style={[styles.chip, chip.tone === "accent" && styles.chipAccent]}
+                  >
+                    <Text
+                      style={[styles.chipText, chip.tone === "accent" && styles.chipTextAccent]}
+                      numberOfLines={1}
+                    >
+                      {chip.label}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            <View style={styles.descBlock}>
+              <Text style={styles.sectionEyebrow}>Description</Text>
+              <Text style={[styles.description, !description && styles.descriptionEmpty]}>
+                {description || "No description added"}
+              </Text>
+            </View>
 
             {cookingNote ? (
               <View style={styles.cookingNoteCard}>
@@ -362,8 +508,12 @@ const styles = StyleSheet.create({
     gap: 8,
     minWidth: 0,
   },
-  itemName: {
+  titleTextCol: {
     flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  itemName: {
     fontSize: 16,
     fontWeight: "700",
     color: GatiMitraMerchant.textPrimary,
@@ -374,12 +524,56 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: GatiMitraMerchant.textPrimary,
     fontVariant: ["tabular-nums"],
+    paddingTop: 1,
+  },
+  categoryPath: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: GatiMitraMerchant.textTertiary,
+    lineHeight: 16,
+  },
+  chipRow: {
+    marginTop: 12,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  chip: {
+    maxWidth: "100%",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: GatiMitraMerchant.surfaceSubtle,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: GatiMitraMerchant.border,
+  },
+  chipAccent: {
+    backgroundColor: "#ECFDF5",
+    borderColor: "#A7F3D0",
+  },
+  chipText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: GatiMitraMerchant.textSecondary,
+  },
+  chipTextAccent: {
+    color: "#047857",
+  },
+  descBlock: {
+    marginTop: 14,
+    gap: 6,
+  },
+  sectionEyebrow: {
+    fontSize: 11,
+    fontWeight: "800",
+    color: GatiMitraMerchant.textTertiary,
+    letterSpacing: 0.6,
+    textTransform: "uppercase",
   },
   description: {
-    marginTop: 10,
     fontSize: 14,
     color: GatiMitraMerchant.textSecondary,
-    lineHeight: 20,
+    lineHeight: 21,
   },
   descriptionEmpty: {
     color: "#F472B6",

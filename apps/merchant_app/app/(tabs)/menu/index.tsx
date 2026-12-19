@@ -412,6 +412,58 @@ const CatalogCategoryHeader = memo(function CatalogCategoryHeader({
   );
 });
 
+function shortenSecondLine(line: string): string {
+  const trimmed = line.trimEnd();
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length > 2) return words.slice(0, -2).join(" ");
+  if (trimmed.length > 14) return trimmed.slice(0, trimmed.length - 14).trimEnd();
+  return trimmed;
+}
+
+function CatalogExpandableText({
+  text,
+  style,
+}: {
+  text: string;
+  style: object;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [lines, setLines] = useState<string[]>([]);
+  const measured = lines.length > 0;
+  const overflow = measured ? lines.length > 2 : text.length > 90;
+  const collapsed = measured
+    ? `${lines[0] ?? ""}${shortenSecondLine(lines[1] ?? "")}`
+    : text.slice(0, 72).trimEnd();
+
+  return (
+    <View>
+      <Text
+        style={[style, styles.catalogMeasureText]}
+        onTextLayout={(event) => {
+          const next = event.nativeEvent.lines.map((line) => line.text);
+          setLines((prev) =>
+            prev.length === next.length && prev.every((line, i) => line === next[i]) ? prev : next
+          );
+        }}
+      >
+        {text}
+      </Text>
+      <Text style={style}>
+        {overflow && !expanded ? collapsed : text}
+        {overflow ? (
+          <Text
+            style={styles.catalogMoreInline}
+            onPress={() => setExpanded((open) => !open)}
+            suppressHighlighting
+          >
+            {expanded ? " Less" : " More"}
+          </Text>
+        ) : null}
+      </Text>
+    </View>
+  );
+}
+
 const MenuItemCard = memo(function MenuItemCard({
   item,
   onToggleEffectiveStock,
@@ -527,15 +579,23 @@ const MenuItemCard = memo(function MenuItemCard({
               <Text style={styles.catalogItemPriceInline}>{priceFormatted}</Text>
             </View>
           </View>
-          {detailLines.map((line, idx) => (
-            <Text
-              key={`${item.id}-detail-${idx}`}
-              style={idx === 0 ? styles.catalogItemDescription : styles.catalogItemMeta}
-              numberOfLines={idx === 0 ? 2 : 1}
-            >
-              {line}
-            </Text>
-          ))}
+          {detailLines.map((line, idx) =>
+            idx === 0 ? (
+              <CatalogExpandableText
+                key={`${item.id}-detail-${idx}`}
+                text={line}
+                style={styles.catalogItemDescription}
+              />
+            ) : (
+              <Text
+                key={`${item.id}-detail-${idx}`}
+                style={styles.catalogItemMeta}
+                numberOfLines={1}
+              >
+                {line}
+              </Text>
+            )
+          )}
           {isLocked ? (
             <Text style={styles.lockedSubtext} numberOfLines={2}>
               Locked — upgrade your current plan to unlock
@@ -4108,6 +4168,19 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     color: GatiMitraMerchant.textSecondary,
     marginLeft: 22,
+  },
+  catalogMeasureText: {
+    position: "absolute",
+    opacity: 0,
+    left: 0,
+    right: 0,
+    zIndex: -1,
+  },
+  catalogMoreInline: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: "700",
+    color: GatiMitraMerchant.primary,
   },
   catalogItemMeta: {
     fontSize: 12,
