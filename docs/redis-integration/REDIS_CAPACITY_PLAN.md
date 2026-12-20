@@ -16,6 +16,22 @@ and rendering, and external APIs. This plan covers the Redis part only.
 | Redis network out | ≈ 4.8 GB/month |
 | Public API server time | 1–112 ms p50 (`REDIS_API_COVERAGE.md`) |
 
+### 1a. Production Redis plan and usage (provider console, owner, 2026-12-20)
+
+| Item | Value |
+|---|---|
+| Plan | Essentials free tier: **30 MB**, **100 ops/s** throughput limit, 5 GB network per period, $0/month |
+| Used | 11.8 MB (39.3 %), ≈ 3,400 keys, 616.7 MB network this period, **43 ops/s** at the snapshot |
+| Features | Redis 8; no high availability; no persistence; transport and access settings: see the private audit (S-01) |
+| Round trip from the backend container | p50 2.52 ms, p95 3.33 ms, max 3.87 ms (50 PINGs) |
+| Services with `REDIS_URL` | backend, payment-worker, eta-worker, notification-worker, outbox-relay, ws-gateway |
+| Services without it | dashboard, partnersite, cxsite, coredash, rider-web |
+
+**Consequence:** this database already carries BullMQ, locks, the OTP limiter, workflow state and pub/sub. At 43 of
+100 ops/s (snapshot) there is no room for cache traffic, and without persistence a provider restart loses queued jobs
+and lock state. Therefore Redis L2 caching is **off by default in code** (`REDIS_CACHE_ENABLED` must be set to `true`
+explicitly), the migrated caches run in-process (L1), and the route cache's Redis tier follows the same switch.
+
 ## 2. Assumptions (labelled; replace with measurements as traffic grows)
 
 | Assumption | Value | Basis |
@@ -92,3 +108,30 @@ are already reduced by the 3-tier route cache — its hit rate is not measured t
 | Cache memory | > 50 MB, or cache ops > 50 % of total | split cache database (LRU, no persistence) |
 | BullMQ failed jobs | > 100 in 24 h | alert payment/notification owners |
 | Breaker open | any | page on-call; Redis degraded |
+
+## 6. Database layout options (decision U-01)
+
+| Option | Layout | Pros | Cons |
+|---|---|---|---|
+| A — one paid database | everything in one database, `noeviction`, persistence on | simplest; one credential set | cache growth can push queues/locks toward the memory limit; one policy for two workloads |
+| **B — two databases (recommended once caching is enabled)** | `ops`: BullMQ, locks, limiter, workflow state, pub/sub — `noeviction`, persistence on; `cache`: getOrLoad L2, route cache — `allkeys-lru`, no persistence | eviction can never touch jobs or locks; cache can be flushed or resized alone | two databases to provision and monitor |
+
+Until U-01 is decided the free database stays as the ops database only and no cache traffic is added to it.
+Candidate sizes from §4: 250 MB is enough for the cache role up to ~1 M registered users; the ops role stays small
+(BullMQ + counters, < 20 MB at 1 M). High availability requires a Pro/HA tier. Prices must be read from the provider
+console; they are not estimated here.
+
+## 7. Connection budget (per service, from the code)
+
+| Service | Connections | Notes |
+|---|---:|---|
+| backend (per container) | up to 3 | command, subscriber (invalidation bus + referral config), queue (only when a job is enqueued) |
+| backend during a rolling deploy | up to 6 | two containers for ~1 min |
+| payment-worker | ≈ 4 | shared queue connection + one blocking duplicate per worker (2) + scheduler |
+| notification-worker, eta-worker | ≈ 2 each | queue connection + one blocking duplicate |
+| outbox-relay | 1 | command connection (Redis stream fallback) |
+| ws-gateway | 2 | subscriber (pattern subscribe) + command (ticket burn) |
+| health checks | 0 | worker probes no longer open connections (was +1 per probe) |
+| **Total steady / during deploy** | **≈ 14 / ≈ 17** | the earlier audit observed 12 (11 production) |
+
+Alert at 70 % of the plan's connection limit (§5).

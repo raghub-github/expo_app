@@ -194,3 +194,19 @@ retire it. Recommended path (details and alternatives in `REDIS_ARCHITECTURE.md`
    re-registers on worker start, completed/failed records are history. Then rotate/retire the old credential.
 5. A separate cache-only database is **not** needed yet; split when cache memory > 50 MB or cache traffic would
    compete with queue/lock traffic (threshold in `REDIS_CAPACITY_PLAN.md`).
+
+## 9. Production facts supplied by the owner (2026-12-20, after the audit)
+
+Read-only output the owner ran on the VPS and the provider console. No values of secrets are recorded.
+
+| Fact | Value |
+|---|---|
+| Backend container → Redis round trip (50 PINGs) | p50 2.52 ms, p95 3.33 ms, max 3.87 ms |
+| Plan | free Essentials: 30 MB, 100 ops/s, 5 GB network per period; Redis 8; no HA, no persistence |
+| Usage at the time | 11.8 MB (39.3 %), ≈ 3,400 keys, 43 ops/s snapshot, 616.7 MB network this period |
+| Transport / access | recorded in the private audit (S-01); target controls in `REDIS_SECURITY.md` |
+| Running services | backend, payment-worker, ws-gateway (healthy, up 2 weeks), eta-worker, notification-worker, outbox-relay, autoheal, nginx, coredash, dashboard, cxsite, partnersite, rider-web |
+| Not running | `financial-rule-worker` — not present at all (U-08) |
+| `REDIS_URL` set | backend, payment-worker, eta-worker, notification-worker, outbox-relay, ws-gateway |
+| `REDIS_URL` not set | coredash, dashboard, cxsite, partnersite, rider-web (resolves F-15) |
+| `RECONCILER_LEGACY_TICK_ENABLED` | `true` — the backend tick and the payment-worker job both reconcile (F-12 confirmed; both now share one lock in code) |

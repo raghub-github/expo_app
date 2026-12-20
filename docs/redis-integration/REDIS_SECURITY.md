@@ -10,7 +10,7 @@ Current-state security findings (S-01 … S-05) are recorded in the private, git
 | Transport | TLS on every production/staging connection (`rediss://`), certificate verification on (Node default). If Redis runs on the VPS (option A), it listens only on the private Docker network, never on a public port |
 | Authentication | one ACL user per service; the `default` user has no access |
 | Least privilege | command and key/channel scopes per user (below); dangerous commands denied (`FLUSHALL`, `FLUSHDB`, `CONFIG`, `KEYS`, `MONITOR`, `DEBUG`, `SHUTDOWN`, `MODULE`, `ACL`) |
-| Environment isolation | separate databases for production, staging and development; separate credentials; key prefix `gatimitra:{env}:v1` as a second line of defence (not a boundary) |
+| Environment isolation | separate databases for production, staging and development; separate credentials; key prefix `gatimitra:{env}:v1` as a second line of defence (not a boundary). **Implemented in code:** non-production processes refuse non-local Redis and Postgres hosts unless explicitly allowed; the dev compose provides local Redis/Postgres |
 | Secrets | only in server-side env files / secret manager; never in git, CI logs, app bundles, `EXPO_PUBLIC_*` or `NEXT_PUBLIC_*`; never printed (logs show `REDIS_URL set`, not the value) |
 | Rotation | per-user passwords rotated on exposure and at least every 6 months; two-password overlap (old + new) during the switch |
 | Network | provider allow-list restricted to the VPS address (if the provider supports it) |

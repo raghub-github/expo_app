@@ -7,7 +7,9 @@ rollback below therefore loses at most cached copies, counters and transient sta
 
 | Switch | Effect when off / changed | Used for |
 |---|---|---|
-| `REDIS_CACHE_ENABLED=false` | every new cache reads Postgres directly (L1 may stay) | any cache problem |
+| `REDIS_CACHE_ENABLED` | **default off** (as built): `getOrLoad` caches are L1 + Postgres; `true` adds the Redis L2 tier and the route cache's Redis tier; set back to off to remove all cache traffic from Redis | any cache problem; capacity |
+| `REDIS_CACHE_TIMEOUT_MS` (250) / `REDIS_COMMAND_TIMEOUT_MS` (500) | raise if a slower network makes healthy calls time out | latency regression after a network change |
+| `ALLOW_REMOTE_DB_IN_DEV`, `REDIS_ALLOW_REMOTE_IN_DEV` | development only: allow a remote database / Redis outside production | local workflow; never needed in production |
 | Per-feature flags (`MENU_SNAPSHOT_ENABLED`, layout, availability, …) | one cache back to the old path; per store where supported | targeted rollback |
 | `REDIS_REALTIME_ENABLED=false` | publishing stops; apps poll (existing behaviour when the socket is down) | realtime problems |
 | `REDIS_LOCK_FALLBACK=none` | today's behaviour (skip ticks while Redis is unavailable) | if the local fallback misbehaves |
@@ -25,6 +27,10 @@ Changing env values needs a service restart (`docker compose … up -d <service>
 | R1-05 lock policy | `REDIS_LOCK_FALLBACK=none`, or previous image | none |
 | R1-06 key prefix | previous image; old database still has the old key names until retired | counters reset |
 | R2 cache library | previous image | none |
+| R2-05 cache migrations (commission, store load, prevent rules) | previous image | none (L1 only; old Redis keys age out) |
+| Shared payment reconcile lock | previous image (the two schedulers then run unlocked against each other again) | none |
+| Worker heartbeat HEALTHCHECK | previous worker images | none |
+| Development isolation | not applicable to production (`NODE_ENV=production` bypasses it) | none |
 | R3–R6 caches | flag off; keys age out by TTL (no deletes needed) | none |
 | R7-02 commission version | previous image; the additive column/trigger stays (harmless); contract only after a soak | none |
 | R8-01 OTP limiter | previous image per app; new keys expire within 24 h | limit windows restart once |

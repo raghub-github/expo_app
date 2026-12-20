@@ -1,0 +1,54 @@
+# Redis — Task Register
+
+Statuses: Not started · Investigating · Implementing · Implemented · Tested · Verified · Blocked · Not applicable ·
+Awaiting production approval · Deployed. "Tested" = automated tests pass locally; "Verified" = checked against an
+independent source (CI, production read-only facts, review). **Nothing is Deployed yet.**
+
+Commits: `815a9678` = PR #375 (client foundation); `e100b022` = deadlines, invalidation ordering, shared reconcile
+lock, dev isolation, worker heartbeat; Wave 2 cache migrations = the next commit on `feat/redis-wave2`.
+
+| Id | Wave | Module · screen | Function / scope | Depends | Status | Evidence (implementation · tests · performance) | Commit / PR | Deploy | Risk | Rollback |
+|---|---|---|---|---|---|---|---|---|---|---|
+| W0-01 | 0 | all | PRs #373, #374 CI | — | Verified | #373, #374 all checks green; #375 runs GitGuardian only (stacked on #373) | #373 #374 #375 | Awaiting production approval | — | — |
+| W0-02 | 0 | backend, workers | client roles, breaker, keepalive, health endpoint | — | Tested | `packages/redis` 31/31 unit; harness 4 scenarios pass | #375 | Awaiting production approval | client option change for every service | redeploy previous image |
+| W0-03 | 0 | backend, workers | deadlines from measured RTT (cache 250 ms, command 500 ms) | baseline §1 | Tested | harness: stall cache 253 ms, lock 502 ms | e100b022 | Awaiting production approval | too-low deadline on a slow network | `REDIS_CACHE_TIMEOUT_MS`, `REDIS_COMMAND_TIMEOUT_MS` |
+| W0-04 | 0 | backend ticks | lock outage policy (opt-in local fallback, money excluded) | — | Tested | unit + harness exclusivity checks | #375 | Awaiting production approval | duplicate housekeeping during deploy overlap | `REDIS_LOCK_FALLBACK=none` |
+| W0-05 | 0 | cache layer | stale in-flight loads, L2 write vs DEL ordering, cross-instance repair | W0-02 | Tested | harness checks + 3 sabotage runs caught | e100b022 | Awaiting production approval | — | revert commit |
+| W0-06 | 0 | cache layer | Redis L2 opt-in by default | capacity §1 | Tested | unit test pins L1-only default | e100b022 | Awaiting production approval | none (less Redis traffic) | `REDIS_CACHE_ENABLED=true` |
+| W1-01 | 1 | backend, Redis client | development isolation (refuse remote DB/Redis outside production) | — | Tested | 6 + 4 unit tests; full suite 1833/1833 | e100b022 | Awaiting production approval | local workflow change (U-05) | `ALLOW_REMOTE_DB_IN_DEV`, `REDIS_ALLOW_REMOTE_IN_DEV` |
+| W1-02 | 1 | infra | dev Redis (Redis 8, noeviction) | — | Implemented | compose diff | e100b022 | Not applicable (dev only) | — | revert |
+| W1-03 | 1 | workers | health without connection churn (heartbeat file) | — | Tested | queue 5/5 unit; Dockerfile HEALTHCHECKs | e100b022 | Awaiting production approval | false "unhealthy" if /tmp not writable (it is on alpine) | revert Dockerfile |
+| W1-04 | 1 | infra | TLS, ACL users, CIDR | U-01 | Blocked | runbook `REDIS_DEPLOYMENT_PLAN.md` §4 | — | — | — | — |
+| W1-05 | 1 | infra | ops/cache database split | U-01 | Blocked | `REDIS_CAPACITY_PLAN.md` §6 | — | — | — | — |
+| W1-06 | 1 | infra | operational-data migration (queue drain) | W1-05 | Implemented (runbook) | deployment plan §4 steps 6–9 | — | — | job loss if drained wrongly | old database kept 7 days |
+| W1-07 | 1 | infra | credential rotation | U-02 | Blocked | — | — | — | — | — |
+| W2-01 | 2 | backend | cache inventory | — | Verified | `REDIS_FUNCTION_COVERAGE.md` | docs | Not applicable | — | — |
+| W2-02 | 2 | menus, billing, partner pricing | commission resolver on `getOrLoad` + validity cap | W0-05 | Tested | 11 resolver tests (priority chain, schema fallback, cache, `effective_to`, invalidation); sabotage caught | Wave 2 commit | Awaiting production approval | stale up to 30 s after dashboard edit (was 5 min) | revert commit |
+| W2-03 | 2 | checkout / ETA | store load on `getOrLoad` | W0-05 | Tested | 4 tests | Wave 2 commit | Awaiting production approval | — | revert |
+| W2-04 | 2 | store list, serviceability | prevent-services rules on `getOrLoad` | W0-05 | Tested | 3 tests; sabotage caught | Wave 2 commit | Awaiting production approval | — | revert |
+| W2-05 | 2 | routing | route cache Redis tier follows `REDIS_CACHE_ENABLED` | W0-06 | Tested | 53/53 distance tests | Wave 2 commit | Awaiting production approval | more upstream calls across instances (single instance today) | `REDIS_CACHE_ENABLED=true` |
+| W3-01 | 3 | commission | version column + trigger (F-19) | U-09 | Blocked | — | — | — | migration | — |
+| W3-02 | 3 | menu | `updated_at` triggers (F-20) | U-10 | Blocked | — | — | — | migration | — |
+| W4-01 | 4 | menu screen | menu snapshot keyed by menu/commission/offer versions | W3-02 | Not started | — | — | — | stale menu if versions incomplete | — |
+| W5-01 | 5 | startup, home, discovery, search | stable config L1 caches (R3) | W0-06 | Not started | — | — | — | — | — |
+| W6-01 | 6 | routing | route cache onto `getOrLoad`; batch/zone lookups (R6) | W2-05 | Not started | — | — | — | — | — |
+| W7-01 | 7 | cart, offers, billing | ruleset snapshot (R7-01); quotes not shared-cached (decision) | U-14, U-15 | Not started | — | — | — | money correctness | — |
+| W8-01 | 8 | payments | reconciler compare-and-set writes (P-01) | — | Tested | PR #374 tests | #374 | Awaiting production approval | — | redeploy previous image |
+| W8-02 | 8 | payments | one lock for both reconcile schedulers | — | Tested | 5 tests (concurrency, production skip, no local fallback); sabotage caught | e100b022 | Awaiting production approval | — | revert |
+| W8-03 | 8 | rider subscriptions | renewal debit idempotency (F-21) | U-07 | Blocked | — | — | — | double debit if both run | — |
+| W9-01 | 9 | auth | atomic OTP limiter (backend) | — | Tested | Lua VM 6/6 incl. 2,000-sequence equivalence; OTP tests | #375 | Awaiting production approval | — | revert |
+| W9-02 | 9 | website OTP | shared limiter for web apps | U-11 | Blocked | — | — | — | — | — |
+| W9-03 | 9 | auth | HMAC-keyed limiter keys | D7 | Awaiting production approval | helper + tests in #375 | #375 | set secret at cut-over | key format switch must be simultaneous on 4 apps | unset secret |
+| W10-01 | 10 | orders, tracking | order status/tracking via Pub/Sub (R9) | — | Not started | — | — | — | — | — |
+| W11-01 | 11 | ride, parcel | operational state (R10, deferred by trigger) | — | Not started | — | — | — | — | — |
+| W12-01 | 12 | every customer route | per-route classification | — | Investigating | `REDIS_API_COVERAGE.md` (165 paths, static) | docs | — | — | — |
+| W13-01 | 13 | customer app | TanStack Query / MMKV / render work | U-13 | Not started | — | — | — | — | — |
+| W14-01 | 14 | Postgres | query plans, indexes for cached loaders | — | Not started | — | — | — | — | — |
+| W15-01 | 15 | capacity | capacity model with plan limits and connection budget | — | Implemented | `REDIS_CAPACITY_PLAN.md` §1, §6, §7 | docs | Not applicable | — | — |
+| W15-02 | 15 | observability | Redis metrics on `/metrics` | W0-02 | Tested | #375 | #375 | Awaiting production approval | — | — |
+| W16-01 | 16 | tests | unit + fake-server harness + Lua VM | — | Tested | see `REDIS_TEST_PLAN.md` §2 | all | — | — | — |
+| W16-02 | 16 | tests | real-Redis integration suite | U-04 | Blocked | — | — | — | — | — |
+| W16-03 | 16 | tests | load, financial end-to-end, device | U-13, U-14 | Blocked | — | — | — | — | — |
+| W17-01 | 17 | ws-gateway, outbox-relay | compatibility with hardened client | W0-02 | Verified | code review: same lazyConnect/offline-queue options as `main`; typechecks pass | e100b022 | redeployed by every Redis PR | ws sockets reconnect at deploy | redeploy previous image |
+| W17-02 | 17 | financial-rule-worker | role and production impact | U-08 | Blocked | not running, not in any deploy workflow | — | — | — | — |
+| W18-01 | 18 | release | release package (PRs, docs, deployment plan, rollback) | all above | Implementing | `REDIS_DEPLOYMENT_PLAN.md`, this register | — | Awaiting production approval | — | `ROLLBACK_PLAN` |

@@ -20,10 +20,10 @@ Cluster is ever needed, multi-key operations are limited to `{store:123}`-style 
 | `lock:tick:{name}` (19 ticks), `lock:{reconciler}` (6), `lock:force_assignment:{orderCoreId}` | backend | string token | tick-specific PX | no | → `lease:tick:{name}` (R1-05) |
 | `cache:force_assignment:order:{orderCoreId}` / `:rider:{riderId}` | backend | JSON | 1 h | rider ids | → `dispatch:force:{orderCoreId}` on `ops` (workflow state) |
 | `cache:dispatch…retry…{sessionId}` / realert de-dup `{session}:{wave}:{rider}` | backend | string | 300 s | no | → `dispatch:*` on `ops` |
-| `cache:commission:{storeId}` (5 min) | backend | JSON | 300 s | no | → `pricing:commission:{storeId}:v{n}` |
-| `cache:{route key}` (10 min) | backend distance | JSON | 600 s | coordinates (rounded) | → `route:{provider}:{profile}:{hash}` compact |
-| `cache:restaurant-load:{storeId}` (20 s) | backend ETA | number | 20 s | no | → `store:{id}:load` |
-| `cache:prevent-services:active-v1` | backend | JSON | 30 s | no | → `config:prevent-services:v{n}` |
+| `cache:commission:store:{storeId}` (5 min) | backend (until Wave 2 deploys) | JSON | 300 s | no | Wave 2: `commission:store:{storeId}` via `getOrLoad` (L1 30 s; L2 only with `REDIS_CACHE_ENABLED`, codec format); later `pricing:commission:{storeId}:v{n}` |
+| `cache:distance:{profile}:{points}` (10 min) | backend distance | JSON | 600 s | coordinates (rounded) | Wave 2: written/read only with `REDIS_CACHE_ENABLED`; → `route:{provider}:{profile}:{hash}` compact (Wave 6) |
+| `cache:store_load:{storeId}` (20 s) | backend ETA (until Wave 2 deploys) | number | 20 s | no | Wave 2: `store_load:{storeId}` via `getOrLoad` (L1 20 s) |
+| `cache:prevent-services:active-v1` | backend (until Wave 2 deploys; still deleted on invalidation for old instances) | JSON | 30 s | no | Wave 2: `prevent-services:active-v1` via `getOrLoad` (L1 30 s) |
 | `otp:send:{cd,w15,w1h,day}:{10 digits}[:{date}]` | backend, dashboard, partnersite, cxsite | counter | 60 s – 24 h | **phone digits** | → `rl:otp:{hmac(phone)}:{window}` (R8-01) |
 | ws-gateway burned tickets | ws-gateway | string | ticket lifetime (60 s) | ticket id | keep → `ws:ticket:{jti}` |
 | channels `order:{id}`, `rider:{id}`, `store:{id}`, `zone:{key}`, `config:referral` | backend, dashboard → ws-gateway | Pub/Sub | — | event payloads | keep names (clients depend on them); add `seq` |
