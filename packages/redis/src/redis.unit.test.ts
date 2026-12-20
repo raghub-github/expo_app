@@ -11,7 +11,12 @@ import { __resetBreakerForTests, breakerAllows, breakerState, recordFailure, rec
 import { decodeValue, encodeValue, NEGATIVE } from "./codec.js";
 import { __resetL1ForTests, l1Delete, l1DeletePrefix, l1Get, l1Set, l1Size } from "./l1.js";
 import { fullKey, hashIdentifier, joinKey } from "./keys.js";
-import { getOrLoad } from "./cache.js";
+import net from "node:net";
+import { flushCacheWrites, getOrLoad } from "./cache.js";
+import { RedisUnavailableError } from "./breaker.js";
+import { assertRedisIsolation, closeRedis } from "./client.js";
+import { cacheTimeoutMs, commandTimeoutMs } from "./config.js";
+import { invalidateCached, invalidateL1Prefix } from "./invalidate.js";
 import { __resetLocalLocksForTests, acquireLock, withLock, withLockOutcome } from "./lock.js";
 
 const ENV_KEYS = [
@@ -26,6 +31,9 @@ const ENV_KEYS = [
   "REDIS_BREAKER_OPEN_MS",
   "REDIS_L1_MAX_ENTRIES",
   "REDIS_CACHE_ENABLED",
+  "REDIS_ALLOW_REMOTE_IN_DEV",
+  "REDIS_CACHE_TIMEOUT_MS",
+  "REDIS_COMMAND_TIMEOUT_MS",
 ];
 const saved: Record<string, string | undefined> = {};
 
@@ -244,5 +252,145 @@ describe("locks without Redis", () => {
     process.env.NODE_ENV = "development";
     await assert.rejects(withLock("tick:boom", 1_000, async () => { throw new Error("x"); }));
     assert.equal(await withLock("tick:boom", 1_000, async () => "again"), "again");
+  });
+});
+
+describe("stale in-flight loads", () => {
+  function gated() {
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let calls = 0;
+    const loader = async () => {
+      calls += 1;
+      const n = calls;
+      if (n === 1) await gate;
+      return { n };
+    };
+    return { loader, open: () => open(), calls: () => calls };
+  }
+
+  test("invalidation mid-load: waiters get the result, later callers reload, stale value is not cached", async () => {
+    const g = gated();
+    const first = getOrLoad("cfg:stale", g.loader, { ttlSec: 60 });
+    await new Promise((r) => setImmediate(r));
+    await invalidateCached("cfg:stale");
+    const second = await getOrLoad("cfg:stale", g.loader, { ttlSec: 60 }); // must not wait for the gate
+    assert.deepEqual(second, { n: 2 });
+    g.open();
+    assert.deepEqual(await first, { n: 1 });
+    assert.deepEqual(await getOrLoad("cfg:stale", g.loader, { ttlSec: 60 }), { n: 2 }); // L1 = fresh value
+    assert.equal(g.calls(), 2);
+  });
+
+  test("prefix invalidation marks matching loads stale and leaves others alone", async () => {
+    const g = gated();
+    const first = getOrLoad("menu:s1:a", g.loader, { ttlSec: 60 });
+    let otherCalls = 0;
+    const other = getOrLoad("cfg:other", async () => { otherCalls++; await new Promise((r) => setTimeout(r, 10)); return { o: 1 }; }, { ttlSec: 60 });
+    await new Promise((r) => setImmediate(r));
+    await invalidateL1Prefix("menu:s1:");
+    g.open();
+    await Promise.all([first, other]);
+    await getOrLoad("menu:s1:a", g.loader, { ttlSec: 60 });
+    assert.equal(g.calls(), 2, "stale menu load was not cached");
+    await getOrLoad("cfg:other", async () => { otherCalls++; return { o: 2 }; }, { ttlSec: 60 });
+    assert.equal(otherCalls, 1, "unrelated load was cached normally");
+  });
+});
+
+describe("deadlines", () => {
+  test("defaults follow the measured latency budget (cache 250 ms, command ceiling 500 ms)", () => {
+    assert.equal(cacheTimeoutMs(), 250);
+    assert.equal(commandTimeoutMs(), 500);
+    process.env.REDIS_CACHE_TIMEOUT_MS = "5";
+    assert.equal(cacheTimeoutMs(), 20, "clamped to the minimum");
+    process.env.REDIS_COMMAND_TIMEOUT_MS = "800";
+    assert.equal(commandTimeoutMs(), 800);
+  });
+
+  async function withSilentServer(fn: () => Promise<void>): Promise<void> {
+    const sockets = new Set<net.Socket>();
+    const server = net.createServer((sock) => {
+      sockets.add(sock);
+      sock.on("error", () => undefined);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as net.AddressInfo).port;
+    process.env.REDIS_URL = `redis://127.0.0.1:${port}`;
+    try {
+      await fn();
+    } finally {
+      await closeRedis();
+      for (const sock of sockets) sock.destroy();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  }
+
+  test("with L2 enabled, a server that accepts but never replies costs one cache deadline", async () => {
+    process.env.REDIS_CACHE_ENABLED = "true";
+    process.env.REDIS_CACHE_TIMEOUT_MS = "150";
+    await withSilentServer(async () => {
+      const t0 = Date.now();
+      const v = await getOrLoad("cfg:silent", async () => ({ ok: 1 }), { ttlSec: 60 });
+      const ms = Date.now() - t0;
+      assert.deepEqual(v, { ok: 1 });
+      assert.ok(ms >= 130 && ms < 1_000, `took ${ms} ms`);
+      await flushCacheWrites();
+    });
+  });
+
+  test("L2 is opt-in: by default getOrLoad never waits on Redis", async () => {
+    await withSilentServer(async () => {
+      const t0 = Date.now();
+      const v = await getOrLoad("cfg:l1only", async () => ({ ok: 2 }), { ttlSec: 60 });
+      const ms = Date.now() - t0;
+      assert.deepEqual(v, { ok: 2 });
+      assert.ok(ms < 100, `took ${ms} ms`);
+    });
+  });
+});
+
+describe("environment isolation", () => {
+  const REMOTE = "redis://default:not-a-secret@redis-00000.cloud.example.com:6379";
+
+  test("outside production a remote REDIS_URL is refused", () => {
+    process.env.NODE_ENV = "development";
+    assert.throws(() => assertRedisIsolation(REMOTE), RedisUnavailableError);
+    delete process.env.NODE_ENV; // unset counts as non-production
+    assert.throws(() => assertRedisIsolation(REMOTE), RedisUnavailableError);
+  });
+
+  test("local hosts are always allowed", () => {
+    process.env.NODE_ENV = "development";
+    for (const u of [
+      "redis://127.0.0.1:6379",
+      "redis://localhost:6379",
+      "redis://[::1]:6379",
+      "redis://redis:6379",
+      "redis://host.docker.internal:6379",
+      "redis://cache.localhost:6379",
+    ]) {
+      assert.doesNotThrow(() => assertRedisIsolation(u), u);
+    }
+  });
+
+  test("explicit opt-in and production are allowed", () => {
+    process.env.NODE_ENV = "development";
+    process.env.REDIS_ALLOW_REMOTE_IN_DEV = "true";
+    assert.doesNotThrow(() => assertRedisIsolation(REMOTE));
+    delete process.env.REDIS_ALLOW_REMOTE_IN_DEV;
+    process.env.NODE_ENV = "production";
+    assert.doesNotThrow(() => assertRedisIsolation(REMOTE));
+  });
+
+  test("the refusal message never contains the URL or its password", () => {
+    process.env.NODE_ENV = "development";
+    assert.throws(
+      () => assertRedisIsolation(REMOTE),
+      (err: unknown) =>
+        err instanceof RedisUnavailableError &&
+        !err.message.includes("not-a-secret") &&
+        !err.message.includes("cloud.example.com"),
+    );
   });
 });

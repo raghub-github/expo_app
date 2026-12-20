@@ -43,10 +43,13 @@ services:
       retries: 5
     networks: [app]
 
+  # Local Redis — never point development at the production Redis (the
+  # @gatimitra/redis client refuses non-local hosts outside production).
+  # noeviction matches what BullMQ requires; Redis 8 matches production's major.
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     ports:
       - "127.0.0.1:6380:6379"
     volumes:

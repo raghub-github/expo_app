@@ -10,14 +10,75 @@
  *   - Routes errors through a single handler that workers can override
  *   - Drains in-flight jobs on SIGTERM (default 30s)
  */
+import { writeFile } from "node:fs/promises";
 import { Worker } from "bullmq";
 import { getQueueRedis, closeRedis } from "@gatimitra/redis";
 const DEFAULT_DRAIN_MS = 30_000;
 const workersStarted = [];
+/**
+ * Liveness heartbeat for the container HEALTHCHECK: a small JSON file
+ * rewritten every 30 s from the event loop. The health check only reads the
+ * file's age, so it opens no Redis connection (the old check opened a fresh
+ * authenticated connection per probe) and a Redis outage does not make the
+ * container "unhealthy" (ioredis reconnects by itself). A frozen event loop
+ * stops the heartbeat, which is what should trigger a restart.
+ */
+const HEARTBEAT_MS = 30_000;
+let heartbeatTimer = null;
+export function workerHealthFile() {
+    return process.env.WORKER_HEALTH_FILE?.trim() || "/tmp/worker-health.json";
+}
+/** The connections the running workers actually hold (not a fresh getter call). */
+const workerConnections = new Set();
+/**
+ * Write one heartbeat. Returns false (and writes nothing) when a connection a
+ * worker holds has reached the terminal "end" state: ioredis never reconnects
+ * from "end" (and getQueueRedis() would hand NEW callers a fresh connection,
+ * hiding it), so the file goes stale and the health check turns the container
+ * unhealthy. Transient states (connecting / reconnecting) still beat: ioredis
+ * recovers from those by itself.
+ */
+export async function writeWorkerHeartbeat(connections = workerConnections) {
+    const statuses = Array.from(connections, (c) => c.status);
+    if (statuses.includes("end"))
+        return false;
+    const body = JSON.stringify({
+        ts: Date.now(),
+        pid: process.pid,
+        workers: workersStarted.length,
+        redis: statuses.length > 0 ? Array.from(new Set(statuses)).join(",") : "none",
+    });
+    try {
+        await writeFile(workerHealthFile(), body);
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+export function startWorkerHeartbeat() {
+    if (heartbeatTimer)
+        return;
+    void writeWorkerHeartbeat();
+    heartbeatTimer = setInterval(() => {
+        void writeWorkerHeartbeat();
+    }, HEARTBEAT_MS);
+    if (heartbeatTimer.unref)
+        heartbeatTimer.unref();
+}
+/** Stop the heartbeat timer (shutdown, tests). */
+export function stopWorkerHeartbeat() {
+    if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+    }
+}
 export function runWorker(queueName, handler, opts = {}) {
     const log = opts.log ?? console;
+    const connection = getQueueRedis();
+    workerConnections.add(connection);
     const workerOpts = {
-        connection: getQueueRedis(),
+        connection,
         concurrency: opts.concurrency ?? 1,
     };
     const worker = new Worker(queueName, async (job) => {
@@ -36,6 +97,7 @@ export function runWorker(queueName, handler, opts = {}) {
         log.error(`[${queueName}] worker error:`, err.message);
     });
     workersStarted.push(worker);
+    startWorkerHeartbeat();
     log.info(`[${queueName}] worker started (concurrency=${workerOpts.concurrency ?? 1})`);
     return worker;
 }
@@ -46,6 +108,7 @@ export function runWorker(queueName, handler, opts = {}) {
  */
 export async function gracefulShutdownAllWorkers(drainTimeoutMs = DEFAULT_DRAIN_MS, log = console) {
     log.info(`[worker] draining ${workersStarted.length} worker(s)…`);
+    stopWorkerHeartbeat();
     const start = Date.now();
     const closes = workersStarted.map((w) => w.close().catch((err) => log.warn(`[worker] close error: ${err.message}`)));
     const timeout = new Promise((resolve) => setTimeout(() => resolve("timeout"), drainTimeoutMs));

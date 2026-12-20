@@ -1,15 +1,3 @@
-/**
- * BullMQ worker helper — wraps the boilerplate (connection, lifecycle, logs,
- * graceful shutdown) so worker services stay tiny.
- *
- * Each worker process should call `runWorker(...)` once per queue it consumes
- * and then await `process.on("SIGTERM")` to drain. The helper:
- *
- *   - Uses the shared `@gatimitra/redis` queue connection (no command deadline)
- *   - Logs every job start/finish/fail with the job id + queue
- *   - Routes errors through a single handler that workers can override
- *   - Drains in-flight jobs on SIGTERM (default 30s)
- */
 import { Worker, type Job } from "bullmq";
 import type { QueueName, JobShape } from "./topics.js";
 type Logger = {
@@ -26,6 +14,21 @@ export type RunWorkerOptions = {
     /** Logger to use; falls back to console.* */
     log?: Logger;
 };
+export declare function workerHealthFile(): string;
+/**
+ * Write one heartbeat. Returns false (and writes nothing) when a connection a
+ * worker holds has reached the terminal "end" state: ioredis never reconnects
+ * from "end" (and getQueueRedis() would hand NEW callers a fresh connection,
+ * hiding it), so the file goes stale and the health check turns the container
+ * unhealthy. Transient states (connecting / reconnecting) still beat: ioredis
+ * recovers from those by itself.
+ */
+export declare function writeWorkerHeartbeat(connections?: Iterable<{
+    status: string;
+}>): Promise<boolean>;
+export declare function startWorkerHeartbeat(): void;
+/** Stop the heartbeat timer (shutdown, tests). */
+export declare function stopWorkerHeartbeat(): void;
 export declare function runWorker<K extends QueueName>(queueName: K, handler: WorkerHandler<K>, opts?: RunWorkerOptions): Worker;
 /**
  * Hook into your service's SIGTERM/SIGINT handler. Closes all workers in

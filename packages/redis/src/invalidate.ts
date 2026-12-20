@@ -15,8 +15,9 @@
  */
 import { randomBytes } from "node:crypto";
 import { runCommand } from "./client.js";
-import { keyPrefix } from "./config.js";
+import { cacheTimeoutMs, keyPrefix } from "./config.js";
 import { fullKey } from "./keys.js";
+import { keysWrittenRecently, markInFlightStale, markInFlightStaleByPrefix, settlePendingWrites } from "./cache.js";
 import { l1Delete, l1DeletePrefix } from "./l1.js";
 import { publishInternal, subscribeDurable, type Unsubscribe } from "./pubsub.js";
 
@@ -36,7 +37,10 @@ async function broadcast(msg: InvalidationMessage): Promise<void> {
 export async function invalidateCached(keys: string | string[]): Promise<void> {
   const list = (Array.isArray(keys) ? keys : [keys]).filter((k) => typeof k === "string" && k.length > 0);
   if (list.length === 0) return;
-  for (const k of list) l1Delete(k);
+  for (const k of list) {
+    l1Delete(k);
+    markInFlightStale(k);
+  }
   const redisKeys: string[] = [];
   for (const k of list) {
     try {
@@ -46,18 +50,47 @@ export async function invalidateCached(keys: string | string[]): Promise<void> {
     }
   }
   if (redisKeys.length > 0) {
-    try {
-      await runCommand("del", "inv", (r) => r.del(...redisKeys));
-    } catch {
-      /* Redis entries then expire by TTL */
-    }
+    // A write-behind SET this instance started before the invalidation must not
+    // land after the DEL and resurrect the old value.
+    await settlePendingWrites(redisKeys);
+    await delKeys(redisKeys);
   }
   await broadcast({ v: 1, o: ORIGIN, k: list });
+}
+
+async function delKeys(redisKeys: string[]): Promise<void> {
+  try {
+    await runCommand("del", "inv", (r) => r.del(...redisKeys), { deadlineMs: cacheTimeoutMs() });
+  } catch {
+    /* Redis entries then expire by TTL */
+  }
+}
+
+/**
+ * Another instance invalidated these keys. If THIS instance wrote any of them
+ * recently, its SET may have landed after that instance's DEL: delete again
+ * (after our own pending SET settles). Keys we did not write are left alone,
+ * so a broadcast costs no Redis traffic on uninvolved instances.
+ */
+async function repairRecentWrites(keys: string[]): Promise<void> {
+  const redisKeys: string[] = [];
+  for (const k of keys) {
+    try {
+      redisKeys.push(fullKey(k));
+    } catch {
+      /* invalid key */
+    }
+  }
+  const mine = keysWrittenRecently(redisKeys);
+  if (mine.length === 0) return;
+  await settlePendingWrites(mine);
+  await delKeys(mine);
 }
 
 export async function invalidateL1Prefix(prefix: string): Promise<void> {
   if (!prefix) return;
   l1DeletePrefix(prefix);
+  markInFlightStaleByPrefix(prefix);
   await broadcast({ v: 1, o: ORIGIN, p: [prefix] });
 }
 
@@ -69,8 +102,21 @@ export function startInvalidationListener(): void {
   stopListener = subscribeDurable(invalidationChannel(), (payload) => {
     const msg = payload as Partial<InvalidationMessage> | null;
     if (!msg || msg.v !== 1 || msg.o === ORIGIN) return;
-    if (Array.isArray(msg.k)) for (const k of msg.k) if (typeof k === "string") l1Delete(k);
-    if (Array.isArray(msg.p)) for (const p of msg.p) if (typeof p === "string" && p) l1DeletePrefix(p);
+    if (Array.isArray(msg.k)) {
+      const keys = msg.k.filter((k): k is string => typeof k === "string" && k.length > 0);
+      for (const k of keys) {
+        l1Delete(k);
+        markInFlightStale(k);
+      }
+      void repairRecentWrites(keys);
+    }
+    if (Array.isArray(msg.p)) {
+      for (const p of msg.p) {
+        if (typeof p !== "string" || !p) continue;
+        l1DeletePrefix(p);
+        markInFlightStaleByPrefix(p);
+      }
+    }
   });
 }
 

@@ -1,4 +1,5 @@
 import postgres from "postgres";
+import { assertDatabaseIsolation } from "../lib/env-isolation.js";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { getEnv } from "../config/env.js";
 import { isTransientDbError } from "../lib/db/is-transient-db-error.js";
@@ -54,6 +55,7 @@ function isSupabaseTransactionPooler(url: string): boolean {
 
 function createPool(): ReturnType<typeof postgres> {
   const env = getEnv();
+  assertDatabaseIsolation(env.DATABASE_URL, env.NODE_ENV);
   const connectTimeoutSec = env.DATABASE_CONNECT_TIMEOUT_SEC ?? 30;
   // Shared with dbSlotLimit() so the semaphore never admits more than there are
   // connections (over-admission causes database_slot_timeout while Postgres is fine).

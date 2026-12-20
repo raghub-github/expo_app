@@ -33,6 +33,7 @@
     "build": "tsc -p tsconfig.json",
     "dev": "tsc -p tsconfig.json --watch --preserveWatchOutput",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "lint": "echo 'TODO: shared eslint'",
     "clean": "rm -rf dist tsconfig.tsbuildinfo"
   },

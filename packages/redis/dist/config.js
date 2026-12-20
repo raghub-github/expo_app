@@ -6,10 +6,14 @@
  * on each call so tests and operators can flip them without a restart of the
  * module graph; client options are read once when a connection is created.
  *
- *   REDIS_COMMAND_TIMEOUT_MS   cmd-connection reply deadline        (default 1000)
+ *   REDIS_COMMAND_TIMEOUT_MS   cmd-connection reply ceiling (locks, limiter, publish) (default 500)
+ *   REDIS_CACHE_TIMEOUT_MS     deadline for cache reads/writes, connect included (default 250)
  *   REDIS_CONNECT_TIMEOUT_MS   TCP/TLS connect + first ready bound  (default 2000)
  *   REDIS_KEEPALIVE_MS         TCP keepalive initial delay          (default 30000)
- *   REDIS_CACHE_ENABLED        false → every cache call bypasses Redis (default true)
+ *   REDIS_CACHE_ENABLED        true → getOrLoad also uses Redis as a shared L2 (default
+ *                              false: L1 only). Off by default because the production
+ *                              database is a 30 MB / 100 ops/s free plan that also holds
+ *                              BullMQ, locks and pub/sub; enable only with capacity.
  *   REDIS_REALTIME_ENABLED     false → publish() is a no-op            (default true)
  *   REDIS_LOCK_FALLBACK        local | none — see lock.ts            (default local)
  *   REDIS_KEY_PREFIX           prepended to every key this package builds (default "")
@@ -38,8 +42,17 @@ function boolEnv(name, fallback) {
         return true;
     return fallback;
 }
+/**
+ * Defaults come from the production round trip measured from the backend
+ * container on 2026-12-20 (50 PINGs: p50 2.52 ms, p95 3.33 ms, max 3.87 ms):
+ * 250 ms is ~75× p95 for cache calls, 500 ms leaves room for Lua scripts and
+ * lock calls. Both stay configurable.
+ */
 export function commandTimeoutMs() {
-    return intEnv("REDIS_COMMAND_TIMEOUT_MS", 1_000, 50, 30_000);
+    return intEnv("REDIS_COMMAND_TIMEOUT_MS", 500, 50, 30_000);
+}
+export function cacheTimeoutMs() {
+    return intEnv("REDIS_CACHE_TIMEOUT_MS", 250, 20, 30_000);
 }
 export function connectTimeoutMs() {
     return intEnv("REDIS_CONNECT_TIMEOUT_MS", 2_000, 100, 60_000);
@@ -48,7 +61,7 @@ export function keepAliveMs() {
     return intEnv("REDIS_KEEPALIVE_MS", 30_000, 1_000, 600_000);
 }
 export function isRedisCacheEnabled() {
-    return boolEnv("REDIS_CACHE_ENABLED", true);
+    return boolEnv("REDIS_CACHE_ENABLED", false);
 }
 export function isRedisRealtimeEnabled() {
     return boolEnv("REDIS_REALTIME_ENABLED", true);

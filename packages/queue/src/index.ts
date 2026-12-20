@@ -11,5 +11,13 @@
  *   await attachLifecycleHandlers();
  */
 export { enqueue, scheduleRepeating, closeAllQueues, QUEUE_NAMES } from "./producer.js";
-export { runWorker, gracefulShutdownAllWorkers, attachLifecycleHandlers } from "./worker.js";
+export {
+  runWorker,
+  gracefulShutdownAllWorkers,
+  attachLifecycleHandlers,
+  startWorkerHeartbeat,
+  stopWorkerHeartbeat,
+  writeWorkerHeartbeat,
+  workerHealthFile,
+} from "./worker.js";
 export type { QueueName, JobShape, PushSendJob, PaymentReconcileJob, PaymentWebhookRetryJob, EtaRecalcJob, ReferralRewardJob, ReferralReconcileJob } from "./topics.js";

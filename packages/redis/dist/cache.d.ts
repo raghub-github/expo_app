@@ -32,6 +32,21 @@ export type GetOrLoadOptions = {
     /** Return a structured clone so the caller may mutate it. Default false. */
     clone?: boolean;
 };
+/**
+ * Wait for this instance's in-progress write-behind SETs of these Redis keys,
+ * so a DEL issued afterwards cannot be overtaken by them. Never throws.
+ */
+export declare function settlePendingWrites(redisKeys: readonly string[]): Promise<void>;
+/** Of these Redis keys, the ones this instance is writing or wrote in the last 10 s. */
+export declare function keysWrittenRecently(redisKeys: readonly string[]): string[];
+/**
+ * An invalidation that arrives while a load is in flight marks that load
+ * stale: its result still answers the callers already waiting, but it is not
+ * written to L1 or Redis (it may predate the change that caused the
+ * invalidation). Bounded by the number of in-flight loads.
+ */
+export declare function markInFlightStale(key: string): void;
+export declare function markInFlightStaleByPrefix(prefix: string): void;
 /** Test/shutdown helper: wait for write-behind SETs to settle. */
 export declare function flushCacheWrites(): Promise<void>;
 /**

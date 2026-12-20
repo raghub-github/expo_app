@@ -18,6 +18,13 @@ export declare function isRedisOptional(): boolean;
  * fails immediately instead of waiting: the caller falls back right away.
  */
 export declare function ensureRedisConnected(instance: RedisInstance, timeoutMs?: number): Promise<void>;
+/**
+ * Development ↔ production isolation: outside production (NODE_ENV !==
+ * "production") refuse a non-local Redis unless REDIS_ALLOW_REMOTE_IN_DEV=true.
+ * Local `.env` files used to point at the production Redis, so a local worker
+ * could consume production jobs. Production containers set NODE_ENV=production.
+ */
+export declare function assertRedisIsolation(url: string): void;
 /** The command connection (bounded command deadline). */
 export declare function getRedis(): RedisInstance;
 /**
@@ -36,7 +43,16 @@ export declare function getQueueRedis(): RedisInstance;
  * Throws RedisUnavailableError immediately while the breaker is open, so a
  * Redis outage costs callers nothing after the first few failures.
  */
-export declare function runCommand<T>(op: string, family: string, fn: (redis: RedisInstance) => Promise<T>): Promise<T>;
+export type RunCommandOptions = {
+    /**
+     * Per-call deadline (connect + reply). Shorter than the connection ceiling
+     * for cache calls. A command that misses it may still execute on the server
+     * later — use deadlines only where a late execution is harmless (cache
+     * reads/writes), never as a reason to re-send a mutation.
+     */
+    deadlineMs?: number;
+};
+export declare function runCommand<T>(op: string, family: string, fn: (redis: RedisInstance) => Promise<T>, opts?: RunCommandOptions): Promise<T>;
 export type RedisHealth = {
     configured: boolean;
     connections: {
