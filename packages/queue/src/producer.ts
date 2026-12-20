@@ -1,20 +1,22 @@
 /**
  * BullMQ producer — opens one Queue per topic, lazily.
  *
- * Reuses the `@gatimitra/redis` connection: BullMQ accepts an ioredis instance
- * via `connection: getRedis()`. We pass through the existing client so we
- * don't open a second TCP pool.
+ * Uses the `@gatimitra/redis` QUEUE connection (`getQueueRedis()`), not the
+ * command connection: the command connection has a short reply deadline that
+ * BullMQ's blocking commands must never get, and BullMQ requires
+ * maxRetriesPerRequest: null.
  *
  * Default job options favor durability + observability over throughput:
  *   - 3 retries with exponential backoff (1s, 4s, 9s)
  *   - completed jobs are kept for 24h (debugging)
- *   - failed jobs are kept until manually cleared (postmortem)
+ *   - failed jobs are kept for 7 days, at most 1,000 per queue (postmortem
+ *     window without unbounded growth; they used to be kept forever)
  *
  * For very high volume (>10k/s) workloads we can tune `removeOnComplete`
  * down — none of our current queues hit that.
  */
 import { Queue, type JobsOptions, type Queue as QueueType } from "bullmq";
-import { getRedis } from "@gatimitra/redis";
+import { getQueueRedis } from "@gatimitra/redis";
 import { QUEUE_NAMES, type QueueName, type JobShape } from "./topics.js";
 
 const queueCache = new Map<QueueName, QueueType>();
@@ -23,13 +25,13 @@ const DEFAULT_JOB_OPTS: JobsOptions = {
   attempts: 3,
   backoff: { type: "exponential", delay: 1_000 },
   removeOnComplete: { age: 24 * 60 * 60, count: 10_000 },
-  removeOnFail: false,
+  removeOnFail: { age: 7 * 24 * 60 * 60, count: 1_000 },
 };
 
 function getQueue(name: QueueName): QueueType {
   const cached = queueCache.get(name);
   if (cached) return cached;
-  const q = new Queue(name, { connection: getRedis(), defaultJobOptions: DEFAULT_JOB_OPTS });
+  const q = new Queue(name, { connection: getQueueRedis(), defaultJobOptions: DEFAULT_JOB_OPTS });
   queueCache.set(name, q);
   return q;
 }

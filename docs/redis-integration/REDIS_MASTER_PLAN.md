@@ -1,6 +1,6 @@
 # GatiMitra — Redis Master Plan
 
-Date: 2026-12-20 · Base: `main` @ `1d2e14f7` · Status: **audit and plan complete; implementation not started; waiting for approval**
+Date: 2026-12-20 · Base: `main` @ `1d2e14f7` · Status: **plan approved 2026-12-20; first-wave code foundation implemented (not deployed) — see `REDIS_PROGRESS.md`**
 
 Security-sensitive specifics (endpoint, transport details, credential locations, client addresses) are kept in the
 private, git-ignored audit and appear here only as S-01 … S-05. These documents contain no credentials.
@@ -110,10 +110,10 @@ outage fallback, multi-instance).
 | Id | Decision | Recommendation |
 |---|---|---|
 | D-1 | Hosting for the production Redis | Run the round-trip measurement (R0-02). Choose B if p50 ≤ 5 ms, otherwise A. |
-| D-2 | Approve the plan and the first wave | Approve |
+| D-2 | Approve the plan and the first wave | **Approved by the owner, 2026-12-20** |
 | D-3 | Credential rotation timing | During the R1-03 cut-over |
 | D-4 | 52 unpublished `financial_rule.*` outbox events | Decide whether to publish, archive or ignore them before R12-01 |
-| D-5 | Commit these plan documents and open a docs-only pull request | Yes (they contain no credentials; the private audit stays out of git) |
+| D-5 | Commit these plan documents and open a docs-only pull request | **Done: PR #373** (no credentials; the private audit stays out of git) |
 | D-6 | Fix the two non-Redis bugs found during the audit: F-18 (timed out-of-stock expiry) and a payment-path issue (P-01, private) | Yes, as separate small changes with their own tests, ahead of the Redis work |
 
 ## 5. Audit coverage (brief §41)

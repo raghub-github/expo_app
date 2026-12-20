@@ -5,13 +5,13 @@
  * Each worker process should call `runWorker(...)` once per queue it consumes
  * and then await `process.on("SIGTERM")` to drain. The helper:
  *
- *   - Reuses the shared `@gatimitra/redis` connection
+ *   - Uses the shared `@gatimitra/redis` queue connection (no command deadline)
  *   - Logs every job start/finish/fail with the job id + queue
  *   - Routes errors through a single handler that workers can override
  *   - Drains in-flight jobs on SIGTERM (default 30s)
  */
 import { Worker, type Job, type WorkerOptions } from "bullmq";
-import { getRedis, closeRedis } from "@gatimitra/redis";
+import { getQueueRedis, closeRedis } from "@gatimitra/redis";
 import type { QueueName, JobShape } from "./topics.js";
 
 type Logger = {
@@ -45,7 +45,7 @@ export function runWorker<K extends QueueName>(
   const log: Logger = opts.log ?? console;
 
   const workerOpts: WorkerOptions = {
-    connection: getRedis(),
+    connection: getQueueRedis(),
     concurrency: opts.concurrency ?? 1,
   };
 

@@ -1,40 +1,58 @@
 /**
- * Single ioredis client + lazy bootstrap.
+ * ioredis connections + lazy bootstrap.
  *
- * Why "lazy":
- *   Lots of consumer code imports this package at module-load time (route
- *   files, services, workers). Constructing a Redis client at import time
- *   means the test runner / CLI scripts that don't actually touch Redis would
- *   still open a TCP connection to a server that may not be running. The
- *   getter pattern means the connection only opens on first use.
+ * Three connection roles (one TCP connection each, created on first use):
+ *
+ *   cmd    getRedis()            cache, locks, rate limits, publish, ad-hoc commands.
+ *                                Every command has a reply deadline
+ *                                (REDIS_COMMAND_TIMEOUT_MS, default 1 s) so a stalled
+ *                                Redis costs a bounded wait instead of a hang. In-flight
+ *                                commands are failed (not re-sent) when the socket drops,
+ *                                so a counter is never applied twice after a timeout.
+ *   sub    getRedisSubscriber()  Pub/Sub only (a subscribed connection cannot run
+ *                                normal commands). No command deadline.
+ *   queue  getQueueRedis()       BullMQ. Blocking pops must never get the cmd deadline,
+ *                                and BullMQ requires maxRetriesPerRequest: null.
+ *
+ * Why "lazy": route files, services and workers import this package at load
+ * time. Opening a socket at import would make every test and CLI script dial
+ * Redis. The getters open the connection on first use.
  *
  * REDIS_URL semantics:
  *   redis://[:password@]host[:port][/db]
  *   rediss://...                         TLS
  *
- * Missing env behaviour:
- *   Throws on first call rather than at import time. Callers that want a
- *   soft-degrade can wrap in try/catch or use isRedisOptional().
+ * Missing env: getters throw on first call, never at import time. Helpers in
+ * cache.ts / lock.ts / pubsub.ts / ratelimit.ts degrade instead of throwing.
  */
 // Use namespace import + .default — ioredis ships its class as default
 // export but NodeNext-resolved consumers see only the namespace under the
 // default name unless we dereference explicitly. ESM-friendly + CJS-safe.
 import * as IORedisNs from "ioredis";
 import type { Redis as RedisInstance, RedisOptions } from "ioredis";
+import { breakerAllows, breakerState, isReplyError, onBreakerOpen, recordFailure, recordSuccess, RedisUnavailableError } from "./breaker.js";
+import { commandTimeoutMs, connectTimeoutMs, keepAliveMs } from "./config.js";
+import { getRedisStats, reportCommand } from "./metrics.js";
 
 const RedisCtor = (IORedisNs as unknown as {
   default: new (url: string, options?: RedisOptions) => RedisInstance;
 }).default;
 
+type Role = "client" | "subscriber" | "queue";
+
 let _client: RedisInstance | null = null;
 let _subscriber: RedisInstance | null = null;
+let _queue: RedisInstance | null = null;
 let _redisMarkedUnavailable = false;
 let _lastConnectAttemptMs = 0;
 let _lastErrorLogMs = 0;
 let _suppressedErrorCount = 0;
+let _lastForcedReconnectMs = 0;
 
 const UNAVAILABLE_RETRY_MS = 30_000;
 const ERROR_LOG_INTERVAL_MS = 60_000;
+const FORCED_RECONNECT_MIN_INTERVAL_MS = 30_000;
+const QUIT_TIMEOUT_MS = 1_000;
 
 export type RedisClient = RedisInstance;
 
@@ -74,11 +92,68 @@ function markUnavailable(): void {
   _lastConnectAttemptMs = Date.now();
 }
 
-/** ioredis lazyConnect leaves status "wait" until connect() — commands then throw. */
-export async function ensureRedisConnected(instance: RedisInstance): Promise<void> {
-  if (instance.status === "ready") return;
-  if (instance.status === "wait") {
-    await instance.connect();
+function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | null = null;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new RedisUnavailableError(message)), ms);
+    if (timer.unref) timer.unref();
+  });
+  return Promise.race([p, deadline]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function waitForReady(instance: RedisInstance, ms: number): Promise<void> {
+  if (instance.status === "ready") return Promise.resolve();
+  return withTimeout(
+    new Promise<void>((resolve, reject) => {
+      const onReady = () => {
+        cleanup();
+        resolve();
+      };
+      const onClosed = () => {
+        cleanup();
+        reject(new RedisUnavailableError("@gatimitra/redis: connection closed before ready"));
+      };
+      const cleanup = () => {
+        instance.off("ready", onReady);
+        instance.off("close", onClosed);
+        instance.off("end", onClosed);
+      };
+      instance.on("ready", onReady);
+      instance.on("close", onClosed);
+      instance.on("end", onClosed);
+    }),
+    ms,
+    "@gatimitra/redis: connect timed out",
+  );
+}
+
+/**
+ * ioredis lazyConnect leaves status "wait" until connect(); commands sent
+ * while connecting are refused (offline queue is off). This opens the socket
+ * if needed and waits for "ready" — bounded by REDIS_CONNECT_TIMEOUT_MS, so a
+ * dead or stalled server can never hang the caller.
+ *
+ * While ioredis is already in its reconnect back-off ("reconnecting"), this
+ * fails immediately instead of waiting: the caller falls back right away.
+ */
+export async function ensureRedisConnected(instance: RedisInstance, timeoutMs?: number): Promise<void> {
+  const budget = timeoutMs ?? connectTimeoutMs();
+  switch (instance.status) {
+    case "ready":
+      return;
+    case "wait":
+      // connect() resolves on "ready" and rejects on a refused/closed socket;
+      // the deadline bounds a server that accepts TCP but never answers.
+      await withTimeout(instance.connect(), budget, "@gatimitra/redis: connect timed out");
+      return;
+    case "connecting":
+    case "connect":
+      await waitForReady(instance, budget);
+      return;
+    default:
+      throw new RedisUnavailableError(`@gatimitra/redis: connection is ${instance.status}`);
   }
 }
 
@@ -87,13 +162,14 @@ function shouldAttemptConnect(): boolean {
   return Date.now() - _lastConnectAttemptMs >= UNAVAILABLE_RETRY_MS;
 }
 
-function buildOptions(extra?: Partial<RedisOptions>): RedisOptions {
+function buildOptions(role: Role): RedisOptions {
   const optional = isRedisOptional();
-  return {
+  const base: RedisOptions = {
     lazyConnect: true,
     enableOfflineQueue: false,
     enableReadyCheck: true,
-    maxRetriesPerRequest: optional ? null : null,
+    maxRetriesPerRequest: null,
+    keepAlive: keepAliveMs(),
     retryStrategy: (times) => {
       if (optional && times >= 5) {
         markUnavailable();
@@ -112,11 +188,23 @@ function buildOptions(extra?: Partial<RedisOptions>): RedisOptions {
         msg.includes("CONNECTION")
       );
     },
-    ...extra,
   };
+  if (role === "client") {
+    return {
+      ...base,
+      connectTimeout: connectTimeoutMs(),
+      commandTimeout: commandTimeoutMs(),
+      // Fail in-flight commands when the socket drops instead of parking them
+      // until reconnect, and never re-send them: the caller has already been
+      // told the call failed (or timed out) and has taken its fallback.
+      maxRetriesPerRequest: 0,
+      autoResendUnfulfilledCommands: false,
+    };
+  }
+  return base;
 }
 
-function attachErrorHandler(instance: RedisInstance, label: "client" | "subscriber"): void {
+function attachErrorHandler(instance: RedisInstance, label: Role): void {
   instance.on("error", (err: Error) => {
     if (isRedisOptional()) {
       markUnavailable();
@@ -131,54 +219,169 @@ function attachErrorHandler(instance: RedisInstance, label: "client" | "subscrib
   });
 }
 
-export function getRedis(): RedisInstance {
-  if (_client) return _client;
+function requireUrl(label: string): string {
   const url = process.env.REDIS_URL?.trim();
   if (!url) {
-    throw new Error(
-      "@gatimitra/redis: REDIS_URL is not set. Required for cache + locks + queue.",
-    );
+    throw new Error(`@gatimitra/redis: REDIS_URL is not set (${label}). Required for cache + locks + queue.`);
   }
+  return url;
+}
+
+/** A client whose retry strategy gave up is permanently closed; replace it after the back-off. */
+function isDead(instance: RedisInstance | null): boolean {
+  return instance != null && instance.status === "end";
+}
+
+function create(role: Role): RedisInstance {
+  const url = requireUrl(role);
   if (_redisMarkedUnavailable && !shouldAttemptConnect()) {
-    throw new Error("@gatimitra/redis: Redis unavailable (optional mode backoff).");
+    throw new RedisUnavailableError(`@gatimitra/redis: Redis ${role} unavailable (optional mode backoff).`);
   }
-  const instance = new RedisCtor(url, buildOptions());
-  attachErrorHandler(instance, "client");
-  _client = instance;
+  const instance = new RedisCtor(url, buildOptions(role));
+  attachErrorHandler(instance, role);
   return instance;
+}
+
+/** The command connection (bounded command deadline). */
+export function getRedis(): RedisInstance {
+  if (_client && !isDead(_client)) return _client;
+  _client = create("client");
+  return _client;
 }
 
 /**
  * A dedicated subscriber connection. Redis pub/sub requires a separate
  * connection from the command client because a subscribed client cannot run
- * normal commands. Used by Stage 3's ws-gateway.
+ * normal commands. Used by the ws-gateway and the backend config listeners.
  */
 export function getRedisSubscriber(): RedisInstance {
-  if (_subscriber) return _subscriber;
-  const url = process.env.REDIS_URL?.trim();
-  if (!url) {
-    throw new Error("@gatimitra/redis: REDIS_URL is not set (subscriber).");
-  }
-  if (_redisMarkedUnavailable && !shouldAttemptConnect()) {
-    throw new Error("@gatimitra/redis: Redis subscriber unavailable (optional mode backoff).");
-  }
-  const instance = new RedisCtor(url, buildOptions());
-  attachErrorHandler(instance, "subscriber");
-  _subscriber = instance;
-  return instance;
+  if (_subscriber && !isDead(_subscriber)) return _subscriber;
+  _subscriber = create("subscriber");
+  return _subscriber;
 }
 
-/** Close all open clients. Wire into your service's graceful-shutdown handler. */
+/**
+ * The BullMQ connection: no command deadline (blocking pops wait for jobs),
+ * maxRetriesPerRequest null as BullMQ requires. Never use it for cache/lock calls.
+ */
+export function getQueueRedis(): RedisInstance {
+  if (_queue && !isDead(_queue)) return _queue;
+  _queue = create("queue");
+  return _queue;
+}
+
+function isTimeoutError(err: unknown): boolean {
+  const msg = String((err as { message?: string } | null)?.message ?? "").toLowerCase();
+  return msg.includes("timed out") || msg.includes("timeout");
+}
+
+/**
+ * Run one unit of work on the command connection behind the circuit breaker.
+ * Throws RedisUnavailableError immediately while the breaker is open, so a
+ * Redis outage costs callers nothing after the first few failures.
+ */
+export async function runCommand<T>(
+  op: string,
+  family: string,
+  fn: (redis: RedisInstance) => Promise<T>,
+): Promise<T> {
+  if (!isRedisConfigured()) {
+    reportCommand(op, family, "unavailable", 0);
+    throw new RedisUnavailableError("@gatimitra/redis: REDIS_URL is not set");
+  }
+  if (!breakerAllows()) {
+    reportCommand(op, family, "breaker_open", 0);
+    throw new RedisUnavailableError("@gatimitra/redis: circuit open");
+  }
+  const started = Date.now();
+  try {
+    const redis = getRedis();
+    await ensureRedisConnected(redis);
+    const out = await fn(redis);
+    recordSuccess();
+    reportCommand(op, family, "ok", Date.now() - started);
+    return out;
+  } catch (err) {
+    if (isReplyError(err)) {
+      // Redis answered: the transport is fine.
+      recordSuccess();
+      reportCommand(op, family, "error", Date.now() - started);
+    } else {
+      recordFailure();
+      reportCommand(op, family, isTimeoutError(err) ? "timeout" : "unavailable", Date.now() - started);
+    }
+    throw err;
+  }
+}
+
+// When the breaker opens, the socket may be silently dead (NAT drop, failover):
+// force a fresh one so recovery does not wait for TCP keepalive to notice.
+onBreakerOpen(() => {
+  const now = Date.now();
+  if (now - _lastForcedReconnectMs < FORCED_RECONNECT_MIN_INTERVAL_MS) return;
+  if (_client && (_client.status === "ready" || _client.status === "connect")) {
+    _lastForcedReconnectMs = now;
+    try {
+      _client.disconnect(true);
+    } catch {
+      /* ignored */
+    }
+  }
+});
+
+export type RedisHealth = {
+  configured: boolean;
+  connections: { client: string; subscriber: string; queue: string };
+  breaker: string;
+  stats: ReturnType<typeof getRedisStats>;
+};
+
+/** Connection state without any network call (safe for frequent health probes). */
+export function redisHealth(): RedisHealth {
+  return {
+    configured: isRedisConfigured(),
+    connections: {
+      client: _client?.status ?? "not_created",
+      subscriber: _subscriber?.status ?? "not_created",
+      queue: _queue?.status ?? "not_created",
+    },
+    breaker: breakerState(),
+    stats: getRedisStats(),
+  };
+}
+
+/** One PING on the command connection, bounded; returns round-trip ms or null. */
+export async function pingRedis(): Promise<number | null> {
+  try {
+    const started = Date.now();
+    await runCommand("ping", "health", (r) => r.ping());
+    return Date.now() - started;
+  } catch {
+    return null;
+  }
+}
+
+async function quitBounded(instance: RedisInstance): Promise<void> {
+  try {
+    await withTimeout(instance.quit(), QUIT_TIMEOUT_MS, "quit timed out");
+  } catch {
+    try {
+      instance.disconnect();
+    } catch {
+      /* ignored */
+    }
+  }
+}
+
+/** Close all open connections. Wire into your service's graceful-shutdown handler. */
 export async function closeRedis(): Promise<void> {
   const tasks: Array<Promise<unknown>> = [];
-  if (_client) {
-    tasks.push(_client.quit().catch(() => undefined));
-    _client = null;
+  for (const instance of [_client, _subscriber, _queue]) {
+    if (instance) tasks.push(quitBounded(instance));
   }
-  if (_subscriber) {
-    tasks.push(_subscriber.quit().catch(() => undefined));
-    _subscriber = null;
-  }
+  _client = null;
+  _subscriber = null;
+  _queue = null;
   _redisMarkedUnavailable = false;
   await Promise.all(tasks);
 }
