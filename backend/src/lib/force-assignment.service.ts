@@ -4,7 +4,7 @@
  */
 
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { cacheDel, cacheGet, cacheSet, withLock } from "@gatimitra/redis";
+import { cacheDel, cacheGet, cacheSet, cacheSetStrict, withLockOutcome } from "@gatimitra/redis";
 import { getDb, getSql } from "../db/client.js";
 import {
   ordersCore,
@@ -44,13 +44,18 @@ const STATE_TTL_SEC = 60 * 60;
 const DEFAULT_OFFER_SEC = 120;
 
 async function withForceLock<T>(orderCoreId: number, ttlMs: number, fn: () => Promise<T>): Promise<T> {
-  const result = await withLock(`force_assignment:${orderCoreId}`, ttlMs, fn);
-  if (result === null) {
-    throw Object.assign(new Error("Another Force Assignment operation is in progress"), {
-      statusCode: 409,
-    });
+  const run = await withLockOutcome(`force_assignment:${orderCoreId}`, ttlMs, fn);
+  if (run.ran) return run.value;
+  if (run.outcome === "unavailable") {
+    // Force-assignment state lives in Redis: without it the flow cannot be tracked.
+    throw Object.assign(
+      new Error("Force Assignment is temporarily unavailable. Please try again in a minute."),
+      { statusCode: 503 },
+    );
   }
-  return result;
+  throw Object.assign(new Error("Another Force Assignment operation is in progress"), {
+    statusCode: 409,
+  });
 }
 
 export type ForceAssignmentStatus =
@@ -229,7 +234,27 @@ export async function getPendingForceAssignmentForRider(
   return state;
 }
 
-async function persistForceState(state: ForceAssignmentState): Promise<void> {
+/**
+ * `strict`: throw when the state cannot be stored. Used before anything is sent
+ * to the rider, so an admin never sees "started" for an offer nobody can track.
+ * Later transitions stay best-effort: the database change has already happened.
+ */
+async function persistForceState(state: ForceAssignmentState, opts?: { strict?: boolean }): Promise<void> {
+  if (opts?.strict) {
+    try {
+      await cacheSetStrict(FORCE_KEY(state.orderCoreId), state, STATE_TTL_SEC);
+      if (state.status === "pending") {
+        await cacheSetStrict(FORCE_RIDER_KEY(state.newRiderId), state.orderCoreId, STATE_TTL_SEC);
+      }
+    } catch {
+      await cacheDel(FORCE_KEY(state.orderCoreId));
+      throw Object.assign(
+        new Error("Force Assignment is temporarily unavailable. Please try again in a minute."),
+        { statusCode: 503 },
+      );
+    }
+    return;
+  }
   await cacheSet(FORCE_KEY(state.orderCoreId), state, STATE_TTL_SEC);
   if (state.status === "pending") {
     await cacheSet(FORCE_RIDER_KEY(state.newRiderId), state.orderCoreId, STATE_TTL_SEC);
@@ -626,7 +651,7 @@ export async function startForceAssignment(
       endedAt: null,
     };
 
-    await persistForceState(state);
+    await persistForceState(state, { strict: true });
 
     await notifyRiderDispatchOffer(target, eligible);
 

@@ -196,9 +196,12 @@ Current: `withLock` = `SET lock:{name} token NX PX ttl` + Lua compare-and-delete
 
 Proposed:
 1. Bounded acquire (`cmd` timeout 1 s). Outcome is one of `acquired`, `held-elsewhere`, `redis-unavailable`.
-2. On `redis-unavailable`: with `REDIS_LOCK_FALLBACK=local` (valid only while exactly **one** backend instance runs
-   ticks — true today) run under an in-process mutex and count `tick_runs_total{outcome="ran_local"}`; with `none`, skip
-   and alert. When a second instance is added, switch to `none` **or** add a Postgres lease row
+2. On `redis-unavailable`: a call that passes `{ fallback: "local" }` runs under an in-process mutex (same TTL as the
+   Redis lock) while `REDIS_LOCK_FALLBACK=local` (default); every other call skips, as before. Only idempotent ticks
+   opt in, because a rolling deploy runs two backend containers for about a minute (store schedule, ranking metrics,
+   prevent-services expiry, rider location housekeeping). Money and dispatch ticks keep skipping (see F-21).
+   `REDIS_LOCK_FALLBACK=none` turns every opt-in off. Counter: `redis_lock_acquire_total{outcome="acquired_local"}`.
+   When a second instance is added, add a Postgres lease row
    (`UPDATE job_leases SET owner=$1, expires_at=now()+ttl WHERE name=$2 AND expires_at < now()`) as fallback.
 3. Lease renewal for ticks that can outlive their TTL; release only by owner token.
 4. Money paths never rely on the lock for correctness: reconcilers, finalisation and settlement already use Postgres

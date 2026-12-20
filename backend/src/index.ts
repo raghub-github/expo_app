@@ -53,7 +53,8 @@ import { runRideSearchTimeoutTick } from "./services/ride-search-timeout.js";
 import { runParcelSearchTimeoutTick } from "./services/parcel-search-timeout.js";
 import { runRiderTrackingWatchdogTick } from "./lib/rider-tracking-watchdog.service.js";
 import { runOrderDispatchWaveTick } from "./lib/order-dispatch-tick.js";
-import { withLock, closeRedis } from "@gatimitra/redis";
+import { withLock, closeRedis, setRedisObserver, startInvalidationListener, redisHealth, pingRedis } from "@gatimitra/redis";
+import { timingSafeEqual } from "node:crypto";
 import { incrCounter, renderPrometheus } from "@gatimitra/logger";
 import { merchantMenuRoutes } from "./modules/merchant-menu/merchant-menu.routes.js";
 import { pushRoutes } from "./modules/push/push.routes.js";
@@ -507,6 +508,31 @@ app.post<{ Params: { reviewId: string } }>(
     }
   }
 );
+
+/** Constant-time compare of the X-Internal-Secret header against the configured secrets. */
+function internalSecretMatches(header: unknown): boolean {
+  const given = Buffer.from(String(header ?? ""), "utf8");
+  if (given.length === 0) return false;
+  for (const secret of [process.env.INTERNAL_API_TOKEN, process.env.BACKEND_SCHEDULE_TICK_SECRET]) {
+    const want = Buffer.from(String(secret ?? "").trim(), "utf8");
+    if (want.length > 0 && want.length === given.length && timingSafeEqual(want, given)) return true;
+  }
+  return false;
+}
+
+// Internal: Redis connection state for worker/ops health checks. Reads the
+// existing connections' state (no new connection per probe); `?ping=1` adds one
+// bounded PING on the command connection. Never returns keys, values or URLs.
+app.get("/v1/internal/redis-health", async (req, reply) => {
+  if (!internalSecretMatches(req.headers["x-internal-secret"])) {
+    return reply.code(401).send({ error: "unauthorized" });
+  }
+  const wantPing = String((req.query as { ping?: string } | undefined)?.ping ?? "") === "1";
+  const health = redisHealth();
+  const pingMs = wantPing ? await pingRedis() : undefined;
+  reply.header("cache-control", "no-store");
+  return reply.send({ ...health, ...(wantPing ? { pingMs } : {}) });
+});
 
 // Internal: manually trigger the merchant subscription lifecycle tick.
 // Runs the same reminders + renewals + expired notices the 10-min interval
@@ -1305,6 +1331,33 @@ app.get("/metrics", async (_req, reply) => {
   return renderPrometheus();
 });
 
+/**
+ * Redis observability: key FAMILIES only (first key segment), never full keys,
+ * so label cardinality stays small.
+ */
+setRedisObserver({
+  command: ({ op, outcome }) =>
+    incrCounter("redis_commands_total", "Redis commands by operation and outcome", 1, { op, outcome }),
+  cache: ({ family, result }) =>
+    incrCounter("redis_cache_requests_total", "Cache lookups by key family and result", 1, { family, result }),
+  lock: ({ family, outcome }) =>
+    incrCounter("redis_lock_acquire_total", "Lock acquisitions by key family and outcome", 1, { family, outcome }),
+  breaker: ({ to }) =>
+    incrCounter("redis_breaker_transitions_total", "Redis circuit breaker state changes", 1, { to }),
+  published: ({ family, ok }) =>
+    incrCounter("redis_pubsub_published_total", "Pub/Sub publishes by channel family", 1, { family, ok: String(ok) }),
+});
+
+/**
+ * Ticks that may run under the in-process mutex while Redis is unavailable
+ * (REDIS_LOCK_FALLBACK=local, the default). Only idempotent work that tolerates
+ * a rare duplicate run during a rolling deploy opts in: store schedule
+ * evaluation, ranking metrics refresh, prevent-services expiry and rider
+ * location housekeeping. Money and dispatch ticks keep skipping while Redis is
+ * down (their correctness relies on the cross-instance lock).
+ */
+const LOCAL_FALLBACK = { fallback: "local" } as const;
+
 // Count every HTTP request by route + status. Lightweight, no histograms.
 app.addHook("onResponse", async (req, reply) => {
   const route = req.routeOptions?.url ?? "unknown";
@@ -1446,7 +1499,7 @@ try {
   } else {
   const scheduleIntervalMs = 30_000;
   const runScheduleTickLocked = () =>
-    withLock("tick:store-schedule", 40_000, () => runStoreScheduleTick(app.log))
+    withLock("tick:store-schedule", 40_000, () => runStoreScheduleTick(app.log), LOCAL_FALLBACK)
       .then((result) => {
         incrCounter(
           "tick_runs_total",
@@ -1525,7 +1578,7 @@ try {
   // 15 min is plenty; Redis-locked so only one replica runs. Feeds the (dark) ranking engine.
   const rankingMetricsIntervalMs = 15 * 60_000;
   const runRankingMetricsLocked = () =>
-    withLock("tick:ranking-metrics", 5 * 60_000, () => runMerchantRankingMetricsRefresh())
+    withLock("tick:ranking-metrics", 5 * 60_000, () => runMerchantRankingMetricsRefresh(), LOCAL_FALLBACK)
       .then((result) => {
         incrCounter(
           "tick_runs_total",
@@ -1689,7 +1742,7 @@ try {
         "./modules/prevent-services/index.js"
       );
       return expireDuePreventServiceRules();
-    })
+    }, LOCAL_FALLBACK)
       .then((result) => {
         incrCounter(
           "tick_runs_total",
@@ -1880,7 +1933,7 @@ try {
           "./lib/rider-location-maintenance.js"
         );
         return runRiderLocationMaintenanceTick();
-      })
+      }, LOCAL_FALLBACK)
         .then((result) => {
           if (result) {
             app.log.info(result, "rider_location_maintenance_tick");
@@ -1900,6 +1953,10 @@ try {
 
   // Domain event handlers are not pollers — keep them on in local dev.
   registerDomainEventHandlers();
+
+  // Apply other instances' cache invalidations to this instance's L1 (getOrLoad).
+  // Shares the one subscriber connection; retries in the background if Redis is down.
+  if (process.env.REDIS_URL?.trim()) startInvalidationListener();
 
   // Referral queue: SKIP LOCKED, limit 25. Stays on when DISABLE_BACKGROUND_JOBS
   // so local wallet credits are not stuck behind the heavy-tick kill switch.

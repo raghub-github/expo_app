@@ -70,7 +70,7 @@ by backend code would miss their edits. Every `v{n}` therefore comes from Postgr
 
 | Version | Source | Moves when |
 |---|---|---|
-| `menuVer` | existing `getMenuVersion` fingerprint (items, categories, images, store row) | any menu/category/image/store edit, from any writer (`updated_at` triggers) |
+| `menuVer` | existing `getMenuVersion` fingerprint (items, categories, images, store row; plus expired out-of-stock timers after PR #374) | any menu/category/image/store edit whose writer sets `updated_at` (there are no `updated_at` triggers, F-20), and a timed out-of-stock expiry |
 | `itemFingerprint` | new per-item fingerprint over the item's variant, add-on and modifier rows (R5-02) | a configuration edit; `getMenuVersion` does not cover these tables (F-18) |
 | `offerVer`, `offers:store` `n` | existing `merchant_stores.offer_pricing_cache_version` (`bump_store_offer_pricing_cache_version`) | partnersite offer publish/update (`/v1/internal/offers/invalidate`) |
 | `offers:zone` `n` | none today: TTL only (5 min) until a zone offer version exists | — |

@@ -26,6 +26,34 @@
     "./pubsub": {
       "types": "./dist/pubsub.d.ts",
       "default": "./dist/pubsub.js"
+    },
+    "./keys": {
+      "types": "./dist/keys.d.ts",
+      "default": "./dist/keys.js"
+    },
+    "./ratelimit": {
+      "types": "./dist/ratelimit.d.ts",
+      "default": "./dist/ratelimit.js"
+    },
+    "./invalidate": {
+      "types": "./dist/invalidate.d.ts",
+      "default": "./dist/invalidate.js"
+    },
+    "./metrics": {
+      "types": "./dist/metrics.d.ts",
+      "default": "./dist/metrics.js"
+    },
+    "./config": {
+      "types": "./dist/config.d.ts",
+      "default": "./dist/config.js"
+    },
+    "./breaker": {
+      "types": "./dist/breaker.d.ts",
+      "default": "./dist/breaker.js"
+    },
+    "./codec": {
+      "types": "./dist/codec.d.ts",
+      "default": "./dist/codec.js"
     }
   },
   "dependencies": {
@@ -35,6 +63,7 @@
     "build": "tsc -p tsconfig.json",
     "dev": "tsc -p tsconfig.json --watch --preserveWatchOutput",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "lint": "echo 'TODO: wire eslint when shared-config is adopted'",
     "clean": "rm -rf dist tsconfig.tsbuildinfo"
   },
