@@ -394,3 +394,34 @@ describe("environment isolation", () => {
     );
   });
 });
+
+describe("getOrLoad maxAgeMs (value-derived lifetime)", () => {
+  test("an entry never outlives its own validity, even with a longer L1 TTL", async () => {
+    let calls = 0;
+    const loader = async () => ({ n: ++calls, validUntil: Date.now() + 60 });
+    const opts = { ttlSec: 300, l1TtlMs: 30_000, maxAgeMs: (v: { validUntil: number }) => v.validUntil - Date.now() };
+    await getOrLoad("cfg:cap", loader, opts);
+    await getOrLoad("cfg:cap", loader, opts);
+    assert.equal(calls, 1, "served from L1 while valid");
+    await new Promise((r) => setTimeout(r, 90));
+    const third = await getOrLoad("cfg:cap", loader, opts);
+    assert.equal(calls, 2, "reloaded once its validity passed");
+    assert.equal(third?.n, 2);
+  });
+
+  test("an already-invalid value is returned but never cached", async () => {
+    let calls = 0;
+    const opts = { ttlSec: 300, maxAgeMs: () => 0 };
+    await getOrLoad("cfg:cap0", async () => ({ n: ++calls }), opts);
+    await getOrLoad("cfg:cap0", async () => ({ n: ++calls }), opts);
+    assert.equal(calls, 2);
+  });
+
+  test("null/undefined cap means the normal TTL applies", async () => {
+    let calls = 0;
+    const opts = { ttlSec: 300, maxAgeMs: () => null };
+    await getOrLoad("cfg:capnull", async () => ({ n: ++calls }), opts);
+    await getOrLoad("cfg:capnull", async () => ({ n: ++calls }), opts);
+    assert.equal(calls, 1);
+  });
+});

@@ -13,7 +13,7 @@
  */
 
 import { getSql } from "../../db/client.js";
-import { getCached, setCached, invalidateStore } from "./commission.cache.js";
+import { getOrLoadCommission, invalidateStore } from "./commission.cache.js";
 
 export type CommissionSourceKind =
   | "DEFAULT"
@@ -57,12 +57,12 @@ export async function resolveStoreCommission(
   if (!storeId || !Number.isFinite(storeId)) {
     throw new Error(`resolveStoreCommission: invalid storeId ${storeId}`);
   }
+  if (opts.bypassCache) return resolveStoreCommissionFromDb(storeId);
+  return getOrLoadCommission(storeId, () => resolveStoreCommissionFromDb(storeId));
+}
 
-  if (!opts.bypassCache) {
-    const cached = await getCached(storeId);
-    if (cached) return cached;
-  }
-
+/** The authoritative resolution (no cache). */
+async function resolveStoreCommissionFromDb(storeId: number): Promise<ResolvedCommission> {
   const sql = getSql();
   const now = new Date();
   // postgres.js Bind path on this stack rejects raw Date instances when the
@@ -106,7 +106,6 @@ export async function resolveStoreCommission(
       validUntil: r.effective_to ? r.effective_to.toISOString() : null,
       resolvedAt: now.toISOString(),
     };
-    void setCached(storeId, result);
     return result;
   }
 
@@ -164,7 +163,6 @@ export async function resolveStoreCommission(
       validUntil: r.expiry_date ? r.expiry_date.toISOString() : null,
       resolvedAt: now.toISOString(),
     };
-    void setCached(storeId, result);
     return result;
   }
 
@@ -201,7 +199,6 @@ export async function resolveStoreCommission(
       validUntil: r.effective_to ? r.effective_to.toISOString() : null,
       resolvedAt: now.toISOString(),
     };
-    void setCached(storeId, result);
     return result;
   }
 
@@ -217,7 +214,6 @@ export async function resolveStoreCommission(
     validUntil: null,
     resolvedAt: now.toISOString(),
   };
-  void setCached(storeId, result);
   return result;
 }
 

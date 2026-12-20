@@ -215,6 +215,12 @@ export async function getOrLoad(key, loader, opts) {
     const l1Ttl = Math.max(0, opts.l1TtlMs ?? Math.min(opts.ttlSec * 1000, 30_000));
     const negTtlSec = Math.max(0, opts.negativeTtlSec ?? 0);
     const out = (v) => (opts.clone && v != null ? structuredClone(v) : v);
+    const capOf = (v) => {
+        if (!opts.maxAgeMs)
+            return null;
+        const c = opts.maxAgeMs(v);
+        return typeof c === "number" && Number.isFinite(c) ? c : null;
+    };
     const h = l1Get(key);
     if (h.hit) {
         reportCache(family, h.negative ? "negative_hit" : "l1_hit");
@@ -249,12 +255,18 @@ export async function getOrLoad(key, loader, opts) {
                                 l1Set(key, null, true, Math.min(l1Ttl, negTtlSec * 1000 || l1Ttl));
                             return null;
                         }
-                        reportCache(family, "hit");
-                        if (!flight.stale)
-                            l1Set(key, decoded.value, false, l1Ttl);
-                        return decoded.value;
+                        const cap = capOf(decoded.value);
+                        if (cap === null || cap > 0) {
+                            reportCache(family, "hit");
+                            if (!flight.stale)
+                                l1Set(key, decoded.value, false, cap === null ? l1Ttl : Math.min(l1Ttl, cap));
+                            return decoded.value;
+                        }
+                        reportCache(family, "miss"); // past its own validity: reload
                     }
-                    reportCache(family, "decode_miss");
+                    else {
+                        reportCache(family, "decode_miss");
+                    }
                 }
                 else {
                     reportCache(family, "miss");
@@ -278,9 +290,17 @@ export async function getOrLoad(key, loader, opts) {
             }
             return null;
         }
-        l1Set(key, value, false, l1Ttl);
-        if (redisKey != null)
-            writeBehind(redisKey, family, value, schema, jittered(opts.ttlSec, opts.jitter ?? 0.1));
+        const cap = capOf(value);
+        if (cap !== null && cap <= 0)
+            return value; // already invalid: answer, never cache
+        l1Set(key, value, false, cap === null ? l1Ttl : Math.min(l1Ttl, cap));
+        if (redisKey != null) {
+            const ttl = jittered(opts.ttlSec, opts.jitter ?? 0.1);
+            if (cap === null)
+                writeBehind(redisKey, family, value, schema, ttl);
+            else if (cap >= 1000)
+                writeBehind(redisKey, family, value, schema, Math.min(ttl, Math.floor(cap / 1000)));
+        }
         return value;
     })();
     flights.set(key, flight);

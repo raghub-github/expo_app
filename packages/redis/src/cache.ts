@@ -125,7 +125,7 @@ export async function cacheGetOrSet<T>(
 
 /* ─── getOrLoad: L1 + Redis L2 + loader ─────────────────────────────────── */
 
-export type GetOrLoadOptions = {
+export type GetOrLoadOptions<T = unknown> = {
   /** Redis TTL in seconds (jittered ±jitter). Required, > 0. */
   ttlSec: number;
   /** L1 TTL in ms. Default min(ttlSec·1000, 30 s). 0 disables L1 for this key. */
@@ -142,6 +142,12 @@ export type GetOrLoadOptions = {
   redis?: boolean;
   /** Return a structured clone so the caller may mutate it. Default false. */
   clone?: boolean;
+  /**
+   * Upper bound, in ms from now, on how long THIS value may be cached — e.g.
+   * until the rule it describes stops being valid. null/undefined → no cap.
+   * ≤ 0 → the value is returned but not cached. Applied to L1 and L2.
+   */
+  maxAgeMs?: (value: T) => number | null | undefined;
 };
 
 type Flight = { p: Promise<unknown>; stale: boolean };
@@ -237,7 +243,7 @@ export async function flushCacheWrites(): Promise<void> {
 export async function getOrLoad<T>(
   key: string,
   loader: () => Promise<T | null | undefined>,
-  opts: GetOrLoadOptions,
+  opts: GetOrLoadOptions<T>,
 ): Promise<T | null> {
   if (!(opts.ttlSec > 0)) throw new Error("getOrLoad: ttlSec must be > 0");
   const family = familyOf(key, opts.family);
@@ -245,6 +251,11 @@ export async function getOrLoad<T>(
   const l1Ttl = Math.max(0, opts.l1TtlMs ?? Math.min(opts.ttlSec * 1000, 30_000));
   const negTtlSec = Math.max(0, opts.negativeTtlSec ?? 0);
   const out = <V>(v: V): V => (opts.clone && v != null ? structuredClone(v) : v);
+  const capOf = (v: T): number | null => {
+    if (!opts.maxAgeMs) return null;
+    const c = opts.maxAgeMs(v);
+    return typeof c === "number" && Number.isFinite(c) ? c : null;
+  };
 
   const h = l1Get(key);
   if (h.hit) {
@@ -279,11 +290,16 @@ export async function getOrLoad<T>(
               if (!flight.stale) l1Set(key, null, true, Math.min(l1Ttl, negTtlSec * 1000 || l1Ttl));
               return null;
             }
-            reportCache(family, "hit");
-            if (!flight.stale) l1Set(key, decoded.value, false, l1Ttl);
-            return decoded.value;
+            const cap = capOf(decoded.value);
+            if (cap === null || cap > 0) {
+              reportCache(family, "hit");
+              if (!flight.stale) l1Set(key, decoded.value, false, cap === null ? l1Ttl : Math.min(l1Ttl, cap));
+              return decoded.value;
+            }
+            reportCache(family, "miss"); // past its own validity: reload
+          } else {
+            reportCache(family, "decode_miss");
           }
-          reportCache(family, "decode_miss");
         } else {
           reportCache(family, "miss");
         }
@@ -303,8 +319,14 @@ export async function getOrLoad<T>(
       }
       return null;
     }
-    l1Set(key, value, false, l1Ttl);
-    if (redisKey != null) writeBehind(redisKey, family, value, schema, jittered(opts.ttlSec, opts.jitter ?? 0.1));
+    const cap = capOf(value);
+    if (cap !== null && cap <= 0) return value; // already invalid: answer, never cache
+    l1Set(key, value, false, cap === null ? l1Ttl : Math.min(l1Ttl, cap));
+    if (redisKey != null) {
+      const ttl = jittered(opts.ttlSec, opts.jitter ?? 0.1);
+      if (cap === null) writeBehind(redisKey, family, value, schema, ttl);
+      else if (cap >= 1000) writeBehind(redisKey, family, value, schema, Math.min(ttl, Math.floor(cap / 1000)));
+    }
     return value;
   })();
 

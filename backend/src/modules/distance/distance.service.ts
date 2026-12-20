@@ -10,7 +10,7 @@ import crypto from "crypto";
 import { and, eq, gt } from "drizzle-orm";
 import { getDb } from "../../db/client.js";
 import { routeDistanceCache } from "../../db/schema.js";
-import { cacheGet, cacheSet } from "@gatimitra/redis";
+import { cacheGet, cacheSet, isRedisCacheEnabled } from "@gatimitra/redis";
 
 const EARTH_RADIUS_METERS = 6_371_000;
 const CACHE_TTL_MS = 10 * 60 * 1000;
@@ -75,12 +75,12 @@ async function getCached(key: string): Promise<RouteResult | null> {
     if (Date.now() <= entry.expiresAt) return { ...entry.value, cached: true };
     memoryCache.delete(key);
   }
-  // 2. Redis — shared across replicas.
+  // 2. Redis — shared across replicas, only when the Redis cache tier is
+  //    enabled (REDIS_CACHE_ENABLED=true). Otherwise memory → DB table → upstream.
+  //    cacheGet is itself bounded by the cache deadline (REDIS_CACHE_TIMEOUT_MS).
+  if (!isRedisCacheEnabled()) return null;
   try {
-    const remote = await Promise.race([
-      cacheGet<RouteResult>(key),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 800)),
-    ]);
+    const remote = await cacheGet<RouteResult>(key);
     if (remote) {
       // Re-populate the local map so subsequent same-replica calls skip Redis.
       memoryCacheSet(key, remote);
@@ -105,6 +105,7 @@ function memoryCacheSet(key: string, value: RouteResult): void {
 
 function setCached(key: string, value: RouteResult): void {
   memoryCacheSet(key, value);
+  if (!isRedisCacheEnabled()) return;
   void cacheSet(key, value, CACHE_TTL_SEC).catch(() => {
     /* tolerated — local cache still good for this replica. */
   });
