@@ -1531,6 +1531,21 @@ export async function getMenuVersion(
          WHERE mi.store_id = ${storePk}),
         0::bigint
       ),
+      -- A timed "out of stock until" ends without any row update, but it flips
+      -- effective stock. Fold the latest expiry that has already passed into the
+      -- fingerprint so cached menus (ETag / version check / delta) pick it up.
+      COALESCE(
+        (SELECT MAX(EXTRACT(EPOCH FROM out_of_stock_until) * 1000)::bigint
+         FROM merchant_menu_items
+         WHERE store_id = ${storePk} AND out_of_stock_until <= now()),
+        0::bigint
+      ),
+      COALESCE(
+        (SELECT MAX(EXTRACT(EPOCH FROM out_of_stock_until) * 1000)::bigint
+         FROM merchant_menu_categories
+         WHERE store_id = ${storePk} AND out_of_stock_until <= now()),
+        0::bigint
+      ),
       COALESCE(
         (EXTRACT(EPOCH FROM updated_at) * 1000)::bigint,
         0::bigint
@@ -1625,7 +1640,20 @@ export async function getMenuDelta(
       AND c.store_id = ${storePk}
       AND COALESCE(c.is_deleted, FALSE) = FALSE
     WHERE m.store_id = ${storePk}
-      AND m.updated_at > ${since}::timestamptz
+      AND (
+        m.updated_at > ${since}::timestamptz
+        -- Everything that moves getMenuVersion must also reach the delta, or a
+        -- client merging this delta keeps a stale row: category edits (name,
+        -- category-level stock), image-only changes, and timed stock expiries
+        -- (which change effective stock without updating any row).
+        OR c.updated_at > ${since}::timestamptz
+        OR (m.out_of_stock_until > ${since}::timestamptz AND m.out_of_stock_until <= now())
+        OR (c.out_of_stock_until > ${since}::timestamptz AND c.out_of_stock_until <= now())
+        OR EXISTS (
+          SELECT 1 FROM merchant_menu_item_images img
+          WHERE img.menu_item_id = m.id AND img.updated_at > ${since}::timestamptz
+        )
+      )
     ORDER BY m.updated_at ASC
   `) as unknown as (MenuDeltaRow & {
     effective_in_stock?: boolean;
