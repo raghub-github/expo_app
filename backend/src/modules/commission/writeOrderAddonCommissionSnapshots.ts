@@ -29,7 +29,7 @@ export async function writeOrderAddonCommissionSnapshots(
 ): Promise<void> {
   if (addons.length === 0 || !Number.isFinite(orderIdNum) || orderIdNum <= 0) return;
 
-  const commission = commissionOverride ?? (await resolveStoreCommission(storeId));
+  const commission = commissionOverride ?? (await resolveStoreCommission(storeId, { authoritative: true }));
   const pct = commission.percent;
   if (!Number.isFinite(pct) || pct < 0 || pct >= 100) {
     console.warn(

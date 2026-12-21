@@ -17,11 +17,24 @@ const db: {
   defaultPct: string | null;
   queries: number;
   failWith: { code: string } | null;
-} = { manual: [], sub: [], promo: [], defaultPct: "18", queries: 0, failWith: null };
+  /** cache_versions('commission'); null → table missing (42P01). */
+  version: string | null;
+  versionReads: number;
+  /** Next scheduled rule start for the store. */
+  next: Date | null;
+} = { manual: [], sub: [], promo: [], defaultPct: "18", queries: 0, failWith: null, version: "1", versionReads: 0, next: null };
 
-function fakeSql(strings: TemplateStringsArray): Promise<Row[]> {
+/** `queries` counts only the priority-chain round trips; version / next-rule reads are counted apart. */
+function fakeSql(strings: TemplateStringsArray | unknown[]): Promise<Row[]> {
+  if (!Array.isArray((strings as TemplateStringsArray).raw)) return strings as never; // sql(list) helper
+  const text = (strings as TemplateStringsArray).join("?");
+  if (text.includes("cache_versions")) {
+    db.versionReads += 1;
+    if (db.version === null) return Promise.reject(Object.assign(new Error("relation does not exist"), { code: "42P01" }));
+    return Promise.resolve(text.includes(" IN ") ? [{ scope: "commission", v: db.version }] : [{ v: db.version }]);
+  }
+  if (text.includes("MIN(effective_from)")) return Promise.resolve([{ next: db.next }]);
   db.queries += 1;
-  const text = strings.join("?");
   if (db.failWith && text.includes("merchant_store_commission_rules")) return Promise.reject(db.failWith);
   if (text.includes("'MANUAL_OVERRIDE'")) return Promise.resolve(db.manual);
   if (text.includes("merchant_subscriptions")) return Promise.resolve(db.sub);
@@ -52,6 +65,9 @@ beforeEach(() => {
   db.defaultPct = "18";
   db.queries = 0;
   db.failWith = null;
+  db.version = "1";
+  db.versionReads = 0;
+  db.next = null;
 });
 afterEach(() => {
   delete process.env.REDIS_CACHE_ENABLED;
@@ -159,4 +175,112 @@ test("the cache uses no Redis unless L2 is enabled", async () => {
   await resolver.resolveStoreCommission(storeId);
   const after = redisPkg.getRedisStats().commands;
   assert.deepEqual(after, before, "no Redis command attempted");
+});
+
+/* ─── versioned entries (migration 0661) ───────────────────────────────── */
+
+test("authoritative: same version → cached entry, one version read, no resolution queries", async () => {
+  db.manual = [{ id: 7, commission_value: "9.5", effective_to: null }];
+  await resolver.resolveStoreCommission(storeId); // warm (display)
+  db.queries = 0;
+  db.versionReads = 0;
+  const r = await resolver.resolveStoreCommission(storeId, { authoritative: true });
+  assert.equal(r.percent, 9.5);
+  assert.equal(db.queries, 0);
+  assert.equal(db.versionReads, 1);
+});
+
+test("authoritative: a version bump (dashboard write) re-resolves at once; display keeps the old value until the poll", async () => {
+  const versions = await import("../../lib/cache-versions.js");
+  versions.__resetCacheVersionsForTests();
+  cache.registerCommissionVersionListener();
+  await versions.pollCacheVersionsOnce(["commission"]); // instance has seen v1
+  db.manual = [{ id: 7, commission_value: "9.5", effective_to: null }];
+  assert.equal((await resolver.resolveStoreCommission(storeId)).percent, 9.5);
+
+  db.manual = [{ id: 8, commission_value: "12", effective_to: null }]; // another app changed the rule
+  db.version = "2"; // its trigger bumped the counter
+  assert.equal((await resolver.resolveStoreCommission(storeId)).percent, 9.5, "display: cached until the poll");
+  assert.equal((await resolver.resolveStoreCommission(storeId, { authoritative: true })).percent, 12, "money path: never the superseded rule");
+
+  const other = ++nextStore;
+  db.manual = [{ id: 9, commission_value: "11", effective_to: null }];
+  const otherBefore = await resolver.resolveStoreCommission(other);
+  assert.equal(otherBefore.percent, 11);
+  db.manual = [{ id: 10, commission_value: "13", effective_to: null }];
+  db.version = "3";
+  await versions.pollCacheVersionsOnce(["commission"]); // the poller sees v3 → listener drops every entry
+  await new Promise((r) => setImmediate(r));
+  assert.equal((await resolver.resolveStoreCommission(other)).percent, 13, "display: fresh after the poll");
+  versions.__resetCacheVersionsForTests();
+});
+
+test("authoritative without versioning (table missing) always reads the database", async () => {
+  db.version = null;
+  db.manual = [{ id: 7, commission_value: "9.5", effective_to: null }];
+  await resolver.resolveStoreCommission(storeId, { authoritative: true });
+  db.manual = [{ id: 8, commission_value: "12", effective_to: null }];
+  db.queries = 0;
+  const r = await resolver.resolveStoreCommission(storeId, { authoritative: true });
+  assert.equal(r.percent, 12);
+  assert.equal(db.queries, 1, "resolved from the database, not the cache");
+  const versions = await import("../../lib/cache-versions.js");
+  versions.__resetCacheVersionsForTests();
+});
+
+test("a scheduled rule starting later ends the cached entry then (no write, no version bump)", async () => {
+  db.defaultPct = "18";
+  db.next = future(120);
+  assert.equal((await resolver.resolveStoreCommission(storeId)).percent, 18);
+  db.promo = [{ id: 30, commission_value: "6", effective_to: null }]; // the promotion has started
+  db.next = null;
+  await new Promise((r) => setTimeout(r, 160));
+  assert.equal((await resolver.resolveStoreCommission(storeId)).percent, 6, "display");
+  assert.equal((await resolver.resolveStoreCommission(storeId, { authoritative: true })).percent, 6, "money path");
+});
+
+test("authoritative re-resolves an entry within 1 s of its own end (clock-skew margin)", async () => {
+  db.manual = [{ id: 7, commission_value: "9.5", effective_to: future(600) }];
+  await resolver.resolveStoreCommission(storeId);
+  db.manual = [];
+  db.queries = 0;
+  const r = await resolver.resolveStoreCommission(storeId, { authoritative: true });
+  assert.equal(r.sourceKind, "DEFAULT");
+  assert.ok(db.queries >= 1);
+});
+
+test("display: an entry older than the counter this instance has seen is refreshed once", async () => {
+  const versions = await import("../../lib/cache-versions.js");
+  versions.__resetCacheVersionsForTests();
+  db.manual = [{ id: 7, commission_value: "9.5", effective_to: null }];
+  await resolver.resolveStoreCommission(storeId); // entry v1
+  db.manual = [{ id: 8, commission_value: "12", effective_to: null }];
+  db.version = "2";
+  await versions.pollCacheVersionsOnce(["commission"]); // seen v2 (no listener registered here)
+  const results = await Promise.all(Array.from({ length: 20 }, () => resolver.resolveStoreCommission(storeId)));
+  assert.ok(results.every((r) => r.percent === 12));
+  versions.__resetCacheVersionsForTests();
+});
+
+test("authoritative: the version comparison alone catches a superseded entry (no listener, e.g. a Redis copy)", async () => {
+  const versions = await import("../../lib/cache-versions.js");
+  versions.__resetCacheVersionsForTests(); // no listener registered
+  db.manual = [{ id: 7, commission_value: "9.5", effective_to: null }];
+  await resolver.resolveStoreCommission(storeId);
+  db.manual = [{ id: 8, commission_value: "12", effective_to: null }];
+  db.version = "2";
+  assert.equal((await resolver.resolveStoreCommission(storeId, { authoritative: true })).percent, 12);
+  versions.__resetCacheVersionsForTests();
+});
+
+test("timestamps as strings (how the shared client really returns them) resolve, they do not throw", async () => {
+  // drizzle() switches the shared postgres.js client to raw timestamp strings.
+  db.manual = [{ id: 7, commission_value: "9.5", effective_to: "2099-01-01 00:00:00+00" }];
+  const r = await resolver.resolveStoreCommission(storeId, { bypassCache: true });
+  assert.equal(r.validUntil, "2099-01-01T00:00:00.000Z");
+  const other = ++nextStore;
+  storeId = other;
+  db.manual = [];
+  db.sub = [{ sub_id: 3, plan_id: 2, plan_name: "Gold", commission_percent_override: "5", expiry_date: "2099-06-01T10:00:00.000Z" }];
+  assert.equal((await resolver.resolveStoreCommission(other, { authoritative: true })).validUntil, "2099-06-01T10:00:00.000Z");
 });

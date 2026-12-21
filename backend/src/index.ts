@@ -54,6 +54,8 @@ import { runParcelSearchTimeoutTick } from "./services/parcel-search-timeout.js"
 import { runRiderTrackingWatchdogTick } from "./lib/rider-tracking-watchdog.service.js";
 import { runOrderDispatchWaveTick } from "./lib/order-dispatch-tick.js";
 import { withLock, closeRedis, setRedisObserver, startInvalidationListener, redisHealth, pingRedis } from "@gatimitra/redis";
+import { startCacheVersionPoller } from "./lib/cache-versions.js";
+import { registerCommissionVersionListener } from "./modules/commission/commission.cache.js";
 import { timingSafeEqual } from "node:crypto";
 import { runAllPaymentReconcilersLocked } from "./lib/payment/reconcile-all.js";
 import { incrCounter, renderPrometheus } from "@gatimitra/logger";
@@ -1936,6 +1938,12 @@ try {
   // Apply other instances' cache invalidations to this instance's L1 (getOrLoad).
   // Shares the one subscriber connection; retries in the background if Redis is down.
   if (process.env.REDIS_URL?.trim()) startInvalidationListener();
+
+  // DB-backed cache versions (migration 0661): commission changes made by any
+  // app (dashboard, partner site, SQL) drop this instance's commission entries
+  // within one poll (CACHE_VERSION_POLL_MS, default 5 s). No Redis needed.
+  registerCommissionVersionListener();
+  startCacheVersionPoller(["commission"], app.log);
 
   // Referral queue: SKIP LOCKED, limit 25. Stays on when DISABLE_BACKGROUND_JOBS
   // so local wallet credits are not stuck behind the heavy-tick kill switch.
