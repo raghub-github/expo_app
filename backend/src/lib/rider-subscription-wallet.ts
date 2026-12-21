@@ -239,24 +239,6 @@ export async function readRiderWalletBalance(riderId: number): Promise<number> {
   return round2(Number((rows[0] as { bal?: unknown })?.bal ?? 0));
 }
 
-/** DB trigger may not handle subscription_fee on older deployments — sync wallet when needed. */
-async function ensureWalletBalanceAfterDebit(
-  riderId: number,
-  expectedAfter: number
-): Promise<number> {
-  const expected = round2(expectedAfter);
-  const actual = await readRiderWalletBalance(riderId);
-  if (Math.abs(actual - expected) <= 0.009) return actual;
-
-  const sql = getSql();
-  await sql`
-    UPDATE rider_wallet
-    SET total_balance = ${expected.toFixed(2)}, last_updated_at = NOW()
-    WHERE rider_id = ${riderId}
-  `;
-  return expected;
-}
-
 async function readRiderDuesMeta(riderId: number): Promise<{
   duesOutstanding: number;
   dispatchBlocked: boolean;
@@ -443,25 +425,55 @@ export async function isRiderSubscriptionDispatchBlockedReadOnly(
   return meta.dispatchBlocked;
 }
 
-/** Ledger stores positive amounts; entry_type determines credit vs debit. */
-async function insertWalletEntry(input: {
+/**
+ * Posts one subscription_fee wallet_ledger row with the rider's wallet row
+ * locked (F-32), the same pattern as the settlement engine: no other wallet
+ * change can land between reading the balance and checking it, and a reference
+ * that is already posted is not posted again.
+ *
+ * The wallet trigger applies the debit inside this transaction. `walletEffect`
+ * "debit" keeps it (and applies it if the trigger did not); "none" restores the
+ * locked balance, for rows that record a payment made outside the wallet.
+ * The ledger stores positive amounts; entry_type determines credit vs debit.
+ */
+async function postSubscriptionFeeEntry(input: {
   riderId: number;
-  entryType: "subscription_fee";
   amount: number;
-  balanceAfter: number;
   ref: string;
   description: string;
   metadata?: Record<string, unknown>;
-}): Promise<void> {
+  walletEffect: "debit" | "none";
+}): Promise<{ balanceBefore: number; balanceAfter: number; duplicate: boolean }> {
   const sql = getSql();
   const storedAmount = round2(Math.abs(input.amount));
-  if (storedAmount <= 0) return;
+  return sql.begin(async (tx) => {
+    await tx`
+      INSERT INTO rider_wallet (rider_id, total_balance, last_updated_at)
+      VALUES (${input.riderId}, 0, NOW())
+      ON CONFLICT (rider_id) DO NOTHING
+    `;
+    const locked = await tx`
+      SELECT COALESCE(total_balance, 0) AS bal
+      FROM rider_wallet
+      WHERE rider_id = ${input.riderId}
+      FOR UPDATE
+    `;
+    const balanceBefore = round2(Number((locked[0] as { bal?: unknown })?.bal ?? 0));
 
-  const ledgerBalance =
-    input.balanceAfter >= 0 ? input.balanceAfter.toFixed(2) : null;
+    const dup = await tx`
+      SELECT 1 FROM wallet_ledger
+      WHERE rider_id = ${input.riderId} AND ref = ${input.ref}
+      LIMIT 1
+    `;
+    if (dup.length > 0 || storedAmount <= 0) {
+      return { balanceBefore, balanceAfter: balanceBefore, duplicate: dup.length > 0 };
+    }
 
-  try {
-    await sql`
+    const expected =
+      input.walletEffect === "debit" ? round2(balanceBefore - storedAmount) : balanceBefore;
+    const ledgerBalance = expected >= 0 ? expected.toFixed(2) : null;
+
+    await tx`
       INSERT INTO wallet_ledger (
         rider_id,
         entry_type,
@@ -475,7 +487,7 @@ async function insertWalletEntry(input: {
         performed_by_type
       ) VALUES (
         ${input.riderId},
-        ${input.entryType},
+        'subscription_fee',
         ${storedAmount.toFixed(2)},
         ${ledgerBalance},
         NULL,
@@ -486,30 +498,21 @@ async function insertWalletEntry(input: {
         'system'
       )
     `;
-  } catch (err: unknown) {
-    if ((err as { code?: string })?.code !== "42703") throw err;
-    await sql`
-      INSERT INTO wallet_ledger (
-        rider_id,
-        entry_type,
-        amount,
-        balance,
-        ref,
-        ref_type,
-        description,
-        metadata
-      ) VALUES (
-        ${input.riderId},
-        ${input.entryType},
-        ${storedAmount.toFixed(2)},
-        ${ledgerBalance},
-        ${input.ref},
-        'subscription',
-        ${input.description},
-        ${JSON.stringify(input.metadata ?? {})}::text::jsonb
-      )
+
+    const after = await tx`
+      SELECT COALESCE(total_balance, 0) AS bal FROM rider_wallet WHERE rider_id = ${input.riderId}
     `;
-  }
+    const actual = round2(Number((after[0] as { bal?: unknown })?.bal ?? 0));
+    if (Math.abs(actual - expected) > 0.009) {
+      // Safe only because the row is locked: nothing else changed it since the read.
+      await tx`
+        UPDATE rider_wallet
+        SET total_balance = ${expected.toFixed(2)}, last_updated_at = NOW()
+        WHERE rider_id = ${input.riderId}
+      `;
+    }
+    return { balanceBefore, balanceAfter: expected, duplicate: false };
+  });
 }
 
 /** Visible ledger row without changing wallet (trigger debit is reverted). */
@@ -522,17 +525,14 @@ export async function recordSubscriptionFeeLedgerOnly(args: {
 }): Promise<void> {
   const amount = round2(args.amount);
   if (amount <= 0) return;
-  const balanceBefore = await readRiderWalletBalance(args.riderId);
-  await insertWalletEntry({
+  await postSubscriptionFeeEntry({
     riderId: args.riderId,
-    entryType: "subscription_fee",
     amount,
-    balanceAfter: balanceBefore,
     ref: args.ref,
     description: args.description,
     metadata: { ...args.metadata, ledgerOnly: true },
+    walletEffect: "none",
   });
-  await ensureWalletBalanceAfterDebit(args.riderId, balanceBefore);
 }
 
 /** Debit subscription fee from wallet, allowing balance down to -₹35; excess accrues as outstanding. */
@@ -542,39 +542,41 @@ export async function debitRiderSubscriptionFee(args: {
   ref: string;
   description: string;
   metadata?: Record<string, unknown>;
-}): Promise<{ debited: number; addedToOutstanding: number; balanceAfter: number }> {
+}): Promise<{
+  debited: number;
+  addedToOutstanding: number;
+  balanceAfter: number;
+  /** the reference was already posted (earlier or concurrent call); nothing charged now */
+  duplicate: boolean;
+}> {
   const amount = round2(args.amount);
   if (amount <= 0) {
     const balanceAfter = await readRiderWalletBalance(args.riderId);
-    return { debited: 0, addedToOutstanding: 0, balanceAfter };
+    return { debited: 0, addedToOutstanding: 0, balanceAfter, duplicate: false };
   }
 
   const sql = getSql();
-  const balance = await readRiderWalletBalance(args.riderId);
 
   // Single source of truth: the subscription fee FULLY debits the main wallet
   // (no −₹35 cap). The wallet balance alone reflects everything owed, so
   // `subscription_dues_outstanding` is never accrued — riders clear the whole
   // amount by bringing the wallet back to ₹0. (Legacy split kept below only to
   // drain any pre-fold outstanding value; new debits never add to it.)
-  const targetBalance = round2(balance - amount);
+  const posted = await postSubscriptionFeeEntry({
+    riderId: args.riderId,
+    amount,
+    ref: args.ref,
+    description: args.description,
+    metadata: args.metadata,
+    walletEffect: "debit",
+  });
+  if (posted.duplicate) {
+    return { debited: 0, addedToOutstanding: 0, balanceAfter: posted.balanceAfter, duplicate: true };
+  }
 
   const debited = amount;
   const addedToOutstanding = 0;
-  let balanceAfter = targetBalance;
-
-  if (debited > 0) {
-    await insertWalletEntry({
-      riderId: args.riderId,
-      entryType: "subscription_fee",
-      amount: debited,
-      balanceAfter,
-      ref: args.ref,
-      description: args.description,
-      metadata: args.metadata,
-    });
-    balanceAfter = await ensureWalletBalanceAfterDebit(args.riderId, balanceAfter);
-  }
+  const balanceAfter = posted.balanceAfter;
 
   if (addedToOutstanding > 0) {
     await recordSubscriptionFeeLedgerOnly({
@@ -606,7 +608,7 @@ export async function debitRiderSubscriptionFee(args: {
   }
 
   await refreshRiderSubscriptionDispatchBlock(args.riderId);
-  return { debited, addedToOutstanding, balanceAfter };
+  return { debited, addedToOutstanding, balanceAfter, duplicate: false };
 }
 
 export async function touchRiderIncomeTimestamp(riderId: number): Promise<void> {
@@ -716,18 +718,15 @@ export async function payRiderSubscriptionDues(riderId: number): Promise<{
 
   const sql = getSql();
   const payAmount = round2(Math.min(balance, totalDueBefore));
-  const balanceAfter = round2(balance - payAmount);
 
-  await insertWalletEntry({
+  await postSubscriptionFeeEntry({
     riderId,
-    entryType: "subscription_fee",
     amount: payAmount,
-    balanceAfter,
     ref: `subscription_dues_pay:${Date.now()}`,
     description: "Subscription dues payment",
     metadata: { totalDueBefore, settlement: true },
+    walletEffect: "debit",
   });
-  await ensureWalletBalanceAfterDebit(riderId, balanceAfter);
 
   const meta = await readRiderDuesMeta(riderId);
   if (meta.duesOutstanding > 0) {
