@@ -26,6 +26,7 @@ import type { BillingResult } from "../billing/types.js";
 import { isSubscriptionOptInTruthy } from "../../lib/customer-subscription-refund-allocation.js";
 import { reconcileActiveSubscriptionsForRefundedOrders } from "./customer-subscription-refund.service.js";
 import { isTransientDbError } from "../../lib/db/is-transient-db-error.js";
+import { cachedPublicConfig, PUBLIC_CONFIG_TTL_MS, publicConfigKeys } from "../../lib/public-config-cache.js";
 
 export type CustomerBillingCycle = "weekly" | "monthly" | "yearly";
 
@@ -278,7 +279,19 @@ async function loadCustomerPlanRow(sql: ReturnType<typeof getSql>, planId: numbe
   }
 }
 
+/**
+ * Customer plans for display. The active list (home, membership screens) is the
+ * same for everyone and is cached for 30 s (`public-config-cache.ts`); checkout
+ * never uses it — `loadCheckoutPrice` reads the price from the database.
+ */
 export async function listCustomerSubscriptionPlans(activeOnly = false) {
+  if (!activeOnly) return loadCustomerSubscriptionPlans(false);
+  return cachedPublicConfig(publicConfigKeys.activeCustomerPlans(), PUBLIC_CONFIG_TTL_MS.subscriptionPlans, () =>
+    loadCustomerSubscriptionPlans(true),
+  );
+}
+
+async function loadCustomerSubscriptionPlans(activeOnly: boolean) {
   const sql = getSql();
   try {
     const plans = activeOnly
