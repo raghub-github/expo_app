@@ -16,7 +16,7 @@ on:
       - "packages/queue/**"
       - "backend/src/lib/payment/**"
       - "backend/src/modules/commission/**"
-      - "backend/src/modules/menu/**"
+      - "backend/src/modules/merchants/menu-snapshot*.ts"
       - "backend/src/modules/eta/**"
       - "backend/src/modules/prevent-services/**"
       - "backend/src/lib/env-isolation*.ts"
@@ -29,7 +29,7 @@ on:
       - "packages/queue/**"
       - "backend/src/lib/payment/**"
       - "backend/src/modules/commission/**"
-      - "backend/src/modules/menu/**"
+      - "backend/src/modules/merchants/menu-snapshot*.ts"
       - ".github/workflows/integration.yml"
   workflow_dispatch:
 
