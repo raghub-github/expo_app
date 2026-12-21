@@ -1,4 +1,5 @@
 import type { BillContext, BillingDataset, MerchantOfferRow } from "./types.js";
+import { merchantOfferScheduleOpen } from "./merchantOfferSchedule.js";
 
 function num(v: unknown): number {
   if (v == null) return 0;
@@ -10,18 +11,9 @@ function normalizeMenuId(v: unknown): string {
   return String(v ?? "").trim();
 }
 
+/** Recurring days/time window, in the store's local time (see merchantOfferSchedule.ts). */
 function timeEligible(offer: MerchantOfferRow, now: Date): boolean {
-  if (offer.applicableOnDays && offer.applicableOnDays.length > 0) {
-    const dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-    const today = dayNames[now.getDay()];
-    const allowed = offer.applicableOnDays.map((d) => d.toLowerCase().slice(0, 3));
-    if (!allowed.includes(today)) return false;
-  }
-  if (offer.applicableTimeStart && offer.applicableTimeEnd) {
-    const hhmm = now.toTimeString().slice(0, 5);
-    if (hhmm < offer.applicableTimeStart || hhmm > offer.applicableTimeEnd) return false;
-  }
-  return true;
+  return merchantOfferScheduleOpen(offer, now);
 }
 
 function segmentEligible(offer: MerchantOfferRow, ctx: BillContext): boolean {

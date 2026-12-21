@@ -11,7 +11,10 @@
  *   One load of the inputs, shared by the menu version and the menu pricing so
  *   the two always agree: authoritative commission percent, the store's offers,
  *   and its active flash sales (before per-customer filtering). Memoised for
- *   MEMO_MS per process (single-flight), so a burst of menu opens costs one load.
+ *   MEMO_MS per process (single-flight), so a burst of menu opens costs one load,
+ *   and never past the next moment an offer's recurring window (store local
+ *   time, Asia/Kolkata) or a flash sale opens or closes — the fingerprint, and so
+ *   the menu version and ETag, change at that moment on every instance.
  *   `fingerprint` hashes exactly what the pricer reads (see
  *   itemPricingOfferSignature / flashSaleMenuSignature): offer usage counters
  *   and flash budgets are not in it, because they change on every order without
@@ -37,6 +40,7 @@ import { resolveStoreCommission } from "../commission/commission.resolver.js";
 import { itemPricingOfferSignature } from "../pricing/canonicalItemPricing.js";
 import { loadMerchantOffersForPricing } from "../pricing/loadMerchantOffersForPricing.js";
 import { flashSaleMenuSignature } from "../billing/flashSale.js";
+import { msUntilMerchantOfferScheduleChange } from "../billing/merchantOfferSchedule.js";
 import {
   loadActiveFoodFlashSalesForStore,
   usedFoodFlashOfferIdsForCustomerStore,
@@ -61,7 +65,7 @@ export type MenuPriceInputs = {
   fingerprint: string;
 };
 
-const memo = new Map<number, { inputs: MenuPriceInputs; at: number }>();
+const memo = new Map<number, { inputs: MenuPriceInputs; expiresAt: number }>();
 const inflight = new Map<number, Promise<MenuPriceInputs>>();
 
 export function __resetMenuPriceInputsForTests(): void {
@@ -84,6 +88,26 @@ export function menuPriceFingerprint(input: {
   return createHash("sha256").update(JSON.stringify(payload)).digest("hex").slice(0, 32);
 }
 
+/**
+ * When memoised inputs must be reloaded: MEMO_MS after loading, or sooner if an
+ * offer window or a flash sale opens or closes before then.
+ */
+export function menuPriceInputsExpiresAt(
+  inputs: Pick<MenuPriceInputs, "offers" | "flashShared">,
+  loadedAtMs: number,
+): number {
+  let expiresAt = loadedAtMs + MENU_PRICE_INPUTS_MEMO_MS;
+  const scheduleMs = msUntilMerchantOfferScheduleChange(inputs.offers, new Date(loadedAtMs));
+  if (scheduleMs != null) expiresAt = Math.min(expiresAt, loadedAtMs + scheduleMs);
+  for (const f of inputs.flashShared) {
+    for (const d of [f.startsAt, f.endsAt]) {
+      const t = d instanceof Date ? d.getTime() : NaN;
+      if (Number.isFinite(t) && t > loadedAtMs) expiresAt = Math.min(expiresAt, t + 1);
+    }
+  }
+  return expiresAt;
+}
+
 async function loadInputs(storePk: number): Promise<MenuPriceInputs> {
   // One after another on purpose: keeps this path to one database connection
   // at a time (DB-01 in docs/customer-app-optimization).
@@ -99,16 +123,16 @@ async function loadInputs(storePk: number): Promise<MenuPriceInputs> {
   };
 }
 
-/** The store's price inputs, at most MENU_PRICE_INPUTS_MEMO_MS old. */
+/** The store's price inputs: at most MENU_PRICE_INPUTS_MEMO_MS old, never across a schedule change. */
 export async function getMenuPriceInputs(storePk: number): Promise<MenuPriceInputs> {
   const hit = memo.get(storePk);
-  if (hit && Date.now() - hit.at < MENU_PRICE_INPUTS_MEMO_MS) return hit.inputs;
+  if (hit && Date.now() < hit.expiresAt) return hit.inputs;
   const running = inflight.get(storePk);
   if (running) return running;
   const p = loadInputs(storePk)
     .then((inputs) => {
       memo.delete(storePk);
-      memo.set(storePk, { inputs, at: Date.now() });
+      memo.set(storePk, { inputs, expiresAt: menuPriceInputsExpiresAt(inputs, Date.now()) });
       if (memo.size > MEMO_MAX_STORES) {
         const oldest = memo.keys().next();
         if (!oldest.done) memo.delete(oldest.value);

@@ -29,6 +29,20 @@ on:
       - "backend/src/modules/pricing/canonicalItemPricing*.ts"
       - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
       - "backend/src/modules/billing/flashSale*.ts"
+      - "backend/src/lib/business-time*.ts"
+      - "backend/src/lib/dynamic-pricing*.ts"
+      - "backend/src/modules/billing/merchantOffer*.ts"
+      - "backend/src/modules/billing/discountEligibility*.ts"
+      - "backend/src/modules/billing/checkoutCoupon*.ts"
+      - "backend/src/modules/billing/conditions*.ts"
+      - "backend/src/modules/billing/rateCard*.ts"
+      - "backend/src/modules/billing/rideParcelPromoApply*.ts"
+      - "backend/src/modules/delivery-rate-card/**"
+      - "backend/src/modules/rider-surge/**"
+      - "backend/src/modules/ride-state-config/stateSurge*.ts"
+      - "backend/src/modules/rides/pricing/rideNightCharge*.ts"
+      - "backend/src/modules/rides/pricing/rideWaitingNight*.ts"
+      - "backend/src/modules/eta/etaContext*.ts"
       - "backend/src/lib/public-config*.ts"
       - "backend/src/lib/cache-version*.ts"
       - "services/financial-rule-worker/src/**"
@@ -53,6 +67,20 @@ on:
       - "backend/src/modules/pricing/canonicalItemPricing*.ts"
       - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
       - "backend/src/modules/billing/flashSale*.ts"
+      - "backend/src/lib/business-time*.ts"
+      - "backend/src/lib/dynamic-pricing*.ts"
+      - "backend/src/modules/billing/merchantOffer*.ts"
+      - "backend/src/modules/billing/discountEligibility*.ts"
+      - "backend/src/modules/billing/checkoutCoupon*.ts"
+      - "backend/src/modules/billing/conditions*.ts"
+      - "backend/src/modules/billing/rateCard*.ts"
+      - "backend/src/modules/billing/rideParcelPromoApply*.ts"
+      - "backend/src/modules/delivery-rate-card/**"
+      - "backend/src/modules/rider-surge/**"
+      - "backend/src/modules/ride-state-config/stateSurge*.ts"
+      - "backend/src/modules/rides/pricing/rideNightCharge*.ts"
+      - "backend/src/modules/rides/pricing/rideWaitingNight*.ts"
+      - "backend/src/modules/eta/etaContext*.ts"
       - "backend/src/lib/public-config*.ts"
       - "backend/src/lib/cache-version*.ts"
       - "services/financial-rule-worker/src/**"
@@ -161,17 +189,34 @@ jobs:
           src/modules/commission/commission.versioning.pg.test.ts
           src/modules/merchants/menu.versioning.pg.test.ts
 
-      - name: Menu price unit tests (no database)
+      # Recurring schedules are read in store local time (Asia/Kolkata), so the same
+      # tests run under three server zones and must give the same answers.
+      - name: Price and business-time unit tests (no database, three server zones)
         working-directory: backend
-        run: >-
-          node --import tsx/esm --experimental-test-module-mocks --test --test-concurrency=1
-          --test-reporter=spec --test-reporter-destination=stdout
-          --test-reporter=junit --test-reporter-destination=../test-results/menu-price-unit.xml
-          src/modules/merchants/menu-price-inputs.test.ts
-          src/modules/merchants/menu-price-inputs.memo.test.ts
-          src/modules/pricing/canonicalItemPricing.test.ts
-          src/modules/billing/flashSale.test.ts
-          src/modules/billing/flashSaleApply.test.ts
+        run: |
+          set -euo pipefail
+          for tz in UTC Asia/Kolkata America/Los_Angeles; do
+            echo "::group::TZ=$tz"
+            TZ="$tz" node --import tsx/esm --experimental-test-module-mocks --test --test-concurrency=1 \
+              --test-reporter=spec --test-reporter-destination=stdout \
+              --test-reporter=junit --test-reporter-destination="../test-results/price-time-unit-${tz//\//-}.xml" \
+              src/lib/business-time.test.ts \
+              src/modules/billing/merchantOfferSchedule.test.ts \
+              src/modules/merchants/menu-price-inputs.test.ts \
+              src/modules/merchants/menu-price-inputs.memo.test.ts \
+              src/modules/pricing/canonicalItemPricing.test.ts \
+              src/modules/billing/flashSale.test.ts \
+              src/modules/billing/flashSaleApply.test.ts \
+              src/modules/billing/discountEligibility.test.ts \
+              src/modules/billing/checkoutCouponConfig.test.ts \
+              src/modules/billing/conditions.test.ts \
+              src/modules/billing/rideParcelPromoApply.test.ts \
+              src/modules/rider-surge/riderSurge.service.test.ts \
+              src/modules/ride-state-config/stateSurge.service.test.ts \
+              src/modules/rides/pricing/rideWaitingNight.test.ts \
+              src/lib/dynamic-pricing.test.ts
+            echo "::endgroup::"
+          done
 
       - name: Server log on failure (synthetic data only)
         if: failure()

@@ -1,3 +1,4 @@
+import { businessClock } from "../../lib/business-time.js";
 /**
  * Platform checkout coupon config — billing_discounts.coupon_config only.
  * Store Offer Engine is untouched.
@@ -290,13 +291,13 @@ export function checkoutCouponRestrictionsPass(
     if (!state || !config.states.map((x) => x.toLowerCase()).includes(state)) return false;
   }
   const now = opts.now ?? new Date();
+  // Weekdays and time slots are store-local (Asia/Kolkata), not the server's zone.
+  const clock = config.weekdays?.length || config.time_slots?.length ? businessClock(now) : null;
   if (config.weekdays?.length) {
-    if (!config.weekdays.includes(now.getDay())) return false;
+    if (!config.weekdays.includes(clock!.weekday)) return false;
   }
   if (config.time_slots?.length) {
-    const hh = String(now.getHours()).padStart(2, "0");
-    const mm = String(now.getMinutes()).padStart(2, "0");
-    const cur = `${hh}:${mm}`;
+    const cur = clock!.hhmm;
     const inSlot = config.time_slots.some((s) => s.start <= cur && cur <= s.end);
     if (!inSlot) return false;
   }

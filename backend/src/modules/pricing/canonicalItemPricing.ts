@@ -17,6 +17,7 @@ import { isItemSurfaceMerchantOffer } from "../billing/discountEligibility.js";
 import { parseMenuItemIdsFromMeta } from "../offers/offer-display-surface.js";
 import type { MerchantOfferRow } from "../billing/types.js";
 import { markupRupeesPaise, rupeesToPaise } from "../commission/pricing.js";
+import { merchantOfferScheduleOpen } from "../billing/merchantOfferSchedule.js";
 
 export const ITEM_PRICING_CALCULATION_VERSION = 2;
 
@@ -102,18 +103,9 @@ function isBoostType(offer: MerchantOfferRow): boolean {
   return isItemSurfaceMerchantOffer(offer);
 }
 
+/** Recurring days/time window, in the store's local time (see merchantOfferSchedule.ts). */
 function timeEligible(offer: MerchantOfferRow, now: Date): boolean {
-  if (offer.applicableOnDays && offer.applicableOnDays.length > 0) {
-    const dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-    const today = dayNames[now.getDay()];
-    const allowed = offer.applicableOnDays.map((d) => d.toLowerCase().slice(0, 3));
-    if (!allowed.includes(today ?? "")) return false;
-  }
-  if (offer.applicableTimeStart && offer.applicableTimeEnd) {
-    const hhmm = now.toTimeString().slice(0, 5);
-    if (hhmm < offer.applicableTimeStart || hhmm > offer.applicableTimeEnd) return false;
-  }
-  return true;
+  return merchantOfferScheduleOpen(offer, now);
 }
 
 function boostOwnedBogoAliases(offers: MerchantOfferRow[]): Set<string> {

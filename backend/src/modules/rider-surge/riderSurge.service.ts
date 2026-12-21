@@ -9,6 +9,7 @@ import type {
   SurgeDefinitionRow,
   SurgeTimeSlotRow,
 } from "./types.js";
+import { businessClock } from "../../lib/business-time.js";
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -21,9 +22,9 @@ function parseTimeToMinutes(value: string): number {
 
 function isTimeInSlot(now: Date, slot: SurgeTimeSlotRow): boolean {
   if (!slot.isEnabled) return false;
-  const day = now.getDay();
-  if (!slot.daysOfWeek.includes(day)) return false;
-  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const clock = businessClock(now); // local business time, not the server's zone
+  if (!slot.daysOfWeek.includes(clock.weekday)) return false;
+  const nowMin = clock.minuteOfDay;
   const start = parseTimeToMinutes(slot.startTime);
   const end = parseTimeToMinutes(slot.endTime);
   if (start === end) return false;

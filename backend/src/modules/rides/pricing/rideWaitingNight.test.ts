@@ -49,14 +49,14 @@ test("waiting: COMPANY_100 — customer share 0", () => {
 });
 
 test("night window overnight 22:00-06:00", () => {
-  assert.equal(isWithinNightWindow(new Date("2026-01-01T23:00:00"), "22:00", "06:00"), true);
-  assert.equal(isWithinNightWindow(new Date("2026-01-01T03:00:00"), "22:00", "06:00"), true);
-  assert.equal(isWithinNightWindow(new Date("2026-01-01T12:00:00"), "22:00", "06:00"), false);
+  assert.equal(isWithinNightWindow(new Date("2026-01-01T23:00:00+05:30"), "22:00", "06:00"), true);
+  assert.equal(isWithinNightWindow(new Date("2026-01-01T03:00:00+05:30"), "22:00", "06:00"), true);
+  assert.equal(isWithinNightWindow(new Date("2026-01-01T12:00:00+05:30"), "22:00", "06:00"), false);
 });
 
 test("night FIXED customer-funded", () => {
   const res = computeNightCharge({
-    at: new Date("2026-01-01T23:30:00"),
+    at: new Date("2026-01-01T23:30:00+05:30"),
     tripKm: 10,
     baseAmount: 200,
     config: {
@@ -74,7 +74,7 @@ test("night FIXED customer-funded", () => {
 
 test("night PER_KM company-funded", () => {
   const res = computeNightCharge({
-    at: new Date("2026-01-01T23:30:00"),
+    at: new Date("2026-01-01T23:30:00+05:30"),
     tripKm: 8,
     baseAmount: 200,
     config: {
@@ -92,7 +92,7 @@ test("night PER_KM company-funded", () => {
 
 test("night PERCENTAGE shared", () => {
   const res = computeNightCharge({
-    at: new Date("2026-01-01T23:30:00"),
+    at: new Date("2026-01-01T23:30:00+05:30"),
     tripKm: 8,
     baseAmount: 200,
     config: {
@@ -112,7 +112,7 @@ test("night PERCENTAGE shared", () => {
 
 test("night outside window yields zero", () => {
   const res = computeNightCharge({
-    at: new Date("2026-01-01T14:00:00"),
+    at: new Date("2026-01-01T14:00:00+05:30"),
     tripKm: 10,
     baseAmount: 200,
     config: {

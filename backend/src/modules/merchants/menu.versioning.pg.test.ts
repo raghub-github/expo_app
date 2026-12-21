@@ -426,6 +426,71 @@ describe("menu versioning on real PostgreSQL", { skip }, () => {
     assert.ok(next > Number(ahead.ms), "still strictly after the stored time");
   });
 
+  test("recurring offer window (store local time): two instances change version and ETag exactly at the boundary", async (t) => {
+    const P = await import("./menu-price-inputs.js");
+    const P2 = (await import(`./menu-price-inputs.js?instance=${3}`)) as typeof P;
+    const windowedItem = await addItem(ids.b, "windowed", 100);
+    await sql`DELETE FROM store_menu_price_versions WHERE store_id = ${ids.b}`;
+    const [evening] = await sql`INSERT INTO merchant_offers (offer_id, store_id, offer_title, offer_type, discount_percentage, valid_from, valid_till, is_active, offer_metadata,
+        applicable_time_start, applicable_time_end)
+      VALUES (${`${RUN}-evening`}, ${ids.b}, 'MV evening', 'PERCENTAGE', 15, now() - interval '2 days', now() + interval '2 days', TRUE,
+        ${sql.json({ conditions_mode: "boost" })}, '18:00', '22:00') RETURNING id`;
+    t.after(async () => {
+      t.mock.timers.reset();
+      await sql`DELETE FROM merchant_offers WHERE id = ${evening.id}`;
+      await sql`DELETE FROM merchant_menu_items WHERE id = ${windowedItem.id}`;
+      await sql`DELETE FROM store_menu_price_versions WHERE store_id = ${ids.b}`;
+      P.__resetMenuPriceInputsForTests();
+      P2.__resetMenuPriceInputsForTests();
+    });
+    // Today's date in Asia/Kolkata, so the mocked instants stay inside valid_from/valid_till.
+    const istYmd = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+    const at = (hms: string) => new Date(`${istYmd}T${hms}+05:30`).getTime();
+    P.__resetMenuPriceInputsForTests();
+    P2.__resetMenuPriceInputsForTests();
+    t.mock.timers.enable({ apis: ["Date"], now: at("17:59:59.500") });
+
+    const stored = async () => {
+      const [r] = await sql`SELECT fingerprint, (EXTRACT(EPOCH FROM changed_at) * 1000)::bigint::text AS ms FROM store_menu_price_versions WHERE store_id = ${ids.b}`;
+      return { fingerprint: (r?.fingerprint as string | undefined) ?? null, changedAtMs: Number(r?.ms ?? 0) };
+    };
+    const both = async () => {
+      const [a, b] = await Promise.all([P.getMenuPriceInputs(ids.b), P2.getMenuPriceInputs(ids.b)]);
+      const s0 = await stored();
+      const times = await Promise.all([
+        P.settleMenuPriceChangedAtMs(ids.b, a.fingerprint, s0),
+        P2.settleMenuPriceChangedAtMs(ids.b, b.fingerprint, s0),
+      ]);
+      return { a, b, times };
+    };
+
+    const closed = await both();
+    assert.equal(closed.a.fingerprint, closed.b.fingerprint, "instances agree before the window");
+    assert.equal(closed.times[0], closed.times[1], "one change time");
+    const vClosed = (await M.getMenuVersion(ids.bPublic))!;
+
+    t.mock.timers.setTime(at("17:59:59.900"));
+    const stillClosed = await both();
+    assert.equal(stillClosed.a, closed.a, "memo still serves inside the same state");
+    assert.equal(stillClosed.times[0], closed.times[0], "no change before 18:00");
+
+    t.mock.timers.setTime(at("18:00:00.000"));
+    const open = await both();
+    assert.notEqual(open.a, closed.a, "memo expired at the window start, not 2 s later");
+    assert.notEqual(open.a.fingerprint, closed.a.fingerprint, "the open window changes the price inputs");
+    assert.equal(open.a.fingerprint, open.b.fingerprint, "instances agree after the window opens");
+    assert.equal(open.times[0], open.times[1], "one change time across instances");
+    assert.ok(open.times[0]! > closed.times[0]!, "the version moves forward");
+    const vOpen = (await M.getMenuVersion(ids.bPublic))!;
+    assert.ok(vOpen.menuVersion > vClosed.menuVersion && vOpen.etag !== vClosed.etag, "menu version and ETag change at 18:00 IST");
+    assert.equal((await M.getMenuDelta(ids.bPublic, vClosed.menuVersion))!.requiresFullSync, true);
+
+    t.mock.timers.setTime(at("22:01:00.000"));
+    const reclosed = await both();
+    assert.equal(reclosed.a.fingerprint, closed.a.fingerprint, "closed again after 22:00 (end minute inclusive)");
+    assert.ok(reclosed.times[0]! > open.times[0]! && reclosed.times[0] === reclosed.times[1]);
+  });
+
   test("MENU_PRICE_VERSION=off: price inputs leave the version, as before; menu prices stay fresh", async () => {
     const P = await import("./menu-price-inputs.js");
     process.env.MENU_PRICE_VERSION = "off";

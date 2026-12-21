@@ -19,11 +19,12 @@ import {
 } from "../pricing/canonicalItemPricing.js";
 import { menuEtag, menuPriceFingerprint } from "./menu-price-inputs.js";
 
-// Local time, so day / time-window checks read the same in any server timezone.
-const NOW = new Date(2026, 11, 21, 13, 0, 0);
-const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-const OTHER_DAY = DAYS[(NOW.getDay() + 1) % 7]!;
-const TODAY = DAYS[NOW.getDay()]!;
+// Offer days and windows are store-local (Asia/Kolkata): build instants in IST so the
+// checks read the same whatever the server's own zone is. 2026-12-21 is a Monday.
+const ist = (h: number, m: number) => new Date(`2026-12-21T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+05:30`);
+const NOW = ist(13, 0);
+const TODAY = "mon";
+const OTHER_DAY = "tue";
 
 function offer(overrides: Partial<MerchantOfferRow> & { offerType: string }): MerchantOfferRow {
   return {
@@ -231,7 +232,7 @@ describe("menu price fingerprint follows every merchant-offer field the pricer r
 
   it("a timed offer's window opening or closing changes it with no row written", () => {
     const timed = [offer({ offerType: "PERCENTAGE", applicableTimeStart: "13:30", applicableTimeEnd: "14:00" })];
-    const at = (h: number, m: number) => menuPriceFingerprint({ commissionPercent: 18, offers: timed, flashShared: [], now: new Date(2026, 11, 21, h, m) });
+    const at = (h: number, m: number) => menuPriceFingerprint({ commissionPercent: 18, offers: timed, flashShared: [], now: ist(h, m) });
     assert.equal(at(13, 0), at(13, 29), "closed: stable");
     assert.notEqual(at(13, 29), at(13, 30), "opens");
     assert.equal(at(13, 30), at(13, 59), "open: stable");

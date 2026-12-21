@@ -10,6 +10,7 @@
 
 import { parseConditionsModeFromMeta, parseMenuItemIdsFromMeta } from "../offers/offer-display-surface.js";
 import type { BillContext, MerchantOfferRow } from "./types.js";
+import { merchantOfferScheduleOpen } from "./merchantOfferSchedule.js";
 
 export type IneligibilityReason = "ITEM_PROMO" | "MRP" | null;
 
@@ -103,18 +104,9 @@ export function isItemSurfaceMerchantOffer(offer: MerchantOfferRow): boolean {
   return false;
 }
 
+/** Recurring days/time window, in the store's local time (see merchantOfferSchedule.ts). */
 function timeEligible(offer: MerchantOfferRow, now: Date): boolean {
-  if (offer.applicableOnDays && offer.applicableOnDays.length > 0) {
-    const dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-    const today = dayNames[now.getDay()];
-    const allowed = offer.applicableOnDays.map((d) => d.toLowerCase().slice(0, 3));
-    if (!allowed.includes(today)) return false;
-  }
-  if (offer.applicableTimeStart && offer.applicableTimeEnd) {
-    const hhmm = now.toTimeString().slice(0, 5);
-    if (hhmm < offer.applicableTimeStart || hhmm > offer.applicableTimeEnd) return false;
-  }
-  return true;
+  return merchantOfferScheduleOpen(offer, now);
 }
 
 /** Resolve menu ids targeted by an item-surface offer (empty = store-wide / all cart). */
