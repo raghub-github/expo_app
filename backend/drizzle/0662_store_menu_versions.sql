@@ -208,3 +208,7 @@ BEGIN
       EXECUTE FUNCTION public.gm_menu_row_moved();
   END IF;
 END $$;
+
+-- Session settings back to defaults (a pooled server connection must not keep them).
+RESET lock_timeout;
+RESET statement_timeout;

@@ -13,3 +13,7 @@ DROP TRIGGER IF EXISTS cache_version_commission_plans_upd ON public.merchant_pla
 DROP TRIGGER IF EXISTS cache_version_commission_default ON public.store_onboarding_commission_config;
 DROP FUNCTION IF EXISTS public.bump_cache_version();
 DROP TABLE IF EXISTS public.cache_versions;
+
+-- Session settings back to defaults (a pooled server connection must not keep them).
+RESET lock_timeout;
+RESET statement_timeout;
