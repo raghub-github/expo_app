@@ -25,6 +25,9 @@ What changed since the end of Wave 2:
 * **Wave 3 (R7-02):** commission changes from any app now bump a database counter (migration 0661); money paths
   check it on every use, display caches poll it every 5 s.
 * **Wave 4 (R5-01, R5-06):** reliable menu change tracking (migration 0662) and a shared customer-menu snapshot.
+* **Wave 5 (R3-03, R3-04):** short display caches for category tiles and active customer plans; the featured-offers
+  banner and grocery categories need a per-customer / per-location split first (W5-02, W5-03).
+* **`financial-rule-worker`** investigated (§22) and made safe to start; starting it stays an owner decision (U-06, U-08).
 
 | Id | Task | Status | Notes |
 |---|---|---|---|
@@ -42,7 +45,8 @@ What changed since the end of Wave 2:
 | R1-07 | Health without connection churn | **Done** (code, not deployed) | backend endpoint; workers write a heartbeat file every 30 s and their HEALTHCHECK reads its age (no Redis connection per probe) |
 | R2-01..04 | Metrics, codec, `getOrLoad`, invalidation bus | **Done** (code, not deployed) | |
 | R2-05 | Move existing caches onto `getOrLoad` | **Done** (code, not deployed) | commission (with validity cap), store load, prevent-services rules; route cache's Redis tier gated; 18 new tests |
-| R3-01..05 | Stable public configuration | Planned | L1 first; Redis optional |
+| R3-03, R3-04 | Category tiles, active customer plans | **Done** (code, not deployed) | 60 s / 30 s display caches; `PUBLIC_CONFIG_CACHE=off` |
+| R3-01, R3-02, R3-05 | App assets (already 60 s in-process), banners / featured (needs per-customer split), help (not worth caching) | Planned / **Decision** | see task register W5-02..04 |
 | R4-01, R4-02, R4-06 | Candidates, lists, search | **Deferred** | > 1 instance or > ~1,000 stores / measured search volume |
 | R4-03..05 | Geo layouts, items under price, store availability | Planned | |
 | R5-01 | Menu snapshot (customer menu, shared, per-request pricing) | **Done** (code + local migration, not deployed) | keyed by store + catalog version; L2 off for this family unless `MENU_SNAPSHOT_REDIS=true`; kill switch `MENU_SNAPSHOT_CACHE=off` |
@@ -117,6 +121,7 @@ What changed since the end of Wave 2:
 | 2026-12-21 | `3d10b5bc`: Wave 4 — migration 0662, menu catalog version, shared menu snapshot, REST categories call removed (F-30). |
 | 2026-12-21 | PR #376 opened (base `feat/redis-foundation`); `integration.yml` green on its first GitHub run: redis unit 31/31, queue unit 5/5, Redis integration + failure 26/26, queue integration + failure 10/10, backend reconcile 6/6, none skipped. |
 | 2026-12-21 | `66b7dcee`: `financial-rule-worker` safe-start fixes (investigation §22). |
+| 2026-12-21 | `cefbfec0`: Wave 5 — category tiles and active customer plans display caches. |
 
 ## Verification of `feat/redis-foundation` (2026-12-20)
 
@@ -190,6 +195,14 @@ in a `format()` loop the guard cannot read. 0662 now uses explicit statements (s
 `has_function_privilege`). One combined run of the commission and menu database tests also failed once: both files
 created and deleted the same global default-commission row while Node ran them in parallel. They now hold a
 PostgreSQL advisory lock, so only one database test file runs at a time; 4 combined runs passed 20/20 afterwards.
+
+## Verification of Wave 5 — public configuration (2026-12-21)
+
+| Check | Result |
+|---|---|
+| Real PostgreSQL tests (`public-config-cache.pg.test.ts`) | 3/3: category tiles cached and invalidated by the backend All-tab writer; active plans cached while the full list reads the database; kill switch |
+| Sabotage | writer invalidation removed (1 failure); cache bypassed (2 failures); restored byte-identical |
+| Full backend suite | 1849/1850 (1 skipped) |
 
 ## Deviations from the plan (and why)
 

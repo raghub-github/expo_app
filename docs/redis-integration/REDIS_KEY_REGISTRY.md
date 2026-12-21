@@ -36,8 +36,8 @@ Cluster is ever needed, multi-key operations are limited to `{store:123}`-style 
 |---|---|---|---|---|---|
 | `config:app-assets:{app}` | string (brotli) | 15 min ± jitter | loader on miss; TTL (assets are uploaded from the dashboard) | `/v1/app-assets/{app}` | R3-01 |
 | `config:banners:zone:{zoneId}:v{n}` | string | 5 min | loader | featured, home-ads | R3-02 |
-| `config:categories:{storeType}:v{n}` | string | 30 min | loader | `/v1/user-app/categories`, grocery categories | R3-03 |
-| `config:subscription-plans:v{n}` | string | 15 min | loader | `/v1/subscription-plans/active` | R3-04 |
+| `config:user-app-categories:{STORE_TYPE}` (implemented, Wave 5) | string (codec) | L1 60 s; Redis 60 s only with L2 on | loader; `upsertUserAppCategoryAllTab` invalidates | `/v1/user-app/categories` | R3-03 — grocery home categories are location-dependent and not cached (W5-03) |
+| `config:subscription-plans:customer:active` (implemented, Wave 5) | string (codec) | L1 30 s; Redis 30 s only with L2 on | loader | `/v1/subscription-plans/active` | R3-04 — display only; checkout reads prices from the database (`loadCheckoutPrice`) |
 | `config:help:{section}:v{n}` | string | 60 min | loader | help sections, FAQ | R3-05 |
 | `geo:bucket:{h3r7}` → zone/pincode | string | 24 h | loader | geo layouts, serviceability | R6-03 |
 | `geo:layout:{food,grocery}:{zoneId}:v{n}` | string | 5 min | loader | food/grocery home layout | R4-03 |

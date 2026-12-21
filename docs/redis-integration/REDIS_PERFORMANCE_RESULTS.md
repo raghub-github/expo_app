@@ -77,6 +77,20 @@ The REST categories call removed from the menu loader is not in the "cold" row: 
 call took 7.1 s to fail), and in production its cost was never measured separately. No production improvement is
 claimed until it is measured after deployment.
 
+## 3c. Public configuration (Wave 5), local benchmark
+
+`backend/test-support/public-config-bench.ts`: 3 synthetic customer plans (2 prices, 4 benefits each) and 10 category
+tiles; local PostgreSQL 17; 300 sequential calls per mode, measured with nothing else running (a first run taken while
+the backend test suite was running showed several times higher "off" latencies and was discarded).
+
+| Call | Cache off p50 / p95 / p99 | Cache on p50 / p95 / p99 | Statements per call (off → on) |
+|---|---|---|---|
+| `listCustomerSubscriptionPlans(true)` | 26.85 / 32.53 / 39.49 ms | 0.01 / 0.02 / 0.11 ms | 9.94 → 0 (1 + 3 per plan) |
+| `listUserAppCategories(FASHION)` | 7.28 / 9.01 / 10.21 ms | 0.01 / 0.03 / 0.07 ms | 1.86 → 0 |
+
+"On" is an in-process hit (one load per 30 s / 60 s per instance). Production numbers depend on the real plan count
+and the VPS → database round trip and must be measured after deployment.
+
 ## 4. To be measured after deployment (requires approval to deploy)
 
 * `redis_commands_total` and `redis_cache_requests_total{result}` from `/metrics` for 24 h before/after.
