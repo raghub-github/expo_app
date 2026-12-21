@@ -2,8 +2,10 @@
  * Rider subscription renewal charges on REAL PostgreSQL (F-21): one charge per
  * due period, whether the renewal runs once, is retried after a partial run, or
  * runs several times at the same moment (the scheduled job and the per-rider
- * run started by the wallet history screen). Uses the real renewal SQL, the
- * real wallet trigger and migration 0663.
+ * run started by the wallet history screen). Uses the real renewal SQL and the
+ * real wallet trigger. The charge-once cases must pass on the current production
+ * schema (without migration 0663); the database-level case runs only once 0663's
+ * index exists, and is skipped (reported) before that.
  *
  * Runs only against DB_INTEGRATION_URL — a local database with the
  * `gm_local_dev_marker` table (scripts/dev-db) — and only writes a synthetic
@@ -34,6 +36,7 @@ function testEnv(): NodeJS.ProcessEnv {
 describe("rider subscription renewal charges on real PostgreSQL", { skip }, () => {
   let sql: postgres.Sql;
   let lockConn: postgres.ReservedSql | null = null;
+  let hasRenewalIndex = false;
   let S: typeof import("./rider-subscription.service.js");
   const ids = { rider: 0, plan: 0, price: 0, sub: 0 };
   const PRICE = 100;
@@ -64,7 +67,7 @@ describe("rider subscription renewal charges on real PostgreSQL", { skip }, () =
     const marker = await sql`SELECT to_regclass('public.gm_local_dev_marker') AS m,
       to_regclass('public.wallet_ledger_rider_sub_renew_ref_uidx') AS idx`;
     assert.ok(marker[0]?.m, "refusing: not the local development database (marker table missing)");
-    assert.ok(marker[0]?.idx, "apply backend/drizzle/0663_rider_subscription_renewal_ref_unique.sql to the local database first");
+    hasRenewalIndex = Boolean(marker[0]?.idx);
     Object.assign(process.env, testEnv());
     for (const k of Object.keys(process.env)) if (k.startsWith("REDIS_")) delete process.env[k];
     S = await import("./rider-subscription.service.js");
@@ -168,7 +171,11 @@ describe("rider subscription renewal charges on real PostgreSQL", { skip }, () =
     assert.equal(await nextDue(), true);
   });
 
-  test("the database rejects a second charge with the same period reference; legacy references are untouched", async () => {
+  test("the database rejects a second charge with the same period reference; legacy references are untouched", async (t) => {
+    if (!hasRenewalIndex) {
+      t.skip("migration 0663 not applied (current production schema)");
+      return;
+    }
     const ref = `rider_sub_renew:${ids.sub}:due:1700000000000`;
     await sql`INSERT INTO wallet_ledger (rider_id, entry_type, amount, ref, ref_type, description, metadata)
       VALUES (${ids.rider}, 'subscription_fee', 1.00, ${ref}, 'subscription', 'Renewal test (index)', '{}'::jsonb)`;
