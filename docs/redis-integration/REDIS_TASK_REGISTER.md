@@ -6,7 +6,7 @@ independent source (CI, production read-only facts, review). **Nothing is Deploy
 
 Commits: `815a9678` = PR #375 (client foundation); `e100b022` = deadlines, invalidation ordering, shared reconcile
 lock, dev isolation, worker heartbeat; `ae12dd6e` = Wave 2 cache migrations; `9c13c409` = real-Redis integration
-suites and CI; `974194f6` = Wave 3 commission versioning; `3d10b5bc` = Wave 4 menu versioning and snapshot.
+suites and CI; `974194f6` = Wave 3 commission versioning; `3d10b5bc` = Wave 4 menu versioning and snapshot; `66b7dcee` = financial-rule-worker safe start; `cefbfec0` = Wave 5 display caches; `1be8c930` = Wave 8 subscription charges.
 
 | Id | Wave | Module · screen | Function / scope | Depends | Status | Evidence (implementation · tests · performance) | Commit / PR | Deploy | Risk | Rollback |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -41,7 +41,9 @@ suites and CI; `974194f6` = Wave 3 commission versioning; `3d10b5bc` = Wave 4 me
 | W7-01 | 7 | cart, offers, billing | ruleset snapshot (R7-01); quotes not shared-cached (decision) | U-14, U-15 | Not started | — | — | — | money correctness | — |
 | W8-01 | 8 | payments | reconciler compare-and-set writes (P-01) | — | Tested | PR #374 tests | #374 | Awaiting production approval | — | redeploy previous image |
 | W8-02 | 8 | payments | one lock for both reconcile schedulers | — | Tested | 5 tests (concurrency, production skip, no local fallback); sabotage caught | e100b022 | Awaiting production approval | — | revert |
-| W8-03 | 8 | rider subscriptions | renewal debit idempotency (F-21) | U-07 | Blocked | — | — | — | double debit if both run | — |
+| W8-03 | 8 | rider subscriptions | renewal charged once per due period (F-21): period reference, check under the wallet row lock, per-rider single-flight | — | Tested | real PostgreSQL 4/4 (retry after partial run, 6 simultaneous runs); sabotage caught (time-based reference; no index + no lock); amounts and timing unchanged | 1be8c930 | Awaiting production approval | renewal job has no due rows today (0 non-daily auto subscriptions) | redeploy previous image |
+| W8-04 | 8 | rider wallet | subscription wallet postings under the wallet row lock (F-32): renewal, wallet purchase, first-accept daily fee, dues payment, Razorpay ledger-only record | — | Tested | real PostgreSQL 3/3; old code fails 3/3 (lost credits, duplicate reference); `FOR UPDATE` sabotage caught | 1be8c930 | Awaiting production approval | a posting now waits up to the 8 s lock timeout behind another posting for the same rider (then fails and is retried by its caller) | redeploy previous image |
+| W8-05 | 8 | rider wallet | migration 0663 (unique index on renewal references) in production | W8-03 | Awaiting production approval | local apply ×2, rollback + re-apply; 4 partitions | 1be8c930 | **Approval** (production migration) | none expected (no rows match; ≈ 131-row table) | `0663_…_rollback.sql` |
 | W9-01 | 9 | auth | atomic OTP limiter (backend) | — | Tested | Lua VM 6/6 incl. 2,000-sequence equivalence; OTP tests | #375 | Awaiting production approval | — | revert |
 | W9-02 | 9 | website OTP | shared limiter for web apps | U-11 | Blocked | — | — | — | — | — |
 | W9-03 | 9 | auth | HMAC-keyed limiter keys | D7 | Awaiting production approval | helper + tests in #375 | #375 | set secret at cut-over | key format switch must be simultaneous on 4 apps | unset secret |

@@ -3,11 +3,11 @@
 Status values: **Done**, **Owner** (needs the owner), **Approval** (waiting for approval), **Planned**, **Deferred**
 (starts on a measured trigger), **Decision** (no implementation; recorded choice).
 
-## Current state (2026-12-21, Waves 0–2 tested on real Redis; Waves 3–4 implemented and tested locally)
+## Current state (2026-12-21, Waves 0–2 tested on real Redis; Waves 3–5 and the Wave 8 subscription-charge fixes implemented and tested locally)
 
 Code lives on `feat/redis-foundation` (PR #375) and on `feat/redis-wave2` (PR #375 + PR #374 + Waves 0–4).
 **Nothing is deployed. No Redis data, Redis configuration, credentials, production environment variables or
-production database rows have been changed. Migrations 0661 and 0662 have been applied only to the isolated local
+production database rows have been changed. Migrations 0661, 0662 and 0663 have been applied only to the isolated local
 development database.** The structured, per-task view is `REDIS_TASK_REGISTER.md`; blockers are in
 `REDIS_UNRESOLVED_ISSUES.md`.
 
@@ -28,6 +28,9 @@ What changed since the end of Wave 2:
 * **Wave 5 (R3-03, R3-04):** short display caches for category tiles and active customer plans; the featured-offers
   banner and grocery categories need a per-customer / per-location split first (W5-02, W5-03).
 * **`financial-rule-worker`** investigated (§22) and made safe to start; starting it stays an owner decision (U-06, U-08).
+* **Wave 8 (F-21, F-32):** a rider subscription renewal is charged once per billing period (period reference,
+  check under the wallet row lock, migration 0663 as a database backstop), and subscription wallet postings no longer
+  overwrite wallet changes that land at the same moment. Amounts and renewal timing are unchanged.
 
 | Id | Task | Status | Notes |
 |---|---|---|---|
@@ -93,7 +96,7 @@ What changed since the end of Wave 2:
 | F-18 timed out-of-stock expiry not visible to cached menus | Medium | Fixed in PR #374 (open): menu version and delta include expired timers | R5-06 |
 | F-19 commission changes not invalidated | Medium | Fixed in code + migration 0661 (local only): money paths verify the database counter on every use; display caches follow within ~5 s; scheduled rules start on time | R7-02 |
 | F-20 no `updated_at` triggers on menu tables | Info | Fixed in code + migration 0662 (local only): `updated_at` maintained on items, categories, images; deletes and moves recorded per store | R5-06 |
-| F-21 rider subscription renewal debit is not idempotent across concurrent runs | Medium | Open (U-07); the tick now never runs without the Redis lock, even in development (`fallback: "skip"`) | R13-04 |
+| F-21 rider subscription renewal debit is not idempotent across concurrent runs; the wallet history screen runs it without the tick lock | Medium (dormant: no active non-daily auto-renew subscriptions in production on 2026-12-21; 0 duplicate renewal charges in history) | Fixed in code (`1be8c930`): reference per due period (`rider_sub_renew:<id>:due:<ms>`), checked under the wallet row lock; migration 0663 (unique index, local only) as backstop; per-rider runs single-flight in-process. Money ticks still skip without the Redis lock (policy) | W8-03 |
 | F-22 invalidation could be overtaken by a write-behind SET (old value back in Redis until TTL) | Medium | Fixed in code before any caller used it: invalidation waits for this instance's pending write; other instances re-delete keys they wrote in the last 10 s | R2-04 |
 | F-23 a load in flight during an invalidation could cache the old value / be joined by later callers | Medium | Fixed in code: stale loads answer their waiters only | R2-03 |
 | F-24 free Redis plan at 43 of 100 ops/s (snapshot), 30 MB, no persistence | High | Mitigation in code: Redis L2 cache off by default; capacity decision U-01 | R1-01 |
@@ -104,6 +107,7 @@ What changed since the end of Wave 2:
 | F-29 menu ETag / version ignore commission, offer and flash-sale changes, so a 304 can keep showing old customer prices | Medium (display only; checkout re-prices on the server) | Open; options in `REDIS_UNRESOLVED_ISSUES.md` U-18 | R5-03 |
 | F-30 every uncached menu load also called the Supabase REST API for categories | Low | Fixed in code: same query in SQL inside the cached loader | R5-01 |
 | F-31 `financial-rule-worker` would send every unpublished event however old (52 from 2026-08 … 2026-12 → stale refund notices); its `SKIP LOCKED` ran outside a transaction; failing rows could starve newer events | Medium (worker not running) | Fixed in code (`66b7dcee`): 24 h age cutoff, retry cap, health check; backlog decision U-06 | R12-01 |
+| F-32 subscription wallet postings (renewal, wallet purchase, first-accept daily fee, dues payment, Razorpay ledger-only record) read the balance, posted, then overwrote `rider_wallet.total_balance` with a value computed from the earlier read — a credit or debit landing in between was lost, and the same reference could be posted twice | Medium (live path: the daily first-accept fee) | Fixed in code (`1be8c930`): one transaction with the wallet row locked (`FOR UPDATE`), reference check inside the lock — the settlement engine's pattern. Real-PostgreSQL test reproduced the loss on the old code (balance off by ₹23 and ₹57 in two runs; 5 rows for one reference) | W8-04 |
 
 ## Log
 
@@ -122,6 +126,7 @@ What changed since the end of Wave 2:
 | 2026-12-21 | PR #376 opened (base `feat/redis-foundation`); `integration.yml` green on its first GitHub run: redis unit 31/31, queue unit 5/5, Redis integration + failure 26/26, queue integration + failure 10/10, backend reconcile 6/6, none skipped. |
 | 2026-12-21 | `66b7dcee`: `financial-rule-worker` safe-start fixes (investigation §22). |
 | 2026-12-21 | `cefbfec0`: Wave 5 — category tiles and active customer plans display caches. |
+| 2026-12-21 | `1be8c930`: Wave 8 — rider subscription renewal charged once per period (F-21), subscription wallet postings under the wallet row lock (F-32), migration 0663. |
 
 ## Verification of `feat/redis-foundation` (2026-12-20)
 
@@ -204,6 +209,19 @@ PostgreSQL advisory lock, so only one database test file runs at a time; 4 combi
 | Sabotage | writer invalidation removed (1 failure); cache bypassed (2 failures); restored byte-identical |
 | Full backend suite | 1849/1850 (1 skipped) |
 
+## Verification of Wave 8 — rider subscription charges (2026-12-21)
+
+| Check | Result |
+|---|---|
+| Production facts (read-only counts) | `wallet_ledger` ≈ 131 rows / 1.2 MB (index build is instant); 36 historical renewal charges for 1 subscription (2026-06-21 … 07-27), none within a day of another; 0 references in the new format; active auto-renew subscriptions: 4 daily, 0 weekly/monthly/yearly (the renewal job has nothing to charge today) |
+| Migration 0663 on the local database | applied twice (idempotent), attached to all 4 `wallet_ledger` partitions; rollback + re-apply verified |
+| Renewal on real PostgreSQL (`rider-subscription.renewal.pg.test.ts`) | 4/4: one charge per period with the period reference and the schedule advanced; retry after a partial run (charged, schedule not saved) does not charge again; 6 runs at the same moment (3 per-rider, 1 global, 2 via the wallet history entry point) charge once; the index rejects a duplicate and leaves legacy references alone |
+| Subscription wallet postings on real PostgreSQL (`rider-subscription-wallet.pg.test.ts`) | 3/3: 12 debits + 12 credits at the same moment all reflected; 8 ledger-only records + 8 credits leave the credits; one reference posted 5 times at once is charged once. Old code: 3/3 fail (2 runs). Fixed code: 20 of 21 standalone runs passed; the one failure (before error reporting was added to the test) took ≈ 9 s, consistent with the 8 s lock timeout during a local stall (old-code runs showed the same multi-second stalls with no locks involved); not reproduced since |
+| Sabotage | time-based reference restored: 3 renewal tests fail; 0663 index dropped with the code before the wallet lock: 3/3 runs double-charged; 0663 dropped with the final code: 5/5 runs pass (the lock alone keeps one charge); `FOR UPDATE` removed: 2–3 wallet tests fail per run (3 runs); all files restored byte-identical |
+| Unit | `rider-subscription-renewal-ref.test.ts` 4/4; related suites (accept fee, withdrawal reserve, payment recovery, subscription verify) pass |
+| Merchant renewal | already idempotent per billing period (`merchant_wallet_ledger.idempotency_key` unique + `merchant_wallet_debit` row lock); unchanged |
+| Full backend suite | 1876/1876, 0 skipped (both new real-PostgreSQL files included); backend tsc clean; migration guard 4/4 |
+
 ## Deviations from the plan (and why)
 
 * **Redis L2 caching is off by default** (not on). The production database is a free 30 MB / 100 ops/s plan already
@@ -215,6 +233,6 @@ PostgreSQL advisory lock, so only one database test file runs at a time; 4 combi
 * **Local lock fallback is opt-in per call, not global.** During a rolling deploy two backend containers run for about a
   minute; if Redis were down at that moment both would run local fallbacks. So only idempotent ticks opt in (store
   schedule, ranking metrics, prevent-services expiry, rider location housekeeping). Money and dispatch ticks keep
-  today's behaviour (skip while Redis is down). F-21 shows why: the rider renewal debit would run twice.
+  today's behaviour (skip while Redis is down). F-21 showed why (the rider renewal debit could run twice); it is fixed in code, and money ticks keep skipping as policy.
 * **Legacy `cache*` helpers ignore `REDIS_CACHE_ENABLED`.** Force assignment and dispatch re-alerts keep workflow state in
   them; the kill switch applies to `getOrLoad` caches only.

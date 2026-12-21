@@ -37,6 +37,8 @@ Changing env values needs a service restart (`docker compose … up -d <service>
 | R3–R6 caches | flag off; keys age out by TTL (no deletes needed) | none |
 | R7-02 commission version (0661) | previous image; or run `0661_cache_versions_commission_rollback.sql` (drops the triggers, function and table). With the new code still deployed and the table gone, money paths read the database on every call | none |
 | R5-06 menu change tracking (0662) | run `0662_store_menu_versions_rollback.sql` (drops 9 triggers, 4 functions, the table); the code falls back to `updated_at` only within 60 s | none; `updated_at` values written while the triggers existed stay |
+| Rider subscription charges (F-21, F-32) | previous image (charges go back to unlocked postings and time-based renewal references) | none; references already written stay valid |
+| Renewal reference index (0663) | run `0663_rider_subscription_renewal_ref_unique_rollback.sql`; the wallet row lock still keeps one charge per period | none |
 | R5-01 menu snapshot | `MENU_SNAPSHOT_CACHE=off`, or previous image | none |
 | R8-01 OTP limiter | previous image per app; new keys expire within 24 h | limit windows restart once |
 | R9 tracking/realtime | flag off; apps poll | none |

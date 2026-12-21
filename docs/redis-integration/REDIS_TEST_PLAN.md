@@ -62,6 +62,8 @@ lint → build (`npm run build` per package; customer app `expo export` when app
 | Payment reconcile lock across processes (`backend/src/lib/payment/reconcile-all.test.ts`) | backend test command | `REDIS_INTEGRATION_URL` | yes |
 | Commission versioning on PostgreSQL (`commission.versioning.pg.test.ts`) | backend test command | `DB_INTEGRATION_URL` (local database with `gm_local_dev_marker`, migration 0661) | no (U-19) |
 | Menu versioning + snapshot on PostgreSQL (`menu.versioning.pg.test.ts`) | backend test command | `DB_INTEGRATION_URL`, migration 0662 | no (U-19) |
+| Rider subscription renewal on PostgreSQL (`rider-subscription.renewal.pg.test.ts`) | backend test command | `DB_INTEGRATION_URL`, migration 0663 | no (U-19) |
+| Subscription wallet postings on PostgreSQL (`rider-subscription-wallet.pg.test.ts`) | backend test command | `DB_INTEGRATION_URL` | no (U-19) |
 
 Every suite refuses a non-local URL. Database test files hold a PostgreSQL advisory lock so that only one runs at a
 time, and each creates and deletes its own synthetic rows.

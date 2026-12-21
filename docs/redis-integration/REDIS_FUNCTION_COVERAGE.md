@@ -31,7 +31,8 @@ Outage column: **DB** = falls through to Postgres (correct, slower) · **Skip** 
 |---|---|---|---|
 | `tick:store-schedule`, `tick:ranking-metrics`, `tick:prevent-services-expiry`, `tick:rider-location-maintenance` | `backend/src/index.ts` | Local | idempotent housekeeping |
 | `tick:payment-reconciler` | `backend/src/lib/payment/reconcile-all.ts` — shared by the backend tick and `POST /v1/internal/payments/reconcile` | Skip | money path; writes are compare-and-set; webhooks keep finalising |
-| `tick:rider-subscription-renewal`, `tick:merchant-subscription-renewal` | `backend/src/index.ts` | Skip | renewal debit not idempotent (F-21) |
+| `tick:rider-subscription-renewal` | `backend/src/index.ts` | Skip | money path (policy). The charge is idempotent per period since F-21 was fixed (wallet row lock + period reference + 0663) |
+| `tick:merchant-subscription-renewal` | `backend/src/index.ts` | Skip | money path (policy); the charge is idempotent per billing period (unique `idempotency_key`) |
 | `tick:order-dispatch-waves`, `tick:acceptance-timeout`, `tick:order-auto-accept`, `tick:ride-search-timeout`, `tick:parcel-search-timeout` | `backend/src/index.ts` | Skip | not proven concurrency-safe |
 | `tick:order-side-effects-reconcile`, `tick:cancellation-auto-block-reconcile`, `tick:rider-tracking-watchdog`, `tick:competitor-snapshots`, `tick:eta-live`, `tick:referral-reward-queue`, `tick:referral-reconcile` | `backend/src/index.ts` | Skip | unchanged behaviour |
 | `tick:hot-zone-reconciler` | `backend/src/lib/hot-zones/hot-zone-reconciler.ts` | Skip | |
