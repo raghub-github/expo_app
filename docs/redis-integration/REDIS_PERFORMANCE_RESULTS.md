@@ -42,6 +42,41 @@ These remove Redis round trips; the size of the saving in production must be mea
 | Route cache, memory miss | Redis GET (+ SET on compute) | none; memory → database table → upstream |
 | Worker health probes | 3 new authenticated connections every 2 min (one per worker) | none (heartbeat file) |
 
+## 3a. Real Redis 8 (local Docker), Waves 0–2
+
+Local Windows + Docker Desktop; not comparable with the production network (VPS → Redis p50 2.52 ms).
+
+| Measurement | Result |
+|---|---|
+| `getOrLoad` warm L1 | p50 0.032 ms, p95 0.069 ms, p99 0.093 ms |
+| `getOrLoad` warm L2 (Redis) | p50 1.922 ms, p95 2.742 ms, p99 37.886 ms |
+| 200 cold callers on 4 processes, one key | 4 database loads (L1 only); 1 load with the shared L2 |
+| Cross-process invalidation | p50 6 ms, max 21 ms |
+| Redis stalled (accepts, never replies) | cache read returns in 270 ms (250 ms deadline); lock in 510 ms (500 ms) |
+| Redis refused | 100 callers → 1 database load in 32 ms; open breaker answers in < 5 ms; recovery 327 ms after Redis returns |
+| Pub/Sub after a connection kill | resubscribed in 231 ms |
+| BullMQ schedule after a non-persistent restart | re-registered 28–91 ms after Redis returns (`keepRepeatingScheduled`) |
+
+## 3b. Customer menu (Wave 4), local benchmark
+
+`backend/test-support/menu-bench.ts`: synthetic store with 129 items (the largest store in production today), 12
+categories, 65 images, no orders; local PostgreSQL 17 and Redis 8 in Docker; 300 sequential requests per mode, each
+request = `getMenuVersion` + `getMenuByStoreId` (the route's database work; rating, ETA and status reads not included).
+
+| Mode | p50 | p95 | p99 | SQL statements per request |
+|---|---|---|---|---|
+| Cold — database every time (the path before Wave 4, minus its REST categories call) | 61.44 ms | 98.46 ms | 199.29 ms | 5.12 |
+| Snapshot in process memory | 20.71 ms | 26.34 ms | 54.27 ms | 2.89 |
+| Snapshot from Redis L2 (memory copy cleared before each request) | 23.81 ms | 30.17 ms | 47.77 ms | — (0 snapshot loads) |
+
+Snapshot size: about 200 KB in memory for 129 items (UTF-16 estimate); 2.6 KB in Redis after brotli (synthetic text
+compresses unusually well — real menus will be larger). The remaining ~20 ms per request is the version query and the
+per-request pricing reads (offers, flash sales); commission is cached.
+
+The REST categories call removed from the menu loader is not in the "cold" row: locally there is no REST server (the
+call took 7.1 s to fail), and in production its cost was never measured separately. No production improvement is
+claimed until it is measured after deployment.
+
 ## 4. To be measured after deployment (requires approval to deploy)
 
 * `redis_commands_total` and `redis_cache_requests_total{result}` from `/metrics` for 24 h before/after.

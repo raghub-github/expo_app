@@ -22,7 +22,9 @@ production (U-08).
 | D1 | Merge PR #373 (documents) | nothing | **Approval** (merge) | — |
 | D2 | Merge PR #374 (reconciler compare-and-set writes, menu timer expiry, modifier-group `updated_at`) | backend | **Approval** (deploy) | §3 checks; reconcile logs show no errors for 30 min |
 | D3 | Merge PR #375 (client hardening, lock policy, cache layer, OTP limiter) | backend + 5 workers | **Approval** (deploy) | §3; `GET /v1/internal/redis-health?ping=1` (internal token) shows breaker closed |
-| D4 | Merge the `feat/redis-wave2` PR (this wave) | backend + 5 workers | **Approval** (deploy) | §3; worker containers report `healthy` within 3 min |
+| D4 | Merge the `feat/redis-wave2` PR (Waves 0–4 code) | backend + 5 workers | **Approval** (deploy) | §3; worker containers report `healthy` within 3 min; the code works with or without D4a/D4b (missing tables are detected and the previous behaviour is used) |
+| D4a | Apply migration `backend/drizzle/0661_cache_versions_commission.sql` in production | database (additive) | **Approval** (production migration) | `SELECT version FROM cache_versions WHERE scope = 'commission'` returns a row; 6 triggers present; `anon`/`authenticated` have no access |
+| D4b | Apply migration `backend/drizzle/0662_store_menu_versions.sql` in production | database (additive) | **Approval** (production migration) | 9 `gm_*` triggers on the three menu tables; a test edit on a synthetic item is not possible in production, so check `updated_at` moves on the next real merchant edit |
 | D5 | Decide one reconcile owner (U-03): set `RECONCILER_LEGACY_TICK_ENABLED=false` **or** keep both (now lock-safe) | env change | **Approval** (env) | `tick_runs_total{tick="payment_reconciler"}` |
 | D6 | Enable Redis L2 caching (`REDIS_CACHE_ENABLED=true`) | env change | **Approval**, and only after D7 or proof of headroom | console ops/s stays < 70 % of plan |
 | D7 | New Redis databases + cut-over (§4) | infrastructure | **Approval** (paid plan, credentials) | §4 checklist |

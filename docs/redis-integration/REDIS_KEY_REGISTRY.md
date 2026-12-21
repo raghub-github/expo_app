@@ -44,14 +44,14 @@ Cluster is ever needed, multi-key operations are limited to `{store:123}`-style 
 | `stores:cand:{h3r7}:{storeType}` | string (ids + coords) | 60 s ± 10 s | loader | nearby, store lists | R4-01 / R4-02 |
 | `store:{id}:avail` | hash `{live,status,until,updatedAt}` | 15 s; overwritten on change | loader; backend status writers + schedule tick after commit; partnersite/dashboard via internal invalidate (R4-05) | live-status, lists, menu header | R4-05 |
 | `store:{id}:meta:v{n}` | string | 30 min | loader | about, menu header | R5-04 |
-| `menu:{storeId}:v{menuVer}:c{commVer}:o{offerVer}` | string (brotli) | 15 min | loader | `/v1/merchants/:id/menu` | R5-01 |
+| `menu:snap:{storePk}:{catalogVersion}` (implemented, Wave 4) | string (codec; brotli above 2 KB) | 60 s (`MENU_SNAPSHOT_TTL_MS`) | loader | `/v1/merchants/:id/menu` (no search) | R5-01 — customer-agnostic rows before pricing; commission, offers and flash sales are applied per request, so their versions are not in the key. In-process copy is one entry per store (≤ 500 stores / 32 MB). Redis copy only with `REDIS_CACHE_ENABLED=true` **and** `MENU_SNAPSHOT_REDIS=true` |
 | `menu:{storeId}:item:{itemId}:f{itemFingerprint}` | string | 10 min | loader | item full-config | R5-02 |
 
 | `offers:store:{storeId}:v{n}`, `offers:zone:{zoneId}:v{n}` | string | 5 min | loader | offers, checkout offers, menu pricing | R5-03 |
 | `reco:{storeId}:ordered-together` | string | 20 min | loader | recommendations | R5-05 |
 | `search:{zoneId}:{sha1(normalised q)}` | string | 60–120 s | loader (only popular queries) | search, suggest | R4-06 |
 | `pricing:ruleset:v{n}` | string (brotli) | immutable, 24 h | loader | bill engine | R7-01 (`n` = Postgres `billing_ruleset_version`, which the dashboard bumps; no Redis marker) |
-| `pricing:commission:{storeId}:v{n}` | string | 30 min | loader | resolver | R7-02 |
+| `commission:store:{storeId}` (implemented, Waves 2–3) | string (codec) | L1 30 s, Redis 5 min | loader | resolver | R7-02 — entry carries the `cache_versions` counter it was built from; money paths compare it with the database on every use, so the version is in the value, not the key |
 | `route:{provider}:{profile}:{sha1(o,d,vehicle,cfgVer[,tbucket])}` | string (compact) | 10–30 min | distance service | quotes, ETA | R6-01 |
 | `order:{id}:track` | hash `{status,seq,eta,riderLat,riderLng,at}` | 15 min after last write | backend after commit | tracking, active orders | R9-02 |
 | `cust:{customerId}:active-orders` | string (ids + seq) | 30 s | backend after commit | orders tab poll | R9-01 |
@@ -70,11 +70,11 @@ by backend code would miss their edits. Every `v{n}` therefore comes from Postgr
 
 | Version | Source | Moves when |
 |---|---|---|
-| `menuVer` | existing `getMenuVersion` fingerprint (items, categories, images, store row; plus expired out-of-stock timers after PR #374) | any menu/category/image/store edit whose writer sets `updated_at` (there are no `updated_at` triggers, F-20), and a timed out-of-stock expiry |
+| `menuVer` / `catalogVersion` | `getMenuVersion` fingerprint: MAX `updated_at` of items, categories, images; expired out-of-stock timers; `store_menu_versions.changed_at` (0662). `menuVer` also includes the store row; `catalogVersion` does not (store rows change many times a day) | any menu, category or image change — `updated_at` is now maintained by triggers (0662), deletes and moves are recorded per store |
 | `itemFingerprint` | new per-item fingerprint over the item's variant, add-on and modifier rows (R5-02) | a configuration edit; `getMenuVersion` does not cover these tables (F-18) |
 | `offerVer`, `offers:store` `n` | existing `merchant_stores.offer_pricing_cache_version` (`bump_store_offer_pricing_cache_version`) | partnersite offer publish/update (`/v1/internal/offers/invalidate`) |
 | `offers:zone` `n` | none today: TTL only (5 min) until a zone offer version exists | — |
-| `commVer`, `pricing:commission` `n` | new Postgres commission version (per store + global generation), R7-02 | commission override, subscription activation, default change (today TTL only, F-19) |
+| `cache_versions(scope = commission)` | migration 0661: statement-level triggers on store rules, subscriptions, plans and the default config | any commission-relevant write from any app (one bump per statement; unrelated columns do not bump) |
 | `pricing:ruleset` `n` | existing `billing_ruleset_version` (dashboard `billing-admin.ts`) | edits from the 5 dashboard writers that bump it (6 other pricing writers do not; see R7-01) |
 | `store:{id}:meta` `n` | `merchant_stores.updated_at` epoch | store profile edit |
 | banners, categories, plans, help, geo layouts `n` | `MAX(updated_at)` of the source table (one indexed query, L1 ≤ 30 s), or TTL only where staleness is harmless | admin edit |

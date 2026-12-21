@@ -5,7 +5,8 @@ Awaiting production approval · Deployed. "Tested" = automated tests pass locall
 independent source (CI, production read-only facts, review). **Nothing is Deployed yet.**
 
 Commits: `815a9678` = PR #375 (client foundation); `e100b022` = deadlines, invalidation ordering, shared reconcile
-lock, dev isolation, worker heartbeat; Wave 2 cache migrations = the next commit on `feat/redis-wave2`.
+lock, dev isolation, worker heartbeat; `ae12dd6e` = Wave 2 cache migrations; `9c13c409` = real-Redis integration
+suites and CI; `974194f6` = Wave 3 commission versioning; `3d10b5bc` = Wave 4 menu versioning and snapshot.
 
 | Id | Wave | Module · screen | Function / scope | Depends | Status | Evidence (implementation · tests · performance) | Commit / PR | Deploy | Risk | Rollback |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -27,9 +28,11 @@ lock, dev isolation, worker heartbeat; Wave 2 cache migrations = the next commit
 | W2-03 | 2 | checkout / ETA | store load on `getOrLoad` | W0-05 | Tested | 4 tests | Wave 2 commit | Awaiting production approval | — | revert |
 | W2-04 | 2 | store list, serviceability | prevent-services rules on `getOrLoad` | W0-05 | Tested | 3 tests; sabotage caught | Wave 2 commit | Awaiting production approval | — | revert |
 | W2-05 | 2 | routing | route cache Redis tier follows `REDIS_CACHE_ENABLED` | W0-06 | Tested | 53/53 distance tests | Wave 2 commit | Awaiting production approval | more upstream calls across instances (single instance today) | `REDIS_CACHE_ENABLED=true` |
-| W3-01 | 3 | commission | version column + trigger (F-19) | U-09 | Blocked | — | — | — | migration | — |
-| W3-02 | 3 | menu | `updated_at` triggers (F-20) | U-10 | Blocked | — | — | — | migration | — |
-| W4-01 | 4 | menu screen | menu snapshot keyed by menu/commission/offer versions | W3-02 | Not started | — | — | — | stale menu if versions incomplete | — |
+| W3-01 | 3 | commission | DB version counter + triggers (migration 0661), authoritative money-path check, 5 s poller (F-19) | — | Tested | resolver 19/19; real PostgreSQL 5/5 incl. 20 concurrent writers and two processes; 2 sabotages caught; F-28 found and fixed | 974194f6 | Awaiting production approval (U-22) | stale display ≤ ~5 s; money paths exact | 0661 rollback file; code falls back to database reads without the table |
+| W3-02 | 3 | menu | `updated_at` triggers + per-store delete/move record (migration 0662) (F-20) | — | Tested | real PostgreSQL 7/7 (×3 stable); 2 trigger sabotages caught; idempotent + rollback verified | 3d10b5bc | Awaiting production approval (U-22) | trigger cost on menu writes (merchant actions only; none per order) | 0662 rollback file; code falls back to `updated_at` only |
+| W4-01 | 4 | menu screen | shared customer-menu snapshot keyed by store + catalog version; commission, offers and flash sales applied per request; REST categories call removed | W3-02 | Tested | unit 8/8; real PostgreSQL 7/7; 4 code sabotages caught; local benchmark: p50 61 → 21 ms, 5.1 → 2.9 statements per request (129 items) | 3d10b5bc | Awaiting production approval | snapshot memory (bounded 32 MB / 500 stores); order-count order up to 60 s old | `MENU_SNAPSHOT_CACHE=off` |
+| W4-02 | 4 | menu | ETag / version covering price inputs (F-29) | U-18 | Blocked | options in U-18 | — | — | display-only price staleness on 304 | — |
+| W4-03 | 4 | item detail | full-config snapshot (variants, add-ons, customizations) | W3-02 | Not started | needs version coverage of ~13 config tables | — | — | — | — |
 | W5-01 | 5 | startup, home, discovery, search | stable config L1 caches (R3) | W0-06 | Not started | — | — | — | — | — |
 | W6-01 | 6 | routing | route cache onto `getOrLoad`; batch/zone lookups (R6) | W2-05 | Not started | — | — | — | — | — |
 | W7-01 | 7 | cart, offers, billing | ruleset snapshot (R7-01); quotes not shared-cached (decision) | U-14, U-15 | Not started | — | — | — | money correctness | — |
@@ -47,7 +50,7 @@ lock, dev isolation, worker heartbeat; Wave 2 cache migrations = the next commit
 | W15-01 | 15 | capacity | capacity model with plan limits and connection budget | — | Implemented | `REDIS_CAPACITY_PLAN.md` §1, §6, §7 | docs | Not applicable | — | — |
 | W15-02 | 15 | observability | Redis metrics on `/metrics` | W0-02 | Tested | #375 | #375 | Awaiting production approval | — | — |
 | W16-01 | 16 | tests | unit + fake-server harness + Lua VM | — | Tested | see `REDIS_TEST_PLAN.md` §2 | all | — | — | — |
-| W16-02 | 16 | tests | real-Redis integration suite | U-04 | Blocked | — | — | — | — | — |
+| W16-02 | 16 | tests | real-Redis integration + failure suites (Redis 8, disposable containers), CI workflow | — | Tested | 17 + 9 + 7 + 3 tests locally; CI workflow added (runs on pull requests touching Redis/queue/cache code) | 9c13c409 | Not applicable | — | — |
 | W16-03 | 16 | tests | load, financial end-to-end, device | U-13, U-14 | Blocked | — | — | — | — | — |
 | W17-01 | 17 | ws-gateway, outbox-relay | compatibility with hardened client | W0-02 | Verified | code review: same lazyConnect/offline-queue options as `main`; typechecks pass | e100b022 | redeployed by every Redis PR | ws sockets reconnect at deploy | redeploy previous image |
 | W17-02 | 17 | financial-rule-worker | role and production impact | U-08 | Blocked | not running, not in any deploy workflow | — | — | — | — |

@@ -52,6 +52,20 @@ lint → build (`npm run build` per package; customer app `expo export` when app
 * BullMQ on a separate `queue` connection: blocking pops longer than the command timeout keep working; reconcile job
   re-registers on a fresh database.
 
+### 4a. Implemented integration suites (2026-12-21)
+
+| Suite | Command | Needs | Runs in CI |
+|---|---|---|---|
+| Redis client, cache, invalidation, locks, limiter (`packages/redis/integration/redis.itest.ts`) | `npm run test:integration -w @gatimitra/redis` | `REDIS_INTEGRATION_URL` (local only, database 9) | yes (`integration.yml`) |
+| Redis failure modes on a disposable container (`redis.failure.itest.ts`) | same | Docker (`REDIS_IT_DOCKER`) | yes |
+| BullMQ queues, retries, schedules, heartbeat (`packages/queue/integration/*.itest.ts`) | `npm run test:integration -w @gatimitra/queue` | as above | yes |
+| Payment reconcile lock across processes (`backend/src/lib/payment/reconcile-all.test.ts`) | backend test command | `REDIS_INTEGRATION_URL` | yes |
+| Commission versioning on PostgreSQL (`commission.versioning.pg.test.ts`) | backend test command | `DB_INTEGRATION_URL` (local database with `gm_local_dev_marker`, migration 0661) | no (U-19) |
+| Menu versioning + snapshot on PostgreSQL (`menu.versioning.pg.test.ts`) | backend test command | `DB_INTEGRATION_URL`, migration 0662 | no (U-19) |
+
+Every suite refuses a non-local URL. Database test files hold a PostgreSQL advisory lock so that only one runs at a
+time, and each creates and deletes its own synthetic rows.
+
 ## 5. Failure tests (local / staging only)
 
 | Scenario | Expected |

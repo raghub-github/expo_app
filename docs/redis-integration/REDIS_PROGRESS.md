@@ -3,12 +3,28 @@
 Status values: **Done**, **Owner** (needs the owner), **Approval** (waiting for approval), **Planned**, **Deferred**
 (starts on a measured trigger), **Decision** (no implementation; recorded choice).
 
-## Current state (2026-12-20, end of Wave 2)
+## Current state (2026-12-21, Waves 0–2 tested on real Redis; Waves 3–4 implemented and tested locally)
 
-Plan approved by the owner on 2026-12-20. Code lives on `feat/redis-foundation` (PR #375) and on the local branch
-`feat/redis-wave2` (PR #375 + PR #374 + this wave). **Nothing is deployed. No Redis data, Redis configuration,
-credentials, production environment variables or production database rows have been changed.** The structured,
-per-task view is `REDIS_TASK_REGISTER.md`; blockers are in `REDIS_UNRESOLVED_ISSUES.md`.
+Code lives on `feat/redis-foundation` (PR #375) and on `feat/redis-wave2` (PR #375 + PR #374 + Waves 0–4).
+**Nothing is deployed. No Redis data, Redis configuration, credentials, production environment variables or
+production database rows have been changed. Migrations 0661 and 0662 have been applied only to the isolated local
+development database.** The structured, per-task view is `REDIS_TASK_REGISTER.md`; blockers are in
+`REDIS_UNRESOLVED_ISSUES.md`.
+
+What changed since the end of Wave 2:
+
+* **Isolated local stack.** Docker Redis 8.12.2 on `127.0.0.1:6380` (noeviction, AOF on) and Docker PostgreSQL 17 on
+  `127.0.0.1:5433`, loaded with a schema-only copy of production (no rows), marked by `gm_local_dev_marker`
+  (`scripts/dev-db/`). The backend and worker env files on the developer machine now point at these; the previous
+  values are kept in git-ignored `.env.prod-access.local` files that no loader reads. SMS, push, storage and e-mail
+  credentials are not present in the development env, so a development process cannot send messages or touch
+  production storage.
+* **Real-Redis integration suites** for Waves 0–2 (`packages/redis/integration`, `packages/queue/integration`) and a
+  CI workflow (`.github/workflows/integration.yml`) that runs them against a digest-pinned Redis 8 service container.
+  They found and fixed three defects (F-25, F-26, F-27 below).
+* **Wave 3 (R7-02):** commission changes from any app now bump a database counter (migration 0661); money paths
+  check it on every use, display caches poll it every 5 s.
+* **Wave 4 (R5-01, R5-06):** reliable menu change tracking (migration 0662) and a shared customer-menu snapshot.
 
 | Id | Task | Status | Notes |
 |---|---|---|---|
@@ -29,11 +45,13 @@ per-task view is `REDIS_TASK_REGISTER.md`; blockers are in `REDIS_UNRESOLVED_ISS
 | R3-01..05 | Stable public configuration | Planned | L1 first; Redis optional |
 | R4-01, R4-02, R4-06 | Candidates, lists, search | **Deferred** | > 1 instance or > ~1,000 stores / measured search volume |
 | R4-03..05 | Geo layouts, items under price, store availability | Planned | |
-| R5-01..06 | Menus and offers | **Approval** (first wave) | R5-06 and R7-02 are prerequisites of R5-01 |
+| R5-01 | Menu snapshot (customer menu, shared, per-request pricing) | **Done** (code + local migration, not deployed) | keyed by store + catalog version; L2 off for this family unless `MENU_SNAPSHOT_REDIS=true`; kill switch `MENU_SNAPSHOT_CACHE=off` |
+| R5-06 | Menu version completeness (updated_at triggers, deletes) | **Done** (code + local migration 0662, not deployed) | production migration needs approval |
+| R5-02..05 | Item config, offers, availability windows | Planned | full-config endpoint not snapshot-cached yet |
 | R6-01..03 | Route cache hardening, batches, zone lookup | Planned | |
 | R6-04, R6-05 | Geocoding de-dup, weather | **Deferred** | measure first |
 | R7-01 | Ruleset snapshot | Planned | scope limited to tables whose dashboard writers bump the version (Q-8) |
-| R7-02 | Commission version and invalidation (F-19) | **Approval** (first wave) | additive migration |
+| R7-02 | Commission version and invalidation (F-19) | **Done** (code + local migration 0661, not deployed) | production migration needs approval |
 | R7-03 | Quotes | **Decision** | no shared quote cache |
 | R8-01 | Atomic, HMAC-keyed OTP limiter in 4 apps | **Backend done** (code, not deployed); dashboard, partnersite, cxsite next | one Lua round trip; legacy key names until `REDIS_KEY_HMAC_SECRET` is set on all four apps together |
 | R8-02, R8-03 | Verify attempts, email limiter | **Deferred** | only if providers lack limits |
@@ -44,7 +62,7 @@ per-task view is `REDIS_TASK_REGISTER.md`; blockers are in `REDIS_UNRESOLVED_ISS
 | R12-01 | Dormant workers | Planned | 52 outbox events need an owner decision |
 | R12-02 | BullMQ failed-job retention 7 d / 1,000 | **Done** (code, not deployed) | applies to jobs added after deploy; existing failed jobs are not deleted |
 | R12-03 | Streams | **Decision** | not justified now |
-| R13-01..04 | Reliability and scalability | Planned | staging only |
+| R13-01..04 | Reliability and scalability | Planned | staging only; real-Redis failure suite done locally (Wave 16) |
 | R14 | Final verification | Planned | |
 
 ## Findings tracker
@@ -69,12 +87,18 @@ per-task view is `REDIS_TASK_REGISTER.md`; blockers are in `REDIS_UNRESOLVED_ISS
 | F-16 network volume | Info | Open | R6-01 |
 | F-17 `order_refunds` bloat | Info | Out of scope (Postgres) | — |
 | F-18 timed out-of-stock expiry not visible to cached menus | Medium | Fixed in PR #374 (open): menu version and delta include expired timers | R5-06 |
-| F-19 commission changes not invalidated | Medium | Mitigated in code: bound 30 s (was 5 min) and exact expiry at `effective_to`; full fix needs a migration (U-09) | R7-02 |
-| F-20 no `updated_at` triggers on menu tables | Info | Recorded; one writer gap fixed in PR #374 | R5-01 |
-| F-21 rider subscription renewal debit is not idempotent across concurrent runs | Medium | Open; protected only by the tick lock, so it is NOT opted into the local fallback | R13-04 |
+| F-19 commission changes not invalidated | Medium | Fixed in code + migration 0661 (local only): money paths verify the database counter on every use; display caches follow within ~5 s; scheduled rules start on time | R7-02 |
+| F-20 no `updated_at` triggers on menu tables | Info | Fixed in code + migration 0662 (local only): `updated_at` maintained on items, categories, images; deletes and moves recorded per store | R5-06 |
+| F-21 rider subscription renewal debit is not idempotent across concurrent runs | Medium | Open (U-07); the tick now never runs without the Redis lock, even in development (`fallback: "skip"`) | R13-04 |
 | F-22 invalidation could be overtaken by a write-behind SET (old value back in Redis until TTL) | Medium | Fixed in code before any caller used it: invalidation waits for this instance's pending write; other instances re-delete keys they wrote in the last 10 s | R2-04 |
 | F-23 a load in flight during an invalidation could cache the old value / be joined by later callers | Medium | Fixed in code: stale loads answer their waiters only | R2-03 |
 | F-24 free Redis plan at 43 of 100 ops/s (snapshot), 30 MB, no persistence | High | Mitigation in code: Redis L2 cache off by default; capacity decision U-01 | R1-01 |
+| F-25 cold-start burst: every caller waiting for the first connection added its own `ready` listener (warning at 11, unbounded growth) | Low | Fixed in code: one shared wait per connection; found by the eviction test, sabotage caught | R1-04 |
+| F-26 a Redis restart without persistence loses BullMQ delayed jobs and repeatable schedules (production Redis has no persistence) | High | Schedules: fixed in code (`keepRepeatingScheduled` re-registers them every 5 min and after errors; measured 28–91 ms after Redis returns). Delayed jobs: still lost; needs a persistent plan (U-01) | R12 |
+| F-27 enqueue is rejected while the queue connection reconnects (offline queue off) | Low | Recorded; measured 313 ms window after a connection kill; callers already treat enqueue errors as retryable | R12 |
+| F-28 drizzle switches the shared postgres.js client to string timestamps for raw queries; the commission resolver called `.toISOString()` on them | Medium (dormant: 0 affected production rows) | Fixed in code (`toIso`); found by the real-PostgreSQL test | R7-02 |
+| F-29 menu ETag / version ignore commission, offer and flash-sale changes, so a 304 can keep showing old customer prices | Medium (display only; checkout re-prices on the server) | Open; options in `REDIS_UNRESOLVED_ISSUES.md` U-18 | R5-03 |
+| F-30 every uncached menu load also called the Supabase REST API for categories | Low | Fixed in code: same query in SQL inside the cached loader | R5-01 |
 
 ## Log
 
@@ -86,6 +110,10 @@ per-task view is `REDIS_TASK_REGISTER.md`; blockers are in `REDIS_UNRESOLVED_ISS
 | 2026-12-20 | Owner supplied production facts (round trip, plan limits, services with `REDIS_URL`, legacy tick flag). |
 | 2026-12-20 | `feat/redis-wave2` `e100b022`: deadlines from the measured round trip, invalidation ordering, shared reconcile lock, development isolation, worker heartbeat, L2 opt-in. |
 | 2026-12-20 | `feat/redis-wave2` Wave 2: commission, store load and prevent-services caches on `getOrLoad`; route cache Redis tier gated. |
+| 2026-12-21 | Owner started the development Redis (Docker, Redis 8.12.2, 127.0.0.1:6380). Local PostgreSQL 17 loaded with a schema-only copy of production; development env files isolated. |
+| 2026-12-21 | `9c13c409`: real-Redis integration suites (17 + 9 + 7 + 3 tests), CI workflow, fixes F-25, F-26 (schedules), strict lock skip for money/dispatch ticks. |
+| 2026-12-21 | `974194f6`: Wave 3 — migration 0661, DB-versioned commission cache, authoritative money-path check, F-28 fix. |
+| 2026-12-21 | `3d10b5bc`: Wave 4 — migration 0662, menu catalog version, shared menu snapshot, REST categories call removed (F-30). |
 
 ## Verification of `feat/redis-foundation` (2026-12-20)
 
@@ -115,6 +143,50 @@ A first full run showed 9 failures: route tests mock the environment without `DA
 the isolation guard treated "no URL" as remote. postgres.js dials `PGHOST`/localhost in that case, so the guard now
 checks that host. One timing test (`matrixDistances`) failed only under full-suite load and passes alone and in the
 final runs.
+
+## Verification of real-Redis integration, Waves 0–2 (2026-12-21)
+
+Local Redis 8.12.2 in Docker (database 9 reserved for tests; destructive tests use a disposable container on a random
+loopback port, no persistence). Every number below is local (Windows + Docker), not production.
+
+| Suite | Result | Highlights |
+|---|---|---|
+| `packages/redis` integration (`redis.itest.ts`) | 17/17 | warm L1 p50 0.032 ms; warm L2 p50 1.92 ms / p95 2.74 ms; 200 cold callers on 4 processes → 4 database loads (1 with shared L2); cross-process invalidation p50 6 ms, max 21 ms; race test 0/10 stale; lock contention 17 ran / 83 held / 0 overlaps; limiter exactly 10 of 200 |
+| `packages/redis` failure suite (`redis.failure.itest.ts`) | 9/9 | stall: cache 270 ms, lock 510 ms, late SET NX cleared; refusal: 100 callers → 1 load in 32 ms, open breaker < 5 ms, recovery 327 ms; eviction: 2,211 keys evicted, 2,984/3,000 reloaded correctly; OOM: cache degrades, limiter rejects, lock unavailable; Pub/Sub resubscribed 231 ms after a connection kill; outage storm: 1 load per process per wave |
+| `packages/queue` integration | 7/7 | delay 600 ms → ran at 674 ms; retries, dead-letter, jobId de-duplication; heartbeat shows active jobs and oldest-active age |
+| `packages/queue` failure suite | 3/3 | enqueue during reconnect rejected for 313 ms, job processed 11 ms after; restart without persistence loses delayed jobs and schedules; `keepRepeatingScheduled` restores schedules 28–91 ms after Redis returns |
+| Backend reconcile lock on real Redis | pass | two processes never reconcile at once; without Redis the money sweep is skipped in development too |
+| Sabotage (guard removed, restored byte-identical) | all caught | shared ready-wait, strict skip, late-SET release, reconcile without skip |
+
+## Verification of Wave 3 — commission versioning (2026-12-21)
+
+| Check | Result |
+|---|---|
+| Migration 0661 on the local schema copy | applied twice (idempotent), rollback then re-apply; RLS on; `anon`/`authenticated` cannot read the table or execute the function |
+| Resolver unit tests | 19/19 (8 new: versioned entries, authoritative check, poller, missing table, scheduled rule, expiry margin, display refresh, string timestamps) |
+| Real PostgreSQL tests (`commission.versioning.pg.test.ts`) | 5/5: one bump per statement on every commission table (unrelated columns do not bump); 20 concurrent writers; full priority chain; scheduled rule promoted on time (1.5 s); two backend processes — display change visible in 605–729 ms at a 1 s poll, money path immediate |
+| Sabotage | authoritative path trusting the cache (caught by 2 tests); ignoring scheduled rules (caught) |
+| Production read-only facts | 0 active store rules, 0 future-scheduled rules, 0 commission-benefit subscriptions with an expiry: F-28 was dormant |
+
+## Verification of Wave 4 — menu versioning and snapshot (2026-12-21)
+
+| Check | Result |
+|---|---|
+| Migration 0662 on the local schema copy | applied twice (idempotent), rollback then re-apply; 9 triggers; RLS on; `anon`/`authenticated` have no access to the table or the functions |
+| Snapshot unit tests (`menu-snapshot.cache.test.ts`) | 8/8: per-version reload, per-request copies, single-flight (50 callers → 1 load), older load never replaces newer, TTL, memory bound by size and count, kill switch, errors not cached |
+| Real PostgreSQL tests (`menu.versioning.pg.test.ts`) | 7/7, stable over 3 consecutive runs: `updated_at` only on real changes and writer-set values kept; deletes (multi-row, cascaded images, category) and moves recorded, strictly increasing; 20 concurrent deletes without errors; store-row edits change the ETag but not the snapshot key; stale delta clients told to resync; price change, timed out-of-stock expiry and search all correct through the snapshot; works without the table |
+| Sabotage (restored byte-identical / migration re-applied) | no per-request copy (2 failures); delta ignoring deletes (1); store row in the snapshot key (2); snapshot ignoring the version (2); `updated_at` trigger dropped (3); delete trigger dropped (5) |
+| Production read-only facts | 14 stores, 606 items, at most 129 items per store; all 14 store rows were updated in the last 24 h (4 in the last hour) — so the store row is kept out of the snapshot key |
+
+One sabotage run (delete trigger dropped) first reported all 7 tests failing without a captured cause; the repeat
+run showed 5 targeted assertion failures, and the clean suite then passed 3 times in a row.
+
+The first full backend run after Wave 4 failed one test: the migration guard (`migration-data-api-guard.test.ts`)
+requires a literal `REVOKE ... ON FUNCTION <name> ... FROM anon` for every SECURITY DEFINER function, and 0662 revoked
+in a `format()` loop the guard cannot read. 0662 now uses explicit statements (same effect, verified with
+`has_function_privilege`). One combined run of the commission and menu database tests also failed once: both files
+created and deleted the same global default-commission row while Node ran them in parallel. They now hold a
+PostgreSQL advisory lock, so only one database test file runs at a time; 4 combined runs passed 20/20 afterwards.
 
 ## Deviations from the plan (and why)
 
