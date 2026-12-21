@@ -81,7 +81,6 @@ jobs:
           --health-retries 20
     env:
       DB_INTEGRATION_URL: postgres://gatimitra:dev@127.0.0.1:5432/gatimitra
-      PG_CONTAINER: ${{ job.services.postgres.id }}
       NODE_ENV: test
       WALLET_STRESS_ROUNDS: "40"
       WALLET_SCALING_LEVELS: "16,32,64,96"
@@ -92,6 +91,8 @@ jobs:
       - run: npm ci --no-audit --no-fund --ignore-scripts
 
       - name: Load schema (bootstrap, production subset, local marker)
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           mkdir -p test-results
           cat scripts/dev-db/bootstrap.sql backend/test-support/pg-ci/schema.sql scripts/dev-db/post-load.sql \
@@ -119,9 +120,11 @@ jobs:
           src/outbox.pg.test.ts
 
       - name: Apply pending migrations, roll each back, re-apply
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           psql_run() { docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null; }
-          grep -vE '^\s*(#|$)' backend/test-support/pg-ci/pending-migrations.txt | while read -r m; do
+          grep -vE '^\s*(#|$)' backend/test-support/pg-ci/pending-migrations.txt | tr -d '\r' | while read -r m; do
             echo "apply $m"
             psql_run < "backend/drizzle/$m"
             rollback="backend/drizzle/${m%.sql}_rollback.sql"
@@ -150,6 +153,8 @@ jobs:
 
       - name: Server log on failure (synthetic data only)
         if: failure()
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: docker logs --tail 400 "$PG_CONTAINER" 2>&1 | cut -c1-400
 
       - uses: actions/upload-artifact@v4
