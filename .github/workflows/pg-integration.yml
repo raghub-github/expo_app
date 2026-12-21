@@ -2,14 +2,15 @@ name: pg-integration
 
 # Real PostgreSQL tests on a throwaway CI service container.
 #
-# Schema: backend/test-support/pg-ci/schema.sql is the part of the production
-# schema these tests use (tables, partitions, constraints, indexes, triggers,
-# trigger functions, types), generated from a schema-only production copy by
-# backend/scripts/ci-db/build-pg-fixture.mjs — no data, grants or policies. It
-# is loaded on top of scripts/dev-db/bootstrap.sql (Supabase roles and
-# extensions). The suite runs twice: on the schema as production has it today,
-# and after the pending migrations (pending-migrations.txt) are applied in
-# release order — each rollback is also applied and the migration re-applied.
+# Schema: backend/test-support/pg-ci/schema.sql is a frozen, reviewed baseline
+# of the tables these tests use (tables, partitions, constraints, indexes,
+# triggers, trigger functions, types — no data, grants or policies); CI checks
+# its hash and it is never regenerated. It is loaded on top of
+# scripts/dev-db/bootstrap.sql (Supabase roles and extensions), followed by
+# baseline-migrations.txt (in production since the baseline). The suite runs
+# twice: on that schema, and after the pending migrations (pending-migrations.txt)
+# are applied in release order — each rollback is also applied and the
+# migration re-applied. See backend/test-support/pg-ci/README.md.
 #
 # Safety: no repository secrets, nothing is deployed, the database is a
 # disposable container that never leaves the runner, and every test refuses a
@@ -30,6 +31,7 @@ on:
       - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
       - "backend/src/modules/billing/flashSale*.ts"
       - "backend/src/lib/business-time*.ts"
+      - "backend/scripts/test/**"
       - "backend/src/modules/outbox/**"
       - "backend/scripts/ops/outbox-*.sql"
       - "backend/src/lib/dynamic-pricing*.ts"
@@ -70,6 +72,7 @@ on:
       - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
       - "backend/src/modules/billing/flashSale*.ts"
       - "backend/src/lib/business-time*.ts"
+      - "backend/scripts/test/**"
       - "backend/src/modules/outbox/**"
       - "backend/scripts/ops/outbox-*.sql"
       - "backend/src/lib/dynamic-pricing*.ts"
@@ -95,6 +98,11 @@ on:
       - "scripts/dev-db/**"
       - ".github/workflows/pg-integration.yml"
   workflow_dispatch:
+    inputs:
+      wallet_repeat_runs:
+        description: "After the suite, repeat the wallet concurrency test this many times (0 = no; max 200). Every run's log and diagnostics are uploaded."
+        required: false
+        default: "0"
 
 permissions:
   contents: read
@@ -107,7 +115,7 @@ jobs:
   postgres:
     name: backend on real PostgreSQL 17.6
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 120 || 30 }}
     services:
       postgres:
         image: postgres:17.6-alpine # production major.minor
@@ -150,7 +158,8 @@ jobs:
           mkdir -p test-results
           cat scripts/dev-db/bootstrap.sql backend/test-support/pg-ci/schema.sql scripts/dev-db/post-load.sql \
             | docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null
-          grep -vE '^\s*(#|$)' backend/test-support/pg-ci/baseline-migrations.txt | tr -d '\r' | while read -r m; do
+          # (grep finds no lines while the list is empty: not an error)
+          { grep -vE '^\s*(#|$)' backend/test-support/pg-ci/baseline-migrations.txt || true; } | tr -d '\r' | while read -r m; do
             echo "baseline migration $m"
             docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null < "backend/drizzle/$m"
           done
@@ -245,6 +254,20 @@ jobs:
               src/lib/dynamic-pricing.test.ts
             echo "::endgroup::"
           done
+
+      # Manual only: repeat the wallet harness to catch a rare failure (U-24).
+      # Each run's full output and diagnostics file go into the uploaded results.
+      - name: Repeat the wallet concurrency test (manual runs only)
+        if: github.event_name == 'workflow_dispatch' && inputs.wallet_repeat_runs != '0'
+        working-directory: backend
+        env:
+          RUNS: ${{ inputs.wallet_repeat_runs }}
+        run: |
+          set -euo pipefail
+          case "$RUNS" in ''|*[!0-9]*) echo "::error::wallet_repeat_runs must be a number"; exit 1;; esac
+          if [ "$RUNS" -gt 200 ]; then RUNS=200; fi
+          node scripts/test/repeat-pg-test.mjs --runs "$RUNS" --out ../test-results/wallet-repeat \
+            --timeout-ms 600000 src/lib/rider-wallet-concurrency.pg.test.ts
 
       - name: Server log on failure (synthetic data only)
         if: failure()
