@@ -16,6 +16,12 @@ const EARTH_RADIUS_METERS = 6_371_000;
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const CACHE_TTL_SEC = 10 * 60;
 const DB_CACHE_TTL_MS = 30 * 60 * 1000;
+/**
+ * Straight-line fallbacks (provider timeout or outage) are reused briefly in this
+ * process only — never written to Redis or the database — so one slow provider
+ * call cannot price a pair on straight-line distance for the full TTL (F-33).
+ */
+const APPROX_CACHE_TTL_MS = 60 * 1000;
 
 export type GetRouteOptions = {
   origin: LatLng;
@@ -81,7 +87,7 @@ async function getCached(key: string): Promise<RouteResult | null> {
   if (!isRedisCacheEnabled()) return null;
   try {
     const remote = await cacheGet<RouteResult>(key);
-    if (remote) {
+    if (remote && !remote.approximate) {
       // Re-populate the local map so subsequent same-replica calls skip Redis.
       memoryCacheSet(key, remote);
       return { ...remote, cached: true };
@@ -99,13 +105,13 @@ function memoryCacheSet(key: string, value: RouteResult): void {
   }
   memoryCache.set(key, {
     value: { ...value, cached: false },
-    expiresAt: Date.now() + CACHE_TTL_MS,
+    expiresAt: Date.now() + (value.approximate ? APPROX_CACHE_TTL_MS : CACHE_TTL_MS),
   });
 }
 
 function setCached(key: string, value: RouteResult): void {
   memoryCacheSet(key, value);
-  if (!isRedisCacheEnabled()) return;
+  if (value.approximate || !isRedisCacheEnabled()) return;
   void cacheSet(key, value, CACHE_TTL_SEC).catch(() => {
     /* tolerated — local cache still good for this replica. */
   });
@@ -313,7 +319,8 @@ async function getDbCached(options: GetRouteOptions): Promise<RouteResult | null
       .from(routeDistanceCache)
       .where(and(eq(routeDistanceCache.cacheKey, key), gt(routeDistanceCache.expiresAt, now)))
       .limit(1);
-    if (!row) return null;
+    // Rows written before F-33 may hold a straight-line fallback: ask the provider again.
+    if (!row || row.approximate) return null;
     return {
       distanceMeters: Number(row.distanceMeters),
       durationSeconds: Number(row.durationSeconds),
@@ -333,6 +340,7 @@ async function getDbCached(options: GetRouteOptions): Promise<RouteResult | null
 
 async function setDbCached(options: GetRouteOptions, result: RouteResult): Promise<void> {
   if (process.env.NODE_ENV === "test") return;
+  if (result.approximate) return;
   const key = dbCacheKey(options);
   if (!key) return;
   try {
@@ -373,10 +381,14 @@ async function setDbCached(options: GetRouteOptions, result: RouteResult): Promi
   }
 }
 
+/**
+ * Provider lookups in flight, keyed by the route plus everything that changes how
+ * it is fetched. Callers asking for the same route at the same moment (bill, quote
+ * and ETA for one checkout) share one Mapbox/OSRM call instead of each paying for it.
+ */
+const routeLookupsInFlight = new Map<string, Promise<RouteResult>>();
+
 export async function getRoute(options: GetRouteOptions): Promise<RouteResult> {
-  const profile = options.profile ?? "driving";
-  const waypoints = options.waypoints ?? [];
-  const points = [options.origin, ...waypoints, options.destination];
   const key = cacheKey(options);
 
   if (!options.skipCache) {
@@ -391,6 +403,27 @@ export async function getRoute(options: GetRouteOptions): Promise<RouteResult> {
       return dbCached;
     }
   }
+
+  const flightKey = [
+    key,
+    options.routingBudgetMs != null ? "budget" : "full",
+    options.mapboxToken?.trim() ? "mapbox" : "-",
+    options.routingBudgetMs == null && options.osrmBaseUrl?.trim() ? "osrm" : "-",
+    options.skipCache ? "nocache" : "cache",
+  ].join("|");
+  const inFlight = routeLookupsInFlight.get(flightKey);
+  if (inFlight) return { ...(await inFlight) };
+  const lookup = fetchRouteFromProviders(options, key).finally(() => {
+    routeLookupsInFlight.delete(flightKey);
+  });
+  routeLookupsInFlight.set(flightKey, lookup);
+  return { ...(await lookup) };
+}
+
+async function fetchRouteFromProviders(options: GetRouteOptions, key: string): Promise<RouteResult> {
+  const profile = options.profile ?? "driving";
+  const waypoints = options.waypoints ?? [];
+  const points = [options.origin, ...waypoints, options.destination];
 
   const mapboxToken = options.mapboxToken?.trim();
   const budget = options.routingBudgetMs;
