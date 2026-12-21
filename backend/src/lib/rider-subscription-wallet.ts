@@ -425,6 +425,65 @@ export async function isRiderSubscriptionDispatchBlockedReadOnly(
   return meta.dispatchBlocked;
 }
 
+/** One observed step of a subscription wallet posting (test diagnostics). */
+export type WalletPostingEvent = {
+  phase: "locked" | "duplicate" | "posted" | "corrected" | "retry" | "failed";
+  /** "debit" keeps the trigger's debit; "none" (ledger-only) restores the balance by design. */
+  effect: "debit" | "none";
+  riderId: number;
+  ref: string;
+  /** 1 for the first attempt; higher after a deadlock or serialization retry. */
+  attempt: number;
+  /** Postgres transaction id (txid_current) of the posting. */
+  txid?: string;
+  isolation?: string;
+  /** Time spent waiting for the wallet row lock. */
+  waitedMs?: number;
+  balanceBefore?: number;
+  expected?: number;
+  actual?: number;
+  code?: string;
+  message?: string;
+  at: number;
+};
+
+let walletPostingObserver: ((event: WalletPostingEvent) => void) | null = null;
+
+/**
+ * Test diagnostics only. While an observer is set, each posting runs one extra
+ * query (transaction id and isolation level) and reports its steps. Never set in
+ * application code; with no observer nothing extra runs.
+ */
+export function __setWalletPostingObserver(fn: ((event: WalletPostingEvent) => void) | null): void {
+  walletPostingObserver = fn;
+}
+
+type SubscriptionFeePosting = {
+  riderId: number;
+  amount: number;
+  ref: string;
+  description: string;
+  metadata?: Record<string, unknown>;
+  walletEffect: "debit" | "none";
+};
+
+type SubscriptionFeePostingResult = { balanceBefore: number; balanceAfter: number; duplicate: boolean };
+
+/**
+ * Postgres ends one transaction of a deadlock (40P01) or a serialization
+ * conflict (40001) and rolls it back, so nothing of that attempt was saved.
+ * A posting can be chosen even when it only waits behind two other
+ * transactions that deadlock on the same wallet row.
+ */
+const RETRYABLE_POSTING_CODES = new Set(["40P01", "40001"]);
+/** Base delay before each retry; a random amount up to the same again is added. */
+const POSTING_RETRY_DELAYS_MS = [50, 200] as const;
+
+function postgresErrorCode(err: unknown): string {
+  const e = err as { code?: unknown; cause?: { code?: unknown } } | null;
+  return String(e?.code ?? e?.cause?.code ?? "");
+}
+
 /**
  * Posts one subscription_fee wallet_ledger row with the rider's wallet row
  * locked (F-32), the same pattern as the settlement engine: no other wallet
@@ -435,18 +494,49 @@ export async function isRiderSubscriptionDispatchBlockedReadOnly(
  * "debit" keeps it (and applies it if the trigger did not); "none" restores the
  * locked balance, for rows that record a payment made outside the wallet.
  * The ledger stores positive amounts; entry_type determines credit vs debit.
+ *
+ * A deadlock or serialization failure is retried up to twice. Each attempt is a
+ * new transaction that checks the reference again under the lock, so a retry
+ * can never post twice. Lock timeouts and other errors are not retried here.
  */
-async function postSubscriptionFeeEntry(input: {
-  riderId: number;
-  amount: number;
-  ref: string;
-  description: string;
-  metadata?: Record<string, unknown>;
-  walletEffect: "debit" | "none";
-}): Promise<{ balanceBefore: number; balanceAfter: number; duplicate: boolean }> {
+async function postSubscriptionFeeEntry(input: SubscriptionFeePosting): Promise<SubscriptionFeePostingResult> {
+  const observe = walletPostingObserver;
+  for (let attempt = 1; ; attempt++) {
+    const state: { txid?: string } = {};
+    try {
+      return await postSubscriptionFeeEntryOnce(input, observe, attempt, state);
+    } catch (err) {
+      const code = postgresErrorCode(err);
+      const baseDelay = POSTING_RETRY_DELAYS_MS[attempt - 1];
+      const retry = RETRYABLE_POSTING_CODES.has(code) && baseDelay !== undefined;
+      observe?.({
+        phase: retry ? "retry" : "failed",
+        effect: input.walletEffect,
+        riderId: input.riderId,
+        ref: input.ref,
+        attempt,
+        txid: state.txid,
+        code,
+        message: String((err as { message?: unknown })?.message ?? err),
+        at: Date.now(),
+      });
+      if (!retry) throw err;
+      await new Promise((resolve) => setTimeout(resolve, baseDelay + Math.floor(Math.random() * baseDelay)));
+    }
+  }
+}
+
+async function postSubscriptionFeeEntryOnce(
+  input: SubscriptionFeePosting,
+  observe: ((event: WalletPostingEvent) => void) | null,
+  attempt: number,
+  state: { txid?: string }
+): Promise<SubscriptionFeePostingResult> {
   const sql = getSql();
   const storedAmount = round2(Math.abs(input.amount));
+  const base = { effect: input.walletEffect, riderId: input.riderId, ref: input.ref, attempt };
   return sql.begin(async (tx) => {
+    const startedAt = Date.now();
     await tx`
       INSERT INTO rider_wallet (rider_id, total_balance, last_updated_at)
       VALUES (${input.riderId}, 0, NOW())
@@ -459,13 +549,33 @@ async function postSubscriptionFeeEntry(input: {
       FOR UPDATE
     `;
     const balanceBefore = round2(Number((locked[0] as { bal?: unknown })?.bal ?? 0));
+    if (observe) {
+      const [d] = await tx`
+        SELECT txid_current()::text AS txid, current_setting('transaction_isolation') AS iso
+      `;
+      state.txid = String((d as { txid?: unknown })?.txid ?? "");
+      observe({
+        ...base,
+        phase: "locked",
+        txid: state.txid,
+        isolation: String((d as { iso?: unknown })?.iso ?? ""),
+        waitedMs: Date.now() - startedAt,
+        balanceBefore,
+        at: Date.now(),
+      });
+    }
 
+    // A separate statement, after the lock: in READ COMMITTED it sees every
+    // posting committed while this one waited. Folded into the locking SELECT
+    // (as a sub-select) it would read the snapshot taken before the wait and
+    // could miss a duplicate committed in between.
     const dup = await tx`
       SELECT 1 FROM wallet_ledger
       WHERE rider_id = ${input.riderId} AND ref = ${input.ref}
       LIMIT 1
     `;
     if (dup.length > 0 || storedAmount <= 0) {
+      if (dup.length > 0) observe?.({ ...base, phase: "duplicate", txid: state.txid, at: Date.now() });
       return { balanceBefore, balanceAfter: balanceBefore, duplicate: dup.length > 0 };
     }
 
@@ -510,7 +620,9 @@ async function postSubscriptionFeeEntry(input: {
         SET total_balance = ${expected.toFixed(2)}, last_updated_at = NOW()
         WHERE rider_id = ${input.riderId}
       `;
+      observe?.({ ...base, phase: "corrected", txid: state.txid, balanceBefore, expected, actual, at: Date.now() });
     }
+    observe?.({ ...base, phase: "posted", txid: state.txid, balanceBefore, expected, actual, at: Date.now() });
     return { balanceBefore, balanceAfter: expected, duplicate: false };
   });
 }
