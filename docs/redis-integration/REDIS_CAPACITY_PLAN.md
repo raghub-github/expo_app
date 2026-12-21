@@ -118,8 +118,14 @@ are already reduced by the 3-tier route cache — its hit rate is not measured t
 
 Until U-01 is decided the free database stays as the ops database only and no cache traffic is added to it.
 Candidate sizes from §4: 250 MB is enough for the cache role up to ~1 M registered users; the ops role stays small
-(BullMQ + counters, < 20 MB at 1 M). High availability requires a Pro/HA tier. Prices must be read from the provider
-console; they are not estimated here.
+(BullMQ + counters, < 20 MB at 1 M). High availability requires a Pro/HA tier.
+
+Indicative public prices (2026-12-21, to confirm in the console for the Mumbai region before any purchase): Essentials
+250 MB $5/month (redis.io pricing page); 1 GB about $18–20/month (third-party 2026 summaries, not verified against
+the official table); free 30 MB $0. HA/Pro tiers are not estimated.
+
+Measured since the estimate above: the largest production menu (129 items) is a 2,632-byte snapshot entry in Redis
+(compressed), below the 6 KB average assumed in §4, so the menu rows of the sizing table are conservative.
 
 ## 7. Connection budget (per service, from the code)
 

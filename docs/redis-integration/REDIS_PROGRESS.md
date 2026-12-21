@@ -5,7 +5,7 @@ Status values: **Done**, **Owner** (needs the owner), **Approval** (waiting for 
 
 ## Current state (2026-12-21, Waves 0–2 tested on real Redis; Waves 3–6 and the Wave 8 subscription-charge fixes implemented and tested locally)
 
-Code lives on `feat/redis-foundation` (PR #375) and on `feat/redis-wave2` (PR #375 + PR #374 + Waves 0–4).
+Code lives on `feat/redis-foundation` (PR #375) and on `feat/redis-wave2` (PR #375 + PR #374 + Waves 0–8). The release summary is `REDIS_FINAL_REPORT.md`.
 **Nothing is deployed. No Redis data, Redis configuration, credentials, production environment variables or
 production database rows have been changed. Migrations 0661, 0662 and 0663 have been applied only to the isolated local
 development database.** The structured, per-task view is `REDIS_TASK_REGISTER.md`; blockers are in
@@ -131,6 +131,7 @@ What changed since the end of Wave 2:
 | 2026-12-21 | `cefbfec0`: Wave 5 — category tiles and active customer plans display caches. |
 | 2026-12-21 | `1be8c930`: Wave 8 — rider subscription renewal charged once per period (F-21), subscription wallet postings under the wallet row lock (F-32), migration 0663. |
 | 2026-12-21 | `273fcbec`: Wave 6 — shared route lookups, short-lived straight-line fallback (F-33). |
+| 2026-12-21 | Final report for release preparation (`REDIS_FINAL_REPORT.md`): the 22 deliverables of the brief; customer app suite 435/435 on this branch; Wave 7 verification (client `tripKm`, no Redis per cart change). |
 
 ## Verification of `feat/redis-foundation` (2026-12-20)
 
@@ -222,6 +223,7 @@ PostgreSQL advisory lock, so only one database test file runs at a time; 4 combi
 | Related suites | distance service 2/2, store quote 8/8, authoritative trip distance 24/24, ride quote route 21/21, parcel placement distance 7/7, ride placement distance 7/7; backend tsc clean |
 | Sabotage | sharing disabled: 1 failure; fallback given the full TTL: 1 failure; restored byte-identical |
 | Not done | moving the route cache onto `getOrLoad` (its database tier and `cached` flag do not fit the helper without changing results); batch / zone lookups (R6-02, R6-03) — no measured need yet |
+| Full backend suite (after Wave 6) | 1878/1878, 0 skipped, 0 failed (real Redis + PostgreSQL) |
 
 ## Verification of Wave 8 — rider subscription charges (2026-12-21)
 
