@@ -1,0 +1,139 @@
+name: pg-integration
+
+# Real PostgreSQL tests on a throwaway CI service container.
+#
+# Schema: backend/test-support/pg-ci/schema.sql is the part of the production
+# schema these tests use (tables, partitions, constraints, indexes, triggers,
+# trigger functions, types), generated from a schema-only production copy by
+# backend/scripts/ci-db/build-pg-fixture.mjs — no data, grants or policies. It
+# is loaded on top of scripts/dev-db/bootstrap.sql (Supabase roles and
+# extensions). The suite runs twice: on the schema as production has it today,
+# and after the pending migrations (pending-migrations.txt) are applied in
+# release order — each rollback is also applied and the migration re-applied.
+#
+# Safety: no repository secrets, nothing is deployed, the database is a
+# disposable container that never leaves the runner, and every test refuses a
+# non-local URL and checks for gm_local_dev_marker before writing. The repo is
+# public: this workflow never prints environment variables.
+on:
+  pull_request:
+    paths:
+      - "backend/src/lib/rider-subscription*.ts"
+      - "backend/src/lib/rider-wallet*.ts"
+      - "backend/src/lib/postpaid-settlement*.ts"
+      - "backend/src/modules/rider/rider-subscription*.ts"
+      - "backend/src/db/**"
+      - "backend/src/lib/db/**"
+      - "backend/drizzle/**"
+      - "backend/test-support/pg-ci/**"
+      - "backend/scripts/ci-db/**"
+      - "scripts/dev-db/**"
+      - ".github/workflows/pg-integration.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backend/src/lib/rider-subscription*.ts"
+      - "backend/src/lib/rider-wallet*.ts"
+      - "backend/src/lib/postpaid-settlement*.ts"
+      - "backend/src/modules/rider/rider-subscription*.ts"
+      - "backend/src/db/**"
+      - "backend/src/lib/db/**"
+      - "backend/drizzle/**"
+      - "backend/test-support/pg-ci/**"
+      - "scripts/dev-db/**"
+      - ".github/workflows/pg-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pg-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postgres:
+    name: backend on real PostgreSQL 17.6
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17.6-alpine # production major.minor
+        env:
+          POSTGRES_USER: gatimitra
+          POSTGRES_PASSWORD: dev # disposable container on the runner only
+          POSTGRES_DB: gatimitra
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U gatimitra -d gatimitra"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DB_INTEGRATION_URL: postgres://gatimitra:dev@127.0.0.1:5432/gatimitra
+      PG_CONTAINER: ${{ job.services.postgres.id }}
+      NODE_ENV: test
+      WALLET_STRESS_ROUNDS: "40"
+      WALLET_SCALING_LEVELS: "16,32,64,96"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+
+      - name: Load schema (bootstrap, production subset, local marker)
+        run: |
+          mkdir -p test-results
+          cat scripts/dev-db/bootstrap.sql backend/test-support/pg-ci/schema.sql scripts/dev-db/post-load.sql \
+            | docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null
+          docker exec "$PG_CONTAINER" psql -U gatimitra -d gatimitra -Atc \
+            "select 'server ' || current_setting('server_version') || ', public tables ' || count(*) from pg_tables where schemaname = 'public'"
+
+      - name: Tests on the current production schema
+        working-directory: backend
+        run: >-
+          node --import tsx/esm --experimental-test-module-mocks --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../test-results/pg-before-migrations.xml
+          src/lib/rider-subscription-wallet.pg.test.ts
+          src/modules/rider/rider-subscription.renewal.pg.test.ts
+          src/lib/rider-wallet-concurrency.pg.test.ts
+
+      - name: Apply pending migrations, roll each back, re-apply
+        run: |
+          psql_run() { docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null; }
+          grep -vE '^\s*(#|$)' backend/test-support/pg-ci/pending-migrations.txt | while read -r m; do
+            echo "apply $m"
+            psql_run < "backend/drizzle/$m"
+            rollback="backend/drizzle/${m%.sql}_rollback.sql"
+            if [ -f "$rollback" ]; then
+              echo "rollback $(basename "$rollback")"
+              psql_run < "$rollback"
+              echo "re-apply $m"
+              psql_run < "backend/drizzle/$m"
+            fi
+            echo "apply again (must be idempotent) $m"
+            psql_run < "backend/drizzle/$m"
+          done
+
+      - name: Tests after the pending migrations
+        working-directory: backend
+        run: >-
+          node --import tsx/esm --experimental-test-module-mocks --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../test-results/pg-after-migrations.xml
+          src/lib/rider-subscription-wallet.pg.test.ts
+          src/modules/rider/rider-subscription.renewal.pg.test.ts
+          src/lib/rider-wallet-concurrency.pg.test.ts
+
+      - name: Server log on failure (synthetic data only)
+        if: failure()
+        run: docker logs --tail 400 "$PG_CONTAINER" 2>&1 | cut -c1-400
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pg-integration-results
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14
