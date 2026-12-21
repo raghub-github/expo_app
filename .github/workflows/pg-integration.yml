@@ -128,13 +128,28 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund --ignore-scripts
 
-      - name: Load schema (bootstrap, production subset, local marker)
+      # schema.sql is a frozen, reviewed baseline: it is never regenerated. New
+      # schema reaches CI only as migrations (baseline-migrations.txt, then
+      # pending-migrations.txt). See backend/test-support/pg-ci/README.md.
+      - name: Baseline schema is unchanged
+        run: |
+          sha256sum -c backend/test-support/pg-ci/schema.sql.sha256 || {
+            echo "::error::backend/test-support/pg-ci/schema.sql changed. It is a frozen baseline; add schema as a migration instead (see backend/test-support/pg-ci/README.md)."
+            exit 1
+          }
+
+      - name: Load schema (bootstrap, frozen baseline, migrations since, local marker)
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
+          set -euo pipefail
           mkdir -p test-results
           cat scripts/dev-db/bootstrap.sql backend/test-support/pg-ci/schema.sql scripts/dev-db/post-load.sql \
             | docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null
+          grep -vE '^\s*(#|$)' backend/test-support/pg-ci/baseline-migrations.txt | tr -d '\r' | while read -r m; do
+            echo "baseline migration $m"
+            docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null < "backend/drizzle/$m"
+          done
           docker exec "$PG_CONTAINER" psql -U gatimitra -d gatimitra -Atc \
             "select 'server ' || current_setting('server_version') || ', public tables ' || count(*) from pg_tables where schemaname = 'public'"
 

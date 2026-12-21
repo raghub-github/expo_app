@@ -1,0 +1,5 @@
+# Migrations already applied in production AFTER the frozen schema.sql baseline,
+# in release order. CI applies these on top of schema.sql (no rollback check),
+# then the lines of pending-migrations.txt (with rollback checks).
+# When a pending migration reaches production, MOVE its line here — do not
+# regenerate schema.sql (see README.md in this folder).
