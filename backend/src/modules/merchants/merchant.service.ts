@@ -64,6 +64,7 @@ import {
 } from "../../lib/menu-full-config-sql.js";
 import { prependBaseMenuItemVariant } from "../../lib/menu-item-base-variant.js";
 import { parseSizePreset } from "../../lib/menu-size-preset.js";
+import { getMenuSnapshotRows } from "./menu-snapshot.cache.js";
 
 /**
  * Stamps the canonical customer-facing ETA range on a store row using its
@@ -1292,161 +1293,104 @@ export async function getStoreLiveStatus(storeId: string): Promise<"OPEN" | "CLO
   return surface?.liveStatus ?? null;
 }
 
-/**
- * Get menu items for a store (by string store_id).
- * Active, in-stock items that are APPROVED or PENDING (photo still in review).
- * Unverified / rejected photos are omitted; the item still lists with a placeholder.
- * If searchQ is provided, filters items by item_name ILIKE %searchQ%.
- */
-export async function getMenuByStoreId(
-  storeId: string,
-  searchQ?: string,
-  customerId?: number | null
-): Promise<{
-  store: MerchantStoreRow | null;
-  items: (MerchantMenuItemRow & { category_name: string | null })[];
-}> {
-  const store = await getStoreByStoreIdMemo(storeId);
-  if (!store) return { store: null, items: [] };
+type CustomerMenuRow = MerchantMenuItemRow & {
+  category_name: string | null;
+  category_image_url?: string | null;
+  category_display_order?: number | null;
+  order_count?: number | null;
+};
 
+/**
+ * Customer-visible menu rows for one store, before pricing (customer-agnostic).
+ * Active items that are APPROVED or PENDING (photo still in review); unverified /
+ * rejected photos are omitted and the item lists with a placeholder. Plan-locked
+ * items are hidden. Optional item-name filter.
+ */
+async function loadCustomerMenuRows(
+  store: MerchantStoreRow,
+  trimmedSearch: string
+): Promise<CustomerMenuRow[]> {
   const storePk = Number(store.id);
-  const trimmedSearch = searchQ?.trim() ?? "";
   const pg = getSql();
   const effectiveInStock = getMenuItemEffectiveInStockExpr(pg);
   const customerImage = getCustomerVisibleItemImageExpr(pg, "m");
   const customerApproval = getCustomerVisibleApprovalExpr(pg, "m");
+  const searchFilter = trimmedSearch
+    ? pg`AND m.item_name ILIKE ${"%" + trimmedSearch + "%"}`
+    : pg``;
 
-  // Categories stay on the REST API so this parallel pair holds one DB-pool connection, not two.
-  const [categoriesRes, itemRows] = await Promise.all([
-    getSupabase()
-      .from("merchant_menu_categories")
-      .select("id, category_name, display_order, category_image_url")
-      .eq("store_id", store.id)
-      .eq("is_active", true)
-      .order("display_order", { ascending: true }),
-    trimmedSearch
-      ? pg`
-          SELECT
-            m.id,
-            m.store_id,
-            m.category_id,
-            m.item_id,
-            m.item_name,
-            m.item_description,
-            ${customerImage} AS item_image_url,
-            m.food_type,
-            m.spice_level,
-            m.cuisine_type,
-            m.base_price,
-            m.selling_price,
-            m.discount_percentage,
-            m.packaging_charges,
-            m.in_stock,
-            ${effectiveInStock} AS effective_in_stock,
-            m.is_active,
-            m.is_popular,
-            m.is_recommended,
-            m.preparation_time_minutes,
-            m.has_customizations,
-            m.has_addons,
-            m.has_variants,
-            m.item_size_value,
-            m.item_size_unit,
-            m.size_preset,
-            c.category_name,
-            NULLIF(trim(c.category_image_url), '') AS category_image_url,
-            c.display_order AS category_display_order,
-            COALESCE(oc_cnt.order_count, 0)::int AS order_count
-          FROM merchant_menu_items m
-          LEFT JOIN merchant_menu_categories c
-            ON c.id = m.category_id
-            AND c.store_id = ${storePk}
-            AND COALESCE(c.is_deleted, FALSE) = FALSE
-          LEFT JOIN (
-            SELECT oci.menu_item_id, COUNT(DISTINCT oci.order_id)::int AS order_count
-            FROM orders_core_items oci
-            INNER JOIN orders_core oc ON oc.order_id = oci.order_id
-            WHERE oc.merchant_store_id = ${storePk}
-              AND oc.status IS DISTINCT FROM 'cancelled'
-            GROUP BY oci.menu_item_id
-          ) oc_cnt ON oc_cnt.menu_item_id = m.id
-          WHERE m.store_id = ${storePk}
-            AND COALESCE(m.is_deleted, FALSE) = FALSE
-            AND m.is_active = TRUE
-            AND ${customerApproval}
-            -- Entitlement gate: items locked by the merchant's plan limit are hidden from customers.
-            AND COALESCE(m.is_locked_by_plan, FALSE) = FALSE
-            AND m.item_name ILIKE ${"%" + trimmedSearch + "%"}
-          ORDER BY
-            COALESCE(oc_cnt.order_count, 0) DESC,
-            CASE WHEN ${customerImage} IS NOT NULL THEN 1 ELSE 0 END DESC,
-            m.is_popular DESC NULLS LAST,
-            m.is_recommended DESC NULLS LAST,
-            c.display_order ASC NULLS LAST,
-            m.item_name ASC
-        `
-      : pg`
-          SELECT
-            m.id,
-            m.store_id,
-            m.category_id,
-            m.item_id,
-            m.item_name,
-            m.item_description,
-            ${customerImage} AS item_image_url,
-            m.food_type,
-            m.spice_level,
-            m.cuisine_type,
-            m.base_price,
-            m.selling_price,
-            m.discount_percentage,
-            m.packaging_charges,
-            m.in_stock,
-            ${effectiveInStock} AS effective_in_stock,
-            m.is_active,
-            m.is_popular,
-            m.is_recommended,
-            m.preparation_time_minutes,
-            m.has_customizations,
-            m.has_addons,
-            m.has_variants,
-            m.item_size_value,
-            m.item_size_unit,
-            m.size_preset,
-            c.category_name,
-            NULLIF(trim(c.category_image_url), '') AS category_image_url,
-            c.display_order AS category_display_order,
-            COALESCE(oc_cnt.order_count, 0)::int AS order_count
-          FROM merchant_menu_items m
-          LEFT JOIN merchant_menu_categories c
-            ON c.id = m.category_id
-            AND c.store_id = ${storePk}
-            AND COALESCE(c.is_deleted, FALSE) = FALSE
-          LEFT JOIN (
-            SELECT oci.menu_item_id, COUNT(DISTINCT oci.order_id)::int AS order_count
-            FROM orders_core_items oci
-            INNER JOIN orders_core oc ON oc.order_id = oci.order_id
-            WHERE oc.merchant_store_id = ${storePk}
-              AND oc.status IS DISTINCT FROM 'cancelled'
-            GROUP BY oci.menu_item_id
-          ) oc_cnt ON oc_cnt.menu_item_id = m.id
-          WHERE m.store_id = ${storePk}
-            AND COALESCE(m.is_deleted, FALSE) = FALSE
-            AND m.is_active = TRUE
-            AND ${customerApproval}
-            -- Entitlement gate: items locked by the merchant's plan limit are hidden from customers.
-            AND COALESCE(m.is_locked_by_plan, FALSE) = FALSE
-          ORDER BY
-            COALESCE(oc_cnt.order_count, 0) DESC,
-            CASE WHEN ${customerImage} IS NOT NULL THEN 1 ELSE 0 END DESC,
-            m.is_popular DESC NULLS LAST,
-            m.is_recommended DESC NULLS LAST,
-            c.display_order ASC NULLS LAST,
-            m.item_name ASC
-        `,
-  ]);
+  // One query after the other on purpose (one pool connection per request, DB-01).
+  // Categories used to come from the REST API in parallel; that added an HTTP
+  // round trip and a second dependency to every uncached menu load.
+  const itemRows = await pg`
+      SELECT
+        m.id,
+        m.store_id,
+        m.category_id,
+        m.item_id,
+        m.item_name,
+        m.item_description,
+        ${customerImage} AS item_image_url,
+        m.food_type,
+        m.spice_level,
+        m.cuisine_type,
+        m.base_price,
+        m.selling_price,
+        m.discount_percentage,
+        m.packaging_charges,
+        m.in_stock,
+        ${effectiveInStock} AS effective_in_stock,
+        m.is_active,
+        m.is_popular,
+        m.is_recommended,
+        m.preparation_time_minutes,
+        m.has_customizations,
+        m.has_addons,
+        m.has_variants,
+        m.item_size_value,
+        m.item_size_unit,
+        m.size_preset,
+        c.category_name,
+        NULLIF(trim(c.category_image_url), '') AS category_image_url,
+        c.display_order AS category_display_order,
+        COALESCE(oc_cnt.order_count, 0)::int AS order_count
+      FROM merchant_menu_items m
+      LEFT JOIN merchant_menu_categories c
+        ON c.id = m.category_id
+        AND c.store_id = ${storePk}
+        AND COALESCE(c.is_deleted, FALSE) = FALSE
+      LEFT JOIN (
+        SELECT oci.menu_item_id, COUNT(DISTINCT oci.order_id)::int AS order_count
+        FROM orders_core_items oci
+        INNER JOIN orders_core oc ON oc.order_id = oci.order_id
+        WHERE oc.merchant_store_id = ${storePk}
+          AND oc.status IS DISTINCT FROM 'cancelled'
+        GROUP BY oci.menu_item_id
+      ) oc_cnt ON oc_cnt.menu_item_id = m.id
+      WHERE m.store_id = ${storePk}
+        AND COALESCE(m.is_deleted, FALSE) = FALSE
+        AND m.is_active = TRUE
+        AND ${customerApproval}
+        -- Entitlement gate: items locked by the merchant's plan limit are hidden from customers.
+        AND COALESCE(m.is_locked_by_plan, FALSE) = FALSE
+        ${searchFilter}
+      ORDER BY
+        COALESCE(oc_cnt.order_count, 0) DESC,
+        CASE WHEN ${customerImage} IS NOT NULL THEN 1 ELSE 0 END DESC,
+        m.is_popular DESC NULLS LAST,
+        m.is_recommended DESC NULLS LAST,
+        c.display_order ASC NULLS LAST,
+        m.item_name ASC
+    `;
 
-  const categories = (categoriesRes.data ?? []) as {
+  // Fallback names / images for items whose category the join did not return.
+  // Same filter as the former REST read; a failure only loses those fallbacks.
+  const categories = (await pg`
+    SELECT id, category_name, display_order, category_image_url
+    FROM merchant_menu_categories
+    WHERE store_id = ${storePk} AND is_active = TRUE
+    ORDER BY display_order ASC
+  `.catch(() => [])) as unknown as {
     id: number;
     category_name: string;
     display_order: number | null;
@@ -1472,7 +1416,7 @@ export async function getMenuByStoreId(
     order_count?: number | null;
   })[];
 
-  const itemsWithCategory = items.map((m) => {
+  return items.map((m) => {
     const meta = m.category_id != null ? categoryMetaById.get(m.category_id) : undefined;
     return {
       ...m,
@@ -1489,78 +1433,153 @@ export async function getMenuByStoreId(
           : 0,
     };
   });
+}
 
-  await applyCanonicalCustomerMenuPrices(store.id, itemsWithCategory, customerId);
+/**
+ * Get menu items for a store (by string store_id), priced for `customerId`.
+ * Active, in-stock items that are APPROVED or PENDING (photo still in review).
+ * Unverified / rejected photos are omitted; the item still lists with a placeholder.
+ * If searchQ is provided, filters items by item_name ILIKE %searchQ%.
+ *
+ * `catalogVersion` (from getMenuVersion, read before this call) enables the
+ * shared snapshot cache for the full menu; searches always read the database.
+ */
+export async function getMenuByStoreId(
+  storeId: string,
+  searchQ?: string,
+  customerId?: number | null,
+  opts?: { catalogVersion?: string | null }
+): Promise<{
+  store: MerchantStoreRow | null;
+  items: (MerchantMenuItemRow & { category_name: string | null })[];
+}> {
+  const store = await getStoreByStoreIdMemo(storeId);
+  if (!store) return { store: null, items: [] };
 
-  return { store, items: itemsWithCategory };
+  const trimmedSearch = searchQ?.trim() ?? "";
+  const catalogVersion = opts?.catalogVersion ?? null;
+  const rows =
+    !trimmedSearch && catalogVersion
+      ? await getMenuSnapshotRows(Number(store.id), catalogVersion, () =>
+          loadCustomerMenuRows(store, "")
+        )
+      : await loadCustomerMenuRows(store, trimmedSearch);
+
+  await applyCanonicalCustomerMenuPrices(store.id, rows, customerId);
+
+  return { store, items: rows };
+}
+
+export type MenuVersionInfo = {
+  /** Epoch ms of the latest change to the store's menu OR its store row (ETag, delta sync). */
+  menuVersion: number;
+  etag: string;
+  /** Same fingerprint without the store row: keys the shared menu snapshot. */
+  catalogVersion: string;
+  /** Epoch ms of the latest recorded delete/move (migration 0662); 0 when none or unavailable. */
+  menuChangedAtMs: number;
+};
+
+const STORE_MENU_VERSIONS_RECHECK_MS = 60_000;
+let storeMenuVersionsMissingUntil = 0;
+
+export function __resetMenuVersionProbeForTests(): void {
+  storeMenuVersionsMissingUntil = 0;
+}
+
+function isUndefinedTableError(err: unknown): boolean {
+  const e = err as { code?: string; cause?: { code?: string } } | null;
+  return e?.code === "42P01" || e?.cause?.code === "42P01";
 }
 
 /** Lightweight menu fingerprint — epoch ms of latest menu/store/category change. */
-export async function getMenuVersion(
-  storeId: string
-): Promise<{ menuVersion: number; etag: string } | null> {
+export async function getMenuVersion(storeId: string): Promise<MenuVersionInfo | null> {
   const store = await getStoreByStoreIdMemo(storeId);
   if (!store) return null;
 
   const storePk = Number(store.id);
   if (!Number.isFinite(storePk) || storePk <= 0) return null;
 
-  const pgRow = await withSqlRetry(async () => {
-    const pg = getSql();
-    const [row] = await pg`
-    SELECT GREATEST(
-      COALESCE(
-        (SELECT MAX(EXTRACT(EPOCH FROM updated_at) * 1000)::bigint
-         FROM merchant_menu_items
-         WHERE store_id = ${storePk}),
-        0::bigint
-      ),
-      COALESCE(
-        (SELECT MAX(EXTRACT(EPOCH FROM updated_at) * 1000)::bigint
-         FROM merchant_menu_categories
-         WHERE store_id = ${storePk}),
-        0::bigint
-      ),
-      -- Image approvals/rejections change the visible menu without touching
-      -- parent merchant_menu_items.updated_at; include them in the version
-      -- fingerprint so delta sync and version checks detect image-only changes.
-      COALESCE(
-        (SELECT MAX(EXTRACT(EPOCH FROM img.updated_at) * 1000)::bigint
-         FROM merchant_menu_item_images img
-         INNER JOIN merchant_menu_items mi ON mi.id = img.menu_item_id
-         WHERE mi.store_id = ${storePk}),
-        0::bigint
-      ),
-      -- A timed "out of stock until" ends without any row update, but it flips
-      -- effective stock. Fold the latest expiry that has already passed into the
-      -- fingerprint so cached menus (ETag / version check / delta) pick it up.
-      COALESCE(
-        (SELECT MAX(EXTRACT(EPOCH FROM out_of_stock_until) * 1000)::bigint
-         FROM merchant_menu_items
-         WHERE store_id = ${storePk} AND out_of_stock_until <= now()),
-        0::bigint
-      ),
-      COALESCE(
-        (SELECT MAX(EXTRACT(EPOCH FROM out_of_stock_until) * 1000)::bigint
-         FROM merchant_menu_categories
-         WHERE store_id = ${storePk} AND out_of_stock_until <= now()),
-        0::bigint
-      ),
-      COALESCE(
-        (EXTRACT(EPOCH FROM updated_at) * 1000)::bigint,
-        0::bigint
-      )
-    ) AS menu_version
-    FROM merchant_stores
-    WHERE id = ${storePk}
-    LIMIT 1
-  `;
-    return row;
-  });
+  const read = (withChangedAt: boolean) =>
+    withSqlRetry(async () => {
+      const pg = getSql();
+      // Deletes and moves leave no updated_at behind; migration 0662 records them.
+      const changedAt = withChangedAt
+        ? pg`COALESCE(
+            (SELECT (EXTRACT(EPOCH FROM changed_at) * 1000)::bigint
+             FROM store_menu_versions
+             WHERE store_id = ${storePk}),
+            0::bigint
+          )`
+        : pg`0::bigint`;
+      const [row] = await pg<{ catalog_version: string | null; store_version: string | null; changed_at: string | null }[]>`
+      SELECT
+        GREATEST(
+          COALESCE(
+            (SELECT MAX(EXTRACT(EPOCH FROM updated_at) * 1000)::bigint
+             FROM merchant_menu_items
+             WHERE store_id = ${storePk}),
+            0::bigint
+          ),
+          COALESCE(
+            (SELECT MAX(EXTRACT(EPOCH FROM updated_at) * 1000)::bigint
+             FROM merchant_menu_categories
+             WHERE store_id = ${storePk}),
+            0::bigint
+          ),
+          -- Image approvals/rejections change the visible menu without touching
+          -- parent merchant_menu_items.updated_at; include them in the version
+          -- fingerprint so delta sync and version checks detect image-only changes.
+          COALESCE(
+            (SELECT MAX(EXTRACT(EPOCH FROM img.updated_at) * 1000)::bigint
+             FROM merchant_menu_item_images img
+             INNER JOIN merchant_menu_items mi ON mi.id = img.menu_item_id
+             WHERE mi.store_id = ${storePk}),
+            0::bigint
+          ),
+          -- A timed "out of stock until" ends without any row update, but it flips
+          -- effective stock. Fold the latest expiry that has already passed into the
+          -- fingerprint so cached menus (ETag / version check / delta) pick it up.
+          COALESCE(
+            (SELECT MAX(EXTRACT(EPOCH FROM out_of_stock_until) * 1000)::bigint
+             FROM merchant_menu_items
+             WHERE store_id = ${storePk} AND out_of_stock_until <= now()),
+            0::bigint
+          ),
+          COALESCE(
+            (SELECT MAX(EXTRACT(EPOCH FROM out_of_stock_until) * 1000)::bigint
+             FROM merchant_menu_categories
+             WHERE store_id = ${storePk} AND out_of_stock_until <= now()),
+            0::bigint
+          ),
+          ${changedAt}
+        )::text AS catalog_version,
+        COALESCE((EXTRACT(EPOCH FROM updated_at) * 1000)::bigint, 0::bigint)::text AS store_version,
+        ${changedAt}::text AS changed_at
+      FROM merchant_stores
+      WHERE id = ${storePk}
+      LIMIT 1
+    `;
+      return row;
+    });
 
-  const menuVersion = Number(pgRow?.menu_version ?? 0);
+  let pgRow: Awaited<ReturnType<typeof read>>;
+  const useChangedAt = Date.now() >= storeMenuVersionsMissingUntil;
+  try {
+    pgRow = await read(useChangedAt);
+  } catch (err) {
+    if (!useChangedAt || !isUndefinedTableError(err)) throw err;
+    // Migration 0662 not applied yet: same fingerprint as before it.
+    storeMenuVersionsMissingUntil = Date.now() + STORE_MENU_VERSIONS_RECHECK_MS;
+    pgRow = await read(false);
+  }
+
+  const catalogVersion = String(pgRow?.catalog_version ?? "0");
+  const storeVersion = Number(pgRow?.store_version ?? 0);
+  const menuVersion = Math.max(Number(catalogVersion) || 0, Number.isFinite(storeVersion) ? storeVersion : 0);
+  const menuChangedAtMs = Number(pgRow?.changed_at ?? 0) || 0;
   const etag = `"gm-menu-${storeId}-${menuVersion}"`;
-  return { menuVersion, etag };
+  return { menuVersion, etag, catalogVersion, menuChangedAtMs };
 }
 
 export type MenuDeltaRow = MerchantMenuItemRow & { category_name?: string | null };
@@ -1585,15 +1604,21 @@ export async function getMenuDelta(
   const versionInfo = await getMenuVersion(storeId);
   if (!versionInfo) return null;
 
-  const { menuVersion } = versionInfo;
+  const { menuVersion, menuChangedAtMs } = versionInfo;
   if (!Number.isFinite(sinceVersionMs) || sinceVersionMs <= 0) {
     return { menuVersion, requiresFullSync: true };
   }
   if (sinceVersionMs >= menuVersion) {
     return { menuVersion, unchanged: true };
   }
+  // Rows were deleted (or moved away) after the client's copy: they no longer
+  // exist, so a delta cannot list them — the client must reload the menu.
+  if (menuChangedAtMs > sinceVersionMs) {
+    return { menuVersion, requiresFullSync: true };
+  }
 
-  const store = await getStoreByStoreId(storeId);
+  // Memoised (2 s): getMenuVersion just read the same row.
+  const store = await getStoreByStoreIdMemo(storeId);
   if (!store) return null;
 
   const storePk = Number(store.id);

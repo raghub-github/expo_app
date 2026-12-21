@@ -1120,7 +1120,7 @@ export async function merchantRoutes(app: FastifyInstance) {
       const { id } = request.params;
       const version = await getMenuVersion(id);
       if (!version) return reply.status(404).send({ error: "Store not found" });
-      return reply.send(version);
+      return reply.send({ menuVersion: version.menuVersion, etag: version.etag });
     }
   );
 
@@ -1300,7 +1300,11 @@ export async function merchantRoutes(app: FastifyInstance) {
         request.auth?.role === "customer"
           ? await resolveCustomerPkForRequest(request.auth, request)
           : null;
-      const { store, items } = await getMenuByStoreId(id, q, customerPk);
+      // The catalog version was read before the menu rows: the shared snapshot
+      // it keys is never older than the version.
+      const { store, items } = await getMenuByStoreId(id, q, customerPk, {
+        catalogVersion: versionInfo?.catalogVersion ?? null,
+      });
       if (!store) {
         return reply.status(404).send({ error: "Store not found" });
       }

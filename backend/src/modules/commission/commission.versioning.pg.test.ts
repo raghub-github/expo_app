@@ -78,6 +78,7 @@ class Instance {
 
 describe("commission versioning on real PostgreSQL", { skip }, () => {
   let sql: postgres.Sql;
+  let lockConn: postgres.ReservedSql | null = null;
   const ids = { parent: 0, stores: [] as number[], plan: 0, insertedDefault: false };
   let R: typeof import("./commission.resolver.js");
 
@@ -88,6 +89,9 @@ describe("commission versioning on real PostgreSQL", { skip }, () => {
 
   before(async () => {
     sql = postgres(URL_, { max: 4, prepare: false, onnotice: () => undefined });
+    // Database test files share global rows (the default commission config): one file at a time.
+    lockConn = await sql.reserve();
+    await lockConn`SELECT pg_advisory_lock(hashtext('gm-backend-pg-tests'))`;
     const marker = await sql`SELECT to_regclass('public.gm_local_dev_marker') AS m, to_regclass('public.cache_versions') AS v`;
     assert.ok(marker[0]?.m, "refusing: not the local development database (marker table missing)");
     assert.ok(marker[0]?.v, "apply backend/drizzle/0661_cache_versions_commission.sql to the local database first");
@@ -121,6 +125,10 @@ describe("commission versioning on real PostgreSQL", { skip }, () => {
     if (ids.insertedDefault) await sql`DELETE FROM store_onboarding_commission_config WHERE id = 1`.catch(() => undefined);
     const { getSql } = await import("../../db/client.js");
     await getSql().end({ timeout: 2 }).catch(() => undefined);
+    if (lockConn) {
+      await lockConn`SELECT pg_advisory_unlock(hashtext('gm-backend-pg-tests'))`.catch(() => undefined);
+      lockConn.release();
+    }
     await sql.end({ timeout: 2 });
   });
 
