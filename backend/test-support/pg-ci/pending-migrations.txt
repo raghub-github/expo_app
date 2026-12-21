@@ -2,4 +2,6 @@
 # schema.sql (production today), runs the tests, applies these, checks each
 # rollback, re-applies, then runs the tests again. Remove a line once the
 # migration is applied in production and schema.sql has been regenerated.
+0661_cache_versions_commission.sql
+0662_store_menu_versions.sql
 0663_rider_subscription_renewal_ref_unique.sql

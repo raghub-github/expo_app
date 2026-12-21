@@ -22,6 +22,11 @@ on:
       - "backend/src/lib/rider-wallet*.ts"
       - "backend/src/lib/postpaid-settlement*.ts"
       - "backend/src/modules/rider/rider-subscription*.ts"
+      - "backend/src/modules/commission/**"
+      - "backend/src/modules/merchants/menu*.ts"
+      - "backend/src/lib/public-config*.ts"
+      - "backend/src/lib/cache-version*.ts"
+      - "services/financial-rule-worker/src/**"
       - "backend/src/db/**"
       - "backend/src/lib/db/**"
       - "backend/drizzle/**"
@@ -36,6 +41,11 @@ on:
       - "backend/src/lib/rider-wallet*.ts"
       - "backend/src/lib/postpaid-settlement*.ts"
       - "backend/src/modules/rider/rider-subscription*.ts"
+      - "backend/src/modules/commission/**"
+      - "backend/src/modules/merchants/menu*.ts"
+      - "backend/src/lib/public-config*.ts"
+      - "backend/src/lib/cache-version*.ts"
+      - "services/financial-rule-worker/src/**"
       - "backend/src/db/**"
       - "backend/src/lib/db/**"
       - "backend/drizzle/**"
@@ -98,6 +108,15 @@ jobs:
           src/lib/rider-subscription-wallet.pg.test.ts
           src/modules/rider/rider-subscription.renewal.pg.test.ts
           src/lib/rider-wallet-concurrency.pg.test.ts
+          src/lib/public-config-cache.pg.test.ts
+
+      - name: Financial-rule worker outbox on the current production schema
+        working-directory: services/financial-rule-worker
+        run: >-
+          node --import tsx --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../../test-results/pg-outbox.xml
+          src/outbox.pg.test.ts
 
       - name: Apply pending migrations, roll each back, re-apply
         run: |
@@ -125,6 +144,9 @@ jobs:
           src/lib/rider-subscription-wallet.pg.test.ts
           src/modules/rider/rider-subscription.renewal.pg.test.ts
           src/lib/rider-wallet-concurrency.pg.test.ts
+          src/lib/public-config-cache.pg.test.ts
+          src/modules/commission/commission.versioning.pg.test.ts
+          src/modules/merchants/menu.versioning.pg.test.ts
 
       - name: Server log on failure (synthetic data only)
         if: failure()
