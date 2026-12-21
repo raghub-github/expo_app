@@ -31,6 +31,22 @@ export function workerHealthFile() {
 /** The connections the running workers actually hold (not a fresh getter call). */
 const workerConnections = new Set();
 /**
+ * Job activity, reported in the heartbeat for readiness/diagnosis (NOT used by
+ * the liveness check: restarting on a long job would make BullMQ re-run it as
+ * "stalled", duplicating side effects of non-idempotent work). A worker that is
+ * alive but stuck shows a growing `oldestActiveMs` while `lastCompletedAt`
+ * stops moving.
+ */
+const activeJobs = new Map();
+let lastCompletedAt = 0;
+let lastFailedAt = 0;
+export function workerActivity(now = Date.now()) {
+    let oldest = 0;
+    for (const started of activeJobs.values())
+        oldest = Math.max(oldest, now - started);
+    return { active: activeJobs.size, oldestActiveMs: oldest, lastCompletedAt, lastFailedAt };
+}
+/**
  * Write one heartbeat. Returns false (and writes nothing) when a connection a
  * worker holds has reached the terminal "end" state: ioredis never reconnects
  * from "end" (and getQueueRedis() would hand NEW callers a fresh connection,
@@ -42,11 +58,13 @@ export async function writeWorkerHeartbeat(connections = workerConnections) {
     const statuses = Array.from(connections, (c) => c.status);
     if (statuses.includes("end"))
         return false;
+    const now = Date.now();
     const body = JSON.stringify({
-        ts: Date.now(),
+        ts: now,
         pid: process.pid,
         workers: workersStarted.length,
         redis: statuses.length > 0 ? Array.from(new Set(statuses)).join(",") : "none",
+        ...workerActivity(now),
     });
     try {
         await writeFile(workerHealthFile(), body);
@@ -82,15 +100,22 @@ export function runWorker(queueName, handler, opts = {}) {
         concurrency: opts.concurrency ?? 1,
     };
     const worker = new Worker(queueName, async (job) => {
+        const slot = `${queueName}:${job.id}:${job.attemptsMade}`;
+        activeJobs.set(slot, Date.now());
         log.info(`[${queueName}] start id=${job.id} attempt=${job.attemptsMade + 1}`);
         try {
             const result = await handler(job, log);
+            lastCompletedAt = Date.now();
             log.info(`[${queueName}] done id=${job.id}`);
             return result;
         }
         catch (err) {
+            lastFailedAt = Date.now();
             log.warn(`[${queueName}] fail id=${job.id} attempt=${job.attemptsMade + 1}: ${err.message}`);
             throw err;
+        }
+        finally {
+            activeJobs.delete(slot);
         }
     }, workerOpts);
     worker.on("error", (err) => {

@@ -44,7 +44,7 @@ const STATE_TTL_SEC = 60 * 60;
 const DEFAULT_OFFER_SEC = 120;
 
 async function withForceLock<T>(orderCoreId: number, ttlMs: number, fn: () => Promise<T>): Promise<T> {
-  const run = await withLockOutcome(`force_assignment:${orderCoreId}`, ttlMs, fn);
+  const run = await withLockOutcome(`force_assignment:${orderCoreId}`, ttlMs, fn, { fallback: "skip" });
   if (run.ran) return run.value;
   if (run.outcome === "unavailable") {
     // Force-assignment state lives in Redis: without it the flow cannot be tracked.

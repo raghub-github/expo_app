@@ -6,7 +6,12 @@
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 
-// This test must never reach a real Redis: the lock key is the production one.
+// Never a shared Redis: unit tests run without one; the concurrency test runs
+// only against REDIS_INTEGRATION_URL (a local server) under a unique key prefix.
+const INTEGRATION_URL = (process.env.REDIS_INTEGRATION_URL ?? "").trim();
+if (INTEGRATION_URL && !/^redis:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/\d+)?$/.test(INTEGRATION_URL)) {
+  throw new Error("REDIS_INTEGRATION_URL must be a local Redis");
+}
 delete process.env.REDIS_URL;
 if (!process.env.DATABASE_URL) process.env.DATABASE_URL = "postgres://user:password@localhost:5432/testdb";
 
@@ -61,7 +66,10 @@ test("sweeps run sequentially in order; a failing sweep is logged and the rest s
   assert.match(String((errors[0]!.err as Error).message), /b failed/);
 });
 
-test("two concurrent triggers (legacy tick + worker route): exactly one sweep runs", async () => {
+test("two concurrent triggers (legacy tick + worker route): exactly one sweep runs (real Redis)", { skip: INTEGRATION_URL ? false : "REDIS_INTEGRATION_URL not set" }, async () => {
+  process.env.REDIS_URL = INTEGRATION_URL;
+  process.env.REDIS_KEY_PREFIX = `it-reconcile-${process.pid}-${Date.now()}`;
+  process.env.REDIS_OPTIONAL = "false";
   let runs = 0;
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
@@ -85,6 +93,19 @@ test("two concurrent triggers (legacy tick + worker route): exactly one sweep ru
   const third = await runAllPaymentReconcilersLocked(log, 60, sweeps);
   assert.equal(third.ran, true);
   assert.equal(runs, 2);
+  const { closeRedis } = await import("@gatimitra/redis");
+  await closeRedis();
+  delete process.env.REDIS_KEY_PREFIX;
+});
+
+test("development without Redis (optional mode): the money sweep is skipped too, never run locally", async () => {
+  process.env.NODE_ENV = "development";
+  let runs = 0;
+  const { log } = makeLog();
+  const r = await runAllPaymentReconcilersLocked(log, 60, [["x", async () => { runs++; }]]);
+  assert.equal(r.ran, false);
+  assert.equal(r.ran === false && r.outcome, "unavailable");
+  assert.equal(runs, 0);
 });
 
 test("production without Redis: the sweep is skipped, never run without the lock", async () => {

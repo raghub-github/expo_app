@@ -77,6 +77,44 @@ export async function scheduleRepeating<K extends QueueName>(
   });
 }
 
+/**
+ * Keep a repeatable job registered: register now, then re-assert it every
+ * `reassertMs` (default 5 min) until the returned stop() is called.
+ *
+ * Why: a one-shot registration at boot is lost when (a) Redis was unreachable
+ * at that moment (the error was only logged), or (b) Redis restarts or fails
+ * over without persistence — the schedule disappears until the worker
+ * restarts. Re-adding the same name + repeat options is idempotent in BullMQ
+ * (one schedule, one pending run), so re-asserting costs one call per period.
+ */
+export function keepRepeatingScheduled<K extends QueueName>(
+  topic: K,
+  payload: JobShape[K],
+  repeat: { every?: number; pattern?: string },
+  opts: {
+    reassertMs?: number;
+    jobOpts?: Omit<JobsOptions, "repeat" | "jobId">;
+    log?: { warn: (...args: unknown[]) => void };
+  } = {},
+): () => void {
+  const every = Math.max(50, opts.reassertMs ?? 5 * 60_000);
+  let lastOk = true;
+  const assertOnce = async () => {
+    try {
+      await scheduleRepeating(topic, payload, repeat, opts.jobOpts);
+      lastOk = true;
+    } catch (err) {
+      // Log on the first failure of a streak only; keep retrying every period.
+      if (lastOk) opts.log?.warn(`[queue] schedule ${topic} not registered yet:`, (err as Error).message);
+      lastOk = false;
+    }
+  };
+  void assertOnce();
+  const timer = setInterval(() => void assertOnce(), every);
+  if (timer.unref) timer.unref();
+  return () => clearInterval(timer);
+}
+
 /** Useful for graceful-shutdown handlers. */
 export async function closeAllQueues(): Promise<void> {
   const closes = Array.from(queueCache.values()).map((q) => q.close().catch(() => undefined));

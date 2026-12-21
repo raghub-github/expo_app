@@ -4,7 +4,7 @@
  */
 import "dotenv/config";
 import postgres from "postgres";
-import { scheduleRepeating, QUEUE_NAMES, attachLifecycleHandlers, runWorker } from "@gatimitra/queue";
+import { keepRepeatingScheduled, QUEUE_NAMES, attachLifecycleHandlers, runWorker } from "@gatimitra/queue";
 
 const log = {
   info: (...args: unknown[]) => console.log("[fin-rule]", ...args),
@@ -103,11 +103,15 @@ runWorker(
   { concurrency: 1, log },
 );
 
-await scheduleRepeating(
+// Registered now and re-asserted every 5 min: a registration that failed at
+// boot (Redis down) or a schedule wiped by a Redis restart without persistence
+// comes back by itself. Re-adding the same schedule is idempotent in BullMQ.
+const stopSchedule = keepRepeatingScheduled(
   QUEUE_NAMES.FINANCIAL_RULE_APPROVAL_NOTIFY,
   { scheduled: true },
   { every: APPROVAL_NOTIFY_EVERY_SEC * 1000 },
-).catch((err) => log.warn("scheduleRepeating failed:", (err as Error).message));
+  { log },
+);
 
 log.info(
   { backend: BACKEND_BASE, pollMs: POLL_INTERVAL_MS, approvalSec: APPROVAL_NOTIFY_EVERY_SEC },
@@ -117,3 +121,4 @@ log.info(
 void pollLoop();
 
 await attachLifecycleHandlers(log);
+stopSchedule();

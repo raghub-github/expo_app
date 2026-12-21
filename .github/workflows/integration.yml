@@ -1,0 +1,111 @@
+name: integration
+
+# Real-infrastructure tests on throwaway CI service containers:
+#   - Redis 8 (same image digest as the local dev compose) for @gatimitra/redis,
+#     @gatimitra/queue (BullMQ) and the backend's Redis-backed money paths;
+#   - disposable Redis containers started by the failure suites themselves
+#     (stall, refusal, restart, eviction, OOM), removed afterwards.
+#
+# Safety: no repository secrets are used, nothing is deployed, and every test
+# harness refuses a non-local Redis/Postgres URL. The repo is public, so this
+# workflow never prints environment variables.
+on:
+  pull_request:
+    paths:
+      - "packages/redis/**"
+      - "packages/queue/**"
+      - "backend/src/lib/payment/**"
+      - "backend/src/modules/commission/**"
+      - "backend/src/modules/menu/**"
+      - "backend/src/modules/eta/**"
+      - "backend/src/modules/prevent-services/**"
+      - "backend/src/lib/env-isolation*.ts"
+      - "backend/drizzle/**"
+      - ".github/workflows/integration.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/redis/**"
+      - "packages/queue/**"
+      - "backend/src/lib/payment/**"
+      - "backend/src/modules/commission/**"
+      - "backend/src/modules/menu/**"
+      - ".github/workflows/integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  redis:
+    name: redis + bullmq (real Redis 8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      redis:
+        image: redis@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2 # redis:8-alpine, 8.12.2
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      REDIS_INTEGRATION_URL: redis://127.0.0.1:6379/9
+      REDIS_IT_DOCKER: docker
+      REDIS_IT_IMAGE: redis@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Build shared packages
+        run: |
+          mkdir -p test-results
+          npm run build --workspace=@gatimitra/redis
+          npm run build --workspace=@gatimitra/queue
+      - name: Pre-pull the disposable Redis image
+        run: docker pull "$REDIS_IT_IMAGE" > /dev/null
+      - name: Unit tests (redis, queue)
+        run: |
+          (cd packages/redis && node --import tsx --test src/*.test.ts)
+          (cd packages/queue && node --import tsx --test src/*.test.ts)
+      - name: "@gatimitra/redis — real Redis (single + multi-process, failure modes)"
+        working-directory: packages/redis
+        run: >-
+          node --import tsx --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../../test-results/redis.xml
+          integration/*.itest.ts
+      - name: "@gatimitra/queue — BullMQ on real Redis"
+        working-directory: packages/queue
+        run: >-
+          node --import tsx --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../../test-results/queue.xml
+          integration/*.itest.ts
+      - name: Backend — Redis-backed money paths
+        working-directory: backend
+        run: >-
+          node --import tsx/esm --experimental-test-module-mocks --test
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../test-results/backend-redis.xml
+          src/lib/payment/reconcile-all.test.ts
+      - name: Diagnostics on failure (container states only)
+        if: failure()
+        run: docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}'
+      - name: Remove disposable containers
+        if: always()
+        run: docker ps -aq --filter "name=gm-redis-it-" | xargs -r docker rm -f
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-results
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14

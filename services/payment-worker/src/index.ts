@@ -16,7 +16,7 @@ import {
   QUEUE_NAMES,
   attachLifecycleHandlers,
   runWorker,
-  scheduleRepeating,
+  keepRepeatingScheduled,
   type PaymentReconcileJob,
   type PaymentWebhookRetryJob,
 } from "@gatimitra/queue";
@@ -105,13 +105,18 @@ runWorker<typeof QUEUE_NAMES.PAYMENT_WEBHOOK_RETRY>(
 );
 
 /* ─── Bootstrap the scheduled reconcile tick ─── */
-await scheduleRepeating(
+// Registered now and re-asserted every 5 min: a registration that failed at
+// boot (Redis down) or a schedule wiped by a Redis restart without persistence
+// comes back by itself. Re-adding the same schedule is idempotent in BullMQ.
+const stopSchedule = keepRepeatingScheduled(
   QUEUE_NAMES.PAYMENT_RECONCILE,
   { scheduled: true },
   { every: RECONCILE_INTERVAL_SEC * 1000 },
-).catch((err) => log.warn("scheduleRepeating failed:", (err as Error).message));
+  { log },
+);
 
 log.info("payment-worker ready");
 await attachLifecycleHandlers(log);
+stopSchedule();
 log.info("payment-worker stopped");
 process.exit(0);

@@ -15,6 +15,12 @@ export type RunWorkerOptions = {
     log?: Logger;
 };
 export declare function workerHealthFile(): string;
+export declare function workerActivity(now?: number): {
+    active: number;
+    oldestActiveMs: number;
+    lastCompletedAt: number;
+    lastFailedAt: number;
+};
 /**
  * Write one heartbeat. Returns false (and writes nothing) when a connection a
  * worker holds has reached the terminal "end" state: ioredis never reconnects

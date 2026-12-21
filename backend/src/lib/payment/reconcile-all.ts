@@ -67,7 +67,11 @@ export async function runAllPaymentReconcilersLocked(
   intervalSec: number,
   sweeps?: readonly ReconcileSweep[],
 ): Promise<LockRun<void>> {
-  return withLockOutcome(PAYMENT_RECONCILER_LOCK, paymentReconcilerLockTtlMs(intervalSec), () =>
-    runAllPaymentReconcilers(log, sweeps ?? defaultPaymentReconcileSweeps()),
+  // Money work: never run without Redis, even in optional (development) mode.
+  return withLockOutcome(
+    PAYMENT_RECONCILER_LOCK,
+    paymentReconcilerLockTtlMs(intervalSec),
+    () => runAllPaymentReconcilers(log, sweeps ?? defaultPaymentReconcileSweeps()),
+    { fallback: "skip" },
   );
 }

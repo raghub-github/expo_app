@@ -105,10 +105,19 @@ function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> 
   });
 }
 
+/**
+ * One shared "becomes ready" wait per connection: a burst of callers arriving
+ * while the socket is still opening (cold start, reconnect under load) attaches
+ * three listeners once, not three per caller. Each caller still applies its
+ * own deadline.
+ */
+const readyWaits = new WeakMap<RedisInstance, Promise<void>>();
+
 function waitForReady(instance: RedisInstance, ms: number): Promise<void> {
   if (instance.status === "ready") return Promise.resolve();
-  return withTimeout(
-    new Promise<void>((resolve, reject) => {
+  let shared = readyWaits.get(instance);
+  if (!shared) {
+    shared = new Promise<void>((resolve, reject) => {
       const onReady = () => {
         cleanup();
         resolve();
@@ -121,14 +130,16 @@ function waitForReady(instance: RedisInstance, ms: number): Promise<void> {
         instance.off("ready", onReady);
         instance.off("close", onClosed);
         instance.off("end", onClosed);
+        readyWaits.delete(instance);
       };
       instance.on("ready", onReady);
       instance.on("close", onClosed);
       instance.on("end", onClosed);
-    }),
-    ms,
-    "@gatimitra/redis: connect timed out",
-  );
+    });
+    shared.catch(() => undefined);
+    readyWaits.set(instance, shared);
+  }
+  return withTimeout(shared, ms, "@gatimitra/redis: connect timed out");
 }
 
 /**

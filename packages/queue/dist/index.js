@@ -10,6 +10,6 @@
  *   runWorker(QUEUE_NAMES.PUSH_SEND, async (job) => { ... });
  *   await attachLifecycleHandlers();
  */
-export { enqueue, scheduleRepeating, closeAllQueues, QUEUE_NAMES } from "./producer.js";
-export { runWorker, gracefulShutdownAllWorkers, attachLifecycleHandlers, startWorkerHeartbeat, stopWorkerHeartbeat, writeWorkerHeartbeat, workerHealthFile, } from "./worker.js";
+export { enqueue, scheduleRepeating, keepRepeatingScheduled, closeAllQueues, QUEUE_NAMES } from "./producer.js";
+export { runWorker, gracefulShutdownAllWorkers, attachLifecycleHandlers, startWorkerHeartbeat, stopWorkerHeartbeat, writeWorkerHeartbeat, workerHealthFile, workerActivity, } from "./worker.js";
 //# sourceMappingURL=index.js.map

@@ -1350,6 +1350,9 @@ setRedisObserver({
  * down (their correctness relies on the cross-instance lock).
  */
 const LOCAL_FALLBACK = { fallback: "local" } as const;
+// Money and dispatch ticks: never run without Redis, in any mode — even a
+// mis-set REDIS_OPTIONAL=true cannot make every instance run them at once.
+const NO_LOCAL_FALLBACK = { fallback: "skip" } as const;
 
 // Count every HTTP request by route + status. Lightweight, no histograms.
 app.addHook("onResponse", async (req, reply) => {
@@ -1755,7 +1758,7 @@ try {
 
   const orderDispatchWaveIntervalMs = 10_000;
   const runDispatchWaveTickLocked = () =>
-    withLock("tick:order-dispatch-waves", 20_000, () => runOrderDispatchWaveTick(app.log))
+    withLock("tick:order-dispatch-waves", 20_000, () => runOrderDispatchWaveTick(app.log), NO_LOCAL_FALLBACK)
       .then((result) => {
         incrCounter(
           "tick_runs_total",
@@ -1855,7 +1858,7 @@ try {
           "./modules/rider/rider-subscription.service.js"
         );
         return processRiderSubscriptionRenewals();
-      })
+      }, NO_LOCAL_FALLBACK)
         .then((result) => {
           incrCounter(
             "tick_runs_total",
@@ -1884,7 +1887,7 @@ try {
           "./modules/merchant-partner/merchant-subscription-lifecycle.js"
         );
         return runMerchantSubscriptionLifecycleTick();
-      })
+      }, NO_LOCAL_FALLBACK)
         .then((result) => {
           incrCounter(
             "tick_runs_total",
@@ -1940,7 +1943,7 @@ try {
     withLock("tick:referral-reward-queue", 25_000, async () => {
       const { processReferralRewardJobs } = await import("./modules/referral/referral.queue.js");
       return processReferralRewardJobs({ limit: 25 });
-    })
+    }, NO_LOCAL_FALLBACK)
       .then((result) => {
         incrCounter(
           "tick_runs_total",
@@ -1958,7 +1961,7 @@ try {
     withLock("tick:referral-reconcile", 120_000, async () => {
       const { runReferralReconciliation } = await import("./modules/referral/referral.queue.js");
       return runReferralReconciliation();
-    })
+    }, NO_LOCAL_FALLBACK)
       .then((result) => {
         incrCounter(
           "tick_runs_total",

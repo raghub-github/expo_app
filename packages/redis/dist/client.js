@@ -92,27 +92,41 @@ function withTimeout(p, ms, message) {
             clearTimeout(timer);
     });
 }
+/**
+ * One shared "becomes ready" wait per connection: a burst of callers arriving
+ * while the socket is still opening (cold start, reconnect under load) attaches
+ * three listeners once, not three per caller. Each caller still applies its
+ * own deadline.
+ */
+const readyWaits = new WeakMap();
 function waitForReady(instance, ms) {
     if (instance.status === "ready")
         return Promise.resolve();
-    return withTimeout(new Promise((resolve, reject) => {
-        const onReady = () => {
-            cleanup();
-            resolve();
-        };
-        const onClosed = () => {
-            cleanup();
-            reject(new RedisUnavailableError("@gatimitra/redis: connection closed before ready"));
-        };
-        const cleanup = () => {
-            instance.off("ready", onReady);
-            instance.off("close", onClosed);
-            instance.off("end", onClosed);
-        };
-        instance.on("ready", onReady);
-        instance.on("close", onClosed);
-        instance.on("end", onClosed);
-    }), ms, "@gatimitra/redis: connect timed out");
+    let shared = readyWaits.get(instance);
+    if (!shared) {
+        shared = new Promise((resolve, reject) => {
+            const onReady = () => {
+                cleanup();
+                resolve();
+            };
+            const onClosed = () => {
+                cleanup();
+                reject(new RedisUnavailableError("@gatimitra/redis: connection closed before ready"));
+            };
+            const cleanup = () => {
+                instance.off("ready", onReady);
+                instance.off("close", onClosed);
+                instance.off("end", onClosed);
+                readyWaits.delete(instance);
+            };
+            instance.on("ready", onReady);
+            instance.on("close", onClosed);
+            instance.on("end", onClosed);
+        });
+        shared.catch(() => undefined);
+        readyWaits.set(instance, shared);
+    }
+    return withTimeout(shared, ms, "@gatimitra/redis: connect timed out");
 }
 /**
  * ioredis lazyConnect leaves status "wait" until connect(); commands sent
