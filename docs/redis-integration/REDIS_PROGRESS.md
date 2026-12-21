@@ -133,6 +133,7 @@ What changed since the end of Wave 2:
 | 2026-12-21 | `1be8c930`: Wave 8 — rider subscription renewal charged once per period (F-21), subscription wallet postings under the wallet row lock (F-32), migration 0663. |
 | 2026-12-21 | `273fcbec`: Wave 6 — shared route lookups, short-lived straight-line fallback (F-33). |
 | 2026-12-21 | Final report for release preparation (`REDIS_FINAL_REPORT.md`): the 22 deliverables of the brief; customer app suite 435/435 on this branch; Wave 7 verification (client `tripKm`, no Redis per cart change). |
+| 2026-12-21 | `85ee2338`: W4-02 — menu version and ETag follow price inputs (F-29, U-18 resolved in code), customer menu cache tied to its owner (F-34), CI fixture extended; U-23 (offer time zone) and U-24 (second unexplained wallet-test failure) recorded. |
 
 ## Verification of `feat/redis-foundation` (2026-12-20)
 
