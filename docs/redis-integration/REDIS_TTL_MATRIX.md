@@ -19,6 +19,7 @@ every TTL ≥ 60 s (±10 s for 60 s keys). Version-keyed values can live longer 
 | Search results | `search:*` | 15–120 s | 90 s, popular queries only | bounded cardinality | none needed (display) |
 | Nearby store candidates | `stores:cand:*` | 30–120 s | 60 s | matches today's L1 | exact radius + status per request |
 | Discovery route distances | `route:*` | 5–30 min | 10 min (as today), DB tier 30 min | keep current behaviour | fares use backend shortest route |
+| Straight-line fallback route (provider timeout/outage) | in-process only | 60 s | 60 s, never Redis or database (F-33) | re-ask the provider after a minute | a fallback must not price a pair for the full TTL |
 | Live rider location | `rider:{id}:loc` | 15–60 s | 30 s | presence expires if app stops sending | dispatch re-validates in Postgres |
 | Active-order summary | `cust:{id}:active-orders` | 5–30 s | 30 s, rewritten on change | written after commit | poll falls back to Postgres |
 | Tracking snapshot | `order:{id}:track` | — | 15 min after last write | rewritten on every status/location change | `seq` ordering |

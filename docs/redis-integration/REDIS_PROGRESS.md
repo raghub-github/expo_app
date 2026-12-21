@@ -3,7 +3,7 @@
 Status values: **Done**, **Owner** (needs the owner), **Approval** (waiting for approval), **Planned**, **Deferred**
 (starts on a measured trigger), **Decision** (no implementation; recorded choice).
 
-## Current state (2026-12-21, Waves 0–2 tested on real Redis; Waves 3–5 and the Wave 8 subscription-charge fixes implemented and tested locally)
+## Current state (2026-12-21, Waves 0–2 tested on real Redis; Waves 3–6 and the Wave 8 subscription-charge fixes implemented and tested locally)
 
 Code lives on `feat/redis-foundation` (PR #375) and on `feat/redis-wave2` (PR #375 + PR #374 + Waves 0–4).
 **Nothing is deployed. No Redis data, Redis configuration, credentials, production environment variables or
@@ -28,6 +28,8 @@ What changed since the end of Wave 2:
 * **Wave 5 (R3-03, R3-04):** short display caches for category tiles and active customer plans; the featured-offers
   banner and grocery categories need a per-customer / per-location split first (W5-02, W5-03).
 * **`financial-rule-worker`** investigated (§22) and made safe to start; starting it stays an owner decision (U-06, U-08).
+* **Wave 6 (R6-01, F-33):** simultaneous identical route lookups share one provider call; a straight-line fallback
+  is reused for 60 s in-process only (no longer cached for 10–30 min in Redis and the route database cache).
 * **Wave 8 (F-21, F-32):** a rider subscription renewal is charged once per billing period (period reference,
   check under the wallet row lock, migration 0663 as a database backstop), and subscription wallet postings no longer
   overwrite wallet changes that land at the same moment. Amounts and renewal timing are unchanged.
@@ -108,6 +110,7 @@ What changed since the end of Wave 2:
 | F-30 every uncached menu load also called the Supabase REST API for categories | Low | Fixed in code: same query in SQL inside the cached loader | R5-01 |
 | F-31 `financial-rule-worker` would send every unpublished event however old (52 from 2026-08 … 2026-12 → stale refund notices); its `SKIP LOCKED` ran outside a transaction; failing rows could starve newer events | Medium (worker not running) | Fixed in code (`66b7dcee`): 24 h age cutoff, retry cap, health check; backlog decision U-06 | R12-01 |
 | F-32 subscription wallet postings (renewal, wallet purchase, first-accept daily fee, dues payment, Razorpay ledger-only record) read the balance, posted, then overwrote `rider_wallet.total_balance` with a value computed from the earlier read — a credit or debit landing in between was lost, and the same reference could be posted twice | Medium (live path: the daily first-accept fee) | Fixed in code (`1be8c930`): one transaction with the wallet row locked (`FOR UPDATE`), reference check inside the lock — the settlement engine's pattern. Real-PostgreSQL test reproduced the loss on the old code (balance off by ₹23 and ₹57 in two runs; 5 rows for one reference) | W8-04 |
+| F-33 a straight-line fallback route (provider timeout, e.g. the 3.5 s budget on billing) was cached like a provider route — 10 min in memory/Redis and 30 min in the route database cache — so a pair could be priced on straight-line distance for up to 30 min | Low (production: 11 of ≈ 2,537 cached pairs ever, 0 in the last 7 days) | Fixed in code (`273fcbec`): fallback reused 60 s in-process only; fallback rows in the database cache treated as a miss | W6-01 |
 
 ## Log
 
@@ -127,6 +130,7 @@ What changed since the end of Wave 2:
 | 2026-12-21 | `66b7dcee`: `financial-rule-worker` safe-start fixes (investigation §22). |
 | 2026-12-21 | `cefbfec0`: Wave 5 — category tiles and active customer plans display caches. |
 | 2026-12-21 | `1be8c930`: Wave 8 — rider subscription renewal charged once per period (F-21), subscription wallet postings under the wallet row lock (F-32), migration 0663. |
+| 2026-12-21 | `273fcbec`: Wave 6 — shared route lookups, short-lived straight-line fallback (F-33). |
 
 ## Verification of `feat/redis-foundation` (2026-12-20)
 
@@ -208,6 +212,16 @@ PostgreSQL advisory lock, so only one database test file runs at a time; 4 combi
 | Real PostgreSQL tests (`public-config-cache.pg.test.ts`) | 3/3: category tiles cached and invalidated by the backend All-tab writer; active plans cached while the full list reads the database; kill switch |
 | Sabotage | writer invalidation removed (1 failure); cache bypassed (2 failures); restored byte-identical |
 | Full backend suite | 1849/1850 (1 skipped) |
+
+## Verification of Wave 6 — route cache (2026-12-21)
+
+| Check | Result |
+|---|---|
+| Production facts (read-only counts) | route database cache: 2,419 Mapbox, 107 OSRM, 11 straight-line rows ever; 69 Mapbox rows written in the last 7 days, 0 straight-line |
+| `distance.route-cache.test.ts` (stubbed Mapbox, no network) | 2/2: 6 simultaneous identical lookups → 2 provider calls (both driving profiles of one lookup) instead of 12, each caller gets its own object; a fallback is reused within a minute, re-asked after it, while a provider route stays cached |
+| Related suites | distance service 2/2, store quote 8/8, authoritative trip distance 24/24, ride quote route 21/21, parcel placement distance 7/7, ride placement distance 7/7; backend tsc clean |
+| Sabotage | sharing disabled: 1 failure; fallback given the full TTL: 1 failure; restored byte-identical |
+| Not done | moving the route cache onto `getOrLoad` (its database tier and `cached` flag do not fit the helper without changing results); batch / zone lookups (R6-02, R6-03) — no measured need yet |
 
 ## Verification of Wave 8 — rider subscription charges (2026-12-21)
 
