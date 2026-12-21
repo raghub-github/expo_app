@@ -65,6 +65,14 @@ import {
 import { prependBaseMenuItemVariant } from "../../lib/menu-item-base-variant.js";
 import { parseSizePreset } from "../../lib/menu-size-preset.js";
 import { getMenuSnapshotRows } from "./menu-snapshot.cache.js";
+import {
+  customerFlashChangedAtMs,
+  flashOffersForCustomer,
+  getMenuPriceInputs,
+  menuEtag,
+  menuPriceVersionEnabled,
+  settleMenuPriceChangedAtMs,
+} from "./menu-price-inputs.js";
 
 /**
  * Stamps the canonical customer-facing ETA range on a store row using its
@@ -91,11 +99,12 @@ async function applyCanonicalCustomerMenuPrices<
   },
 >(storePk: number, items: T[], customerId?: number | null): Promise<T[]> {
   if (items.length === 0) return items;
-  // One after another on purpose: keeps this path to one database connection at a time
-  // (see DB-01 in docs/customer-app-optimization). Commission is usually a cache hit.
-  const commission = await resolveStoreCommission(storePk);
-  const offers = await loadMerchantOffersForPricing(storePk);
-  const flashOffers = await loadActiveFoodFlashSalesForStore(storePk, customerId);
+  // The same inputs the menu version fingerprints (menu-price-inputs.ts), so a
+  // version that reflects a price change is never served with the old prices.
+  const inputs = await getMenuPriceInputs(storePk);
+  const offers = inputs.offers;
+  const flashOffers = await flashOffersForCustomer(inputs, storePk, customerId);
+  const commission = { percent: inputs.commissionPercent };
   for (const it of items) {
     const netRupees = parseFloat(it.selling_price);
     if (!Number.isFinite(netRupees) || netRupees <= 0) continue;
@@ -1471,13 +1480,22 @@ export async function getMenuByStoreId(
 }
 
 export type MenuVersionInfo = {
-  /** Epoch ms of the latest change to the store's menu OR its store row (ETag, delta sync). */
+  /**
+   * Epoch ms of the latest change to anything the customer menu shows: menu
+   * rows, the store row, price inputs (commission, offers, flash sales — writes
+   * and schedules) and, for a signed-in customer, their flash-sale use here.
+   * Drives the ETag and delta sync.
+   */
   menuVersion: number;
   etag: string;
-  /** Same fingerprint without the store row: keys the shared menu snapshot. */
+  /** Menu rows only (no store row, no prices): keys the shared menu snapshot. */
   catalogVersion: string;
   /** Epoch ms of the latest recorded delete/move (migration 0662); 0 when none or unavailable. */
   menuChangedAtMs: number;
+  /** Epoch ms of the latest change to the store's price inputs (migration 0662); 0 when unavailable. */
+  priceChangedAtMs: number;
+  /** Epoch ms of the customer's latest flash-sale redemption change at the store; 0 for anonymous. */
+  personalChangedAtMs: number;
 };
 
 const STORE_MENU_VERSIONS_RECHECK_MS = 60_000;
@@ -1492,8 +1510,10 @@ function isUndefinedTableError(err: unknown): boolean {
   return e?.code === "42P01" || e?.cause?.code === "42P01";
 }
 
-/** Lightweight menu fingerprint — epoch ms of latest menu/store/category change. */
-export async function getMenuVersion(storeId: string): Promise<MenuVersionInfo | null> {
+let priceVersionErrorLoggedAt = 0;
+
+/** Lightweight menu fingerprint — epoch ms of the latest change to what the customer menu shows. */
+export async function getMenuVersion(storeId: string, customerPk?: number | null): Promise<MenuVersionInfo | null> {
   const store = await getStoreByStoreIdMemo(storeId);
   if (!store) return null;
 
@@ -1512,7 +1532,24 @@ export async function getMenuVersion(storeId: string): Promise<MenuVersionInfo |
             0::bigint
           )`
         : pg`0::bigint`;
-      const [row] = await pg<{ catalog_version: string | null; store_version: string | null; changed_at: string | null }[]>`
+      const priceFingerprint = withChangedAt
+        ? pg`(SELECT fingerprint FROM store_menu_price_versions WHERE store_id = ${storePk})`
+        : pg`NULL::text`;
+      const priceChangedAt = withChangedAt
+        ? pg`COALESCE(
+            (SELECT (EXTRACT(EPOCH FROM changed_at) * 1000)::bigint
+             FROM store_menu_price_versions
+             WHERE store_id = ${storePk}),
+            0::bigint
+          )`
+        : pg`0::bigint`;
+      const [row] = await pg<{
+        catalog_version: string | null;
+        store_version: string | null;
+        changed_at: string | null;
+        price_fingerprint: string | null;
+        price_changed_at: string | null;
+      }[]>`
       SELECT
         GREATEST(
           COALESCE(
@@ -1555,7 +1592,9 @@ export async function getMenuVersion(storeId: string): Promise<MenuVersionInfo |
           ${changedAt}
         )::text AS catalog_version,
         COALESCE((EXTRACT(EPOCH FROM updated_at) * 1000)::bigint, 0::bigint)::text AS store_version,
-        ${changedAt}::text AS changed_at
+        ${changedAt}::text AS changed_at,
+        ${priceFingerprint} AS price_fingerprint,
+        ${priceChangedAt}::text AS price_changed_at
       FROM merchant_stores
       WHERE id = ${storePk}
       LIMIT 1
@@ -1564,22 +1603,56 @@ export async function getMenuVersion(storeId: string): Promise<MenuVersionInfo |
     });
 
   let pgRow: Awaited<ReturnType<typeof read>>;
-  const useChangedAt = Date.now() >= storeMenuVersionsMissingUntil;
+  let useChangedAt = Date.now() >= storeMenuVersionsMissingUntil;
   try {
     pgRow = await read(useChangedAt);
   } catch (err) {
     if (!useChangedAt || !isUndefinedTableError(err)) throw err;
     // Migration 0662 not applied yet: same fingerprint as before it.
     storeMenuVersionsMissingUntil = Date.now() + STORE_MENU_VERSIONS_RECHECK_MS;
+    useChangedAt = false;
     pgRow = await read(false);
   }
 
   const catalogVersion = String(pgRow?.catalog_version ?? "0");
   const storeVersion = Number(pgRow?.store_version ?? 0);
-  const menuVersion = Math.max(Number(catalogVersion) || 0, Number.isFinite(storeVersion) ? storeVersion : 0);
   const menuChangedAtMs = Number(pgRow?.changed_at ?? 0) || 0;
-  const etag = `"gm-menu-${storeId}-${menuVersion}"`;
-  return { menuVersion, etag, catalogVersion, menuChangedAtMs };
+
+  // Price inputs (needs migration 0662's table). A failure keeps the last
+  // recorded change time: the menu itself is still priced from fresh inputs.
+  const priceVersionOn = menuPriceVersionEnabled();
+  let priceChangedAtMs = priceVersionOn ? Number(pgRow?.price_changed_at ?? 0) || 0 : 0;
+  if (useChangedAt && priceVersionOn) {
+    try {
+      const inputs = await getMenuPriceInputs(storePk);
+      priceChangedAtMs = await settleMenuPriceChangedAtMs(storePk, inputs.fingerprint, {
+        fingerprint: pgRow?.price_fingerprint ?? null,
+        changedAtMs: priceChangedAtMs,
+      });
+    } catch (err) {
+      if (Date.now() - priceVersionErrorLoggedAt > 60_000) {
+        priceVersionErrorLoggedAt = Date.now();
+        console.warn("[menu-version] price inputs unavailable:", err instanceof Error ? err.message : String(err));
+      }
+    }
+  }
+  let personalChangedAtMs = 0;
+  if (priceVersionOn && customerPk != null && customerPk > 0) {
+    try {
+      personalChangedAtMs = await customerFlashChangedAtMs(customerPk, storePk);
+    } catch {
+      personalChangedAtMs = 0;
+    }
+  }
+
+  const menuVersion = Math.max(
+    Number(catalogVersion) || 0,
+    Number.isFinite(storeVersion) ? storeVersion : 0,
+    priceChangedAtMs,
+    personalChangedAtMs,
+  );
+  const etag = menuEtag(storeId, menuVersion, customerPk);
+  return { menuVersion, etag, catalogVersion, menuChangedAtMs, priceChangedAtMs, personalChangedAtMs };
 }
 
 export type MenuDeltaRow = MerchantMenuItemRow & { category_name?: string | null };
@@ -1601,10 +1674,10 @@ export async function getMenuDelta(
   sinceVersionMs: number,
   customerId?: number | null
 ): Promise<MenuDeltaResult | null> {
-  const versionInfo = await getMenuVersion(storeId);
+  const versionInfo = await getMenuVersion(storeId, customerId);
   if (!versionInfo) return null;
 
-  const { menuVersion, menuChangedAtMs } = versionInfo;
+  const { menuVersion, menuChangedAtMs, priceChangedAtMs, personalChangedAtMs } = versionInfo;
   if (!Number.isFinite(sinceVersionMs) || sinceVersionMs <= 0) {
     return { menuVersion, requiresFullSync: true };
   }
@@ -1614,6 +1687,11 @@ export async function getMenuDelta(
   // Rows were deleted (or moved away) after the client's copy: they no longer
   // exist, so a delta cannot list them — the client must reload the menu.
   if (menuChangedAtMs > sinceVersionMs) {
+    return { menuVersion, requiresFullSync: true };
+  }
+  // A price input changed (commission, offers, flash sales, or this customer's
+  // flash-sale use): any row's price may differ, so reload the menu.
+  if (priceChangedAtMs > sinceVersionMs || personalChangedAtMs > sinceVersionMs) {
     return { menuVersion, requiresFullSync: true };
   }
 
@@ -1710,9 +1788,7 @@ export async function getMenuDelta(
     activeRows.push(row);
   }
 
-  const commission = await resolveStoreCommission(store.id);
   await applyCanonicalCustomerMenuPrices(store.id, activeRows, customerId);
-  void commission;
 
   return {
     menuVersion,

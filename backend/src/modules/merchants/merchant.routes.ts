@@ -1118,7 +1118,13 @@ export async function merchantRoutes(app: FastifyInstance) {
     },
     async (request, reply) => {
       const { id } = request.params;
-      const version = await getMenuVersion(id);
+      // Signed-in customers get their own version: a flash sale they already
+      // used here no longer shows its price to them.
+      const customerPk =
+        request.auth?.role === "customer"
+          ? await resolveCustomerPkForRequest(request.auth, request)
+          : null;
+      const version = await getMenuVersion(id, customerPk);
       if (!version) return reply.status(404).send({ error: "Store not found" });
       return reply.send({ menuVersion: version.menuVersion, etag: version.etag });
     }
@@ -1288,7 +1294,12 @@ export async function merchantRoutes(app: FastifyInstance) {
       // Reads in this handler run one after another on purpose: they all use the database
       // pool, and this keeps each menu request to one connection at a time (see DB-01 in
       // docs/customer-app-optimization).
-      const versionInfo = q?.trim() ? null : await getMenuVersion(id);
+      // The customer first: the version and ETag are per customer (see getMenuVersion).
+      const customerPk =
+        request.auth?.role === "customer"
+          ? await resolveCustomerPkForRequest(request.auth, request)
+          : null;
+      const versionInfo = q?.trim() ? null : await getMenuVersion(id, customerPk);
       if (versionInfo) {
         const ifNoneMatch = request.headers["if-none-match"];
         if (ifNoneMatch && ifNoneMatch === versionInfo.etag) {
@@ -1296,10 +1307,6 @@ export async function merchantRoutes(app: FastifyInstance) {
         }
       }
 
-      const customerPk =
-        request.auth?.role === "customer"
-          ? await resolveCustomerPkForRequest(request.auth, request)
-          : null;
       // The catalog version was read before the menu rows: the shared snapshot
       // it keys is never older than the version.
       const { store, items } = await getMenuByStoreId(id, q, customerPk, {

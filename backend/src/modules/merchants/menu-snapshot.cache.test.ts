@@ -158,4 +158,30 @@ describe("menu snapshot cache", () => {
     assert.equal(rows.length, 1);
     assert.equal(n, 2);
   });
+
+  test("Redis L2 on but Redis refusing connections: menus still load, without waiting on Redis", async () => {
+    // Nothing listens on port 1. The client's own stall and refusal handling is
+    // covered by packages/redis/integration; this checks the menu path on top.
+    process.env.REDIS_URL = "redis://127.0.0.1:1/0";
+    process.env.REDIS_CACHE_ENABLED = "true";
+    process.env.MENU_SNAPSHOT_REDIS = "true";
+    const { getRedisStats, isRedisCacheEnabled } = await import("@gatimitra/redis");
+    assert.equal(isRedisCacheEnabled(), true, "the L2 path is switched on");
+    const before = getRedisStats();
+    const l = loader([{ id: 1, selling_price: "10.00" }]);
+    const times: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      __resetMenuSnapshotsForTests();
+      const t0 = Date.now();
+      const rows = await getMenuSnapshotRows(9, "1", l.fn);
+      times.push(Date.now() - t0);
+      assert.equal(rows.length, 1);
+    }
+    assert.equal(l.calls(), 5, "every miss loads from the database");
+    const after = getRedisStats();
+    const failed = (k: "error" | "timeout" | "unavailable" | "breaker_open") => after.commands[k] - before.commands[k];
+    const cacheErrors = after.cache.error - before.cache.error;
+    assert.ok(failed("error") + failed("timeout") + failed("unavailable") + failed("breaker_open") + cacheErrors > 0, "Redis was tried and failed (not bypassed)");
+    assert.ok(Math.max(...times) < 2_000, `no call waits long on Redis (${times.join(", ")} ms)`);
+  });
 });

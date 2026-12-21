@@ -37,7 +37,7 @@ describe("menu versioning on real PostgreSQL", { skip }, () => {
   let lockConn: postgres.ReservedSql | null = null;
   let M: typeof import("./merchant.service.js");
   let C: typeof import("./menu-snapshot.cache.js");
-  const ids = { parent: 0, a: 0, b: 0, aPublic: "", bPublic: "", cat: 0, insertedDefault: false };
+  const ids = { parent: 0, a: 0, b: 0, aPublic: "", bPublic: "", cat: 0, insertedDefault: false, flashOffer: 0 };
 
   const changedAt = async (storePk: number) =>
     (await sql`SELECT changed_at FROM store_menu_versions WHERE store_id = ${storePk}`)[0]?.changed_at as Date | undefined;
@@ -93,8 +93,10 @@ describe("menu versioning on real PostgreSQL", { skip }, () => {
       await sql`DELETE FROM merchant_menu_items WHERE store_id = ${s}`.catch(() => undefined);
       await sql`DELETE FROM merchant_menu_categories WHERE store_id = ${s}`.catch(() => undefined);
       await sql`DELETE FROM store_menu_versions WHERE store_id = ${s}`.catch(() => undefined);
+      await sql`DELETE FROM store_menu_price_versions WHERE store_id = ${s}`.catch(() => undefined);
     }
-    await sql`DELETE FROM merchant_parents WHERE id = ${ids.parent}`.catch(() => undefined); // cascades to stores
+    if (ids.flashOffer) await sql`DELETE FROM billing_platform_offers WHERE id = ${ids.flashOffer}`.catch(() => undefined); // cascades to redemptions
+    await sql`DELETE FROM merchant_parents WHERE id = ${ids.parent}`.catch(() => undefined); // cascades to stores, offers, commission rules
     if (ids.insertedDefault) await sql`DELETE FROM store_onboarding_commission_config WHERE id = 1`.catch(() => undefined);
     const { getSql } = await import("../../db/client.js");
     await getSql().end({ timeout: 2 }).catch(() => undefined);
@@ -293,6 +295,158 @@ describe("menu versioning on real PostgreSQL", { skip }, () => {
     const s = await M.getMenuByStoreId(ids.bPublic, "snap", null);
     assert.ok(s.items.some((m) => Number(m.id) === it.id));
     assert.equal(C.menuSnapshotStats().loads, loads, "searches read the database directly");
+  });
+
+  test("price inputs: commission, offers, schedules and flash sales move the version; repeats and counters do not", async () => {
+    const P = await import("./menu-price-inputs.js");
+    const { markupRupeesPaise } = await import("../commission/pricing.js");
+    // Each look starts from the database, as a new instance would (no 2 s memo).
+    const look = async (customerPk?: number | null) => {
+      P.__resetMenuPriceInputsForTests();
+      return (await M.getMenuVersion(ids.aPublic, customerPk))!;
+    };
+    const priceOf = async (itemPk: number) => {
+      P.__resetMenuPriceInputsForTests();
+      const r = await M.getMenuByStoreId(ids.aPublic, undefined, null);
+      return Number(r.items.find((m) => Number(m.id) === itemPk)!.selling_price);
+    };
+    const item = await addItem(ids.a, "price", 100);
+
+    const v0 = await look();
+    assert.ok(v0.priceChangedAtMs > 0, "the first look records the store's price fingerprint");
+    const again = await look();
+    assert.equal(again.priceChangedAtMs, v0.priceChangedAtMs, "same inputs: same time");
+    assert.equal(again.etag, v0.etag, "same inputs: same ETag");
+
+    // Commission override (0661 bumps the commission version; menu reads are authoritative).
+    await sleep(5);
+    await sql`INSERT INTO merchant_store_commission_rules (store_id, service_type, commission_type, commission_value, effective_from, source_kind, is_active, priority)
+      VALUES (${ids.a}, 'FOOD', 'PERCENTAGE', 22, now() - interval '1 minute', 'MANUAL_OVERRIDE', TRUE, 100)`;
+    const v1 = await look();
+    assert.ok(v1.priceChangedAtMs > v0.priceChangedAtMs && v1.menuVersion > v0.menuVersion, "commission change moves the version");
+    assert.notEqual(v1.etag, v0.etag);
+    assert.equal((await M.getMenuDelta(ids.aPublic, v0.menuVersion))!.requiresFullSync, true, "older clients reload in full");
+    assert.equal(await priceOf(item.id), markupRupeesPaise(100, 22), "the menu is priced with the new commission");
+
+    // A scheduled override starts with no write at its start time.
+    await sql`INSERT INTO merchant_store_commission_rules (store_id, service_type, commission_type, commission_value, effective_from, source_kind, is_active, priority)
+      VALUES (${ids.a}, 'FOOD', 'PERCENTAGE', 25, now() + interval '1500 milliseconds', 'MANUAL_OVERRIDE', TRUE, 200)`;
+    const v2 = await look();
+    assert.equal(v2.priceChangedAtMs, v1.priceChangedAtMs, "a future rule changes nothing yet");
+    await sleep(1800);
+    const v3 = await look();
+    assert.ok(v3.priceChangedAtMs > v2.priceChangedAtMs, "the rule's start moves the version");
+    assert.equal(await priceOf(item.id), markupRupeesPaise(100, 25));
+
+    // Store offer: added, counter-only update, edited, expires on its own.
+    await sleep(5);
+    const [o] = await sql`INSERT INTO merchant_offers (offer_id, store_id, offer_title, offer_type, discount_percentage, valid_from, valid_till, is_active, offer_metadata)
+      VALUES (${`${RUN}-boost`}, ${ids.a}, 'MV boost', 'PERCENTAGE', 10, now() - interval '1 minute', now() + interval '1 day', TRUE, ${sql.json({ conditions_mode: "boost" })})
+      RETURNING id`;
+    const v4 = await look();
+    assert.ok(v4.priceChangedAtMs > v3.priceChangedAtMs, "a new offer moves the version");
+    const boosted = await priceOf(item.id);
+    assert.equal(boosted, markupRupeesPaise(90, 25), "10% store boost before commission");
+
+    await sql`UPDATE merchant_offers SET current_uses = current_uses + 5 WHERE id = ${o.id}`;
+    const v5 = await look();
+    assert.equal(v5.priceChangedAtMs, v4.priceChangedAtMs, "usage counters do not move it");
+
+    await sleep(5);
+    await sql`UPDATE merchant_offers SET discount_percentage = 20 WHERE id = ${o.id}`;
+    const v6 = await look();
+    assert.ok(v6.priceChangedAtMs > v5.priceChangedAtMs, "discount edit moves it");
+
+    await sql`UPDATE merchant_offers SET valid_till = now() + interval '1500 milliseconds' WHERE id = ${o.id}`;
+    const v7 = await look();
+    assert.equal(v7.priceChangedAtMs, v6.priceChangedAtMs, "end time edit alone shows the same prices");
+    await sleep(1800);
+    const v8 = await look();
+    assert.ok(v8.priceChangedAtMs > v7.priceChangedAtMs, "the offer's expiry moves the version with no write");
+    assert.equal(await priceOf(item.id), markupRupeesPaise(100, 25));
+
+    // Platform flash sale on this store, then one customer uses it.
+    await sleep(5);
+    const [f] = await sql`INSERT INTO billing_platform_offers (name, coupon_code, offer_kind, service_type, target_scope, merchant_ids, conditions, is_active)
+      VALUES ('MV flash', ${`MVF${RUN.toUpperCase()}`}, 'FLASH_SALE', 'FOOD', 'MERCHANT', ${sql.json([ids.a])},
+        ${sql.json({ flash_sale_items: [{ menu_item_id: String(item.id), flash_price: 40 }], max_flash_quantity: 1 })}, TRUE)
+      RETURNING id`;
+    ids.flashOffer = Number(f.id);
+    const v9 = await look();
+    assert.ok(v9.priceChangedAtMs > v8.priceChangedAtMs, "a flash sale moves the version");
+
+    const buyer = 2_000_000_000 + Math.floor(Math.random() * 1_000_000);
+    const other = buyer + 1;
+    const anonBefore = await look();
+    const buyerBefore = await look(buyer);
+    const otherBefore = await look(other);
+    assert.notEqual(anonBefore.etag, buyerBefore.etag, "signed-in and signed-out ETags differ");
+    assert.notEqual(buyerBefore.etag, otherBefore.etag, "two customers' ETags differ");
+    assert.equal(buyerBefore.menuVersion, anonBefore.menuVersion);
+    await sleep(5);
+    await sql`INSERT INTO flash_sale_redemptions (platform_offer_id, customer_id, store_id, status)
+      VALUES (${f.id}, ${buyer}, ${ids.a}, 'consumed')`;
+    const buyerAfter = await look(buyer);
+    assert.ok(buyerAfter.menuVersion > buyerBefore.menuVersion, "the buyer's own version moves");
+    assert.equal((await M.getMenuDelta(ids.aPublic, buyerBefore.menuVersion, buyer))!.requiresFullSync, true);
+    assert.equal((await look()).menuVersion, anonBefore.menuVersion, "signed-out version unchanged");
+    assert.equal((await look(other)).menuVersion, otherBefore.menuVersion, "other customers unchanged");
+    P.__resetMenuPriceInputsForTests();
+    const forBuyer = await M.getMenuByStoreId(ids.aPublic, undefined, buyer);
+    const forOther = await M.getMenuByStoreId(ids.aPublic, undefined, other);
+    const flashOf = (r: typeof forBuyer) => Number(r.items.find((m) => Number(m.id) === item.id)!.selling_price);
+    assert.equal(flashOf(forOther), 40, "flash price for a customer who has not used it");
+    assert.equal(flashOf(forBuyer), markupRupeesPaise(100, 25), "no flash price after using it");
+    assert.equal(flashOf(forOther), 40, "pricing the buyer's copy did not change the shared inputs");
+  });
+
+  test("price version compare-and-set: concurrent instances agree on one time; changes only move forward", async () => {
+    const P = await import("./menu-price-inputs.js");
+    const P2 = (await import(`./menu-price-inputs.js?instance=${2}`)) as typeof P;
+    await sql`DELETE FROM store_menu_price_versions WHERE store_id = ${ids.b}`;
+    const none = { fingerprint: null, changedAtMs: 0 };
+    const first = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => (i % 2 ? P2 : P).settleMenuPriceChangedAtMs(ids.b, "fp-one", none)),
+    );
+    assert.equal(new Set(first).size, 1, `one change time across instances (${[...new Set(first)].join(",")})`);
+    const rows = await sql`SELECT count(*)::int AS n FROM store_menu_price_versions WHERE store_id = ${ids.b}`;
+    assert.equal(rows[0]!.n, 1);
+
+    const stale = { fingerprint: "fp-older", changedAtMs: 1 };
+    assert.equal(await P.settleMenuPriceChangedAtMs(ids.b, "fp-one", stale), first[0], "a stale reader of the same fingerprint gets the stored time");
+
+    const flips = [];
+    for (const fp of ["fp-two", "fp-one", "fp-two"]) flips.push(await P2.settleMenuPriceChangedAtMs(ids.b, fp, none));
+    assert.ok(flips[0]! > first[0]! && flips[1]! > flips[0]! && flips[2]! > flips[1]!, "every recorded change is later than the last");
+
+    // A clock that steps back cannot make the stored time go back.
+    await sql`UPDATE store_menu_price_versions SET changed_at = now() + interval '1 hour' WHERE store_id = ${ids.b}`;
+    const [ahead] = await sql`SELECT (EXTRACT(EPOCH FROM changed_at) * 1000)::bigint::text AS ms FROM store_menu_price_versions WHERE store_id = ${ids.b}`;
+    const next = await P.settleMenuPriceChangedAtMs(ids.b, "fp-three", none);
+    assert.ok(next > Number(ahead.ms), "still strictly after the stored time");
+  });
+
+  test("MENU_PRICE_VERSION=off: price inputs leave the version, as before; menu prices stay fresh", async () => {
+    const P = await import("./menu-price-inputs.js");
+    process.env.MENU_PRICE_VERSION = "off";
+    try {
+      P.__resetMenuPriceInputsForTests();
+      const v0 = (await M.getMenuVersion(ids.bPublic, 77))!;
+      assert.equal(v0.priceChangedAtMs, 0);
+      assert.equal(v0.personalChangedAtMs, 0);
+      await sql`INSERT INTO merchant_store_commission_rules (store_id, service_type, commission_type, commission_value, effective_from, source_kind, is_active, priority)
+        VALUES (${ids.b}, 'FOOD', 'PERCENTAGE', 30, now() - interval '1 minute', 'MANUAL_OVERRIDE', TRUE, 100)`;
+      P.__resetMenuPriceInputsForTests();
+      const v1 = (await M.getMenuVersion(ids.bPublic, 77))!;
+      assert.equal(v1.menuVersion, v0.menuVersion, "commission change ignored by the version");
+      const { markupRupeesPaise } = await import("../commission/pricing.js");
+      const it = await addItem(ids.b, "switch", 100);
+      const r = await M.getMenuByStoreId(ids.bPublic, undefined, null);
+      assert.equal(Number(r.items.find((m) => Number(m.id) === it.id)!.selling_price), markupRupeesPaise(100, 30), "prices still use the new commission");
+    } finally {
+      delete process.env.MENU_PRICE_VERSION;
+      P.__resetMenuPriceInputsForTests();
+    }
   });
 
   test("without migration 0662's table the version falls back to updated_at only", async () => {

@@ -24,6 +24,11 @@ on:
       - "backend/src/modules/rider/rider-subscription*.ts"
       - "backend/src/modules/commission/**"
       - "backend/src/modules/merchants/menu*.ts"
+      - "backend/src/modules/merchants/merchant.service.ts"
+      - "backend/src/modules/merchants/merchant.routes.ts"
+      - "backend/src/modules/pricing/canonicalItemPricing*.ts"
+      - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
+      - "backend/src/modules/billing/flashSale*.ts"
       - "backend/src/lib/public-config*.ts"
       - "backend/src/lib/cache-version*.ts"
       - "services/financial-rule-worker/src/**"
@@ -43,6 +48,11 @@ on:
       - "backend/src/modules/rider/rider-subscription*.ts"
       - "backend/src/modules/commission/**"
       - "backend/src/modules/merchants/menu*.ts"
+      - "backend/src/modules/merchants/merchant.service.ts"
+      - "backend/src/modules/merchants/merchant.routes.ts"
+      - "backend/src/modules/pricing/canonicalItemPricing*.ts"
+      - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
+      - "backend/src/modules/billing/flashSale*.ts"
       - "backend/src/lib/public-config*.ts"
       - "backend/src/lib/cache-version*.ts"
       - "services/financial-rule-worker/src/**"
@@ -150,6 +160,18 @@ jobs:
           src/lib/public-config-cache.pg.test.ts
           src/modules/commission/commission.versioning.pg.test.ts
           src/modules/merchants/menu.versioning.pg.test.ts
+
+      - name: Menu price unit tests (no database)
+        working-directory: backend
+        run: >-
+          node --import tsx/esm --experimental-test-module-mocks --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../test-results/menu-price-unit.xml
+          src/modules/merchants/menu-price-inputs.test.ts
+          src/modules/merchants/menu-price-inputs.memo.test.ts
+          src/modules/pricing/canonicalItemPricing.test.ts
+          src/modules/billing/flashSale.test.ts
+          src/modules/billing/flashSaleApply.test.ts
 
       - name: Server log on failure (synthetic data only)
         if: failure()

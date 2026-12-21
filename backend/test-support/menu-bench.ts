@@ -1,14 +1,22 @@
 /**
  * Customer menu benchmark: cold (database every time) vs snapshot in memory vs
- * snapshot from Redis L2. Local development database + local Redis only; the
- * store, categories, items and images are synthetic and removed afterwards.
+ * snapshot from Redis L2, each as version check + menu (what a store open
+ * costs). Price inputs (commission, offers, flash sales; menu-price-inputs.ts)
+ * are memoised for 2 s per store per instance: "cold" and "snapshotMemory" show
+ * the steady state, "priceInputsEveryRequest" the first request of each 2 s
+ * window, and "signedIn" adds the per-customer version read. Local development
+ * database + local Redis only; the store, categories, items and images are
+ * synthetic and removed afterwards.
  *
  *   DB_INTEGRATION_URL=postgres://…@127.0.0.1:5433/… \
  *   REDIS_INTEGRATION_URL=redis://127.0.0.1:6380/9 \
  *   node --import tsx/esm test-support/menu-bench.ts [iterations] [items]
  *
  * Statements per request are counted from pg_stat_database.xact_commit
- * (every statement here runs in its own transaction).
+ * (every statement here runs in its own transaction). Since PostgreSQL 15 an
+ * idle backend flushes its counters only every 10 s, so each reading waits
+ * 11 s; with a shorter wait the counts come out low (a 1.2 s wait gave 0.77
+ * statements per request for a path that runs at least one).
  */
 const DB = (process.env.DB_INTEGRATION_URL ?? "").trim();
 const REDIS = (process.env.REDIS_INTEGRATION_URL ?? "").trim();
@@ -45,7 +53,7 @@ const pct = (xs: number[], p: number) => {
 const fmt = (xs: number[]) =>
   `p50 ${pct(xs, 50).toFixed(2)} ms  p95 ${pct(xs, 95).toFixed(2)} ms  p99 ${pct(xs, 99).toFixed(2)} ms`;
 async function commits(): Promise<number> {
-  await new Promise((r) => setTimeout(r, 1200));
+  await new Promise((r) => setTimeout(r, 11_000));
   await admin`SELECT pg_stat_clear_snapshot()`;
   const [r] = await admin`SELECT xact_commit::bigint AS n FROM pg_stat_database WHERE datname = current_database()`;
   return Number(r!.n);
@@ -75,11 +83,15 @@ for (let i = 0; i < ITEMS; i++) {
 
 const M = await import("../src/modules/merchants/merchant.service.js");
 const C = await import("../src/modules/merchants/menu-snapshot.cache.js");
+// Absent before F-29 was fixed: the same bench then measures the older code.
+const P = await import("../src/modules/merchants/menu-price-inputs.js").catch(() => null);
+// Synthetic customer id (no row needed): only the flash-redemption lookup uses it.
+const CUSTOMER = 2_000_000_000 + Math.floor(Math.random() * 1_000_000);
 
-async function request(useSnapshot: boolean): Promise<number> {
+async function request(useSnapshot: boolean, customerPk: number | null = null): Promise<number> {
   const t0 = performance.now();
-  const v = await M.getMenuVersion(publicId);
-  const r = await M.getMenuByStoreId(publicId, undefined, null, {
+  const v = await M.getMenuVersion(publicId, customerPk);
+  const r = await M.getMenuByStoreId(publicId, undefined, customerPk, {
     catalogVersion: useSnapshot ? v!.catalogVersion : null,
   });
   if (r.items.length !== ITEMS) throw new Error(`expected ${ITEMS} items, got ${r.items.length}`);
@@ -108,6 +120,23 @@ try {
     loads: C.menuSnapshotStats().loads,
     snapshotBytes: C.menuSnapshotStats().bytes,
   };
+
+  if (P) {
+    c0 = await commits();
+    const priceEvery: number[] = [];
+    for (let i = 0; i < ITER; i++) {
+      P.__resetMenuPriceInputsForTests();
+      priceEvery.push(await request(true));
+    }
+    c1 = await commits();
+    results.priceInputsEveryRequest = { latency: fmt(priceEvery), statementsPerRequest: ((c1 - c0 - 2) / ITER).toFixed(2) };
+  }
+
+  c0 = await commits();
+  const signedIn: number[] = [];
+  for (let i = 0; i < ITER; i++) signedIn.push(await request(true, CUSTOMER));
+  c1 = await commits();
+  results.signedIn = { latency: fmt(signedIn), statementsPerRequest: ((c1 - c0 - 2) / ITER).toFixed(2) };
 
   if (REDIS) {
     process.env.REDIS_CACHE_ENABLED = "true";
@@ -141,6 +170,7 @@ try {
   await admin`DELETE FROM merchant_menu_items WHERE store_id = ${storePk}`;
   await admin`DELETE FROM merchant_menu_categories WHERE store_id = ${storePk}`;
   await admin`DELETE FROM store_menu_versions WHERE store_id = ${storePk}`;
+  await admin`DELETE FROM store_menu_price_versions WHERE store_id = ${storePk}`.catch(() => undefined);
   await admin`DELETE FROM merchant_parents WHERE id = ${p!.id}`;
   await admin.end({ timeout: 2 });
 }

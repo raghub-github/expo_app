@@ -39,11 +39,11 @@ Authoritative list: `REDIS_TASK_REGISTER.md`. Summary:
   a location-cell key); W10-01 order tracking over Pub/Sub, W11-01 ride/parcel operational state (deferred until load
   justifies them); W12-01 per-route classification (static review done); W13-01 customer app render work (needs
   devices, U-13); W14-01 query plans.
-* **Blocked:** W1-04/05/07 (TLS, ACL, database split, rotation — plan and cut-over), W4-02 (U-18), W9-02 (U-11),
+* **Blocked:** W1-04/05/07 (TLS, ACL, database split, rotation — plan and cut-over), W9-02 (U-11),
   W16-03 (load, financial end-to-end, device — U-13, U-14).
 * **Blocked on a decision or infrastructure:** U-01 plan, U-02 credential rotation, U-06/U-08 outbox backlog and
-  worker start, U-11 web OTP limiter design, U-13 devices, U-14 staging, U-15 product questions, U-18 menu ETag price
-  inputs, U-19 CI database fixture (`REDIS_UNRESOLVED_ISSUES.md`).
+  worker start, U-11 web OTP limiter design, U-13 devices, U-14 staging, U-15 product questions, U-23 offer time zone
+  (`REDIS_UNRESOLVED_ISSUES.md`). U-18 (menu prices) and U-19 (PostgreSQL in CI) are resolved in code.
 
 ## 3. Every modified module (vs `main`)
 
@@ -230,9 +230,9 @@ migration has a rollback script and the code falls back to the previous behaviou
 | Risk | Mitigation / status |
 |---|---|
 | Production Redis is a free plan without persistence; a restart loses delayed BullMQ jobs (F-26) | schedules re-register automatically; delayed jobs need a persistent plan (U-01) |
-| Real-PostgreSQL tests do not run in CI (U-19) | run locally before each release |
+| Real-PostgreSQL tests in CI depend on a schema subset that must be regenerated when production changes (U-19) | `pending-migrations.txt` lists what CI applies on top; regenerate `schema.sql` after each production migration |
 | No staging, no device tests (U-13, U-14) | apps unchanged; staging needed before L2 / load claims |
-| Menu 304s can show an old price after a commission or offer change (F-29, U-18) | display only; checkout re-prices |
+| Menu price version adds price-input reads to the version check (W4-02) | memoised 2 s per store per instance; `MENU_PRICE_VERSION=off` restores the previous version |
 | Subscription postings now wait for the wallet row lock (8 s lock timeout) | postings are millisecond-scale; a timeout fails the posting and its caller retries |
 | One unexplained wallet-test failure in 21 runs (no error captured) | test now reports the underlying error; not reproduced |
 | 52 old outbox events would send stale refund notices if handled carelessly (U-06) | worker ignores events older than 24 h; decision pending |
@@ -247,5 +247,5 @@ migration has a rollback script and the code falls back to the previous behaviou
 5. Choose the Redis plan and database layout (U-01), then approve the credential cut-over (U-02, D7) — includes any
    purchase.
 6. Enable Redis L2 caching (`REDIS_CACHE_ENABLED=true`, D6) — only after step 5 or proven headroom.
-7. Product decisions: U-11 (web OTP limiter), U-15 (customer-app questions), U-18 (menu ETag and prices), U-19 (CI
-   database fixture), staging (U-14), devices (U-13).
+7. Product decisions: U-11 (web OTP limiter), U-15 (customer-app questions), U-23 (offer time zone), the published CI
+   schema subset (U-19), staging (U-14), devices (U-13).

@@ -20,6 +20,7 @@ import { clearCachedStoreBookmarks } from "@/lib/storeBookmarkCache";
 import { clearWalletBalanceCache } from "@/lib/walletBalanceCache";
 import { clearCachedAddresses } from "@/lib/addressesCache";
 import { clearCachedMyOrders } from "@/lib/myOrdersCache";
+import { clearCachedMerchantMenus } from "@/lib/merchantMenuCache";
 import { clearActivePersonRideIds } from "@/lib/active-person-ride-persist";
 import { clearDismissedNotificationIds } from "@/lib/dismissedNotifications";
 import { resetActiveLocationReconcileGate } from "@/lib/activeLocationReconcileGate";
@@ -93,6 +94,8 @@ async function clearPersistedCustomerCaches(): Promise<void> {
     clearCachedProfile(),
     clearWalletBalanceCache(),
     clearDismissedNotificationIds(),
+    // Signed-in menus carry the customer's own prices (used flash sales) and ratings.
+    clearCachedMerchantMenus(),
     removeSecureItem(STORAGE_KEYS.CART),
     removeSecureItem(STORAGE_KEYS.RECENTLY_REMOVED),
     removeSecureItem(STORAGE_KEYS.SHOP_CART),

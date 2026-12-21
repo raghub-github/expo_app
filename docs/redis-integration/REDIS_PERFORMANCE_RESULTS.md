@@ -91,6 +91,36 @@ the backend test suite was running showed several times higher "off" latencies a
 "On" is an in-process hit (one load per 30 s / 60 s per instance). Production numbers depend on the real plan count
 and the VPS → database round trip and must be measured after deployment.
 
+## 3d. Customer menu prices in the version (W4-02), local benchmark, before and after
+
+Same harness, same machine, same session (2026-12-21), run once on `b1d19aa8` (before) and once with W4-02 (after);
+129 items, 300 sequential requests per mode, each = version check + menu. **The host disk was saturated during both
+runs** (480–630 % disk time, queue length 9–13), so latencies are noisy and higher than in §3b; the statement counts
+do not depend on the machine.
+
+Correction to §3b: the harness read `pg_stat_database` 1.2 s after each mode, but since PostgreSQL 15 an idle
+backend flushes its counters only every 10 s, so counts came out low (a path that runs at least one statement showed
+0.77). It now waits 11 s. The §3b counts (5.12 / 2.89) are close to the corrected "before" counts below (5.06 / 3.05).
+
+| Mode | Before p50 / p95 / p99 | Statements | After p50 / p95 / p99 | Statements |
+|---|---|---|---|---|
+| Cold — menu rows from the database every request | 61.07 / 113.85 / 203.28 ms | 5.06 | 48.58 / 80.29 / 168.28 ms | 3.13 |
+| Snapshot in process memory | 24.43 / 41.49 / 82.59 ms | 3.05 | 10.76 / 29.95 / 68.31 ms | 1.05 |
+| Signed-in customer, snapshot in memory | 27.28 / 45.64 / 76.16 ms | 3.04 | 16.51 / 27.85 / 56.85 ms | 2.07 |
+| Price inputs reloaded on every request (the first request of each 2 s window per store per instance) | — | — | 25.61 / 57.52 / 183.45 ms | 4.04 |
+| Snapshot from Redis L2 (memory copy cleared before each request) | 24.83 / 39.90 / 65.15 ms | — | 15.04 / 20.69 / 34.13 ms | — |
+
+Where the statements went: before, every menu request read offers and flash sales (2) besides the version query
+(1); commission came from the display cache. After, those reads are shared by the version check and the pricing and
+memoised for 2 s per store, so a steady-state request runs only the version query; the first request of a window runs
+4 (version, commission version check — menu prices now use the authoritative commission — offers, flash sales). A
+signed-in customer adds one indexed read of their flash-sale redemptions at the store (2.07). No flash sales were
+active in the benchmark store; with one active, a signed-in request also runs the existing "already used" lookup.
+
+An earlier "after" run on the same day gave Redis L2 p50 44.01 ms and one Redis command timeout, the next 15.04 ms:
+Redis L2 latency on this host is not stable enough to compare. No production improvement is claimed; production
+must be measured after deployment.
+
 ## 4. To be measured after deployment (requires approval to deploy)
 
 * `redis_commands_total` and `redis_cache_requests_total{result}` from `/metrics` for 24 h before/after.

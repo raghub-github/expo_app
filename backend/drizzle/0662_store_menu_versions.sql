@@ -11,6 +11,8 @@
 -- This migration:
 --   • sets updated_at = now() on UPDATE of items, categories and images when
 --     the row really changed and the writer did not set updated_at itself;
+--   • creates store_menu_price_versions, where the backend records when a
+--     store's price inputs (commission, offers, flash sales) last changed;
 --   • records a per-store "changed_at" in store_menu_versions whenever rows
 --     are deleted, or moved to another store / item. The backend folds it into
 --     the menu version, and a client whose version predates it gets a full
@@ -45,6 +47,29 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
     EXECUTE 'REVOKE ALL ON TABLE public.store_menu_versions FROM authenticated';
+  END IF;
+END $$;
+
+-- Customer prices also depend on commission, item offers and flash sales,
+-- several of which start and end on a schedule. The backend fingerprints
+-- exactly what the menu pricer reads and records here when that fingerprint
+-- last changed (compare-and-set, so all instances agree on one time). Written
+-- only by the backend; no trigger.
+CREATE TABLE IF NOT EXISTS public.store_menu_price_versions (
+  store_id     bigint      PRIMARY KEY,
+  fingerprint  text        NOT NULL,
+  changed_at   timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+
+ALTER TABLE public.store_menu_price_versions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.store_menu_price_versions FROM PUBLIC;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    EXECUTE 'REVOKE ALL ON TABLE public.store_menu_price_versions FROM anon';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    EXECUTE 'REVOKE ALL ON TABLE public.store_menu_price_versions FROM authenticated';
   END IF;
 END $$;
 

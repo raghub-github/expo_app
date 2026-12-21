@@ -27,6 +27,7 @@ DROP FUNCTION IF EXISTS public.gm_menu_rows_deleted();
 DROP FUNCTION IF EXISTS public.gm_menu_touch_updated_at();
 DROP FUNCTION IF EXISTS public.gm_store_menu_changed(bigint[]);
 DROP TABLE IF EXISTS public.store_menu_versions;
+DROP TABLE IF EXISTS public.store_menu_price_versions;
 
 -- Session settings back to defaults (a pooled server connection must not keep them).
 RESET lock_timeout;
