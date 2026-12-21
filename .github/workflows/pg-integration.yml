@@ -30,6 +30,8 @@ on:
       - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
       - "backend/src/modules/billing/flashSale*.ts"
       - "backend/src/lib/business-time*.ts"
+      - "backend/src/modules/outbox/**"
+      - "backend/scripts/ops/outbox-*.sql"
       - "backend/src/lib/dynamic-pricing*.ts"
       - "backend/src/modules/billing/merchantOffer*.ts"
       - "backend/src/modules/billing/discountEligibility*.ts"
@@ -68,6 +70,8 @@ on:
       - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
       - "backend/src/modules/billing/flashSale*.ts"
       - "backend/src/lib/business-time*.ts"
+      - "backend/src/modules/outbox/**"
+      - "backend/scripts/ops/outbox-*.sql"
       - "backend/src/lib/dynamic-pricing*.ts"
       - "backend/src/modules/billing/merchantOffer*.ts"
       - "backend/src/modules/billing/discountEligibility*.ts"
@@ -203,6 +207,15 @@ jobs:
           src/lib/public-config-cache.pg.test.ts
           src/modules/commission/commission.versioning.pg.test.ts
           src/modules/merchants/menu.versioning.pg.test.ts
+          src/modules/outbox/outbox-disposition.pg.test.ts
+
+      - name: Financial-rule worker outbox after the pending migrations
+        working-directory: services/financial-rule-worker
+        run: >-
+          node --import tsx --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../../test-results/pg-outbox-after-migrations.xml
+          src/outbox.pg.test.ts
 
       # Recurring schedules are read in store local time (Asia/Kolkata), so the same
       # tests run under three server zones and must give the same answers.
