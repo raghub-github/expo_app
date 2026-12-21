@@ -5,6 +5,7 @@
 import "dotenv/config";
 import postgres from "postgres";
 import { keepRepeatingScheduled, QUEUE_NAMES, attachLifecycleHandlers, runWorker } from "@gatimitra/queue";
+import { outboxOptionsFromEnv, processOutboxBatch, type OutboxRow } from "./outbox.js";
 
 const log = {
   info: (...args: unknown[]) => console.log("[fin-rule]", ...args),
@@ -16,7 +17,6 @@ const DATABASE_URL = process.env.DATABASE_URL;
 const BACKEND_BASE = process.env.BACKEND_INTERNAL_URL ?? "http://backend:3000";
 const INTERNAL_TOKEN = process.env.INTERNAL_API_TOKEN ?? "";
 const POLL_INTERVAL_MS = Number(process.env.FIN_RULE_POLL_INTERVAL_MS ?? 3000);
-const BATCH_SIZE = Number(process.env.FIN_RULE_BATCH_SIZE ?? 25);
 const APPROVAL_NOTIFY_EVERY_SEC = Number(process.env.FIN_RULE_APPROVAL_NOTIFY_SEC ?? 300);
 
 if (!DATABASE_URL) {
@@ -43,38 +43,14 @@ async function postInternal(path: string, body: unknown): Promise<boolean> {
   return true;
 }
 
-async function processOutboxBatch(): Promise<number> {
-  const rows = await sql<
-    Array<{ id: number; topic: string; payload: Record<string, unknown> }>
-  >`
-    SELECT id, topic, payload
-    FROM event_outbox
-    WHERE published_at IS NULL
-      AND topic LIKE 'financial_rule.%'
-    ORDER BY created_at ASC
-    LIMIT ${BATCH_SIZE}
-    FOR UPDATE SKIP LOCKED
-  `;
+const outboxOptions = outboxOptionsFromEnv();
 
-  let processed = 0;
-  for (const row of rows) {
-    const ok = await postInternal("/v1/internal/financial-rules/process-event", {
-      topic: row.topic,
-      payload: row.payload,
-      outboxId: row.id,
-    });
-    if (ok) {
-      await sql`UPDATE event_outbox SET published_at = NOW() WHERE id = ${row.id}`;
-      processed++;
-    } else {
-      await sql`
-        UPDATE event_outbox
-        SET attempts = attempts + 1, last_error = 'financial-rule-worker process failed'
-        WHERE id = ${row.id}
-      `;
-    }
-  }
-  return processed;
+async function deliver(row: OutboxRow): Promise<boolean> {
+  return postInternal("/v1/internal/financial-rules/process-event", {
+    topic: row.topic,
+    payload: row.payload,
+    outboxId: row.id,
+  });
 }
 
 let stopping = false;
@@ -82,8 +58,8 @@ let stopping = false;
 async function pollLoop() {
   while (!stopping) {
     try {
-      const n = await processOutboxBatch();
-      if (n > 0) log.info({ processed: n }, "outbox batch processed");
+      const r = await processOutboxBatch(sql, deliver, outboxOptions);
+      if (r.processed > 0 || r.failed > 0) log.info(r, "outbox batch processed");
     } catch (err) {
       log.error({ err: (err as Error).message }, "poll error");
     }
@@ -114,7 +90,13 @@ const stopSchedule = keepRepeatingScheduled(
 );
 
 log.info(
-  { backend: BACKEND_BASE, pollMs: POLL_INTERVAL_MS, approvalSec: APPROVAL_NOTIFY_EVERY_SEC },
+  {
+    backend: BACKEND_BASE,
+    pollMs: POLL_INTERVAL_MS,
+    approvalSec: APPROVAL_NOTIFY_EVERY_SEC,
+    maxEventAgeHours: outboxOptions.maxAgeMs / 3_600_000,
+    maxAttempts: outboxOptions.maxAttempts,
+  },
   "financial-rule-worker ready",
 );
 
