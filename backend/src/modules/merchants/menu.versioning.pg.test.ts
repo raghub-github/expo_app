@@ -122,6 +122,23 @@ describe("menu versioning on real PostgreSQL", { skip }, () => {
     assert.equal((r3.updated_at as Date).toISOString(), "2030-01-01T00:00:00.000Z", "writer-set value kept");
     await sql`UPDATE merchant_menu_items SET updated_at = now() WHERE id = ${it.id}`;
 
+    // The change check compares whole rows: NULL vs '' and jsonb / array edits count as changes;
+    // re-writing an equal jsonb value (different key order) does not.
+    const touchedBy = async (label: string, change: () => Promise<unknown>, expectMove: boolean) => {
+      const [before] = await sql`SELECT updated_at FROM merchant_menu_items WHERE id = ${it.id}`;
+      await sleep(5);
+      await change();
+      const [afterRow] = await sql`SELECT updated_at FROM merchant_menu_items WHERE id = ${it.id}`;
+      const moved = (afterRow.updated_at as Date).getTime() !== (before.updated_at as Date).getTime();
+      assert.equal(moved, expectMove, label);
+    };
+    await touchedBy("NULL -> '' description", () => sql`UPDATE merchant_menu_items SET item_description = '' WHERE id = ${it.id}`, true);
+    await touchedBy("'' -> NULL description", () => sql`UPDATE merchant_menu_items SET item_description = NULL WHERE id = ${it.id}`, true);
+    await touchedBy("jsonb edit", () => sql`UPDATE merchant_menu_items SET item_metadata = '{"a":1,"b":2}'::jsonb WHERE id = ${it.id}`, true);
+    await touchedBy("equal jsonb, other key order", () => sql`UPDATE merchant_menu_items SET item_metadata = '{"b":2,"a":1}'::jsonb WHERE id = ${it.id}`, false);
+    await touchedBy("array edit", () => sql`UPDATE merchant_menu_items SET allergens = ARRAY['nuts'] WHERE id = ${it.id}`, true);
+    await touchedBy("same array", () => sql`UPDATE merchant_menu_items SET allergens = ARRAY['nuts'] WHERE id = ${it.id}`, false);
+
     const [c0] = await sql`SELECT updated_at FROM merchant_menu_categories WHERE id = ${ids.cat}`;
     await sleep(5);
     await sql`UPDATE merchant_menu_categories SET category_name = 'MV mains 2' WHERE id = ${ids.cat}`;
