@@ -22,7 +22,8 @@
  *
  * REDIS_URL semantics:
  *   redis://[:password@]host[:port][/db]
- *   rediss://...                         TLS
+ *   rediss://...                         TLS, certificate and host name always verified;
+ *                                        CA bundle / servername / TLS-required settings in tls.ts
  *
  * Missing env: getters throw on first call, never at import time. Helpers in
  * cache.ts / lock.ts / pubsub.ts / ratelimit.ts degrade instead of throwing.
@@ -35,6 +36,7 @@ import type { Redis as RedisInstance, RedisOptions } from "ioredis";
 import { breakerAllows, breakerState, isReplyError, onBreakerOpen, recordFailure, recordSuccess, RedisUnavailableError } from "./breaker.js";
 import { commandTimeoutMs, connectTimeoutMs, keepAliveMs } from "./config.js";
 import { getRedisStats, reportCommand } from "./metrics.js";
+import { redisTlsOptions } from "./tls.js";
 
 const RedisCtor = (IORedisNs as unknown as {
   default: new (url: string, options?: RedisOptions) => RedisInstance;
@@ -282,7 +284,7 @@ function create(role: Role): RedisInstance {
   if (_redisMarkedUnavailable && !shouldAttemptConnect()) {
     throw new RedisUnavailableError(`@gatimitra/redis: Redis ${role} unavailable (optional mode backoff).`);
   }
-  const instance = new RedisCtor(url, buildOptions(role));
+  const instance = new RedisCtor(url, { ...buildOptions(role), ...redisTlsOptions(url) });
   attachErrorHandler(instance, role);
   return instance;
 }

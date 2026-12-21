@@ -7,6 +7,7 @@
  *
  *   import { withLock } from "@gatimitra/redis/lock";
  */
+export { redisTlsOptions, parsePemCertificates, RedisTlsConfigError, type RedisTlsSettings } from "./tls.js";
 export {
   getRedis,
   getRedisSubscriber,
