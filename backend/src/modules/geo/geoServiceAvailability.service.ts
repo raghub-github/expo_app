@@ -1,5 +1,5 @@
 import { getSql } from "../../db/client.js";
-import { resolveGeoLocation } from "../billing/geoLocationResolver.js";
+import { resolveGeoRefs } from "../billing/geoLocationResolver.js";
 import type { DropGeoRefByLevel } from "../billing/types.js";
 import {
   pickMostSpecificGeoAnchor,
@@ -201,7 +201,7 @@ export async function resolveGeoServiceAvailability(args: {
   lat?: number | null;
   lng?: number | null;
 }): Promise<GeoServiceAvailability> {
-  const geo = await resolveGeoLocation({
+  const geo = await resolveGeoRefs({
     livePincode: args.pincode,
     liveState: args.state,
     latitude: args.lat,

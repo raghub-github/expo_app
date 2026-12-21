@@ -121,6 +121,36 @@ An earlier "after" run on the same day gave Redis L2 p50 44.01 ms and one Redis 
 Redis L2 latency on this host is not stable enough to compare. No production improvement is claimed; production
 must be measured after deployment.
 
+## 3e. Customer geo lookup (Batch B ranks 1, 2 and 4), local benchmark
+
+`backend/test-support/geo-bench.ts`, 2026-12-21, local PostgreSQL 17 and Redis 8 in Docker, one synthetic geo
+hierarchy (state → region → district → division → post office → pincode, removed afterwards), 200 sequential calls
+per mode. Statements are `xact_commit + xact_rollback` read 11 s after each mode. Latencies are local Docker on
+Windows and are not production figures; the statement counts do not depend on the machine.
+
+| Call | Cache off (every call before this change) p50 / p95 | Statements | Cache on (in-process) p50 / p95 | Statements |
+|---|---|---|---|---|
+| `resolveGeoLocation` (refs + 12 offer/coupon binding lookups) | 28.99 / 53.49 ms | 14.00 | 16.08 / 25.38 ms | 12.02 |
+| `resolveGeoRefs` (refs only) | 12.86 / 18.35 ms | 2.00 | 0.035 / 0.076 ms | 0.01 |
+| `resolveGeoServiceAvailability` (GET `/v1/geo/services`) | 20.61 / 32.12 ms | 5.00 | 8.28 / 11.50 ms | 3.02 |
+
+* Before this change `/v1/geo/services` and the food and grocery layouts called `resolveGeoLocation`, so
+  `/v1/geo/services` ran 14 + 3 = **17** statements per call (derived from the two measured parts; the old code
+  was not run separately). Now 3 with the refs cached, 5 on a miss.
+* Featured FOOD/GROCERY resolved geo twice per call (2 × 14 = 28); now once (12 on a refs hit, 14 on a miss).
+* Geo work on one cold Home open (section 7.1 of HOME_DISCOVERY_TRACE.md: 8 resolves ≈ 112 statements when the
+  chain is fully seeded) becomes 4 binding resolves + 2 refs-only resolves ≈ 4 × 12 + 2 = **50** per instance
+  while the refs are cached (derived from the per-call counts above).
+* The geo-bound offer and coupon ids are still read on every call (12 statements; admin edits, used at checkout).
+* Redis: the refs are never stored in Redis (`redis: false`). With `REDIS_CACHE_ENABLED=true` and a local Redis
+  the lookup sent no Redis command and wrote no key (cache results: 200 `l1_hit`, 200 `bypass` for the L1-cleared
+  mode; the bench's own 200 L1-invalidation broadcasts are the only commands). An L1 miss costs the same 2
+  statements (p50 10.74 ms). With Redis configured but unreachable: same statements, p50 13.01 ms on a miss and
+  0.049 ms on a hit, no error.
+* Found while measuring: cache keys may not contain whitespace, and the first version of the key
+  (`geo:refs:700001|west bengal`) would have been skipped silently by the Redis layer. Keys are now
+  percent-encoded per part (tested against `fullKey`). No other `getOrLoad` key in the backend takes free text.
+
 ## 4. To be measured after deployment (requires approval to deploy)
 
 * `redis_commands_total` and `redis_cache_requests_total{result}` from `/metrics` for 24 h before/after.

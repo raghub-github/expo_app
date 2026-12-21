@@ -280,6 +280,12 @@ Effects are derived from the code. "Cache" means a `@gatimitra/redis` `getOrLoad
 | 14 | Home fires 4 featured calls (FOOD, GROCERY pill, PARCEL pill, RIDE) that repeat the same geo and nearby work (`FeaturedOffersPrefetch.tsx:31-38`) | After #1/#4, batch them into one endpoint (`serviceTypes=FOOD,GROCERY,PARCEL,RIDE`) sharing one geo resolve and one nearby list; then the W5-02 split cache | 4 requests → 1; 6 geo resolves → 1 | Medium: response shape change, per-customer split | FE + BE (+cache) |
 | 15 | List enrichment aggregates all history per request: completed-order count `count(*)` over `orders_food` and recency-weighted ratings (`merchant-store-order-stats.ts:9-33`, `merchant-store-ratings.ts:26-54`) | Cache per store (`getOrLoad`, 5–10 min), or use maintained counters | 2 aggregate scans per list call → cache hits | Low (display only); index on `orders_food.merchant_store_id` unverified | cache, BE |
 
+**Status (2026-12-21):** ranks 1, 2 and 4 are implemented on `feat/redis-wave2`: featured FOOD/GROCERY
+resolves geo once (the two banner loads stay sequential under the DB-01 gate); `/v1/geo/services` and the food and
+grocery layouts use `resolveGeoRefs` (no binding lookups); the refs are cached in process for 10 min per
+(pincode, state), only for complete answers from well-formed input, never in Redis. Offer and coupon bindings are
+not cached. Measurements: REDIS_PERFORMANCE_RESULTS.md §3e.
+
 **Smaller items, not ranked:**
 - Food-home-layout and grocery-layout RQ keys use raw lat/lng, but the layout depends only on state
   (`foodHomeLayoutCache.ts:166`). Key by (pincode, state) so GPS jitter does not refetch.

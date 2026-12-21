@@ -8,7 +8,7 @@ import {
   type GridFirstHeroMediaItem,
 } from "../../lib/cxapp-grid-first-hero-media.js";
 import { getSql } from "../../db/client.js";
-import { resolveGeoLocation } from "../billing/geoLocationResolver.js";
+import { resolveGeoRefs } from "../billing/geoLocationResolver.js";
 import { toAbsoluteClientMediaUrl } from "../../utils/publicAttachmentUrl.js";
 
 export const DEFAULT_GROCERY_HOME_LAYOUT: FoodHomeLayoutKey = "grid_first";
@@ -53,7 +53,7 @@ export async function resolveGroceryHomeLayout(args: {
   lat?: number | null;
   lng?: number | null;
 }): Promise<ResolvedGroceryHomeLayout> {
-  const geo = await resolveGeoLocation({
+  const geo = await resolveGeoRefs({
     livePincode: args.pincode,
     liveState: args.state,
     latitude: args.lat,
