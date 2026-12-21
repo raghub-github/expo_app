@@ -4,6 +4,8 @@
  * Falls back to in-process memory — never unlimited.
  */
 
+import { redisTlsOptions } from './redis-tls'
+
 type SendRecord = { lastSentAtMs: number; stamps: number[] }
 
 const phoneSends = new Map<string, SendRecord>()
@@ -117,6 +119,7 @@ async function getRedis(): Promise<RedisLike | null> {
       maxRetriesPerRequest: 1,
       enableOfflineQueue: false,
       connectTimeout: 2000,
+      ...redisTlsOptions(url),
     })
     await Promise.race([
       client.connect().catch(() => undefined),
@@ -124,7 +127,9 @@ async function getRedis(): Promise<RedisLike | null> {
     ])
     _redis = client as unknown as RedisLike
     return _redis
-  } catch {
+  } catch (err) {
+    // A TLS configuration error must be visible; its message never contains the URL.
+    if (err instanceof Error && err.name === 'RedisTlsConfigError') console.error('[otp-guard]', err.message)
     _redisFailed = true
     return null
   }
