@@ -99,6 +99,7 @@ What changed since the end of Wave 2:
 | F-28 drizzle switches the shared postgres.js client to string timestamps for raw queries; the commission resolver called `.toISOString()` on them | Medium (dormant: 0 affected production rows) | Fixed in code (`toIso`); found by the real-PostgreSQL test | R7-02 |
 | F-29 menu ETag / version ignore commission, offer and flash-sale changes, so a 304 can keep showing old customer prices | Medium (display only; checkout re-prices on the server) | Open; options in `REDIS_UNRESOLVED_ISSUES.md` U-18 | R5-03 |
 | F-30 every uncached menu load also called the Supabase REST API for categories | Low | Fixed in code: same query in SQL inside the cached loader | R5-01 |
+| F-31 `financial-rule-worker` would send every unpublished event however old (52 from 2026-08 … 2026-12 → stale refund notices); its `SKIP LOCKED` ran outside a transaction; failing rows could starve newer events | Medium (worker not running) | Fixed in code (`66b7dcee`): 24 h age cutoff, retry cap, health check; backlog decision U-06 | R12-01 |
 
 ## Log
 
@@ -114,6 +115,8 @@ What changed since the end of Wave 2:
 | 2026-12-21 | `9c13c409`: real-Redis integration suites (17 + 9 + 7 + 3 tests), CI workflow, fixes F-25, F-26 (schedules), strict lock skip for money/dispatch ticks. |
 | 2026-12-21 | `974194f6`: Wave 3 — migration 0661, DB-versioned commission cache, authoritative money-path check, F-28 fix. |
 | 2026-12-21 | `3d10b5bc`: Wave 4 — migration 0662, menu catalog version, shared menu snapshot, REST categories call removed (F-30). |
+| 2026-12-21 | PR #376 opened (base `feat/redis-foundation`); `integration.yml` green on its first GitHub run: redis unit 31/31, queue unit 5/5, Redis integration + failure 26/26, queue integration + failure 10/10, backend reconcile 6/6, none skipped. |
+| 2026-12-21 | `66b7dcee`: `financial-rule-worker` safe-start fixes (investigation §22). |
 
 ## Verification of `feat/redis-foundation` (2026-12-20)
 
