@@ -18,3 +18,7 @@ SET statement_timeout = '60s';
 CREATE UNIQUE INDEX IF NOT EXISTS wallet_ledger_rider_sub_renew_ref_uidx
   ON public.wallet_ledger (rider_id, ref)
   WHERE ref IS NOT NULL AND ref ~ '^rider_sub_renew:[0-9]+:due:[0-9]+$';
+
+-- Session settings back to defaults (a pooled server connection must not keep them).
+RESET lock_timeout;
+RESET statement_timeout;

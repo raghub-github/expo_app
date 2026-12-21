@@ -7,3 +7,7 @@ SET lock_timeout = '5s';
 SET statement_timeout = '30s';
 
 DROP INDEX IF EXISTS public.wallet_ledger_rider_sub_renew_ref_uidx;
+
+-- Session settings back to defaults (a pooled server connection must not keep them).
+RESET lock_timeout;
+RESET statement_timeout;
