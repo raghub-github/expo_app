@@ -45,8 +45,11 @@ export function resolveStorePrepMinutesForEta(
   return Math.min(180, base + buffer);
 }
 
-/** Batch preparation_buffer_minutes per store internal id (defaults to 0). */
-export async function getPreparationBufferMinutesForStores(
+/**
+ * Batch preparation_buffer_minutes per store internal id. A failed query throws
+ * (callers that cache the result must not store a failure as "no buffer").
+ */
+export async function loadPreparationBufferMinutesForStores(
   storeInternalIds: number[]
 ): Promise<Map<number, number>> {
   const map = new Map<number, number>();
@@ -54,26 +57,37 @@ export async function getPreparationBufferMinutesForStores(
   if (ids.length === 0) return map;
 
   const pg = getSql();
-  try {
-    const rows = await pg<Array<{ store_id: number; preparation_buffer_minutes: number | null }>>`
-      SELECT store_id::int AS store_id,
-             COALESCE(preparation_buffer_minutes, 0)::int AS preparation_buffer_minutes
-      FROM merchant_store_settings
-      WHERE store_id = ANY(${ids}::int[])
-    `;
-    for (const row of rows) {
-      map.set(row.store_id, normalizePreparationBufferMinutes(row.preparation_buffer_minutes));
-    }
-  } catch (err) {
-    console.warn("[merchants] getPreparationBufferMinutesForStores failed", {
-      err: (err as Error).message,
-    });
+  const rows = await pg<Array<{ store_id: number; preparation_buffer_minutes: number | null }>>`
+    SELECT store_id::int AS store_id,
+           COALESCE(preparation_buffer_minutes, 0)::int AS preparation_buffer_minutes
+    FROM merchant_store_settings
+    WHERE store_id = ANY(${ids}::int[])
+  `;
+  for (const row of rows) {
+    map.set(row.store_id, normalizePreparationBufferMinutes(row.preparation_buffer_minutes));
   }
   return map;
 }
 
-/** Batch avg prep per store internal id (active, approved menu items only). */
-export async function getAverageMenuPrepMinutesForStores(
+/** Batch preparation_buffer_minutes per store internal id (defaults to 0; empty on failure). */
+export async function getPreparationBufferMinutesForStores(
+  storeInternalIds: number[]
+): Promise<Map<number, number>> {
+  try {
+    return await loadPreparationBufferMinutesForStores(storeInternalIds);
+  } catch (err) {
+    console.warn("[merchants] getPreparationBufferMinutesForStores failed", {
+      err: (err as Error).message,
+    });
+    return new Map<number, number>();
+  }
+}
+
+/**
+ * Batch avg prep per store internal id (active, approved menu items only). A failed
+ * query throws (callers that cache the result must not store a failure as "no average").
+ */
+export async function loadAverageMenuPrepMinutesForStores(
   storeInternalIds: number[]
 ): Promise<Map<number, number>> {
   const map = new Map<number, number>();
@@ -81,27 +95,35 @@ export async function getAverageMenuPrepMinutesForStores(
   if (ids.length === 0) return map;
 
   const pg = getSql();
+  const rows = await pg<Array<{ store_id: number; avg_prep: number | string | null }>>`
+    SELECT m.store_id::int AS store_id,
+           ROUND(AVG(m.preparation_time_minutes))::int AS avg_prep
+    FROM merchant_menu_items m
+    WHERE m.store_id = ANY(${ids}::int[])
+      AND COALESCE(m.is_deleted, FALSE) = FALSE
+      AND m.is_active = TRUE
+      AND m.approval_status::text IN ('APPROVED', 'PENDING')
+      AND m.preparation_time_minutes IS NOT NULL
+      AND m.preparation_time_minutes > 0
+    GROUP BY m.store_id
+  `;
+  for (const row of rows) {
+    const avg = Number(row.avg_prep);
+    if (Number.isFinite(avg) && avg > 0) map.set(row.store_id, Math.round(avg));
+  }
+  return map;
+}
+
+/** Batch avg prep per store internal id (active, approved menu items only; empty on failure). */
+export async function getAverageMenuPrepMinutesForStores(
+  storeInternalIds: number[]
+): Promise<Map<number, number>> {
   try {
-    const rows = await pg<Array<{ store_id: number; avg_prep: number | string | null }>>`
-      SELECT m.store_id::int AS store_id,
-             ROUND(AVG(m.preparation_time_minutes))::int AS avg_prep
-      FROM merchant_menu_items m
-      WHERE m.store_id = ANY(${ids}::int[])
-        AND COALESCE(m.is_deleted, FALSE) = FALSE
-        AND m.is_active = TRUE
-        AND m.approval_status::text IN ('APPROVED', 'PENDING')
-        AND m.preparation_time_minutes IS NOT NULL
-        AND m.preparation_time_minutes > 0
-      GROUP BY m.store_id
-    `;
-    for (const row of rows) {
-      const avg = Number(row.avg_prep);
-      if (Number.isFinite(avg) && avg > 0) map.set(row.store_id, Math.round(avg));
-    }
+    return await loadAverageMenuPrepMinutesForStores(storeInternalIds);
   } catch (err) {
     console.warn("[merchants] getAverageMenuPrepMinutesForStores failed", {
       err: (err as Error).message,
     });
+    return new Map<number, number>();
   }
-  return map;
 }

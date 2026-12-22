@@ -30,6 +30,11 @@ on:
       - "backend/src/modules/merchants/foodHomeItemsUnderPrice*.ts"
       - "backend/src/modules/merchants/merchant-store-sql.ts"
       - "backend/src/modules/merchants/search*.ts"
+      - "backend/src/modules/merchants/merchant-list-enrichment-cache*.ts"
+      - "backend/src/modules/merchants/merchant-menu-*.ts"
+      - "backend/src/modules/merchants/merchant-store-ratings.ts"
+      - "backend/src/modules/merchants/merchant-store-order-stats.ts"
+      - "backend/src/**/*cache*.ts"
       - "backend/src/modules/pricing/canonicalItemPricing*.ts"
       - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
       - "backend/src/modules/billing/flashSale*.ts"
@@ -74,6 +79,11 @@ on:
       - "backend/src/modules/merchants/foodHomeItemsUnderPrice*.ts"
       - "backend/src/modules/merchants/merchant-store-sql.ts"
       - "backend/src/modules/merchants/search*.ts"
+      - "backend/src/modules/merchants/merchant-list-enrichment-cache*.ts"
+      - "backend/src/modules/merchants/merchant-menu-*.ts"
+      - "backend/src/modules/merchants/merchant-store-ratings.ts"
+      - "backend/src/modules/merchants/merchant-store-order-stats.ts"
+      - "backend/src/**/*cache*.ts"
       - "backend/src/modules/pricing/canonicalItemPricing*.ts"
       - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
       - "backend/src/modules/billing/flashSale*.ts"
@@ -183,6 +193,7 @@ jobs:
           src/lib/rider-wallet-concurrency.pg.test.ts
           src/lib/public-config-cache.pg.test.ts
           src/modules/merchants/searchSuggest.geo.pg.test.ts
+          src/modules/merchants/merchant-list-enrichment-cache.pg.test.ts
 
       - name: Financial-rule worker outbox on the current production schema
         working-directory: services/financial-rule-worker
@@ -225,6 +236,7 @@ jobs:
           src/modules/merchants/menu.versioning.pg.test.ts
           src/modules/merchants/foodHomeItemsUnderPrice.pg.test.ts
           src/modules/merchants/search.geo.pg.test.ts
+          src/modules/merchants/merchant-list-enrichment-cache.pg.test.ts
           src/modules/outbox/outbox-disposition.pg.test.ts
 
       - name: Financial-rule worker outbox after the pending migrations
@@ -263,6 +275,20 @@ jobs:
               src/lib/dynamic-pricing.test.ts
             echo "::endgroup::"
           done
+
+      - name: Backend cache unit tests (no database)
+        working-directory: backend
+        run: >-
+          node --import tsx/esm --experimental-test-module-mocks --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../test-results/cache-unit.xml
+          src/lib/store-batch-cache.test.ts
+          src/modules/merchants/merchant-list-enrichment-cache.test.ts
+          src/modules/merchants/menu-snapshot.cache.test.ts
+          src/lib/device-session-cache.test.ts
+          src/modules/commission/commission.resolver.cache.test.ts
+          src/modules/distance/distance.route-cache.test.ts
+          src/modules/eta/restaurantLoad.cache.test.ts
 
       # Manual only: repeat the wallet harness to catch a rare failure (U-24).
       # Each run's full output and diagnostics file go into the uploaded results.
