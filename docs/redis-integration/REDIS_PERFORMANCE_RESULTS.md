@@ -203,6 +203,9 @@ in, then restored).
   (and GROCERY only grocery), prices read as before ("120.5"), and that with today's production function
   definitions the search still answers from its other queries and logs the failure once; 3 sabotages caught.
 
+Search suggestions (rank 10): not benchmarked. Production holds 9 visible stores and 582 active menu items, so the
+two suggest queries are small either way; the change is for correctness (C6) and keeps 2 statements per call.
+
 ## 4. To be measured after deployment (requires approval to deploy)
 
 * `redis_commands_total` and `redis_cache_requests_total{result}` from `/metrics` for 24 h before/after.

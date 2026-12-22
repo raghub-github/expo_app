@@ -295,7 +295,11 @@ serialise the media query in front of Mapbox. Rank 9 (2026-12-22): both search f
 (`merchant_menu_items.search_vector`, `merchant_stores.logo_url`; confirmed read-only), so location search there
 lists no dishes and no function-ranked stores, only the name/cuisine/category matches. Migration 0665 repairs both
 (needs approval for production, U-27); until then the search logs the failure once per 10 min and answers from its
-other queries, as it does today.
+other queries, as it does today. Rank 10 (2026-12-22): production holds 9 visible stores and 582 active menu items
+(read-only count), so the suggest scans cost little and a trigram index would be an unnecessary index; not added.
+Suggestions with a location now use the location search rule (fixes C6); still 2 statements. Rank 6 deferred:
+production has 14 stores (at most 6 visible in any 30 km box), so the 50-row cap (C4) cannot bite and a full scan of
+the table is cheap; revisit when one area approaches 50 visible stores.
 
 **Smaller items, not ranked:**
 - Food-home-layout and grocery-layout RQ keys use raw lat/lng, but the layout depends only on state
