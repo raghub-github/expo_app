@@ -1,253 +1,225 @@
-# Redis Program — Final Report (release preparation)
+# Release package — Redis, performance and financial correctness
 
-Date: 2026-12-21. Branch `feat/redis-wave2` (PR #376). This report answers the 22 final deliverables of the
-implementation brief (§30). Details live in the linked documents; private security specifics stay in the private
-audit, outside this repository.
+Date: 2026-12-23 (replaces the 2026-12-21 report). Branch `feat/redis-wave2` (PR #376) and the two financial PRs
+#374 and #377. Details live in the linked documents; private security specifics stay in the private audit, outside
+this repository.
 
-**Status in one line:** everything below is implemented and tested on an isolated local stack (Docker Redis 8 +
-Docker PostgreSQL 17 with a schema-only copy of production) and in CI. **Nothing is merged, deployed or applied in
-production.** No production Redis data, Redis configuration, credentials, environment variables or database rows were
-changed. Production was touched only by read-only counts (no personal data).
+**Status in one line:** implemented and tested on an isolated local stack (Docker PostgreSQL 17 with a schema-only
+copy of production, Docker Redis 8) and in CI. **No PR of this program is merged and nothing is deployed.** The only
+production changes are migrations 0664 and 0665, applied with approval on 2026-12-22. No production Redis data,
+Redis configuration, credentials, environment variables or rows were changed; production was otherwise touched only
+by read-only counts (no personal data). No staging environment exists, so no staging results are claimed.
 
 ---
 
-## 1. Implementation report
+## 1. What is ready, by group
 
-| Wave | What it delivers | State |
+| Group | Delivered (commit) | State |
 |---|---|---|
-| 0–1 | Bounded Redis client (connection roles, 250 ms cache / 500 ms command deadlines from the measured 3.3 ms p95 round trip, breaker, keepalive), lock outage policy (money and dispatch ticks never run without the lock), development isolation (a laptop refuses production Redis/Postgres), worker heartbeat health checks | Tested (unit + real Redis + CI) |
-| 2 | `getOrLoad` cache layer (L1 + opt-in Redis L2, single-flight, versioned schemas, invalidation bus); commission, store-load and prevent-services caches moved onto it; route cache Redis tier gated | Tested |
-| 3 | Commission versioning: a database counter (migration 0661) bumped by every commission write from any app; money paths check it on every use; display caches poll it | Tested (real PostgreSQL) |
-| 4 | Menu: reliable change tracking (migration 0662: `updated_at` triggers, delete/move record), shared customer-menu snapshot keyed by catalog version, per-request pricing, Supabase REST call replaced by SQL | Tested (real PostgreSQL), benchmarked |
-| 5 | Short display caches for category tiles (60 s) and active customer plans (30 s), with writer invalidation | Tested, benchmarked |
-| 6 | Route lookups: simultaneous identical lookups share one provider call; straight-line fallbacks reused 60 s in-process only (F-33) | Tested |
-| 7 | Verified: booking never trusts client `tripKm` below the server route; no Redis request per cart change | Verified (code + 24 tests); ruleset snapshot not started |
-| 8 | Payments reconciler compare-and-set writes and one shared reconcile lock; rider subscription renewal charged once per period (F-21); subscription wallet postings under the wallet row lock (F-32) | Tested (real PostgreSQL) |
-| 9 | Atomic OTP limiter (backend) | Tested; web apps blocked on U-11 |
-| 12, 15, 17 | `financial-rule-worker` made safe to start (age cutoff, retry cap, health check); capacity model; compatibility review of ws-gateway / outbox-relay | Tested / documented |
-| 16 | Real-Redis integration and failure suites in CI | Green on GitHub |
+| A — financial, security, database | rider renewal charged once per period and subscription postings under the wallet row lock (F-21, F-32, `1be8c930`); deadlock retry (`0cbb9080`); a saved charge is never reported as failed (`71fb97ff`); these four are also on #377 for `main`. Reconciler compare-and-set writes and the timed out-of-stock fix (#374). Commission versioning: money paths never use a superseded rule (0661, `974194f6`). Outbox disposition and an exact-set suppression procedure for the 52 old notices (0664, `2318272f`; procedure not run). Recurring windows in Asia/Kolkata (`b8bb5725`). Verified TLS for every Redis client (#378, merged into this branch). Frozen CI schema baseline (`3ae14f6e`). Wallet test diagnostics (`a767df28`). U-29 investigated: not a defect. | tested; awaiting approval |
+| B — home, discovery, search, caching | menu snapshot keyed by catalog version with per-request pricing (0662, `3d10b5bc`); menu version and ETag follow price inputs (`85ee2338`); category tiles and customer plans display caches (`cefbfec0`); shared route lookups (`273fcbec`); geo resolved once and cached (`dc4838d1`); Matrix failure fallback (`5d61d6e8`); items-under-price in one batch (`8aa6ad04`); search on the pool and migration 0665 (`001b1e6f`); suggestions only from stores that deliver to the place (`b7b1c1a1`); store-list card values cached 60 s (`4a362e51`) | tested; 0665 in production |
+| C — billing, checkout, payment, auth | golden-bill characterisation, 30 synthetic carts (`fb3f4fa8`); booking never trusts a lower client distance (W7-02, verified); no Redis call per cart change (W7-03, verified); atomic OTP limiter (#375); reconciler (group A) | tested / verified |
+| D — orders, realtime, ride, parcel | live-order polling cost on the client written up (D-01: about 29 requests per minute per open food order screen) | investigated; server cost not measured |
+| E — customer frontend | one merchants list across category tabs; similar stores from the cached list; item-options warm-up limited to tappable rows; location keys that ignore GPS jitter; profile query shared; account-switch leak closed (`85e2c8f2`..`2309c9ab`); menu cache tied to its owner (F-34) | tested; needs an app build |
+| F — infrastructure, capacity, staging | client deadlines, breaker, keepalive, health; development isolation; worker heartbeats; capacity model; Redis Cloud plan recommendation; deployment, rollback and security cut-over runbooks | tested / documented; staging blocked |
+| G — full matrix, rider and merchant apps | API compatibility review only (W17-03) | 10 % |
 
-## 2. Completed and remaining tasks
+Not started or deferred, each with a recorded reason (`REDIS_TASK_REGISTER.md`): ruleset snapshot W7-01 (U-14,
+U-15), item full-config snapshot W4-03, featured offers W5-02 (needs a per-customer split), grocery categories W5-03,
+order tracking over Pub/Sub W10-01, ride/parcel operational state W11-01, query plans W14-01, Matrix only for gated
+rows B-04, discovery ranks 7 and 11–14 and the result cache of rank 5 (`HOME_DISCOVERY_TRACE.md`).
 
-Authoritative list: `REDIS_TASK_REGISTER.md`. Summary:
+## 2. Counts and progress
 
-* **Done (code, tested, awaiting production approval):** W0-01..06, W1-01..03, W1-06 (runbook), W2-01..05,
-  W3-01/02, W4-01, W5-01, W6-01, W7-02/03 (verification), W8-01..05, W9-01, W9-03 (helper), W15-01/02, W16-01/02,
-  W17-01..03, W18-01 (this report).
-* **Not started / deferred with a reason:** W7-01 ruleset snapshot (needs a golden-bill harness and staging, U-14/U-15);
-  W4-03 item full-config snapshot; W5-02 featured offers (needs a per-customer split), W5-03 grocery categories (needs
-  a location-cell key); W10-01 order tracking over Pub/Sub, W11-01 ride/parcel operational state (deferred until load
-  justifies them); W12-01 per-route classification (static review done); W13-01 customer app render work (needs
-  devices, U-13); W14-01 query plans.
-* **Blocked:** W1-04/05/07 (TLS, ACL, database split, rotation — plan and cut-over), W9-02 (U-11),
-  W16-03 (load, financial end-to-end, device — U-13, U-14).
-* **Blocked on a decision or infrastructure:** U-01 plan, U-02 credential rotation, U-06/U-08 outbox backlog and
-  worker start, U-11 web OTP limiter design, U-13 devices, U-14 staging, U-15 product questions, U-23 offer time zone
-  (`REDIS_UNRESOLVED_ISSUES.md`). U-18 (menu prices) and U-19 (PostgreSQL in CI) are resolved in code.
+71 tasks in the register: 38 Tested, 8 Verified, 4 Implemented, 1 Deployed (0665), 2 Awaiting production approval,
+2 Investigating, 9 Not started, 5 Blocked, 2 Not applicable. Percentages are estimates, not measurements:
 
-## 3. Every modified module (vs `main`)
+| Group | Implementation | Integration testing | Performance verification | Security | Release readiness |
+|---|---|---|---|---|---|
+| A | 85 % | 75 % | n/a | 40 % | 35 % |
+| B | 55 % | 45 % | 30 % | 50 % | 10 % |
+| C | 35 % | 30 % | 0 % | 30 % | 10 % |
+| D | 15 % | 10 % | 0 % | 20 % | 5 % |
+| E | 45 % | 30 % | 0 % | 60 % | 10 % |
+| F | 35 % | 0 % | 0 % | 20 % | 0 % |
+| G | 10 % | 10 % | 0 % | 10 % | 0 % |
 
-| Area | Modules |
-|---|---|
-| `packages/redis` | client roles, deadlines, breaker, keepalive, `getOrLoad`, invalidation bus, locks + outage policy, key builder (prefix, HMAC), atomic limiter (Lua), metrics, development isolation; unit, harness and integration suites |
-| `packages/queue` | connection options, failed-job retention, `keepRepeatingScheduled`, heartbeat; integration suites |
-| `backend/src` | `db/client` (development isolation), commission cache + resolver (versioned, authoritative check), store load, prevent-services, payment reconciler (compare-and-set, shared lock), merchants menu (version, delta, snapshot, SQL categories), public config cache (category tiles, customer plans), distance service (shared lookups, fallback TTL), rider subscription renewal + wallet postings, Redis health endpoint, ticks in `index.ts` (lock policy) |
-| `backend/drizzle` | 0661, 0662, 0663 (+ rollbacks) |
-| `services` | financial-rule-worker (outbox batch, health check), payment-worker, notification-worker, eta-worker (heartbeat health checks, client options) |
-| other | `infra/docker/docker-compose.dev.yml` (dev Redis 8 `noeviction`), `scripts/dev-db` (schema-only local copy + marker), `.github/workflows/integration.yml`, one dashboard writer (`updated_at` on modifier groups, PR #374), `backend/env.example` |
-| apps | **none** — the customer, rider and merchant apps are unchanged |
+## 3. PRs and commits
 
-## 4. Branches, commits and PRs
+| PR | Branch → base | Content | State |
+|---|---|---|---|
+| #373 | `docs/redis-architecture-plan` → `main` | audit, matrices, roadmap | open |
+| #374 | `fix/reconciler-cas-and-menu-stock-expiry` → `main` | reconciler conditional writes; timed out-of-stock reaches cached menus | open, checks green |
+| #375 | `feat/redis-foundation` → #373 | client foundation, lock policy, cache layer, OTP limiter | open |
+| #376 | `feat/redis-wave2` → #375 | everything else above (contains #374 and #378) | open |
+| #377 | `fix/rider-wallet-locked-postings` → `main` | rider wallet fixes for `main` (same wallet code as #376) | draft, checks green |
+| #378 | `fix/redis-tls-verified` → `main` | verified Redis TLS (contained in #376) | draft |
 
-| PR | Branch → base | Content |
-|---|---|---|
-| #373 | `docs/redis-architecture-plan` → `main` | audit, matrices, roadmap |
-| #374 | `fix/reconciler-cas-and-menu-stock-expiry` → `main` | reconciler conditional writes; timed out-of-stock reaches cached menus |
-| #375 | `feat/redis-foundation` → `docs/redis-architecture-plan` | client foundation, lock policy, cache layer, OTP limiter (`815a9678`) |
-| #376 | `feat/redis-wave2` → `feat/redis-foundation` | Waves 0–8 (includes #374 via merge `80b004fe`) |
+`feat/redis-wave2` has 63 commits after #375 with this report (`git log origin/feat/redis-foundation..origin/feat/redis-wave2`),
+including the two #374 commits and two merges.
 
-Commits on `feat/redis-wave2` after the foundation: `e100b022`, `ae12dd6e`, `9fd5d06f`, `9c13c409`, `974194f6`,
-`3d10b5bc`, `6e211464`, `fa1cdb76`, `66b7dcee`, `1db13a1f`, `cefbfec0`, `f472264a`, `1be8c930`, `a8e541aa`,
-`273fcbec`, `961fcbd4` and this report. Merge order: #373 → #374 → #375 → #376 (stacked; none can deploy before
-merging to `main`, because deploy workflows run only on pushes to `main` or manual dispatch).
+## 4. Files
+
+Against `main`: 299 files, of which `backend/src` 96, `packages/redis` 74, `docs` 29, `apps/customer_app` 29,
+`packages/queue` 20, `backend/test-support` 14 (mostly the frozen CI schema), `backend/drizzle` 10 (0661–0665 and
+rollbacks), `backend/scripts` 5, workers 8, web apps 7 (Redis TLS helper and one dashboard writer), CI 2, other 5.
+The rider and merchant apps are unchanged.
 
 ## 5. Database migrations
 
-| Migration | What | Local | Production | Without it |
-|---|---|---|---|---|
-| 0661 `cache_versions_commission` | `cache_versions` table + bump trigger on 6 commission tables | applied ×2, rollback + re-apply | **not applied** (approval) | money paths read the database every time (previous behaviour) |
-| 0662 `store_menu_versions` | `updated_at` triggers + delete/move record on 3 menu tables | applied ×2, rollback + re-apply | **not applied** (approval) | menu version from `updated_at` only (previous behaviour) |
-| 0663 `rider_subscription_renewal_ref_unique` | partial unique index on renewal references (`wallet_ledger`, 4 partitions) | applied ×2, rollback + re-apply | **not applied** (approval) | the wallet row lock still keeps one charge per period |
+| Migration | What | Local | Production |
+|---|---|---|---|
+| 0661 `cache_versions_commission` | version counter bumped by every commission write | applied, rolled back, re-applied; in CI | **not applied** (approval) |
+| 0662 `store_menu_versions` | `updated_at` triggers, delete/move record, price fingerprints | same | **not applied** (approval) |
+| 0663 `rider_subscription_renewal_ref_unique` | unique index on renewal references (backstop; the code is safe without it) | same | **not applied** (approval) |
+| 0664 `event_outbox_disposition` | delivered / suppressed with reason, time and actor; guard trigger | same | applied 2026-12-22; suppression of the 52 events **not run** |
+| 0665 `search_functions_missing_columns` | both location-search functions recreated without removed columns | same | applied 2026-12-22 |
 
-All three are additive, idempotent, set `lock_timeout 5s`, pass the repository's Data API guard (RLS on new tables,
-`anon`/`authenticated` revoked), and have rollback scripts. The production tables are small (≈ 131 `wallet_ledger`
-rows, 606 menu items), so each migration is expected to take well under a second; that is an expectation from the
-local runs, not a production measurement.
+All are additive and idempotent, set lock and statement timeouts, ship RLS and revokes where they add tables or
+functions, and have rollback files. The code detects missing tables and keeps the previous behaviour, so it can be
+deployed before or after 0661–0663.
 
-## 6. Environment requirements
-
-**Local development and tests:** Docker Redis 8 on `127.0.0.1:6380` (`noeviction`; database 9 for tests) and Docker
-PostgreSQL 17 on `127.0.0.1:5433` loaded by `scripts/dev-db` (schema only, marker table). Test variables:
-`REDIS_INTEGRATION_URL`, `DB_INTEGRATION_URL` (both refused unless local). Development refuses remote services unless
-`ALLOW_REMOTE_DB_IN_DEV` / `REDIS_ALLOW_REMOTE_IN_DEV` are set deliberately (not used in this program).
-
-**Production — nothing is required to deploy.** Every new behaviour has a safe default:
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `REDIS_CACHE_ENABLED` | `false` | Redis L2 for `getOrLoad` caches (keep off on the free plan) |
-| `MENU_SNAPSHOT_CACHE` / `MENU_SNAPSHOT_REDIS` | on / `false` | menu snapshot kill switch / its Redis tier |
-| `PUBLIC_CONFIG_CACHE` | on | category tiles + customer plans kill switch |
-| `GEO_REFS_CACHE` | on | geo refs cache kill switch (in process, 10 min) |
-| `STORE_LIST_ENRICHMENT_CACHE` / `STORE_LIST_ENRICHMENT_TTL_MS` | on / 60000 | store-list card values kill switch / their TTL (in process) |
-| `REDIS_LOCK_FALLBACK` | per call | `none` disables every local lock fallback |
-| `REDIS_CACHE_TIMEOUT_MS` / `REDIS_COMMAND_TIMEOUT_MS` | 250 / 500 | deadlines |
-| `REDIS_BREAKER_*`, `REDIS_KEEPALIVE_MS`, `REDIS_CONNECT_TIMEOUT_MS`, `REDIS_L1_MAX_ENTRIES` | built-in | client tuning |
-| `REDIS_KEY_PREFIX`, `REDIS_KEY_HMAC_SECRET` | unset | set only at the new-database cut-over (D7), on all four OTP apps together |
-| `CACHE_VERSION_POLL_MS` | 5000 | commission display poll |
-| `FIN_RULE_BATCH_SIZE`, `FIN_RULE_MAX_EVENT_AGE_HOURS`, `FIN_RULE_MAX_ATTEMPTS` | 25, 24, 10 | financial-rule-worker (if started) |
-| `WORKER_HEALTH_FILE` | built-in path | worker heartbeat |
-
-No Redis variable is ever exposed to a browser or mobile bundle (`EXPO_PUBLIC_*` / `NEXT_PUBLIC_*`).
-
-## 7. Real Redis integration results
-
-Local Redis 8.12.2 and GitHub Actions (`integration.yml`, digest-pinned Redis 8 service): redis unit 31/31, queue
-unit 5/5, Redis integration + failure 26/26, queue integration + failure 10/10, backend reconcile lock 6/6, none
-skipped. Highlights: warm L2 p50 1.92 ms; 200 cold callers on 4 processes → 4 database loads (1 with shared L2);
-cross-process invalidation p50 6 ms / max 21 ms; lock contention 0 overlaps; breaker opens in < 5 ms and recovers in
-327 ms; eviction, OOM, connection kill and restart-without-persistence behaviours measured
-(`REDIS_PROGRESS.md`, `REDIS_PERFORMANCE_RESULTS.md` §3a).
-
-## 8. PostgreSQL integration results (local database only)
+## 6. Test results
 
 | Suite | Result |
 |---|---|
-| Commission versioning (0661) | 5/5 incl. 20 concurrent writers and two backend processes |
-| Menu versioning + snapshot (0662) | 7/7, stable ×3 |
-| financial-rule-worker outbox | 4/4 |
-| Public configuration caches | 3/3 |
-| Rider subscription renewal (0663) | 4/4 incl. 6 simultaneous runs and a retry after a partial run |
-| Subscription wallet postings | 3/3 incl. 24 concurrent wallet changes; 20 of 21 standalone runs (one early failure without a captured cause, see `REDIS_PROGRESS.md` Wave 8) |
+| Backend, full (local, real Redis and PostgreSQL, `de610bb9`) | 1987 tests: 1984 pass, 0 skipped, 3 failed safe on a starved host (0.5–1 GB of 12 GB free; Redis's own slow log showed single trivial commands taking up to 5.9 s). The reconcile lock test: the first trigger's lock command missed its deadline, so it ran no sweep (zero runs, never two). Two wallet contention tests: operations refused after lock timeouts, ledger and balance consistent after each. Evidence in U-24 and W8-02; all three files pass in CI (`integration.yml`, `pg-integration.yml`). The reconcile test also used to hang the whole run when it failed; fixed (`finally`), proven by a forced failure |
+| Backend typecheck | clean (`tsc --noEmit`, `de610bb9`); the changed test files typecheck clean |
+| Customer app (`apps/customer_app`) | 453/453, typecheck clean (on this branch); Android bundle `expo export` exit 0 on the identical tree |
+| `pg-integration.yml` (CI, disposable PostgreSQL 17.6) | real-PostgreSQL suites before and after the pending migrations, cache unit step. Run on `de610bb9`: production schema 22 pass + 1 skipped by design, after the migrations 50/50, outbox 4/4 on each, price and business-time units 200/200 in each of three server zones, cache units 51/51 |
+| `integration.yml` (CI, Redis 8 service) | Redis and queue unit, integration and failure suites. Run on `de610bb9`: real Redis 26/26, BullMQ 10/10, Redis-backed money paths 6/6 |
+| Golden bills | 30 cases, identical under UTC, Asia/Kolkata and America/Los_Angeles (CI runs all three) |
+| Wallet concurrency | 30/30 repeated CI runs (192 test executions), invariants checked after each |
+| Sabotage runs | each new safeguard removed on purpose, tests run, source restored byte-identical (`cmp`); every one was caught |
 
-Every database suite refuses a non-local URL, holds an advisory lock, and leaves no rows behind (checked). These
-suites do not run in CI yet (U-19: a schema fixture that does not publish the production schema).
+**Blocked or not run** (none of these is claimed anywhere):
 
-## 9. Full backend test results
+| Test | Why |
+|---|---|
+| End-to-end payments with Razorpay test keys | no staging (U-14) |
+| Load test, million-user readiness | no staging; never against production |
+| Device tests (cold start, render, memory, the frontend savings) | no devices or device farm (U-13) |
+| Production performance before/after | needs deployment |
+| `financial-rule-worker` in production | decision U-08 |
+| Web OTP limiter (dashboard, partner site, website) | design decision U-11 |
+| Server cost of live-order polling (D-01) | needs a synthetic order builder |
+| Rider and merchant app regression | outside this pass (group G) |
 
-Final full run on the last code commit (`273fcbec`, with real Redis and PostgreSQL): **1878/1878 pass, 0 skipped,
-0 failed**; backend `tsc` clean; migration guard 4/4.
+## 7. Performance (local Docker on Windows; not production)
 
-## 10. Customer frontend test results
+Statement counts do not depend on the machine; latencies are local and noisy (`REDIS_PERFORMANCE_RESULTS.md` §3b
+traces the occasional multi-second p99 values to host pauses).
 
-The customer app is not modified by this program. Its suite passes **435/435** against this branch. Compatibility:
-the menu `version` response keeps `{ menuVersion, etag }`; the new `requiresFullSync` flag on `menu/delta` is already
-handled by installed builds (`lib/merchantMenuSync.ts` does a full refresh). No device testing was done (U-13).
+**Customer menu, 129 items (the largest production menu), 300 requests per mode, three runs:**
 
-## 11. Financial correctness evidence
-
-* **Commission:** money paths (bill, order commission snapshot) compare the cached rule with the database version on
-  every use — a superseded rule cannot charge (sabotage of that check caught by 2 tests).
-* **Checkout** re-prices on the server; the menu snapshot carries no per-customer prices (pricing applied per request).
-* **Payments:** reconciler writes apply only to unchanged checkouts (PR #374); one lock for both reconcile schedulers;
-  money and dispatch ticks never run on a local lock fallback.
-* **Rider subscription renewal (F-21):** one charge per due period — reference from the due time, checked under the
-  wallet row lock, 0663 backstop. The old code double-charged in 3/3 simultaneous-run tests; the fixed code passed
-  5/5 even without the index. Production exposure today: none (0 active weekly/monthly auto-renew subscriptions; 0
-  duplicate renewal charges in history).
-* **Wallet postings (F-32):** subscription debits and ledger-only records no longer overwrite concurrent wallet
-  changes. The old code was off by ₹23 and ₹57 in two runs of the concurrency test; the live path affected was the
-  daily first-accept fee.
-* **Distance:** booking prices on the server road route; the client's km can only raise the fare within a cap.
-* No real payment, wallet deduction or production write was made in testing. Staging with Razorpay test keys does not
-  exist yet (U-14), so no end-to-end payment test was run.
-
-## 12. Before-and-after performance (local measurements; no production numbers are claimed)
-
-| Path | Before | After | Source |
+| Original (every request from the database) | Optimised, no L2 (snapshot in memory) | With Redis L2 (memory copy cleared every request) | Redis refusing / silent (worst case: memory cleared) |
 |---|---|---|---|
-| Customer menu, largest production-size menu (129 items, 300 requests) | p50 61.44 / p95 98.46 / p99 199.29 ms, 5.12 SQL statements per request | memory: p50 20.71 / p95 26.34 / p99 54.27 ms, 2.89 statements; Redis L2 only: p50 23.81 ms, 0 loads | `REDIS_PERFORMANCE_RESULTS.md` §3b |
-| Active customer plans | p50 26.85 / p95 32.53 ms, 9.94 statements | 0.01 ms, 0 statements (30 s) | §3c |
-| Category tiles | p50 7.28 / p95 9.01 ms, 1.86 statements | 0.01 ms, 0 statements (60 s) | §3c |
-| 6 simultaneous identical route lookups | 12 provider calls | 2 provider calls | Wave 6 test |
-| Menu load, Supabase REST categories call | one extra HTTPS round trip per uncached load | same query in SQL | F-30 |
+| 5.06–5.12 statements, p50 61 ms | 1.03–1.06 statements, p50 9.9–11.4 ms | 0–1 snapshot database loads, p50 14.0 and 16.6 ms (38.5 ms in a run where a host pause opened the breaker and 131 requests used the database) | 3.12 / 3.18 statements, p50 42.9 / 54.9 ms; every request served |
 
-No percentages are extrapolated to production; production effects need measuring after deploy.
+With Redis down and the snapshot in memory (the usual case), p50 10.3–10.5 ms. A signed-in customer adds one indexed
+read (2.05–2.26 statements); the first request of each 2 s price window per store runs 4.
 
-## 13. Multi-instance consistency evidence
+**Other paths** (in process only by design, so "with L2" and "Redis failure" do not apply):
 
-Real Redis, separate processes: cross-process invalidation p50 6 ms / max 21 ms and 0/10 stale reads in the race
-test; 4 processes × 50 cold callers → 1 load per process (1 total with shared L2); lock contention 17 ran / 83 held /
-0 overlaps; two processes never reconcile payments at once. Commission: two backend processes see a commission change
-on the money path immediately (database check) and on display within 605–729 ms. Menu snapshots are keyed by the
-catalog version, so instances cannot serve each other's stale snapshot. The rider renewal and wallet guarantees come
-from PostgreSQL (row lock, unique index), not from Redis.
+| Path | Before | After |
+|---|---|---|
+| Store list `/v1/merchants` (20 stores, warm) | 9.00 statements, p50 36–38 ms | 4.07 statements, p50 22–24 ms |
+| `/v1/geo/services` | 17 statements (derived) | 3 statements |
+| Food home items-under-price (20 stores, signed out / in) | 53.03 / 78.20 statements, p50 240 / 260 ms | 6.00 / 13.03 statements, p50 27 / 37 ms |
+| Location search | 4.20 statements + 2 REST requests | 5.00 statements, 0 REST requests |
+| Active customer plans / category tiles | 9.94 / 1.86 statements | 0 / 0 while cached (30 s / 60 s) |
+| 6 simultaneous identical route lookups | 12 provider calls | 2 provider calls |
 
-## 14. Capacity recommendation
+**Customer app** (counted from the code, not measured on a device): category tab switches reuse one list; one fewer
+store-list call per merchant open; a cold menu open warms about 8 item configurations instead of one per
+customizable item; a pin refine inside one 110 m cell no longer refetches the layout, up to 3 rails or an identical
+search; one fewer profile call on parcel and raise-ticket.
 
-Keep the current free database as the **ops** database only (queues, locks, limiter) and add no cache traffic to it
-(it is at 43 of 100 ops/s, 30 MB, no persistence — F-24). When Redis L2 caching is wanted, use option B in
-`REDIS_CAPACITY_PLAN.md` §6: a separate **cache** database (`allkeys-lru`, no persistence, 250 MB is enough to ≈ 1 M
-registered users by the model) and a persistent **ops** database (`noeviction`). Persistence or HA for the ops
-database is what protects delayed jobs on a Redis restart (F-26). Million-user readiness is **not** claimed: it
-needs a load test on staging.
+No improvement percentage is extrapolated to production; `REDIS_PERFORMANCE_RESULTS.md` §4 lists what to measure
+after deployment.
 
-## 15. Estimated Redis Cloud cost
+## 8. Screen coverage
 
-Public list prices, to confirm in the Redis Cloud console for the Mumbai region before any purchase (none was made):
-Essentials 250 MB — $5/month (redis.io pricing page); 1 GB — about $18–20/month (third-party 2026 summaries, not
-verified against the official table). The free 30 MB database stays $0. HA/Pro tiers are not estimated here.
+All 100 customer app routes are classified for Redis suitability (`REDIS_SCREEN_COVERAGE.md`: 3 required, 19
+beneficial, 8 optional, 43 unnecessary, 9 inappropriate as the source of truth, 5 measure first, 13 not applicable). No
+screen talks to Redis; every Redis-backed function sits behind the backend API. The 2026-12-22 screen-by-screen audit
+(`apps/customer_app/docs/PERF_AUDIT_2026-12-22.md` §2) produced the six frontend changes in §1 and a list of deferred
+items that need decisions (U-30). The rider and merchant apps were reviewed for API compatibility only.
 
-## 16. Security migration procedure
+## 9. Redis recommendation
 
-`REDIS_DEPLOYMENT_PLAN.md` §4 (new databases, ACL users per role, TLS with certificate verification, environment
-prefix and HMAC-keyed limiter keys, cut-over and retirement of the old credential). Security specifics of the
-current setup are kept in the private audit, not in this repository. Nothing in this program changes production
-credentials; rotation happens at the approved cut-over (U-02).
+`REDIS_CLOUD_PLAN_RECOMMENDATION.md`. Keep the current free database for operational data only (queues, locks,
+limiter) and keep Redis L2 caching off on it. Next step, when approved: a paid Essentials 250 MB database in AWS
+ap-south-1 for operational data (about $8–9 a month at the list prices read; regional prices to be confirmed in the
+console), then a separate cache database when L2 is wanted (around 10k users), 1 GB + 1 GB around 100k, Pro around
+1M. Nothing was purchased. The cut-over (new credentials, verified TLS, key prefix, HMAC limiter keys) is in
+`REDIS_SECURITY_RELEASE.md` §4.
 
-## 17. Staging verification
+## 10. Staging
 
-**Not done — no staging environment exists** (U-14). Required before enabling Redis L2 or claiming end-to-end payment
-correctness: staging with Razorpay test keys, its own Redis and database.
+Not done: no staging environment exists (U-14). Isolation used instead: local Docker services that refuse any
+non-local URL, a schema-only local database with a marker table, disposable CI containers, synthetic rows only.
+Before Redis L2 is enabled or end-to-end payment correctness is claimed, a staging environment with Razorpay test
+keys, its own database and its own Redis is needed.
 
-## 18. Physical-device verification
+## 11. Deployment (every step needs separate approval)
 
-**Not done — blocker U-13** (devices or a device farm). The apps are unchanged by this program, so the risk is limited
-to server responses, which are compatibility-checked above.
+Financial release first (`FINANCIAL_RELEASE_PROPOSAL.md`), then the Redis chain (`REDIS_DEPLOYMENT_PLAN.md`). A merge
+into `main` deploys automatically. `gh` commands run from the repository root, `node scripts/db/…` from `backend/`:
 
-## 19. Production deployment sequence
+```sh
+# 1. Rider wallet fixes (backend deploy)
+gh pr ready 377 && gh pr merge 377 --merge
+# 2. Optional backstop index, after step 1
+node scripts/db/check-0661-0663.mjs --env-file .env.prod-access.local
+node scripts/db/apply-sql-file.mjs --env-file .env.prod-access.local --yes --file drizzle/0663_rider_subscription_renewal_ref_unique.sql
+# 3. Reconciler and menu stock fix (backend + dashboard deploy)
+gh pr merge 374 --merge
+# 4. Redis chain (documents, then backend + all five workers, twice)
+gh pr merge 373 --merge
+gh pr edit 375 --base main && gh pr merge 375 --merge
+gh pr edit 376 --base main && gh pr merge 376 --merge
+# 5. Commission and menu versioning (the code works before and after)
+node scripts/db/apply-sql-file.mjs --env-file .env.prod-access.local --yes --file drizzle/0661_cache_versions_commission.sql
+node scripts/db/apply-sql-file.mjs --env-file .env.prod-access.local --yes --file drizzle/0662_store_menu_versions.sql
+node scripts/db/check-0661-0663.mjs --env-file .env.prod-access.local
+```
 
-`REDIS_DEPLOYMENT_PLAN.md` §2: D1 merge #373 → D2 merge #374 (backend) → D3 merge #375 (backend + workers) → D4 merge
-#376 (backend + workers) → D4a/D4b/D4c migrations 0661/0662/0663 (each independent; code works with or without them) →
-D5 reconcile owner (U-03) → D6/D7 only after a plan decision. Verify after each step with the checks listed there.
+Separate decisions, not part of the sequence above: the outbox suppression (`OUTBOX_REMEDIATION.md`, procedure and
+checks), the reconcile owner (D5), Redis L2 (D6, only after a plan with headroom), the Redis cut-over (D7) and a
+customer app build (D8). Checks after every step: `REDIS_DEPLOYMENT_PLAN.md` §3.
 
-## 20. Rollback procedure
+## 12. Rollback
 
-`REDIS_ROLLBACK_PLAN.md`: every code step rolls back by redeploying the previous image; every cache has a kill switch
-(`REDIS_CACHE_ENABLED`, `MENU_SNAPSHOT_CACHE=off`, `PUBLIC_CONFIG_CACHE=off`, `REDIS_LOCK_FALLBACK=none`); every
-migration has a rollback script and the code falls back to the previous behaviour without it.
+`REDIS_ROLLBACK_PLAN.md`. Every code step rolls back by redeploying the previous image. Every new cache has a kill
+switch (`MENU_SNAPSHOT_CACHE=off`, `MENU_PRICE_VERSION=off`, `PUBLIC_CONFIG_CACHE=off`, `GEO_REFS_CACHE=off`,
+`STORE_LIST_ENRICHMENT_CACHE=off`, `REDIS_CACHE_ENABLED=false`, `REDIS_LOCK_FALLBACK=none`). Every migration has a
+rollback file, and the code falls back to the previous behaviour without it. Financial steps: §4 of the financial
+proposal.
 
-## 21. Remaining risks
+## 13. Risks
 
 | Risk | Mitigation / status |
 |---|---|
-| Production Redis is a free plan without persistence; a restart loses delayed BullMQ jobs (F-26) | schedules re-register automatically; delayed jobs need a persistent plan (U-01) |
-| Real-PostgreSQL tests in CI depend on a schema subset that must be regenerated when production changes (U-19) | `pending-migrations.txt` lists what CI applies on top; regenerate `schema.sql` after each production migration |
-| No staging, no device tests (U-13, U-14) | apps unchanged; staging needed before L2 / load claims |
-| Menu price version adds price-input reads to the version check (W4-02) | memoised 2 s per store per instance; `MENU_PRICE_VERSION=off` restores the previous version |
-| Subscription postings now wait for the wallet row lock (8 s lock timeout) | postings are millisecond-scale; a timeout fails the posting and its caller retries |
-| One unexplained wallet-test failure in 21 runs (no error captured) | test now reports the underlying error; not reproduced |
-| 52 old outbox events would send stale refund notices if handled carelessly (U-06) | worker ignores events older than 24 h; decision pending |
-| Two reconcile schedulers in production (U-03) | both share one lock after deploy |
+| Production Redis is a free plan without persistence; a restart loses delayed BullMQ jobs (F-26) | schedules re-register automatically; delayed jobs need a persistent plan (U-01, U-21) |
+| No staging, device or load tests | listed in §6; staging needed before L2 or load claims |
+| Display staleness from new caches | bounded: store-list card values 60 s, plans 30 s, tiles 60 s, geo refs 10 min, commission display about 5 s; money paths always check the database |
+| Two unexplained early wallet-test failures (U-24) | not reproduced in 30 CI repeats; the harness now keeps every failure; treated as open |
+| Recurring windows past midnight and usage-cap day boundaries (U-25, U-26) | business rules, flagged, unchanged in code |
+| 52 old outbox events would send stale notices if handled carelessly (U-06) | worker ignores events older than 24 h; suppression procedure ready, not run |
+| Stacked PRs: #376 contains #374 and #378 | merge in the order in §11; identical wallet code in #377 and #376 |
+| Unhandled postgres.js rejection in two workers during a database stall (U-28) | recorded; not changed in this program |
+| Local benchmarks on a host with Docker pauses | statement counts are the firm figures; production must be measured after deployment |
 
-## 22. Actions that require your approval
+## 14. Approvals needed
 
-1. Merge PRs #373, #374, #375 and #376 into `main` (in that order) — this deploys the backend and workers.
-2. Apply migrations 0661, 0662 and 0663 in the production database (each independently).
-3. Decide the outbox backlog (U-06) and whether `financial-rule-worker` should run in production (U-08).
-4. Choose one payment reconcile owner or keep both (U-03).
-5. Choose the Redis plan and database layout (U-01), then approve the credential cut-over (U-02, D7) — includes any
-   purchase.
-6. Enable Redis L2 caching (`REDIS_CACHE_ENABLED=true`, D6) — only after step 5 or proven headroom.
-7. Product decisions: U-11 (web OTP limiter), U-15 (customer-app questions), U-23 (offer time zone), the published CI
-   schema subset (U-19), staging (U-14), devices (U-13).
+1. Merge #377 and deploy the backend; optionally apply 0663 (financial proposal).
+2. Merge #374 and deploy the backend and dashboard.
+3. Merge #373, #375 and #376 in that order (backend and all five workers).
+4. Apply 0661 and 0662 in production.
+5. Run the suppression of the 52 old outbox events (0664 is already applied).
+6. Decide whether `financial-rule-worker` runs in production (U-08) and the reconcile owner (U-03).
+7. Buy the Redis operational database (about $8–9 a month) and approve the credential cut-over.
+8. Enable Redis L2 caching (only after 7).
+9. Business rules U-25 and U-26; customer app decisions U-30; the CI schema baseline option.
+10. A customer app build with the frontend changes.

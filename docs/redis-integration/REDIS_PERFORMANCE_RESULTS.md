@@ -103,8 +103,13 @@ The medians and statement counts agree across runs; the p99 values do not, and t
   PostgreSQL **and** Redis at the same instant, and none in the remaining 6.5 minutes; its own event loop never
   lagged more than 85 ms. Probe totals: PostgreSQL p50 2.1 / p99 73.7 ms (7,387 calls), Redis p50 2.1 / p99
   64.9 ms (7,438 calls); on the idle host (15 s, nothing else running) p99 was 3.4 and 3.0 ms.
-* Conclusion: the outliers are pauses of the local Docker Desktop VM or its port forwarding, which both services
-  share, not the Redis client. They hit whichever mode is running at the time. Local p99 values on this host are
+* Redis's own slow log, which times execution inside the server (no network, no client), shows the same: in run 1
+  (started 19:24:53 UTC) an `INFO` took 4.25 s at 19:28:43; in run 2 (started 19:40:05) the snapshot `GET` and `SET`
+  took 0.57 s and 0.60 s at 19:42, where the breaker opened. A single trivial command takes that long only when the
+  server process itself is descheduled. Free memory was not recorded during these runs; checked later the same evening, the host had 0.5–1 GB of its
+  12 GB free.
+* Conclusion: the outliers are pauses of the local Docker Desktop VM (CPU and memory starvation) or its port
+  forwarding, which both services share, not the Redis client. They hit whichever mode is running at the time. Local p99 values on this host are
   therefore not comparable between runs; medians and statement counts are.
 
 **Redis unavailable (2026-12-23).** `BENCH_REDIS_FAULT=refused` (nothing listens on the Redis port) or `stalled`
