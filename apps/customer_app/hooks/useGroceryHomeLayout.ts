@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { extractCustomerGeoHints } from "@/lib/customer-geo-hints";
+import { extractCustomerGeoHints, geoLayoutKeyCoords } from "@/lib/customer-geo-hints";
 import { layoutHintsForCurrentPin } from "@/lib/layoutHintsForCurrentPin";
 import type { FoodHomeLayoutKey } from "@/lib/foodHomeLayout";
 import { getGroceryHomeLayout } from "@/services/groceryHomeLayout.service";
@@ -10,7 +10,8 @@ const STALE_MS = 10 * 60 * 1000;
 const GC_MS = 30 * 60 * 1000;
 
 export function buildGroceryHomeLayoutQueryKey(hints: ReturnType<typeof extractCustomerGeoHints>) {
-  return ["grocery-home-layout", hints.pincode, hints.state, hints.lat, hints.lng] as const;
+  const { lat, lng } = geoLayoutKeyCoords(hints);
+  return ["grocery-home-layout", hints.pincode, hints.state, lat, lng] as const;
 }
 
 export function useGroceryHomeLayout(

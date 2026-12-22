@@ -76,6 +76,7 @@ import { MerchantDarkPalette, MerchantUiThemeProvider } from "@/features/merchan
 import { DiscoveryWaveDivider } from "@/features/discovery-home/DiscoveryWaveDivider";
 import { filterVegSafeCategories, isMerchantPureVeg, textLooksNonVeg } from "@/lib/pureVegFilter";
 import { textIncludes } from "@/lib/safe-text";
+import { geoQueryBucket } from "@/lib/geoQueryBucket";
 
 const STORE_TYPE = "FOOD";
 const PAD = 16;
@@ -406,8 +407,7 @@ export default function MealsUnderPriceScreen() {
   const { data: merchantsData } = useQuery({
     queryKey: [
       "merchants-meals-under-price",
-      merchantsAnchorCoords?.latitude,
-      merchantsAnchorCoords?.longitude,
+      geoQueryBucket(merchantsAnchorCoords?.latitude, merchantsAnchorCoords?.longitude),
       vegOnly,
     ],
     queryFn: () =>

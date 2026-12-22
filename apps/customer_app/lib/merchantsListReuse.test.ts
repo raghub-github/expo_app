@@ -81,6 +81,18 @@ test("reuses a fetched list that holds the whole eligible pool", async () => {
   assert.ok(readCompleteCachedMerchantsList(qc, LAT + 0.0002, LNG, false, "FOOD", 8, FIVE_MIN));
 });
 
+test("search and rail keys bucket coordinates exactly like the nearby list", async () => {
+  const { merchantsGeoBucket } = await modules();
+  const { geoQueryBucket } = await import("./geoQueryBucket");
+  for (const [lat, lng] of [
+    [LAT, LNG],
+    [12.97165, 77.59463],
+    [-33.8688, 151.2093],
+  ] as const) {
+    assert.equal(geoQueryBucket(lat, lng), merchantsGeoBucket(lat, lng));
+  }
+});
+
 test("does not reuse a list longer than the smaller request's limit", async () => {
   const { QueryClient, prefetchMerchantsList, readCompleteCachedMerchantsList } = await modules();
   const qc = new QueryClient();
