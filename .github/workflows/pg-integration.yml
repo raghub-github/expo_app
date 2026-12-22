@@ -182,6 +182,7 @@ jobs:
           src/modules/rider/rider-subscription.renewal.pg.test.ts
           src/lib/rider-wallet-concurrency.pg.test.ts
           src/lib/public-config-cache.pg.test.ts
+          src/modules/merchants/searchSuggest.geo.pg.test.ts
 
       - name: Financial-rule worker outbox on the current production schema
         working-directory: services/financial-rule-worker
