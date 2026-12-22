@@ -119,7 +119,7 @@ const StoreMenuItemDetailSheet = lazy(() =>
 );
 import {
   prefetchMenuItemFullConfig,
-  prefetchMenuItemFullConfigsForMenu,
+  queueMenuItemFullConfigPrefetch,
   resolveFullConfigItemId,
   menuItemNeedsCustomization,
 } from "@/lib/menu-item-config-query";
@@ -752,8 +752,22 @@ export default function MerchantDetailScreen() {
     if (!merchantId || !merchant?.menu?.length) return;
     // Same frame as the first menu paint — photos must not wait on a later effect.
     void prefetchMenuItemImagesForMenu(merchant.menu);
-    prefetchMenuItemFullConfigsForMenu(queryClient, merchantId, merchant.menu);
-  }, [merchantId, merchant?.menu, queryClient]);
+  }, [merchantId, merchant?.menu]);
+
+  /**
+   * Item options are warmed for the rows the customer can actually tap: the first rows
+   * when the list paints, then rows as they scroll into view (MerchantDetailFlashList).
+   * Warming every customizable item in the catalogue cost one request each per cold open.
+   */
+  const warmMenuItemOptions = useCallback(
+    (items: MenuItem[], reason: "initial" | "visible") => {
+      if (!merchantId) return;
+      queueMenuItemFullConfigPrefetch(queryClient, merchantId, items, {
+        front: reason === "visible",
+      });
+    },
+    [merchantId, queryClient]
+  );
 
   /** List cards often carry rating before the menu payload resolves — reuse on inner page. */
   const displayMerchant = useMemo(() => {
@@ -2814,6 +2828,7 @@ export default function MerchantDetailScreen() {
         merchantLogoUri={merchantLogoUri}
         merchant={pageMerchant}
         menu={merchant?.menu ?? pageMerchant?.menu}
+        onMenuItemsNearViewport={warmMenuItemOptions}
         merchantId={merchantId}
         distanceKm={distanceKm}
         storeEtaLabel={storeEtaLabel}

@@ -38,6 +38,7 @@ import {
   menuItemConfigQueryKey,
   menuItemNeedsServerOptions,
   prefetchMenuItemFullConfig,
+  queueMenuItemFullConfigPrefetch,
   resolveFullConfigItemId,
   fullConfigMatchesItemKey,
   setCachedMenuItemFullConfig,
@@ -577,6 +578,17 @@ export function ItemCustomizationSheet({
     () => mapAnchorPairsToCompanionItems(storeMenu, configItemKey, anchorCoPurchasePairs),
     [storeMenu, configItemKey, anchorCoPurchasePairs]
   );
+
+  // Adding a companion with options opens this sheet for it; warm those while shown.
+  useEffect(() => {
+    if (!visible || !storeId || companionItems.length === 0) return;
+    queueMenuItemFullConfigPrefetch(
+      queryClient,
+      storeId,
+      companionItems.map((c) => c.item),
+      { front: true }
+    );
+  }, [visible, storeId, companionItems, queryClient]);
 
   useEffect(() => {
     if (!visible) {
