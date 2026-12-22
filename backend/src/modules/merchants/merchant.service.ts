@@ -847,13 +847,14 @@ async function enrichNearbyWithRoadDistance(params: {
           });
           return [...enriched].sort((a, b) => (a.distance_km ?? 0) - (b.distance_km ?? 0));
         }
-        if (distanceByIndex.size > 0 || matrix.timedOut) {
-          // Some road distances missing (slow or partial Mapbox): keep ONE distance type for
-          // the whole list — the air distance the list already carries — instead of mixing.
-          return params.items;
-        }
+        // Some or all road distances missing — slow, partial, or failed Mapbox (a 401 or 429
+        // leaves every cell empty): keep ONE distance type for the whole list, the air
+        // distance it already carries. No per-store Directions fallback here: that was up to
+        // 50 route requests exactly when Mapbox was failing, for a display-only number
+        // (visibility uses the air distance; checkout prices its own route).
+        return params.items;
       } catch {
-        // fall through to per-store getRoute
+        return params.items;
       }
     }
   }
