@@ -6,6 +6,22 @@
 import { after, mock, test } from "node:test";
 import assert from "node:assert/strict";
 
+const disk: Record<string, string> = {};
+mock.module("@react-native-async-storage/async-storage", {
+  defaultExport: {
+    getItem: async (k: string) => (k in disk ? disk[k] : null),
+    setItem: async (k: string, v: string) => {
+      disk[k] = v;
+    },
+    removeItem: async (k: string) => {
+      delete disk[k];
+    },
+    multiGet: async (keys: string[]) => keys.map((k) => [k, k in disk ? disk[k] : null]),
+  },
+});
+// "web" keeps fastKv (customer scope) on its memory + AsyncStorage path.
+mock.module("react-native", { namedExports: { Platform: { OS: "web" } } });
+
 type Pending = { storeId: string; itemId: string; resolve: () => void };
 const pending: Pending[] = [];
 const requested: string[] = [];
@@ -130,4 +146,23 @@ test("waiting work is bounded: the oldest queued rows drop first", async () => {
     requested,
     Array.from({ length: MENU_CONFIG_PREFETCH_QUEUE_MAX }, (_, i) => `r-${i}`)
   );
+});
+
+test("item options are only handed back to the customer they were fetched for", async () => {
+  const { qc, prefetchMenuItemFullConfig, getCachedMenuItemFullConfig, setCachedMenuItemFullConfig } =
+    await modules();
+  const scope = await import("./customerScope");
+  scope.setActiveCustomerScopeId("cust-A");
+  void prefetchMenuItemFullConfig(qc, "S4", "dish");
+  await tick();
+  await drain();
+  assert.ok(getCachedMenuItemFullConfig("S4", "dish"));
+
+  scope.setActiveCustomerScopeId("cust-B");
+  assert.equal(getCachedMenuItemFullConfig("S4", "dish"), undefined);
+
+  // A response for A that lands after the switch is not cached for B.
+  setCachedMenuItemFullConfig("S4", "late", { item: { id: "late" } } as never, "cust-A");
+  assert.equal(getCachedMenuItemFullConfig("S4", "late"), undefined);
+  scope.setActiveCustomerScopeId(null);
 });

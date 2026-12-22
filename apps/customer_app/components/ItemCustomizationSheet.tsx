@@ -44,7 +44,7 @@ import {
   setCachedMenuItemFullConfig,
   seedMenuItemFullConfigQuery,
 } from "@/lib/menu-item-config-query";
-import { MENU_ITEM_CONFIG_CACHE_TTL_MS } from "@/lib/menu-item-config-cache";
+import { MENU_ITEM_CONFIG_CACHE_TTL_MS, menuItemConfigCacheOwner } from "@/lib/menu-item-config-cache";
 import {
   normalizeMenuItemFullConfig,
   resolveInitialVariantId,
@@ -514,9 +514,10 @@ export function ItemCustomizationSheet({
   } = useQuery({
     queryKey: menuItemConfigQueryKey(storeId, configItemKey),
     queryFn: async () => {
+      const fetchedFor = menuItemConfigCacheOwner();
       const data = await merchantService.getMenuItemFullConfig(storeId, configItemKey);
       if (!data) throw new Error("Item config unavailable");
-      setCachedMenuItemFullConfig(storeId, configItemKey, data);
+      setCachedMenuItemFullConfig(storeId, configItemKey, data, fetchedFor);
       return data;
     },
     enabled: visible && !!storeId && !!configItemKey,

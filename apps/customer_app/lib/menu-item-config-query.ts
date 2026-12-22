@@ -5,6 +5,7 @@ import {
   getCachedMenuItemFullConfig,
   setCachedMenuItemFullConfig,
   clearCachedMenuItemFullConfig,
+  menuItemConfigCacheOwner,
   MENU_ITEM_CONFIG_CACHE_TTL_MS,
 } from "@/lib/menu-item-config-cache";
 import { normalizeMenuItemFullConfig } from "@/lib/normalize-menu-item-full-config";
@@ -89,9 +90,10 @@ export async function prefetchMenuItemFullConfig(
   await queryClient.prefetchQuery({
     queryKey,
     queryFn: async () => {
+      const fetchedFor = menuItemConfigCacheOwner();
       const data = await merchantService.getMenuItemFullConfig(storeId, itemId);
       if (!data) throw new Error("Item config unavailable");
-      setCachedMenuItemFullConfig(storeId, itemId, data);
+      setCachedMenuItemFullConfig(storeId, itemId, data, fetchedFor);
       return data;
     },
     staleTime: MENU_ITEM_CONFIG_CACHE_TTL_MS,
@@ -180,4 +182,9 @@ export function queueMenuItemFullConfigPrefetch(
     warmQueue.length = MENU_CONFIG_PREFETCH_QUEUE_MAX;
   }
   pumpWarmQueue();
+}
+
+/** Logout / account switch: drop warm-ups still waiting (requests already sent finish). */
+export function clearMenuItemConfigWarmQueue(): void {
+  warmQueue.length = 0;
 }
