@@ -47,6 +47,12 @@ on:
       - "backend/src/modules/billing/discountEligibility*.ts"
       - "backend/src/modules/billing/checkoutCoupon*.ts"
       - "backend/src/modules/billing/conditions*.ts"
+      - "backend/src/modules/billing/executeBillingPipeline*.ts"
+      - "backend/src/modules/billing/applyRule.ts"
+      - "backend/src/modules/billing/billing.golden*.ts"
+      - "backend/src/modules/billing/__fixtures__/**"
+      - "backend/src/modules/billing/types.ts"
+      - "backend/src/modules/billing/money.ts"
       - "backend/src/modules/billing/rateCard*.ts"
       - "backend/src/modules/billing/rideParcelPromoApply*.ts"
       - "backend/src/modules/delivery-rate-card/**"
@@ -96,6 +102,12 @@ on:
       - "backend/src/modules/billing/discountEligibility*.ts"
       - "backend/src/modules/billing/checkoutCoupon*.ts"
       - "backend/src/modules/billing/conditions*.ts"
+      - "backend/src/modules/billing/executeBillingPipeline*.ts"
+      - "backend/src/modules/billing/applyRule.ts"
+      - "backend/src/modules/billing/billing.golden*.ts"
+      - "backend/src/modules/billing/__fixtures__/**"
+      - "backend/src/modules/billing/types.ts"
+      - "backend/src/modules/billing/money.ts"
       - "backend/src/modules/billing/rateCard*.ts"
       - "backend/src/modules/billing/rideParcelPromoApply*.ts"
       - "backend/src/modules/delivery-rate-card/**"
@@ -272,7 +284,9 @@ jobs:
               src/modules/rider-surge/riderSurge.service.test.ts \
               src/modules/ride-state-config/stateSurge.service.test.ts \
               src/modules/rides/pricing/rideWaitingNight.test.ts \
-              src/lib/dynamic-pricing.test.ts
+              src/lib/dynamic-pricing.test.ts \
+              src/modules/billing/billing.golden.test.ts \
+              src/modules/billing/executeBillingPipeline.test.ts
             echo "::endgroup::"
           done
 
