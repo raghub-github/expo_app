@@ -2,7 +2,8 @@
  * Subscription wallet postings on REAL PostgreSQL (F-32): a subscription debit
  * or ledger-only record must never overwrite a wallet change that lands at the
  * same moment (an earning credit, another debit), and the same reference is
- * posted once. Uses the real wallet trigger and the production constraints.
+ * posted once; a charge that is saved is reported as saved even when the steps
+ * after it fail. Uses the real wallet trigger and the production constraints.
  *
  * Runs only against DB_INTEGRATION_URL — a local database with the
  * `gm_local_dev_marker` table (scripts/dev-db) — and only writes a synthetic
@@ -34,11 +35,21 @@ function errorCode(err: unknown): string {
 }
 
 /**
+ * Operations started by the running test. The next test waits for them before it
+ * resets the wallet: a test can end early (node:test fails the running test on an
+ * unhandled rejection) while its postings are still committing, and they must not
+ * land in the next test's wallet.
+ */
+let inflight: Promise<unknown>[] = [];
+
+/**
  * Waits for every operation (none left running into the next test). Fails on any
  * error other than an infrastructure timeout; returns which operations succeeded.
  */
 async function settleAll<T>(ops: Promise<T>[]): Promise<Array<{ ok: true; value: T } | { ok: false; code: string }>> {
-  const settled = await Promise.allSettled(ops);
+  const all = Promise.allSettled(ops);
+  inflight.push(all);
+  const settled = await all;
   const failed = settled.filter((r): r is PromiseRejectedResult => r.status === "rejected");
   const codes = failed.reduce<Record<string, number>>((m, f) => {
     const c = errorCode(f.reason);
@@ -54,6 +65,16 @@ async function settleAll<T>(ops: Promise<T>[]): Promise<Array<{ ok: true; value:
   return settled.map((r) => (r.status === "fulfilled" ? { ok: true as const, value: r.value } : { ok: false as const, code: errorCode(r.reason) }));
 }
 const succeeded = (results: Array<{ ok: boolean }>) => results.filter((r) => r.ok).length;
+
+/**
+ * Names the statement behind an unhandled rejection in the log (postgres.js keeps the
+ * SQL text on the query). node:test still fails the running test; this says why.
+ */
+function logUnhandledRejection(reason: unknown, promise: unknown): void {
+  const p = promise as { strings?: unknown } | null;
+  const text = Array.isArray(p?.strings) ? p.strings.join("$n").replace(/\s+/g, " ").trim().slice(0, 140) : "(not a query)";
+  console.log(`[wallet-pg] unhandled rejection ${errorCode(reason)} from: ${text}`);
+}
 
 describe("subscription wallet postings on real PostgreSQL", { skip }, () => {
   let sql: postgres.Sql;
@@ -79,6 +100,7 @@ describe("subscription wallet postings on real PostgreSQL", { skip }, () => {
 
   before(async () => {
     sql = postgres(URL_, { max: 12, prepare: false, onnotice: () => undefined });
+    process.on("unhandledRejection", logUnhandledRejection);
     lockConn = await sql.reserve();
     await lockConn`SELECT pg_advisory_lock(hashtext('gm-backend-pg-tests'))`;
     const marker = await sql`SELECT to_regclass('public.gm_local_dev_marker') AS m`;
@@ -101,12 +123,14 @@ describe("subscription wallet postings on real PostgreSQL", { skip }, () => {
   });
 
   beforeEach(async () => {
+    if (inflight.length) await Promise.allSettled(inflight.splice(0));
     await sql`DELETE FROM wallet_ledger WHERE rider_id = ${riderId}`;
     await sql`INSERT INTO rider_wallet (rider_id, total_balance, last_updated_at) VALUES (${riderId}, ${START}, now())
       ON CONFLICT (rider_id) DO UPDATE SET total_balance = ${START}, last_updated_at = now()`;
   });
 
   after(async () => {
+    process.off("unhandledRejection", logUnhandledRejection);
     try {
       if (riderId) {
         await sql`DELETE FROM wallet_ledger WHERE rider_id = ${riderId}`;
@@ -171,5 +195,38 @@ describe("subscription wallet postings on real PostgreSQL", { skip }, () => {
     assert.equal(rows[0].n, 1, `one ledger row (results: ${JSON.stringify(results)})`);
     await assertBalance(START - 11, "wallet charged once");
     assert.equal(results.filter((r) => r.debited > 0).length, 1, "one caller reports the charge");
+  });
+
+  test("a saved charge is reported as saved when the steps after it fail", async (t) => {
+    // The streak and dispatch-block updates write the riders row; make every such write
+    // fail for this synthetic rider only, as a lock timeout would.
+    await sql.unsafe(`
+      CREATE OR REPLACE FUNCTION gm_test_fail_rider_update() RETURNS trigger LANGUAGE plpgsql AS $fn$
+      BEGIN RAISE EXCEPTION 'synthetic follow-up failure' USING ERRCODE = '55P03'; END $fn$;
+      DROP TRIGGER IF EXISTS gm_test_fail_rider_update ON riders;
+      CREATE TRIGGER gm_test_fail_rider_update BEFORE UPDATE ON riders FOR EACH ROW
+        WHEN (NEW.id = ${Number(riderId)}) EXECUTE FUNCTION gm_test_fail_rider_update();`);
+    t.after(async () => {
+      await sql.unsafe(`DROP TRIGGER IF EXISTS gm_test_fail_rider_update ON riders; DROP FUNCTION IF EXISTS gm_test_fail_rider_update();`);
+    });
+    const warnings: unknown[][] = [];
+    t.mock.method(console, "warn", (...a: unknown[]) => void warnings.push(a));
+    const ref = `rider_sub_wallet:${riderId}:${RUN}:followup`;
+    const res = await W.debitRiderSubscriptionFee({ riderId, amount: 13, ref, description: "Synthetic debit, follow-up fails" });
+    assert.equal(res.debited, 13, "the caller is told the charge was made");
+    assert.equal(res.duplicate, false);
+    assert.equal(res.balanceAfter, START - 13);
+    const rows = await sql`SELECT count(*)::int AS n FROM wallet_ledger WHERE rider_id = ${riderId} AND ref = ${ref}`;
+    assert.equal(rows[0].n, 1, "one ledger row");
+    await assertBalance(START - 13, "charged once");
+    const steps = warnings
+      .filter((w) => String(w[0]).includes("charge saved; a follow-up step failed"))
+      .map((w) => (w[1] as { step?: string; code?: string }) ?? {});
+    assert.deepEqual(steps.map((w) => w.step).sort(), ["dispatch_block", "penalty_streak"], "each failed step is logged");
+    assert.ok(steps.every((w) => w.code === "55P03"));
+    // A retry of the same reference charges nothing more.
+    const again = await W.debitRiderSubscriptionFee({ riderId, amount: 13, ref, description: "Synthetic debit, follow-up fails" });
+    assert.equal(again.duplicate, true);
+    await assertBalance(START - 13, "still charged once");
   });
 });
