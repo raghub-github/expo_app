@@ -31,7 +31,10 @@ reviewed for credentials, keys, tokens, URLs, e-mail addresses and IP addresses
 
 1. Write a migration in `backend/drizzle/` (with its `_rollback.sql`).
 2. Not yet in production: add it to `pending-migrations.txt`.
-3. Already in production: add it to `baseline-migrations.txt`.
+3. Already in production: add it to `baseline-migrations.txt`. This also covers
+   a production function the baseline does not contain (it holds tables and
+   their trigger functions only): add the migration that defines it, after
+   checking that its definition matches production's.
 
 `scripts/ci-db/build-pg-fixture.mjs` still exists for private comparison
 against a local copy; by default it writes to a temporary file, never to this

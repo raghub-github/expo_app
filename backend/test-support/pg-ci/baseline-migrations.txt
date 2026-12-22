@@ -1,5 +1,13 @@
-# Migrations already applied in production AFTER the frozen schema.sql baseline,
-# in release order. CI applies these on top of schema.sql (no rollback check),
-# then the lines of pending-migrations.txt (with rollback checks).
-# When a pending migration reaches production, MOVE its line here — do not
-# regenerate schema.sql (see README.md in this folder).
+# Migrations already in production that CI applies on top of schema.sql, in
+# release order (no rollback check), before pending-migrations.txt (with
+# rollback checks). Two kinds:
+#  - released AFTER the frozen baseline: when a pending migration reaches
+#    production, MOVE its line here — do not regenerate schema.sql;
+#  - defining a production object the baseline left out (it holds tables and
+#    their trigger functions only) that a test needs. Check first that the
+#    production definition matches the migration's.
+# See README.md in this folder.
+#
+# get_nearby_merchant_stores (customer store lists; items-under-price test).
+# Body identical to production's on 2026-12-21 (whitespace and comments ignored).
+0608_pure_veg_store_filter.sql

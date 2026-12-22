@@ -27,6 +27,7 @@ on:
       - "backend/src/modules/merchants/menu*.ts"
       - "backend/src/modules/merchants/merchant.service.ts"
       - "backend/src/modules/merchants/merchant.routes.ts"
+      - "backend/src/modules/merchants/foodHomeItemsUnderPrice*.ts"
       - "backend/src/modules/pricing/canonicalItemPricing*.ts"
       - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
       - "backend/src/modules/billing/flashSale*.ts"
@@ -68,6 +69,7 @@ on:
       - "backend/src/modules/merchants/menu*.ts"
       - "backend/src/modules/merchants/merchant.service.ts"
       - "backend/src/modules/merchants/merchant.routes.ts"
+      - "backend/src/modules/merchants/foodHomeItemsUnderPrice*.ts"
       - "backend/src/modules/pricing/canonicalItemPricing*.ts"
       - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
       - "backend/src/modules/billing/flashSale*.ts"
@@ -216,6 +218,7 @@ jobs:
           src/lib/public-config-cache.pg.test.ts
           src/modules/commission/commission.versioning.pg.test.ts
           src/modules/merchants/menu.versioning.pg.test.ts
+          src/modules/merchants/foodHomeItemsUnderPrice.pg.test.ts
           src/modules/outbox/outbox-disposition.pg.test.ts
 
       - name: Financial-rule worker outbox after the pending migrations

@@ -284,7 +284,12 @@ Effects are derived from the code. "Cache" means a `@gatimitra/redis` `getOrLoad
 resolves geo once (the two banner loads stay sequential under the DB-01 gate); `/v1/geo/services` and the food and
 grocery layouts use `resolveGeoRefs` (no binding lookups); the refs are cached in process for 10 min per
 (pincode, state), only for complete answers from well-formed input, never in Redis. Offer and coupon bindings are
-not cached. Measurements: REDIS_PERFORMANCE_RESULTS.md §3e.
+not cached. Measurements: REDIS_PERFORMANCE_RESULTS.md §3e. Rank 3 (2026-12-22): items-under-price loads flash sales,
+merchant offers and the customer's flash usage for all stores together (53 → 6 statements for 20 stores signed out;
+§3f); the stale-reservation pass runs once per request across the stores with a flash sale (still on this read path,
+as before). Rank 8 (2026-12-22): a Mapbox Matrix failure now returns straight-line km for the list, with no
+per-store route requests. Rank 7 is not done: `/v1/merchants` has no route-level test, and reordering it would
+serialise the media query in front of Mapbox.
 
 **Smaller items, not ranked:**
 - Food-home-layout and grocery-layout RQ keys use raw lat/lng, but the layout depends only on state

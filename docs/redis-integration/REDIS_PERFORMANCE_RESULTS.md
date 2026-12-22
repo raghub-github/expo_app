@@ -151,6 +151,34 @@ Windows and are not production figures; the statement counts do not depend on th
   (`geo:refs:700001|west bengal`) would have been skipped silently by the Redis layer. Keys are now
   percent-encoded per part (tested against `fullKey`). No other `getOrLoad` key in the backend takes free text.
 
+## 3f. Food-home "items under ₹X" (Batch B rank 3), local benchmark, before and after
+
+`backend/test-support/items-under-price-bench.ts`, 2026-12-21/22, local PostgreSQL 17 in Docker, 20 synthetic
+stores × 3 items (10 with a merchant offer, 5 of those with an item list in `merchant_offer_applicability`), one live
+flash sale on 7 stores, the signed-in customer has used it at one store; 30 calls per mode; no Mapbox (straight-line
+km). "Before" is the same bench on the previous code (the three changed files swapped back in, then restored).
+Latency is local Docker on Windows, not a production figure.
+
+| Mode | Before p50 / p95 | Statements | After p50 / p95 | Statements |
+|---|---|---|---|---|
+| Grouped rails, signed out | 240.06 / 388.73 ms | 53.03 | 27.27 / 48.23 ms | 6.00 |
+| Grouped rails, signed in | 260.38 / 737.55 ms | 78.20 | 36.55 / 78.78 ms | 13.03 |
+| Flat list, signed out | 233.10 / 268.08 ms | 57.03 | 25.17 / 56.64 ms | 6.03 |
+| Flat list, signed in | 277.05 / 440.43 ms | 78.10 | 36.19 / 78.51 ms | 13.03 |
+
+* Where they went (signed out, 20 stores): before = nearby 1 + food filter 1 + items 1 + the same flash-sale query
+  once per store (20) + merchant offers one store after another (20) + applicability per store with offers (10) = 53.
+  After = 1 + 1 + 1 + flash 1 + offers 1 + applicability 1 = 6, whatever the number of stores.
+* Signed in: before, +3 per store with a flash sale (two stale-reservation UPDATEs and one usage read: 7 × 3 = 21);
+  after, +3 in all. The remaining ≈4–5 per call in the signed-in rows is the commission display cache reloading its
+  20 stores once per 30 s (`merchant_store_commission_rules` and friends in the per-table statistics); it falls in
+  whichever mode is running at the time and is the same in both versions.
+* One earlier "after" run showed a 3.6 s slowest signed-in call and noisier counts; a rerun with per-table statistics
+  (`BENCH_TABLE_STATS=1`) gave the stable figures above (slowest call 149 ms). Not explained beyond host noise.
+* Prices unchanged: `foodHomeItemsUnderPrice.pg.test.ts` checks the batch loaders against the per-store loaders
+  and every listed price against the store menu's price (signed out, and after using a flash sale at one store); three
+  sabotages were caught.
+
 ## 4. To be measured after deployment (requires approval to deploy)
 
 * `redis_commands_total` and `redis_cache_requests_total{result}` from `/metrics` for 24 h before/after.
