@@ -6,5 +6,3 @@
 0661_cache_versions_commission.sql
 0662_store_menu_versions.sql
 0663_rider_subscription_renewal_ref_unique.sql
-0664_event_outbox_disposition.sql
-0665_search_functions_missing_columns.sql
