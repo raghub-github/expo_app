@@ -179,6 +179,30 @@ Latency is local Docker on Windows, not a production figure.
   and every listed price against the store menu's price (signed out, and after using a flash sale at one store); three
   sabotages were caught.
 
+## 3g. Customer location search (Batch B rank 9), local benchmark, before and after
+
+`backend/test-support/search-bench.ts`, 2026-12-22, local PostgreSQL 17 in Docker (migration 0665 applied), 10
+synthetic stores (5 FOOD, 5 GROCERY) × 3 dishes, a FOOD search for a word only they use, 30 calls. A local stub
+stands in for Supabase REST and counts the RPC requests; it answers with an empty list, so the "before" run lists no
+dishes (only the counts compare). "Before" is the same bench on the previous `merchant.service.ts` (swapped back
+in, then restored).
+
+| | Database statements per call | REST requests per call | Local p50 / p95 |
+|---|---|---|---|
+| Before | 4.20 on the pool, + 2 more through PostgREST | 2.00 | 30.59 / 60.83 ms |
+| After | 5.00 | 0.00 | 31.42 / 37.39 ms |
+
+* Before: name/cuisine/items query 1 + menu-category query 1 + serviceability gate 1 + store-type query 1 on the
+  pool, and the two search functions over REST (each one statement in the database). After: the two functions on
+  the pool, the same two queries and the gate; the store-type query is gone (the gate already keeps only the requested
+  types). The 0.20 extra per call in the before run (6 transactions in 30 calls) is not attributed; autovacuum on the
+  freshly inserted rows is a likely source.
+* The REST hop is an HTTPS round trip from the server to Supabase in production; the local stub costs almost nothing,
+  so the local latency says nothing about that saving. Not measured in production.
+* Results are unchanged: `search.geo.pg.test.ts` checks that a FOOD search lists only food stores and their dishes
+  (and GROCERY only grocery), prices read as before ("120.5"), and that with today's production function
+  definitions the search still answers from its other queries and logs the failure once; 3 sabotages caught.
+
 ## 4. To be measured after deployment (requires approval to deploy)
 
 * `redis_commands_total` and `redis_cache_requests_total{result}` from `/metrics` for 24 h before/after.
