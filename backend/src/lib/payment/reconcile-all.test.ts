@@ -70,32 +70,42 @@ test("two concurrent triggers (legacy tick + worker route): exactly one sweep ru
   process.env.REDIS_URL = INTEGRATION_URL;
   process.env.REDIS_KEY_PREFIX = `it-reconcile-${process.pid}-${Date.now()}`;
   process.env.REDIS_OPTIONAL = "false";
-  let runs = 0;
-  let release!: () => void;
-  const gate = new Promise<void>((r) => (release = r));
-  const sweeps = [["slow", async () => { runs++; await gate; }]] as const;
-  const { log } = makeLog();
-  const first = runAllPaymentReconcilersLocked(log, 60, sweeps);
-  await new Promise((r) => setImmediate(r));
-  const secondOrHung = await Promise.race([
-    runAllPaymentReconcilersLocked(log, 60, sweeps),
-    new Promise<"hung">((r) => setTimeout(() => r("hung"), 1_000).unref()),
-  ]);
-  release();
-  assert.notEqual(secondOrHung, "hung", "the second trigger ran a sweep instead of skipping");
-  const second = secondOrHung as Exclude<typeof secondOrHung, "hung">;
-  assert.equal(second.ran, false);
-  assert.equal(second.ran === false && second.outcome, "held");
-  const firstRun = await first;
-  assert.equal(firstRun.ran, true);
-  assert.equal(runs, 1);
-  // The lock is released afterwards: the next interval runs again.
-  const third = await runAllPaymentReconcilersLocked(log, 60, sweeps);
-  assert.equal(third.ran, true);
-  assert.equal(runs, 2);
-  const { closeRedis } = await import("@gatimitra/redis");
-  await closeRedis();
-  delete process.env.REDIS_KEY_PREFIX;
+  const { closeRedis, ensureRedisConnected, getRedis } = await import("@gatimitra/redis");
+  let release: () => void = () => undefined;
+  try {
+    // A long-lived client is already connected in production; open it first so
+    // connection setup is not part of the race.
+    await ensureRedisConnected(getRedis());
+    let runs = 0;
+    const gate = new Promise<void>((r) => (release = r));
+    const sweeps = [["slow", async () => { runs++; await gate; }]] as const;
+    const { log } = makeLog();
+    const first = runAllPaymentReconcilersLocked(log, 60, sweeps);
+    await new Promise((r) => setImmediate(r));
+    const secondOrHung = await Promise.race([
+      runAllPaymentReconcilersLocked(log, 60, sweeps),
+      new Promise<"hung">((r) => setTimeout(() => r("hung"), 1_000).unref()),
+    ]);
+    release();
+    assert.notEqual(secondOrHung, "hung", "the second trigger ran a sweep instead of skipping");
+    const second = secondOrHung as Exclude<typeof secondOrHung, "hung">;
+    assert.equal(second.ran, false);
+    assert.equal(second.ran === false && second.outcome, "held");
+    const firstRun = await first;
+    // "unavailable" here means the lock command missed its deadline: the sweep is
+    // skipped (never run without the lock), so this is zero runs, not two.
+    assert.equal(firstRun.ran, true, `first trigger did not run (outcome ${firstRun.outcome})`);
+    assert.equal(runs, 1);
+    // The lock is released afterwards: the next interval runs again.
+    const third = await runAllPaymentReconcilersLocked(log, 60, sweeps);
+    assert.equal(third.ran, true, `next interval did not run (outcome ${third.outcome})`);
+    assert.equal(runs, 2);
+  } finally {
+    // Always close: an open client keeps this file's process alive and hangs the whole run.
+    release();
+    await closeRedis();
+    delete process.env.REDIS_KEY_PREFIX;
+  }
 });
 
 test("development without Redis (optional mode): the money sweep is skipped too, never run locally", async () => {
