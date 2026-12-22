@@ -42,6 +42,8 @@ import {
 import { getScheduleTimesForStores } from "./merchant-store-schedule-times.js";
 import {
   callNearbyMerchantStoresSql,
+  callSearchDishesNearbySql,
+  callSearchStoresNearbySql,
   memoStoreRow,
   selectActiveStoresInBoxSql,
   selectStoreRowByPublicIdSql,
@@ -2792,7 +2794,9 @@ export async function search(params: {
 
   const runOnce = async (q: string) => {
     const raw = await searchUnfiltered({ ...params, q });
-    const typed = await filterSearchResultByStoreType(raw, params.storeType ?? "FOOD");
+    // The location search already keeps only the requested store types (same rule, in its
+    // serviceability query); the other path still needs this extra query.
+    const typed = raw.typeGated ? raw : await filterSearchResultByStoreType(raw, params.storeType ?? "FOOD");
     const ranked = rankSearchResults(q, typed.stores, typed.dishes);
     return {
       dishes: ranked.dishes,
@@ -2881,6 +2885,25 @@ async function filterSearchResultByStoreType(
   }
 }
 
+/** An error raised by PostgreSQL for the statement (it has a SQLSTATE), not a connection or pool failure. */
+function isDatabaseStatementError(err: unknown): err is { code: string; message?: string } {
+  const e = err as { code?: unknown; severity?: unknown } | null;
+  return Boolean(e && typeof e.code === "string" && /^[0-9A-Z]{5}$/.test(e.code) && typeof e.severity === "string");
+}
+
+const SEARCH_FUNCTION_WARN_INTERVAL_MS = 10 * 60_000;
+const searchFunctionWarnedAt = new Map<string, number>();
+
+/** A search function failing on every call used to go unnoticed; say so, at most every 10 min per function and code. */
+function warnSearchFunctionFailure(fn: string, err: { code: string; message?: string }): void {
+  const key = `${fn}:${err.code}`;
+  const now = Date.now();
+  const last = searchFunctionWarnedAt.get(key) ?? 0;
+  if (now - last < SEARCH_FUNCTION_WARN_INTERVAL_MS) return;
+  searchFunctionWarnedAt.set(key, now);
+  console.warn(`[search] ${fn} failed (${err.code}): ${String(err.message ?? "").slice(0, 200)}; answering without its rows`);
+}
+
 async function searchUnfiltered(params: {
   q: string;
   limit?: number;
@@ -2892,6 +2915,8 @@ async function searchUnfiltered(params: {
 }): Promise<{
   dishes: MerchantMenuItemRow[];
   stores: MerchantStoreRow[];
+  /** True when the rows are already limited to params.storeType's store types. */
+  typeGated?: boolean;
 }> {
   const supabase = getSupabase();
   const { normalizeSearchQuery } = await import("./searchNormalize.js");
@@ -3204,14 +3229,35 @@ async function searchUnfiltered(params: {
   if (useNearby) {
     const lat = params.lat!;
     const lng = params.lng!;
+    // Both search functions on the Postgres pool (no REST hop). An error from the database
+    // itself reads as "no rows", as the REST error did — REST would run the same function
+    // in the same database and fail the same way — and is logged (rate-limited). Only a
+    // connection-level failure falls back to the REST call.
+    const sqlOrRest = async (
+      viaSql: () => Promise<Record<string, unknown>[]>,
+      fn: "search_stores_nearby" | "search_dishes_nearby",
+      args: Record<string, unknown>
+    ): Promise<{ data: unknown }> => {
+      try {
+        return { data: await viaSql() };
+      } catch (err) {
+        if (isDatabaseStatementError(err)) {
+          warnSearchFunctionFailure(fn, err);
+          return { data: [] };
+        }
+        const r = await supabase.rpc(fn, args);
+        return { data: r.data };
+      }
+    };
+    const storeLim = Math.min(fetchLim, 40);
     const [storesRes, dishesRes, categoryStores, sqlStores] = await Promise.all([
-      supabase.rpc("search_stores_nearby", {
+      sqlOrRest(() => callSearchStoresNearbySql({ q, lat, lng, lim: storeLim }), "search_stores_nearby", {
         query_text: q,
         user_lat: lat,
         user_lng: lng,
-        lim: Math.min(fetchLim, 40),
+        lim: storeLim,
       }),
-      supabase.rpc("search_dishes_nearby", {
+      sqlOrRest(() => callSearchDishesNearbySql({ q, lat, lng, lim: fetchLim }), "search_dishes_nearby", {
         query_text: q,
         user_lat: lat,
         user_lng: lng,
@@ -3299,6 +3345,7 @@ async function searchUnfiltered(params: {
     return {
       stores: slicePage(gated.stores),
       dishes: slicePage(gated.dishes),
+      typeGated: true,
     };
   }
 
