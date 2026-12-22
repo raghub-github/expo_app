@@ -715,12 +715,37 @@ export async function debitRiderSubscriptionFee(args: {
     }
   }
 
-  if (debited > 0 || addedToOutstanding > 0 || balanceAfter < 0) {
-    await bumpSubscriptionPenaltyStreak(args.riderId);
-  }
-
-  await refreshRiderSubscriptionDispatchBlock(args.riderId);
+  // The charge is committed. The steps below only keep the penalty streak and the
+  // dispatch block up to date; a failure in them (a lock or statement timeout, a busy
+  // pool) must not report the charge as failed: the caller would not activate what was
+  // paid for, and a purchase retried with a new reference would be charged again. The
+  // dispatch block is derived again by the periodic restriction check.
+  await afterChargeStep(args, "penalty_streak", async () => {
+    if (debited > 0 || addedToOutstanding > 0 || balanceAfter < 0) {
+      await bumpSubscriptionPenaltyStreak(args.riderId);
+    }
+  });
+  await afterChargeStep(args, "dispatch_block", () => refreshRiderSubscriptionDispatchBlock(args.riderId));
   return { debited, addedToOutstanding, balanceAfter, duplicate: false };
+}
+
+/** Runs a step that follows a committed charge; a failure is logged, never thrown. */
+async function afterChargeStep(
+  charge: { riderId: number; ref: string },
+  step: "penalty_streak" | "dispatch_block",
+  run: () => Promise<void>
+): Promise<void> {
+  try {
+    await run();
+  } catch (err) {
+    console.warn("[subscription_fee] charge saved; a follow-up step failed", {
+      riderId: charge.riderId,
+      ref: charge.ref,
+      step,
+      code: postgresErrorCode(err) || undefined,
+      message: String((err as { message?: unknown })?.message ?? err).slice(0, 200),
+    });
+  }
 }
 
 export async function touchRiderIncomeTimestamp(riderId: number): Promise<void> {
