@@ -12,6 +12,16 @@
  *   REDIS_INTEGRATION_URL=redis://127.0.0.1:6380/9 \
  *   node --import tsx/esm test-support/menu-bench.ts [iterations] [items]
  *
+ * Redis failure (L2 on, Redis unavailable; production client settings):
+ *   BENCH_REDIS_FAULT=refused  (nothing listens on the Redis port) or
+ *   BENCH_REDIS_FAULT=stalled  (a local socket accepts and never replies)
+ * with DB_INTEGRATION_URL only. Runs the snapshot with the in-process copy warm
+ * (the usual case during an outage) and cleared before every request (worst
+ * case), and reports the first 10 latencies separately (before the breaker opens).
+ *
+ * BENCH_SLOW_MS=500 prints every request slower than that to stderr with its
+ * start time and the version/menu split, to line it up with a host-level probe.
+ *
  * Statements per request are counted from pg_stat_database.xact_commit
  * (every statement here runs in its own transaction). Since PostgreSQL 15 an
  * idle backend flushes its counters only every 10 s, so each reading waits
@@ -19,7 +29,12 @@
  * statements per request for a path that runs at least one).
  */
 const DB = (process.env.DB_INTEGRATION_URL ?? "").trim();
-const REDIS = (process.env.REDIS_INTEGRATION_URL ?? "").trim();
+let REDIS = (process.env.REDIS_INTEGRATION_URL ?? "").trim();
+const FAULT = (process.env.BENCH_REDIS_FAULT ?? "").trim();
+const SLOW_MS = Number(process.env.BENCH_SLOW_MS ?? "0") || 0;
+let phase = "warmup";
+if (FAULT && FAULT !== "refused" && FAULT !== "stalled") throw new Error("BENCH_REDIS_FAULT must be refused or stalled");
+if (FAULT && REDIS) throw new Error("BENCH_REDIS_FAULT replaces REDIS_INTEGRATION_URL; set only one");
 const LOCAL_PG = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
 const LOCAL_REDIS = /^redis:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/\d+)?$/;
 if (!LOCAL_PG.test(DB)) throw new Error("DB_INTEGRATION_URL must be a local database");
@@ -28,6 +43,24 @@ if (REDIS && !LOCAL_REDIS.test(REDIS)) throw new Error("REDIS_INTEGRATION_URL mu
 const ITER = Math.max(20, Number(process.argv[2] ?? 300));
 const ITEMS = Math.max(1, Number(process.argv[3] ?? 129));
 const RUN = `mb${Date.now().toString(36)}`;
+
+let stallServer: import("node:net").Server | null = null;
+if (FAULT) {
+  const net = await import("node:net");
+  const held: import("node:net").Socket[] = [];
+  const srv = net.createServer((sock) => {
+    sock.on("error", () => undefined);
+    held.push(sock); // accept, never reply
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const port = (srv.address() as import("node:net").AddressInfo).port;
+  if (FAULT === "refused") await new Promise<void>((r) => srv.close(() => r()));
+  else {
+    stallServer = srv;
+    srv.on("close", () => held.forEach((s) => s.destroy()));
+  }
+  REDIS = `redis://127.0.0.1:${port}/9`;
+}
 
 for (const k of Object.keys(process.env)) if (k.startsWith("REDIS_") && k !== "REDIS_INTEGRATION_URL") delete process.env[k];
 Object.assign(process.env, {
@@ -89,28 +122,40 @@ const P = await import("../src/modules/merchants/menu-price-inputs.js").catch(()
 const CUSTOMER = 2_000_000_000 + Math.floor(Math.random() * 1_000_000);
 
 async function request(useSnapshot: boolean, customerPk: number | null = null): Promise<number> {
+  const startedAt = Date.now();
   const t0 = performance.now();
   const v = await M.getMenuVersion(publicId, customerPk);
+  const t1 = performance.now();
   const r = await M.getMenuByStoreId(publicId, undefined, customerPk, {
     catalogVersion: useSnapshot ? v!.catalogVersion : null,
   });
   if (r.items.length !== ITEMS) throw new Error(`expected ${ITEMS} items, got ${r.items.length}`);
-  return performance.now() - t0;
+  const total = performance.now() - t0;
+  if (SLOW_MS && total > SLOW_MS) {
+    const at = new Date(startedAt).toISOString();
+    console.error(JSON.stringify({ slow: phase, at, ms: Math.round(total), versionMs: Math.round(t1 - t0), menuMs: Math.round(total - (t1 - t0)) }));
+  }
+  return total;
 }
 
 const results: Record<string, unknown> = { iterations: ITER, items: ITEMS };
 try {
   for (let i = 0; i < 20; i++) await request(false); // warm pools, JIT, commission cache
 
-  let c0 = await commits();
+  let c0 = 0;
+  let c1 = 0;
+  if (!FAULT) {
+  c0 = await commits();
+  phase = "cold";
   const cold: number[] = [];
   for (let i = 0; i < ITER; i++) cold.push(await request(false));
-  let c1 = await commits();
+  c1 = await commits();
   results.cold = { latency: fmt(cold), statementsPerRequest: ((c1 - c0 - 2) / ITER).toFixed(2) };
 
   C.__resetMenuSnapshotsForTests();
   await request(true);
   c0 = await commits();
+  phase = "snapshotMemory";
   const warm: number[] = [];
   for (let i = 0; i < ITER; i++) warm.push(await request(true));
   c1 = await commits();
@@ -123,6 +168,7 @@ try {
 
   if (P) {
     c0 = await commits();
+    phase = "priceInputsEveryRequest";
     const priceEvery: number[] = [];
     for (let i = 0; i < ITER; i++) {
       P.__resetMenuPriceInputsForTests();
@@ -133,10 +179,12 @@ try {
   }
 
   c0 = await commits();
+  phase = "signedIn";
   const signedIn: number[] = [];
   for (let i = 0; i < ITER; i++) signedIn.push(await request(true, CUSTOMER));
   c1 = await commits();
   results.signedIn = { latency: fmt(signedIn), statementsPerRequest: ((c1 - c0 - 2) / ITER).toFixed(2) };
+  }
 
   if (REDIS) {
     process.env.REDIS_CACHE_ENABLED = "true";
@@ -144,14 +192,37 @@ try {
     C.__resetMenuSnapshotsForTests();
     await request(true); // writes the L2 entry
     await new Promise((r) => setTimeout(r, 200));
+    if (FAULT) {
+      c0 = await commits();
+      phase = "redisDown_memoryWarm";
+      const warmDown: number[] = [];
+      for (let i = 0; i < ITER; i++) warmDown.push(await request(true));
+      c1 = await commits();
+      results[`redis_${FAULT}_memoryWarm`] = { latency: fmt(warmDown), statementsPerRequest: ((c1 - c0 - 2) / ITER).toFixed(2) };
+      c0 = await commits();
+    }
+    // The reset also zeroes the snapshot stats, so database loads are summed per request.
+    let snapshotLoads = 0;
+    phase = FAULT ? "redisDown_memoryCleared" : "snapshotRedisL2";
     const l2: number[] = [];
     for (let i = 0; i < ITER; i++) {
       C.__resetMenuSnapshotsForTests(); // force the read through Redis
       l2.push(await request(true));
+      snapshotLoads += C.menuSnapshotStats().loads;
     }
-    results.snapshotRedisL2 = { latency: fmt(l2), databaseLoads: C.menuSnapshotStats().loads };
+    if (FAULT) {
+      c1 = await commits();
+      results[`redis_${FAULT}_memoryCleared`] = {
+        latency: fmt(l2),
+        first10Ms: l2.slice(0, 10).map((x) => Number(x.toFixed(1))),
+        statementsPerRequest: ((c1 - c0 - 2) / ITER).toFixed(2),
+        snapshotDatabaseLoads: snapshotLoads,
+      };
+    } else {
+      results.snapshotRedisL2 = { latency: fmt(l2), snapshotDatabaseLoads: snapshotLoads };
+    }
     const { getRedis } = await import("@gatimitra/redis");
-    const r = getRedis();
+    const r = FAULT ? null : getRedis();
     if (r) {
       const keys: string[] = [];
       let cursor = "0";
@@ -173,6 +244,9 @@ try {
   await admin`DELETE FROM store_menu_price_versions WHERE store_id = ${storePk}`.catch(() => undefined);
   await admin`DELETE FROM merchant_parents WHERE id = ${p!.id}`;
   await admin.end({ timeout: 2 });
+  stallServer?.close();
 }
 console.log(JSON.stringify(results, null, 2));
 process.exit(0);
+
+export {}; // a module, for top-level await
