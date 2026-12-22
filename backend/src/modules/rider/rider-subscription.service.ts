@@ -22,6 +22,7 @@ import {
   resolveRiderSubscriptionSchedule,
 } from "../../lib/rider-subscription-schedule.js";
 import { isTimeBasedSubscriptionRenewalCycle } from "../../lib/rider-subscription-accept-fee.js";
+import { isUniqueViolation, renewalPeriodRef } from "../../lib/rider-subscription-renewal-ref.js";
 
 export type BillingCycle = "daily" | "monthly" | "semi_yearly" | "yearly";
 
@@ -1010,9 +1011,21 @@ export async function payRiderSubscriptionDues(riderId: number) {
   };
 }
 
+/** Concurrent per-rider renewal checks in this process share one run. */
+const renewalInFlightByRider = new Map<number, Promise<unknown>>();
+
 export async function ensureRiderSubscriptionRenewalDebited(riderId: number): Promise<void> {
   if (!Number.isFinite(riderId) || riderId <= 0) return;
-  await processRiderSubscriptionRenewals(riderId);
+  const existing = renewalInFlightByRider.get(riderId);
+  if (existing) {
+    await existing;
+    return;
+  }
+  const run = processRiderSubscriptionRenewals(riderId).finally(() => {
+    renewalInFlightByRider.delete(riderId);
+  });
+  renewalInFlightByRider.set(riderId, run);
+  await run;
 }
 
 export async function processRiderSubscriptionRenewals(
@@ -1021,6 +1034,8 @@ export async function processRiderSubscriptionRenewals(
   processed: number;
   renewed: number;
   failed: number;
+  /** due periods found already charged (an earlier or concurrent run); not charged again */
+  alreadyCharged: number;
 }> {
   return withSqlRetry(() => processRiderSubscriptionRenewalsOnce(riderIdFilter));
 }
@@ -1031,6 +1046,8 @@ async function processRiderSubscriptionRenewalsOnce(
   processed: number;
   renewed: number;
   failed: number;
+  /** due periods found already charged (an earlier or concurrent run); not charged again */
+  alreadyCharged: number;
 }> {
   const sql = getSql();
   let rows: Record<string, unknown>[];
@@ -1048,6 +1065,7 @@ async function processRiderSubscriptionRenewalsOnce(
               rs.subtotal_amount,
               rs.gst_percent_applied,
               rs.gst_amount,
+              floor(extract(epoch FROM rs.next_deduction_at) * 1000)::bigint::text AS due_ms,
               p.name AS plan_name
             FROM rider_subscriptions rs
             JOIN subscription_plans p ON p.id = rs.plan_id
@@ -1069,6 +1087,7 @@ async function processRiderSubscriptionRenewalsOnce(
               rs.subtotal_amount,
               rs.gst_percent_applied,
               rs.gst_amount,
+              floor(extract(epoch FROM rs.next_deduction_at) * 1000)::bigint::text AS due_ms,
               p.name AS plan_name
             FROM rider_subscriptions rs
             JOIN subscription_plans p ON p.id = rs.plan_id
@@ -1091,6 +1110,7 @@ async function processRiderSubscriptionRenewalsOnce(
                 rs.billing_cycle,
                 rs.end_date,
                 rs.amount_paid,
+                floor(extract(epoch FROM rs.next_deduction_at) * 1000)::bigint::text AS due_ms,
                 p.name AS plan_name
               FROM rider_subscriptions rs
               JOIN subscription_plans p ON p.id = rs.plan_id
@@ -1110,6 +1130,7 @@ async function processRiderSubscriptionRenewalsOnce(
                 rs.billing_cycle,
                 rs.end_date,
                 rs.amount_paid,
+                floor(extract(epoch FROM rs.next_deduction_at) * 1000)::bigint::text AS due_ms,
                 p.name AS plan_name
               FROM rider_subscriptions rs
               JOIN subscription_plans p ON p.id = rs.plan_id
@@ -1126,6 +1147,7 @@ async function processRiderSubscriptionRenewalsOnce(
 
   let renewed = 0;
   let failed = 0;
+  let alreadyCharged = 0;
   const list = Array.isArray(rows) ? rows : [];
 
   for (const raw of list) {
@@ -1148,16 +1170,32 @@ async function processRiderSubscriptionRenewalsOnce(
       }
 
       const total = loaded.gst.total;
-      const ref = `rider_sub_renew:${subId}:${Date.now()}`;
+      // One charge per due period: every run that sees this period builds the
+      // same reference (F-21). 0663 makes the database reject a second charge.
+      const ref = renewalPeriodRef(subId, String(row.due_ms ?? ""));
+      if (!ref) {
+        failed += 1;
+        continue;
+      }
 
       if (total > 0) {
-        await debitRiderSubscriptionFee({
-          riderId,
-          amount: total,
-          ref,
-          description: `${String(row.plan_name ?? "Subscription")} renewal (${cycle})`,
-          metadata: { subscriptionId: subId, planId, billingCycle: cycle, renewal: true },
-        });
+        let charged = await renewalAlreadyCharged(sql, riderId, ref);
+        if (!charged) {
+          try {
+            const res = await debitRiderSubscriptionFee({
+              riderId,
+              amount: total,
+              ref,
+              description: `${String(row.plan_name ?? "Subscription")} renewal (${cycle})`,
+              metadata: { subscriptionId: subId, planId, billingCycle: cycle, renewal: true },
+            });
+            if (res.duplicate) charged = true; // posted by a concurrent run (wallet row lock)
+          } catch (err) {
+            if (!isUniqueViolation(err)) throw err;
+            charged = true; // a concurrent run charged this period first
+          }
+        }
+        if (charged) alreadyCharged += 1;
       }
 
       const renewedAt = new Date();
@@ -1201,7 +1239,20 @@ async function processRiderSubscriptionRenewalsOnce(
   }
 
   await evaluateAllRiderSubscriptionRestrictions();
-  return { processed: list.length, renewed, failed };
+  return { processed: list.length, renewed, failed, alreadyCharged };
+}
+
+async function renewalAlreadyCharged(
+  sql: ReturnType<typeof getSql>,
+  riderId: number,
+  ref: string
+): Promise<boolean> {
+  const rows = await sql`
+    SELECT 1 FROM wallet_ledger
+    WHERE rider_id = ${riderId} AND ref = ${ref}
+    LIMIT 1
+  `;
+  return Array.isArray(rows) && rows.length > 0;
 }
 
 export { isRiderSubscriptionDispatchBlocked } from "../../lib/rider-subscription-wallet.js";
