@@ -288,8 +288,8 @@ not cached. Measurements: REDIS_PERFORMANCE_RESULTS.md §3e. Rank 3 (2026-12-22)
 merchant offers and the customer's flash usage for all stores together (53 → 6 statements for 20 stores signed out;
 §3f); the stale-reservation pass runs once per request across the stores with a flash sale (still on this read path,
 as before). Rank 8 (2026-12-22): a Mapbox Matrix failure now returns straight-line km for the list, with no
-per-store route requests. Rank 7 is not done: `/v1/merchants` has no route-level test, and reordering it would
-serialise the media query in front of Mapbox. Rank 9 (2026-12-22): both search functions run on the Postgres pool
+per-store route requests. Rank 7 is not done: reordering it would serialise the media query in front of Mapbox
+(`/v1/merchants` now has a route-level test on real PostgreSQL, see rank 15). Rank 9 (2026-12-22): both search functions run on the Postgres pool
 (no REST hop) and the geo path no longer runs the second store-type query (6 → 5 statements, no REST request;
 §3g). While testing it, both functions were found failing in production on columns that no longer exist
 (`merchant_menu_items.search_vector`, `merchant_stores.logo_url`; confirmed read-only), so location search there
@@ -299,7 +299,12 @@ other queries, as it does today. Rank 10 (2026-12-22): production holds 9 visibl
 (read-only count), so the suggest scans cost little and a trigram index would be an unnecessary index; not added.
 Suggestions with a location now use the location search rule (fixes C6); still 2 statements. Rank 6 deferred:
 production has 14 stores (at most 6 visible in any 30 km box), so the 50-row cap (C4) cannot bite and a full scan of
-the table is cheap; revisit when one area approaches 50 visible stores.
+the table is cheap; revisit when one area approaches 50 visible stores. Rank 15 and the enrichment part of rank 5
+(2026-12-23): the five card values that do not depend on location (rating, completed-order count, menu prep average,
+prep buffer, menu hero photo) are cached per store in process for 60 s (`STORE_LIST_ENRICHMENT_CACHE=off` turns it
+off); offer headlines and schedule stay per request and nothing location-dependent is cached, so the air gate (C5)
+and open/closed are untouched. 9.00 → 4.07 statements per list request with a warm cache (§3h). The full result cache
+of rank 5 is not done (C5 and status freshness).
 
 **Smaller items, not ranked:**
 - Food-home-layout and grocery-layout RQ keys use raw lat/lng, but the layout depends only on state

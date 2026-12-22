@@ -206,6 +206,29 @@ in, then restored).
 Search suggestions (rank 10): not benchmarked. Production holds 9 visible stores and 582 active menu items, so the
 two suggest queries are small either way; the change is for correctness (C6) and keeps 2 statements per call.
 
+## 3h. Customer store list card values (Batch B rank 15, part of rank 5), local benchmark
+
+`backend/test-support/store-list-bench.ts`, 2026-12-23, local PostgreSQL 17 in Docker, 20 synthetic FOOD stores × 4
+menu items (photos and prep times), a prep buffer and 2 ratings each; `GET /v1/merchants?distanceMode=air&limit=80`
+through the real route (Fastify inject), 30 requests per mode, two runs (both shown).
+
+| | Database statements per request | Local p50 / p95 |
+|---|---|---|
+| Cache off (`STORE_LIST_ENRICHMENT_CACHE=off`: the same queries as before the change) | 9.00, 9.00 | 38.24 / 70.82 ms, 36.30 / 87.68 ms |
+| Cache on, warm | 4.07, 4.07 | 21.53 / 29.03 ms, 24.13 / 41.47 ms |
+
+* Removed on a warm request: ratings, completed-order counts, menu prep averages, prep buffers and menu hero photos
+  (each was one query for all listed stores). Remaining: the nearby-stores function, card media, offer headlines and
+  schedule times. The 0.07 per request (2 transactions in 30 requests) is not attributed, as in §3g.
+* A cold request costs the same 9 statements as before. With the production TTL (60 s) each backend instance reloads
+  each listed store's values at most once a minute. Not measured in production, where every removed statement is
+  also a round trip to the pooler.
+* Output unchanged: real PostgreSQL 3/3 (cached = uncached loaders, cold and warm; route bodies identical with the
+  cache off, cold and warm); a one-off comparison of the previous route against the new one over 40 varied synthetic
+  stores (12 requests, 206 cards) found no differences; 3 sabotages caught.
+* Staleness: a new rating, a completed order, or a menu photo, prep time or kitchen buffer change shows on list cards
+  within 60 s per instance (display only). Offer headlines and open/closed are not cached.
+
 ## 4. To be measured after deployment (requires approval to deploy)
 
 * `redis_commands_total` and `redis_cache_requests_total{result}` from `/metrics` for 24 h before/after.

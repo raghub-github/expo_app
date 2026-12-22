@@ -12,6 +12,8 @@ rollback below therefore loses at most cached copies, counters and transient sta
 | `ALLOW_REMOTE_DB_IN_DEV`, `REDIS_ALLOW_REMOTE_IN_DEV` | development only: allow a remote database / Redis outside production | local workflow; never needed in production |
 | `MENU_SNAPSHOT_CACHE=off` | customer menu loads from the database on every request (the menu version and ETag stay as they are) | menu snapshot problems |
 | `MENU_SNAPSHOT_REDIS` | default off: the menu snapshot never uses Redis even when `REDIS_CACHE_ENABLED=true` | menu snapshot Redis traffic |
+| `GEO_REFS_CACHE=off` | geo refs (pincode, state → billing geo ids) resolved from the database on every call | geo hierarchy problems (B-01) |
+| `STORE_LIST_ENRICHMENT_CACHE=off` | store-list card values (rating, completed-order count, prep average, prep buffer, menu photo) load from the database on every request, as before; `STORE_LIST_ENRICHMENT_TTL_MS` (60000) shortens or lengthens the cache | store-list card problems (B-09) |
 | `CACHE_VERSION_POLL_MS` (5000) | how often each instance re-reads `cache_versions`; 1000–60000 | commission display freshness vs database reads |
 | Per-feature flags (layout, availability, …, later waves) | one cache back to the old path; per store where supported | targeted rollback |
 | `REDIS_REALTIME_ENABLED=false` | publishing stops; apps poll (existing behaviour when the socket is down) | realtime problems |
@@ -40,6 +42,8 @@ Changing env values needs a service restart (`docker compose … up -d <service>
 | Rider subscription charges (F-21, F-32) | previous image (charges go back to unlocked postings and time-based renewal references) | none; references already written stay valid |
 | Renewal reference index (0663) | run `0663_rider_subscription_renewal_ref_unique_rollback.sql`; the wallet row lock still keeps one charge per period | none |
 | R5-01 menu snapshot | `MENU_SNAPSHOT_CACHE=off`, or previous image | none |
+| B-01 geo refs cache | `GEO_REFS_CACHE=off`, or previous image | none |
+| B-09 store-list card values | `STORE_LIST_ENRICHMENT_CACHE=off`, or previous image | none |
 | R8-01 OTP limiter | previous image per app; new keys expire within 24 h | limit windows restart once |
 | R9 tracking/realtime | flag off; apps poll | none |
 | R12 retention | previous defaults | none |

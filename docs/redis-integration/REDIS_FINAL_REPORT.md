@@ -98,6 +98,8 @@ PostgreSQL 17 on `127.0.0.1:5433` loaded by `scripts/dev-db` (schema only, marke
 | `REDIS_CACHE_ENABLED` | `false` | Redis L2 for `getOrLoad` caches (keep off on the free plan) |
 | `MENU_SNAPSHOT_CACHE` / `MENU_SNAPSHOT_REDIS` | on / `false` | menu snapshot kill switch / its Redis tier |
 | `PUBLIC_CONFIG_CACHE` | on | category tiles + customer plans kill switch |
+| `GEO_REFS_CACHE` | on | geo refs cache kill switch (in process, 10 min) |
+| `STORE_LIST_ENRICHMENT_CACHE` / `STORE_LIST_ENRICHMENT_TTL_MS` | on / 60000 | store-list card values kill switch / their TTL (in process) |
 | `REDIS_LOCK_FALLBACK` | per call | `none` disables every local lock fallback |
 | `REDIS_CACHE_TIMEOUT_MS` / `REDIS_COMMAND_TIMEOUT_MS` | 250 / 500 | deadlines |
 | `REDIS_BREAKER_*`, `REDIS_KEEPALIVE_MS`, `REDIS_CONNECT_TIMEOUT_MS`, `REDIS_L1_MAX_ENTRIES` | built-in | client tuning |
