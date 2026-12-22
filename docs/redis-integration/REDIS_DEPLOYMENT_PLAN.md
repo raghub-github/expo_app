@@ -1,7 +1,11 @@
 # Redis — Deployment Plan
 
-**Nothing in this plan has been executed.** Every step marked **Approval** needs the owner's explicit approval at the
+**No step of this plan has been executed.** Every step marked **Approval** needs the owner's explicit approval at the
 time it runs. Merging to `main` deploys automatically (see §1), so a merge counts as a deployment.
+
+Production state on 2026-12-23 (read-only checks): migrations 0664 (outbox disposition) and 0665 (search functions)
+were applied with approval on 2026-12-22, outside this plan; the 52-event suppression procedure that 0664 enables has
+**not** been run. Migrations 0661–0663 are not applied. No PR of this program is merged.
 
 ## 1. What a merge to `main` deploys
 
@@ -21,14 +25,17 @@ production (U-08).
 |---|---|---|---|---|
 | D1 | Merge PR #373 (documents) | nothing | **Approval** (merge) | — |
 | D2 | Merge PR #374 (reconciler compare-and-set writes, menu timer expiry, modifier-group `updated_at`) | backend | **Approval** (deploy) | §3 checks; reconcile logs show no errors for 30 min |
+| D2b | Merge PR #377 (rider wallet postings under the row lock, renewal once per period, saved charge never reported as failed), then optionally 0663 | backend | **Approval** (deploy, production migration) | `FINANCIAL_RELEASE_PROPOSAL.md` (read-only checks before and after, rollback) |
 | D3 | Merge PR #375 (client hardening, lock policy, cache layer, OTP limiter) | backend + 5 workers | **Approval** (deploy) | §3; `GET /v1/internal/redis-health?ping=1` (internal token) shows breaker closed |
 | D4 | Merge the `feat/redis-wave2` PR (Waves 0–4 code) | backend + 5 workers | **Approval** (deploy) | §3; worker containers report `healthy` within 3 min; the code works with or without D4a/D4b (missing tables are detected and the previous behaviour is used) |
 | D4a | Apply migration `backend/drizzle/0661_cache_versions_commission.sql` in production | database (additive) | **Approval** (production migration) | `SELECT version FROM cache_versions WHERE scope = 'commission'` returns a row; 6 triggers present; `anon`/`authenticated` have no access |
 | D4b | Apply migration `backend/drizzle/0662_store_menu_versions.sql` in production | database (additive) | **Approval** (production migration) | 9 `gm_*` triggers on the three menu tables; a test edit on a synthetic item is not possible in production, so check `updated_at` moves on the next real merchant edit |
 | D4c | Apply migration `backend/drizzle/0663_rider_subscription_renewal_ref_unique.sql` in production | database (additive index) | **Approval** (production migration) | `wallet_ledger_rider_sub_renew_ref_uidx` present on `wallet_ledger` and its 4 partitions; build is instant (≈ 131 rows) |
+| D4d | Run the exact-set suppression of the 52 old outbox events (owner decision A; needs 0664, already applied) | database rows (52, audited) | **Approval** (production data change) | `OUTBOX_REMEDIATION.md` (`backend/scripts/ops/outbox-suppress-legacy-cancel-notices.sql`); aborts unless the set matches exactly; events marked SUPPRESSED, never DELIVERED |
 | D5 | Decide one reconcile owner (U-03): set `RECONCILER_LEGACY_TICK_ENABLED=false` **or** keep both (now lock-safe) | env change | **Approval** (env) | `tick_runs_total{tick="payment_reconciler"}` |
 | D6 | Enable Redis L2 caching (`REDIS_CACHE_ENABLED=true`) | env change | **Approval**, and only after D7 or proof of headroom | console ops/s stays < 70 % of plan |
 | D7 | New Redis databases + cut-over (§4) | infrastructure | **Approval** (paid plan, credentials) | §4 checklist |
+| D8 | Customer app build with E-01/E-02 (`apps/customer_app`) | app store build | **Approval** (build and release) | run `npx expo export` first; then on a device: category tabs, merchant page, logout → sign in as another customer |
 
 D3 and D4 can ship as one deploy if preferred (D4 is stacked on D3). D2 is independent.
 

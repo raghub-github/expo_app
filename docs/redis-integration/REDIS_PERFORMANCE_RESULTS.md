@@ -77,6 +77,54 @@ The REST categories call removed from the menu loader is not in the "cold" row: 
 call took 7.1 s to fail), and in production its cost was never measured separately. No production improvement is
 claimed until it is measured after deployment.
 
+**Reference runs on the current code (2026-12-23).** Same harness, 129 items, 300 requests per mode, local Redis 8
+for the L2 row; three runs, all shown (p50 / p95 / p99 ms; statements per request).
+
+| Mode | Run 1 | Run 2 | Run 3 (with a host probe) |
+|---|---|---|---|
+| Cold — menu rows from the database every request | 49.77 / 174.25 / 450.44; 3.18 | 40.22 / 84.67 / 134.27; 3.10 | 49.55 / 309.84 / 511.77; 3.22 |
+| Snapshot in process memory | 11.44 / 18.71 / 28.93; 1.05 | 10.00 / 15.19 / 50.18; 1.03 | 9.93 / 13.76 / 65.43; 1.06 |
+| Price inputs reloaded every request | 26.69 / 53.90 / 144.15; 4.04 | 24.58 / 35.70 / 86.41; 4.04 | 23.33 / 31.21 / 132.41; 4.04 |
+| Signed-in customer, snapshot in memory | 17.52 / 66.83 / **7260.56**; 2.26 | 15.42 / 23.54 / 40.63; 2.09 | 14.72 / 20.57 / 28.98; 2.05 |
+| Snapshot from Redis L2 (memory copy cleared every request) | 16.64 / 111.93 / 343.96; 1 database load | 38.52 / 208.34 / **5992.37**; 131 database loads | 13.97 / 18.19 / 28.72; 0 database loads |
+
+The medians and statement counts agree across runs; the p99 values do not, and the two multi-second p99 values
+(at least 4 requests of 300 each) were investigated rather than discarded:
+
+* Every Redis call on these paths has a 250 ms deadline (`runCommand` → `withTimeout`), so Redis can add at most
+  that per call. Runs 1 and 2 each logged one Redis `Command timed out` (the 500 ms command ceiling). In run 2 that
+  opened the breaker, and the next 131 requests loaded the snapshot from the database instead of waiting for Redis
+  (the designed fallback), which is where the 131 database loads come from.
+* Run 3 logged every request over 500 ms with its start time (`BENCH_SLOW_MS=500`) while a separate process
+  (`backend/test-support/host-stall-probe.mjs`: `SELECT 1` and `PING` every 50 ms on their own connections, no client
+  timeouts) watched the same PostgreSQL and Redis containers. The 7 slow requests (0.5–3.9 s) were all in the
+  warm-up and cold modes, which make no Redis reads, between 19:49:09 and 19:50:09 UTC. Between 19:48:51 and
+  19:50:08 (the bench's data seeding, warm-up and cold modes) the probe saw 7 stalls of 304–496 ms, each starting on
+  PostgreSQL **and** Redis at the same instant, and none in the remaining 6.5 minutes; its own event loop never
+  lagged more than 85 ms. Probe totals: PostgreSQL p50 2.1 / p99 73.7 ms (7,387 calls), Redis p50 2.1 / p99
+  64.9 ms (7,438 calls); on the idle host (15 s, nothing else running) p99 was 3.4 and 3.0 ms.
+* Conclusion: the outliers are pauses of the local Docker Desktop VM or its port forwarding, which both services
+  share, not the Redis client. They hit whichever mode is running at the time. Local p99 values on this host are
+  therefore not comparable between runs; medians and statement counts are.
+
+**Redis unavailable (2026-12-23).** `BENCH_REDIS_FAULT=refused` (nothing listens on the Redis port) or `stalled`
+(a local socket accepts the connection and never answers), L2 on (`REDIS_CACHE_ENABLED=true`,
+`MENU_SNAPSHOT_REDIS=true`) with the production client settings (`REDIS_OPTIONAL=false`), 300 requests per mode:
+
+| Redis | Snapshot copy in memory (the usual case during an outage) | Memory copy cleared before every request (worst case) | First 10 requests of the worst case (ms) |
+|---|---|---|---|
+| Healthy (run 3 above) | 9.93 / 13.76 / 65.43; 1.06 | 13.97 / 18.19 / 28.72; 0 database loads | — |
+| Refusing connections | 10.54 / 26.45 / 91.22; 1.08 | 42.89 / 59.53 / 73.69; 3.12; 300 database loads | 55.5, 47.3, 47.7, 45.5, 45.0, 48.9, 44.6, 55.1, 59.5, 42.4 |
+| Accepting and never answering | 10.31 / 14.37 / 31.81; 1.03 | 54.88 / 159.22 / 336.73; 3.18; 300 database loads | 632.6, 328.5, 89.8, 111.4, 115.5, 49.9, 48.1, 48.5, 47.7, 88.5 |
+
+* Every request returned the full menu; none failed.
+* With Redis refusing connections, a request costs the same as without Redis (the cold path, about 3.1 statements).
+* With Redis silent, the first requests wait for the cache deadline (250 ms per Redis read) until five failures open
+  the breaker (632.6 and 328.5 ms); after that requests go straight to the database, except one half-open probe
+  every 5 s, which adds up to one deadline to the request that carries it (p95 159 ms, p99 337 ms). Snapshot
+  writes to Redis run in the background and never delay a request.
+* While the snapshot copy is in process memory, a Redis outage costs nothing measurable.
+
 ## 3c. Public configuration (Wave 5), local benchmark
 
 `backend/test-support/public-config-bench.ts`: 3 synthetic customer plans (2 prices, 4 benefits each) and 10 category

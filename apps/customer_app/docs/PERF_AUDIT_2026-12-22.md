@@ -1,6 +1,6 @@
 # Customer app performance pass — 2026-12-22
 
-Branch: worktree branch `worktree-agent-a9db261fa2bada1af`, fast-forwarded from `feat/redis-wave2` (`2818bb05`).
+Branch: written on a worktree branch from `feat/redis-wave2` (`2818bb05`), then cherry-picked onto `feat/redis-wave2` (PR #376) unchanged (`85e2c8f2`..`2309c9ab`).
 Scope: `apps/customer_app` only. No UI, copy, layout or business-rule changes; no new dependencies; no backend,
 native, `app.config.js` or `eas.json` changes. Backend files were read (not changed) to prove that each cache-key
 change returns the same answer.

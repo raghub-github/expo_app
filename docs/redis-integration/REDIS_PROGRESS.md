@@ -134,6 +134,10 @@ What changed since the end of Wave 2:
 | 2026-12-21 | `273fcbec`: Wave 6 — shared route lookups, short-lived straight-line fallback (F-33). |
 | 2026-12-21 | Final report for release preparation (`REDIS_FINAL_REPORT.md`): the 22 deliverables of the brief; customer app suite 435/435 on this branch; Wave 7 verification (client `tripKm`, no Redis per cart change). |
 | 2026-12-21 | `85ee2338`: W4-02 — menu version and ETag follow price inputs (F-29, U-18 resolved in code), customer menu cache tied to its owner (F-34), CI fixture extended; U-23 (offer time zone) and U-24 (second unexplained wallet-test failure) recorded. |
+| 2026-12-22 | Batch A: business time in Asia/Kolkata (`b8bb5725`), frozen CI schema baseline (`3ae14f6e`), outbox disposition and suppression procedure (migration 0664, `2318272f`), wallet test diagnostics (`a767df28`), saved subscription charge never reported as failed (`71fb97ff`, also on #377). |
+| 2026-12-22 | Batch B: geo resolved once and cached (`dc4838d1`), Matrix failure fallback (`5d61d6e8`), items-under-price batch (`8aa6ad04`), search on the pool and migration 0665 (`001b1e6f`), location-aware suggestions (`b7b1c1a1`). Migrations 0664 and 0665 applied in production with approval; the 52-event suppression not run. |
+| 2026-12-23 | `4a362e51`: store-list card values cached per store for 60 s (B-09); `2e479ddb`: Redis Cloud plan recommendation; `b9d32d78`: financial release proposal (#377, #374), U-29 not a defect; `fb3f4fa8`: golden-bill characterisation (C-01, 30 cases, three server time zones). |
+| 2026-12-23 | Customer app pass cherry-picked (`85e2c8f2`..`2309c9ab`, E-01/E-02): app tests 453/453, typecheck clean. Menu benchmark with Redis refusing and silent; multi-second local p99 outliers traced to Docker VM pauses with a host probe (`REDIS_PERFORMANCE_RESULTS.md` §3b). |
 
 ## Verification of `feat/redis-foundation` (2026-12-20)
 
