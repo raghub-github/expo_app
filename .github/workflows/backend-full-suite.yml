@@ -1,0 +1,226 @@
+name: backend-full-suite
+
+# The WHOLE backend test suite on Linux, on throwaway service containers:
+#   - unit job: every backend src/**/*.test.ts except *.pg.test.ts, with a real
+#     Redis 8 (REDIS_INTEGRATION_URL) for the files that use one;
+#   - pg job: every *.pg.test.ts (backend + financial-rule worker), one file at a
+#     time, on PostgreSQL 17.6 loaded with the frozen baseline
+#     (backend/test-support/pg-ci) + baseline-migrations.txt, then again after
+#     pending-migrations.txt (each rollback applied and re-applied).
+# pg-integration.yml remains the gate for the curated lists; this workflow runs
+# everything and records which real-PostgreSQL files the frozen baseline cannot
+# serve, with the reason, in the job summary and the uploaded results.
+#
+# Safety: no repository secrets, nothing is deployed, the containers never leave
+# the runner, every test refuses a non-local URL. The repo is PUBLIC: this
+# workflow never prints environment variables.
+on:
+  push:
+    branches: [ci/wave3-test-infra]
+    paths:
+      - "backend/**"
+      - "packages/**"
+      - "services/financial-rule-worker/**"
+      - "scripts/ci/**"
+      - "scripts/dev-db/**"
+      - ".github/workflows/backend-full-suite.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - "packages/**"
+      - "services/financial-rule-worker/**"
+      - "scripts/ci/**"
+      - ".github/workflows/backend-full-suite.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-full-suite-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: backend unit + Redis (all non-PostgreSQL files)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      redis:
+        image: redis@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2 # redis:8-alpine, 8.12.2
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      REDIS_INTEGRATION_URL: redis://127.0.0.1:6379/9
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Build the shared packages the backend imports (Dockerfile order)
+        run: |
+          set -euo pipefail
+          npm run build \
+            --workspace=@gatimitra/contracts --workspace=@gatimitra/merchant-payout \
+            --workspace=@gatimitra/redis --workspace=@gatimitra/rider-availability \
+            --workspace=@gatimitra/event-contracts --workspace=@gatimitra/financial-rules \
+            --workspace=@gatimitra/slab-pricing --workspace=@gatimitra/store-status \
+            --workspace=@gatimitra/bill-print --workspace=@gatimitra/logger --workspace=@gatimitra/queue
+          node_modules/.bin/esbuild packages/bill-print/src/index.ts --bundle --format=esm --platform=node \
+            --outfile=packages/bill-print/dist/index.js --log-level=warning
+      - name: List the test files
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          mkdir -p ../test-results
+          find src -name '*.test.ts' ! -name '*.pg.test.ts' | LC_ALL=C sort > ../test-results/unit-files.txt
+          echo "unit test files: $(wc -l < ../test-results/unit-files.txt)"
+      - name: Backend suite (all non-PostgreSQL files, real Redis 8)
+        id: suite
+        working-directory: backend
+        run: >-
+          node --import tsx/esm --experimental-test-module-mocks --test
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../test-results/backend-unit.xml
+          $(cat ../test-results/unit-files.txt)
+      - name: Summary
+        if: always()
+        run: |
+          node scripts/ci/junit-summary.mjs --title "Backend unit + Redis (all non-PostgreSQL files)" \
+            --json test-results/backend-unit-summary.json test-results/backend-unit.xml | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Redis server state (counts only)
+        if: always()
+        run: |
+          redis_info() { docker exec "$1" redis-cli INFO "$2" | tr -d '\r' | grep -E "$3" || true; }
+          redis_info "${{ job.services.redis.id }}" server '^redis_version'
+          redis_info "${{ job.services.redis.id }}" keyspace '^db'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-full-suite-unit
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  pg:
+    name: backend real PostgreSQL 17.6 (every *.pg.test.ts, before + after pending migrations)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17.6-alpine # production major.minor
+        env:
+          POSTGRES_USER: gatimitra
+          POSTGRES_PASSWORD: dev # disposable container on the runner only
+          POSTGRES_DB: gatimitra
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U gatimitra -d gatimitra"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+      redis:
+        image: redis@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2 # redis:8-alpine, 8.12.2
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      DB_INTEGRATION_URL: postgres://gatimitra:dev@127.0.0.1:5432/gatimitra
+      REDIS_INTEGRATION_URL: redis://127.0.0.1:6379/9
+      NODE_ENV: test
+      PG_CONTAINER: ${{ job.services.postgres.id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Build the shared packages the backend imports (Dockerfile order)
+        run: |
+          set -euo pipefail
+          npm run build \
+            --workspace=@gatimitra/contracts --workspace=@gatimitra/merchant-payout \
+            --workspace=@gatimitra/redis --workspace=@gatimitra/rider-availability \
+            --workspace=@gatimitra/event-contracts --workspace=@gatimitra/financial-rules \
+            --workspace=@gatimitra/slab-pricing --workspace=@gatimitra/store-status \
+            --workspace=@gatimitra/bill-print --workspace=@gatimitra/logger --workspace=@gatimitra/queue
+          node_modules/.bin/esbuild packages/bill-print/src/index.ts --bundle --format=esm --platform=node \
+            --outfile=packages/bill-print/dist/index.js --log-level=warning
+
+      - name: Baseline schema is unchanged
+        run: sha256sum -c backend/test-support/pg-ci/schema.sql.sha256
+
+      - name: Load schema (bootstrap, frozen baseline, local marker, baseline migrations)
+        run: |
+          set -euo pipefail
+          mkdir -p test-results
+          cat scripts/dev-db/bootstrap.sql backend/test-support/pg-ci/schema.sql scripts/dev-db/post-load.sql \
+            | docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null
+          { grep -vE '^\s*(#|$)' backend/test-support/pg-ci/baseline-migrations.txt || true; } | tr -d '\r' | while read -r m; do
+            echo "baseline migration $m"
+            docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null < "backend/drizzle/$m"
+          done
+          docker exec "$PG_CONTAINER" psql -U gatimitra -d gatimitra -Atc \
+            "select 'server ' || current_setting('server_version') || ', public tables ' || count(*) from pg_tables where schemaname = 'public'"
+
+      - name: List the real-PostgreSQL files
+        run: |
+          set -euo pipefail
+          { (cd backend && find src -name '*.pg.test.ts' | LC_ALL=C sort | sed 's#^#backend/#');
+            (cd services && find . -path '*/node_modules' -prune -o -name '*.pg.test.ts' -print | LC_ALL=C sort | sed 's#^\./#services/#'); } \
+            > test-results/pg-files.txt
+          cat test-results/pg-files.txt
+
+      - name: Every real-PostgreSQL file on the frozen baseline (one file at a time)
+        id: before
+        run: bash scripts/ci/run-pg-files.sh before test-results/pg-files.txt
+
+      - name: Apply pending migrations, roll each back, re-apply
+        run: |
+          set -euo pipefail
+          psql_run() { docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null; }
+          { grep -vE '^\s*(#|$)' backend/test-support/pg-ci/pending-migrations.txt || true; } | tr -d '\r' | while read -r m; do
+            echo "apply $m"
+            psql_run < "backend/drizzle/$m"
+            rollback="backend/drizzle/${m%.sql}_rollback.sql"
+            if [ -f "$rollback" ]; then
+              echo "rollback $(basename "$rollback")"; psql_run < "$rollback"
+              echo "re-apply $m"; psql_run < "backend/drizzle/$m"
+            fi
+            echo "apply again (must be idempotent) $m"; psql_run < "backend/drizzle/$m"
+          done
+
+      - name: Every real-PostgreSQL file after the pending migrations (one file at a time)
+        id: after
+        if: always()
+        run: bash scripts/ci/run-pg-files.sh after test-results/pg-files.txt
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            node scripts/ci/junit-summary.mjs --title "Real PostgreSQL — frozen baseline" \
+              --json test-results/pg-before-summary.json test-results/pg-before/*.xml
+            echo; echo "Per file (frozen baseline):"; echo; cat test-results/pg-before/files.md 2>/dev/null || true
+            echo
+            node scripts/ci/junit-summary.mjs --title "Real PostgreSQL — after pending migrations" \
+              --json test-results/pg-after-summary.json test-results/pg-after/*.xml
+            echo; echo "Per file (after pending migrations):"; echo; cat test-results/pg-after/files.md 2>/dev/null || true
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Server log on failure (synthetic data only)
+        if: failure()
+        run: docker logs --tail 300 "$PG_CONTAINER" 2>&1 | grep -E 'ERROR|FATAL' | cut -c1-300 | tail -80 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-full-suite-pg
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14
