@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import useSWR, { mutate } from "swr";
-import { UserCheck, ExternalLink, Clock, Zap, Loader2 } from "lucide-react";
+import { ExternalLink, Clock, Zap, Loader2, RefreshCw, Search } from "lucide-react";
+import { VerificationIntroBanner } from "./VerificationIntroBanner";
 
 type Row = {
   review_id: number;
@@ -22,9 +24,29 @@ type Row = {
   verified_data: unknown;
   provider: string;
   provider_reference: string | null;
+  queue_key: string;
+  source: "manual_review" | "document";
+  subject_name: string | null;
+  subject_code: string | null;
+  document_label: string;
+  detail_href: string;
 };
 
-const fetcher = (url: string) => fetch(url).then((r) => r.json());
+const fetcher = async (url: string) => {
+  const res = await fetch(url, { credentials: "include", cache: "no-store" });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json?.success === false) {
+    throw new Error(String(json?.error || `Could not load queue (${res.status})`));
+  }
+  return json as { rows: Row[] };
+};
+
+function maskIdentifier(value: string | null): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (trimmed.length <= 4) return trimmed;
+  return `${"•".repeat(Math.min(6, trimmed.length - 4))}${trimmed.slice(-4)}`;
+}
 
 function ago(iso: string): string {
   const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
@@ -45,10 +67,13 @@ export default function VerificationQueuePage(props: {
   detailHref: (subjectId: number) => string;
 }) {
   const url = `/api/super-admin/verification/queue?subjectType=${props.subjectType}`;
-  const { data, isLoading } = useSWR<{ rows: Row[] }>(url, fetcher, { refreshInterval: 15_000 });
+  const { data, error, isLoading, isValidating } = useSWR<{ rows: Row[] }>(url, fetcher, {
+    refreshInterval: 15_000,
+  });
   const [busy, setBusy] = useState<number | null>(null);
   const [openRow, setOpenRow] = useState<Row | null>(null);
   const [notes, setNotes] = useState("");
+  const [query, setQuery] = useState("");
 
   // ── Agent-triggered electronic verification (same Cashfree path as auto) ──
   const EV_SUPPORTED = new Set(["pan", "gstin", "bank_account", "driving_licence", "vehicle_rc", "ifsc"]);
@@ -152,69 +177,138 @@ export default function VerificationQueuePage(props: {
     } finally { setBusy(null); }
   }
 
-  return (
-    <div className="p-6">
-      <div className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-teal-700">
-        <UserCheck className="h-3.5 w-3.5" /> Verification queue
-      </div>
-      <h1 className="text-2xl font-semibold text-slate-900">{props.title}</h1>
-      <p className="mt-1 max-w-3xl text-sm text-slate-500">{props.intro}</p>
+  const rows = data?.rows ?? [];
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((row) =>
+      [row.subject_name, row.subject_code, row.document_label, row.document_kind, row.business_identifier, String(row.subject_id)]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(q))
+    );
+  }, [query, rows]);
 
-      <div className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+  return (
+    <div className="w-full max-w-full space-y-4 overflow-x-hidden">
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={() => void mutate(url)}
+          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${isValidating ? "animate-spin" : ""}`} />
+          Refresh
+        </button>
+      </div>
+      <VerificationIntroBanner>{props.intro}</VerificationIntroBanner>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+          <div className="text-xs text-slate-500">Waiting</div>
+          <div className="mt-1 text-xl font-semibold text-slate-900">{isLoading ? "—" : rows.length}</div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+          <div className="text-xs text-slate-500">Needs review</div>
+          <div className="mt-1 text-xl font-semibold text-slate-900">
+            {isLoading ? "—" : rows.filter((row) => row.state === "queued" || row.source === "document").length}
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+          <div className="text-xs text-slate-500">Oldest wait</div>
+          <div className="mt-1 text-xl font-semibold text-slate-900">
+            {isLoading || rows.length === 0 ? "—" : ago(rows[0]!.created_at)}
+          </div>
+        </div>
+      </div>
+
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
+          <Search className="h-4 w-4 text-slate-400" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search name, mobile, store, or document"
+            className="h-8 w-full bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400"
+          />
+        </div>
+        {error ? (
+          <div className="px-4 py-8 text-center text-sm text-rose-700">
+            {error instanceof Error ? error.message : "Could not load queue"}
+          </div>
+        ) : null}
         <table className="w-full text-sm">
           <thead className="border-b border-slate-100 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
             <tr>
-              <th className="px-4 py-2">Subject</th>
-              <th className="px-4 py-2">Document</th>
-              <th className="px-4 py-2">Source</th>
-              <th className="px-4 py-2">Reason</th>
-              <th className="px-4 py-2">Waiting</th>
-              <th className="px-4 py-2 text-right">Actions</th>
+              <th className="px-4 py-2.5">Subject</th>
+              <th className="px-4 py-2.5">Document</th>
+              <th className="px-4 py-2.5">Source</th>
+              <th className="px-4 py-2.5">Reason</th>
+              <th className="px-4 py-2.5">Waiting</th>
+              <th className="px-4 py-2.5 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {(data?.rows ?? []).map((r) => (
-              <tr key={r.review_id} className={openRow?.review_id === r.review_id ? "bg-teal-50/40" : ""}>
-                <td className="px-4 py-2.5">
-                  <a href={props.detailHref(r.subject_id)} className="inline-flex items-center gap-1 text-teal-700 hover:underline">
-                    #{r.subject_id} <ExternalLink className="h-3 w-3" />
-                  </a>
+            {filtered.map((r) => (
+              <tr key={r.queue_key || `${r.source}-${r.review_id}-${r.document_kind}`} className="hover:bg-slate-50/80">
+                <td className="px-4 py-3">
+                  <Link href={r.detail_href || props.detailHref(r.subject_id)} className="font-medium text-slate-900 hover:text-teal-700">
+                    {r.subject_name || `#${r.subject_id}`}
+                  </Link>
+                  <div className="mt-0.5 text-xs text-slate-500">
+                    {r.subject_code || `#${r.subject_id}`}
+                  </div>
                 </td>
-                <td className="px-4 py-2.5 font-mono text-slate-800">{r.document_kind}</td>
-                <td className="px-4 py-2.5">
-                  {r.reason === "policy_requires_review" ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700">Manual</span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-xs text-indigo-700">Auto → review</span>
-                  )}
-                  <div className="mt-0.5 font-mono text-[10px] text-slate-400">{r.provider}</div>
+                <td className="px-4 py-3">
+                  <div className="font-medium text-slate-800">{r.document_label || r.document_kind}</div>
+                  {maskIdentifier(r.business_identifier) ? (
+                    <div className="mt-0.5 font-mono text-[11px] text-slate-400">{maskIdentifier(r.business_identifier)}</div>
+                  ) : null}
                 </td>
-                <td className="px-4 py-2.5">
-                  <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-700">{r.reason}</span>
+                <td className="px-4 py-3">
+                  <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700">
+                    {r.source === "document" ? "Uploaded" : r.reason === "policy_requires_review" ? "Manual" : "Auto → review"}
+                  </span>
+                  <div className="mt-0.5 text-[10px] text-slate-400">{r.provider}</div>
                 </td>
-                <td className="px-4 py-2.5 text-slate-500">
-                  <span className="inline-flex items-center gap-1"><Clock className="h-3 w-3" />{ago(r.created_at)}</span>
+                <td className="px-4 py-3">
+                  <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-800">
+                    {r.reason === "document_pending" ? "Pending review" : r.reason === "manual_review" ? "Manual review" : r.reason}
+                  </span>
                 </td>
-                <td className="px-4 py-2.5 text-right">
-                  {r.state === "queued" ? (
+                <td className="px-4 py-3 text-slate-500">
+                  <span className="inline-flex items-center gap-1"><Clock className="h-3 w-3" />{r.created_at ? ago(r.created_at) : "—"}</span>
+                </td>
+                <td className="px-4 py-3 text-right whitespace-nowrap">
+                  {r.source === "manual_review" && r.state === "queued" ? (
                     <button
+                      type="button"
                       disabled={busy === r.review_id}
                       onClick={() => assign(r)}
-                      className="rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      className="cursor-pointer rounded-md border border-slate-200 px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                     >Take</button>
                   ) : null}
-                  <button
-                    onClick={() => { setOpenRow(r); setNotes(""); }}
-                    className="ml-1 rounded-md bg-slate-900 px-2 py-1 text-xs text-white hover:bg-slate-800"
-                  >Review</button>
+                  {r.source === "manual_review" ? (
+                    <button
+                      type="button"
+                      onClick={() => { setOpenRow(r); setNotes(""); }}
+                      className="ml-1 cursor-pointer rounded-md bg-slate-900 px-2.5 py-1 text-xs text-white hover:bg-slate-800"
+                    >Review</button>
+                  ) : (
+                    <Link
+                      href={r.detail_href || props.detailHref(r.subject_id)}
+                      className="ml-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-xs text-white hover:bg-slate-800"
+                    >
+                      Review <ExternalLink className="h-3 w-3" />
+                    </Link>
+                  )}
                 </td>
               </tr>
             ))}
-            {!isLoading && (data?.rows ?? []).length === 0 ? (
-              <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-500">Queue is empty. All caught up.</td></tr>
+            {!isLoading && !error && filtered.length === 0 ? (
+              <tr><td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-500">{query ? "No matching documents." : "Queue is empty. All caught up."}</td></tr>
             ) : null}
             {isLoading ? (
-              <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-500">Loading…</td></tr>
+              <tr><td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-500">Loading queue…</td></tr>
             ) : null}
           </tbody>
         </table>

@@ -759,6 +759,7 @@ export function getCurrentPageName(pathname: string): string {
     "/dashboard/super-admin/hot-zones": "Hot Zone Engine",
     "/dashboard/super-admin/tracking-violations": "Geo-engine violations",
     "/dashboard/super-admin/rider-surge-management": "Rider surge management",
+    "/dashboard/super-admin/celebrations": "Festival celebration",
     "/dashboard/super-admin/cxapp-home": "Super Admin",
     "/dashboard/super-admin/customer-app-categories": "Super Admin",
     "/dashboard/super-admin/app-images": "Super Admin",

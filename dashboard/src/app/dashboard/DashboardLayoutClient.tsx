@@ -12,6 +12,7 @@ import {
 import { HierarchicalSidebar } from "@/components/layout/HierarchicalSidebar";
 import { RightSidebar } from "@/components/layout/RightSidebar";
 import { Header } from "@/components/layout/Header";
+import { DashboardCelebration } from "@/components/dashboard/DashboardCelebration";
 import {
   RightSidebarProvider,
   useRightSidebar,
@@ -870,7 +871,9 @@ function DashboardLayoutContent({
 
   return (
     <LeftSidebarMobileProvider>
-      <div className="flex h-screen overflow-hidden" style={{ backgroundColor: "#E6F6F5" }}>
+      <div className="flex h-screen flex-col overflow-hidden" style={{ backgroundColor: "#E6F6F5" }}>
+        <DashboardCelebration />
+        <div className="flex min-h-0 flex-1 overflow-hidden">
         <HierarchicalSidebar
           isOpen={isLeftSidebarOpen}
           onToggle={handleLeftSidebarToggle}
@@ -1010,6 +1013,7 @@ function DashboardLayoutContent({
           </MerchantsSearchProvider>
           </StoreVerificationSheetProvider>
         </RightSidebarProvider>
+        </div>
       </div>
     </LeftSidebarMobileProvider>
   );

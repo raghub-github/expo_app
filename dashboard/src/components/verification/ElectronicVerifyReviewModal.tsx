@@ -8,6 +8,7 @@
  * DL number, DOB, class of vehicle, date of issue, name, father name, addresses.
  */
 import { useEffect } from "react";
+import { ModalPortal } from "@/components/ui/ModalPortal";
 import { ShieldCheck, X, CheckCircle, XCircle } from "lucide-react";
 
 const DETAIL_LABELS: Record<string, string> = {
@@ -230,7 +231,8 @@ export function ElectronicVerifyReviewModal(props: {
     pending.docType === "rc" || /vehicle.?rc|registration/i.test(pending.docLabel);
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 sm:p-6" role="presentation">
+    <ModalPortal>
+    <div className="fixed inset-0 z-[160] flex items-center justify-center p-4 sm:p-6" role="presentation">
       <div className="absolute inset-0 bg-black/45 backdrop-blur-[1px]" aria-hidden />
 
       <div
@@ -307,7 +309,15 @@ export function ElectronicVerifyReviewModal(props: {
             )}
           </div>
           <p className="mt-3 text-[11px] text-gray-600">
-            <b>Approve</b> saves this record and marks the document verified.{" "}
+            Review the provider details first. Confirm only if you want to approve{" "}
+            <span className="font-semibold text-gray-900">{pending.docLabel}</span>
+            {pending.numberUsed ? (
+              <>
+                {" "}
+                (<span className="font-mono">{pending.numberUsed}</span>)
+              </>
+            ) : null}
+            . <b>Approve</b> saves this record and marks the document verified.{" "}
             <b>Discard</b> drops these fetched details only (does not reject the uploaded document in the database).
           </p>
         </div>
@@ -334,5 +344,6 @@ export function ElectronicVerifyReviewModal(props: {
         </div>
       </div>
     </div>
+    </ModalPortal>
   );
 }

@@ -327,13 +327,7 @@ function OverridesSection({ riderId }: { riderId: number }) {
       {modalOpen ? (
         <ModalPortal>
           <div className="fixed inset-0 z-[160] flex items-center justify-center p-4">
-            <button
-              type="button"
-              className="absolute inset-0 bg-slate-900/35 backdrop-blur-md"
-              aria-label="Close"
-              disabled={busy}
-              onClick={() => !busy && setModalOpen(false)}
-            />
+            <div className="absolute inset-0 bg-slate-900/35 backdrop-blur-md" aria-hidden />
             <div
               role="dialog"
               aria-modal="true"

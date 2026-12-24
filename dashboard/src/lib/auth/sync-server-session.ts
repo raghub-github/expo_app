@@ -115,7 +115,10 @@ let inFlightSync: Promise<boolean> | null = null;
 
 async function probeServerSessionAuthenticated(): Promise<boolean> {
   try {
-    const probe = await fetch("/api/auth/session-status", {
+    // Native fetch: a dead cookie session may still be replaced from local storage
+    // below, so this probe must not trigger the auth guard's logout.
+    const nativeFetch = window.__gatiNativeFetch ?? window.fetch.bind(window);
+    const probe = await nativeFetch("/api/auth/session-status", {
       credentials: "include",
       cache: "no-store",
     });

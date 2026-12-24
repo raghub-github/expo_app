@@ -596,6 +596,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/dashboard/system": "System",
   "/dashboard/analytics": "Analytics",
   "/dashboard/super-admin": "Super Admin",
+  "/dashboard/super-admin/celebrations": "Festival celebration",
   "/dashboard/super-admin/verification": "Verification",
   "/dashboard/super-admin/verification/policies": "Policy Center",
   "/dashboard/super-admin/verification/analytics": "Verification analytics",
