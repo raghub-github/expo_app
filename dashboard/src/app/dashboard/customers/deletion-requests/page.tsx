@@ -80,6 +80,8 @@ export default function AccountDeletionRequestsPage() {
               <tr>
                 <th className="px-4 py-3 font-semibold">Customer</th>
                 <th className="px-4 py-3 font-semibold">Mobile</th>
+                <th className="px-4 py-3 font-semibold">Address</th>
+                <th className="px-4 py-3 font-semibold">Orders</th>
                 <th className="px-4 py-3 font-semibold">Reason</th>
                 <th className="px-4 py-3 font-semibold">Source</th>
                 <th className="px-4 py-3 font-semibold">Requested</th>
@@ -90,14 +92,14 @@ export default function AccountDeletionRequestsPage() {
             <tbody className="divide-y divide-gray-100">
               {isLoading && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-gray-500">
+                  <td colSpan={9} className="px-4 py-10 text-center text-gray-500">
                     Loading requests…
                   </td>
                 </tr>
               )}
               {!isLoading && rows.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-gray-500">
+                  <td colSpan={9} className="px-4 py-10 text-center text-gray-500">
                     <div className="inline-flex flex-col items-center gap-2">
                       <AlertTriangle className="h-5 w-5 text-gray-400" />
                       No active deletion requests
@@ -121,6 +123,14 @@ export default function AccountDeletionRequestsPage() {
                   <td className="px-4 py-3 whitespace-nowrap text-gray-800">
                     {row.customerMobile || "—"}
                   </td>
+                  <td className="max-w-[280px] px-4 py-3 text-gray-800">
+                    <span className="line-clamp-2" title={row.address || undefined}>
+                      {row.address || "—"}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 whitespace-nowrap font-medium text-gray-900">
+                    {(row.orderCount ?? 0).toLocaleString("en-IN")}
+                  </td>
                   <td className="px-4 py-3 max-w-[240px]">
                     <div className="font-medium text-gray-900">{row.reasonCode}</div>
                     {row.reasonText ? (
@@ -136,12 +146,12 @@ export default function AccountDeletionRequestsPage() {
                       {row.status}
                     </span>
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="whitespace-nowrap px-4 py-3">
                     <button
                       type="button"
                       disabled={busyId === row.id}
                       onClick={() => setConfirmRow(row)}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       {busyId === row.id ? "Deleting…" : "Delete account"}
@@ -169,6 +179,11 @@ export default function AccountDeletionRequestsPage() {
                   </>
                 ) : null}
                 ?
+              </p>
+              <p className="text-gray-600">
+                {(confirmRow.orderCount ?? 0).toLocaleString("en-IN")} order
+                {(confirmRow.orderCount ?? 0) === 1 ? "" : "s"}
+                {confirmRow.address ? ` · ${confirmRow.address}` : ""}
               </p>
               <p className="text-gray-500">
                 This permanently deletes the customer from the database and signs them out of the

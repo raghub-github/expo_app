@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
     const auth = await getAuthenticatedApiUser(request);
 
     if (!auth.ok) {
-      if (auth.status === 503 || auth.status === 499) {
+      if (auth.status === 503 || auth.status === 499 || auth.body.code === "SESSION_INVALID") {
         return NextResponse.json(
           {
             success: false,

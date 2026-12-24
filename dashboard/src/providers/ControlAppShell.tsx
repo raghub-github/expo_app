@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useAppPathname } from "@/hooks/useAppSearchParams";
 import AuthenticatedShell from "@/providers/AuthenticatedShell";
 import DashboardLayoutClient from "@/app/dashboard/DashboardLayoutClient";
+import { DashboardCelebration } from "@/components/dashboard/DashboardCelebration";
 
 /**
  * Persistent control-app shell.
@@ -45,7 +46,10 @@ export default function ControlAppShell({
       {useDashboardChrome ? (
         <DashboardLayoutClient>{children}</DashboardLayoutClient>
       ) : (
-        children
+        <div className="flex h-dvh max-h-dvh flex-col overflow-hidden">
+          <DashboardCelebration />
+          <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
+        </div>
       )}
     </AuthenticatedShell>
   );

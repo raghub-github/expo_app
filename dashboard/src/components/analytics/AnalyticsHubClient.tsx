@@ -14,6 +14,7 @@ import {
   ticketsTextFont as analyticsTextFont,
 } from "@/lib/fonts/tickets-fonts";
 import type { AnalyticsCategory } from "@/lib/analytics/analytics-scope";
+import { HourlyAgentOrdersReport } from "./HourlyAgentOrdersReport";
 
 type HubResponse = {
   success: boolean;
@@ -118,6 +119,8 @@ export function AnalyticsHubClient() {
           })}
         </div>
       )}
+
+      <HourlyAgentOrdersReport />
     </div>
   );
 }

@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import useSWR, { mutate } from "swr";
-import { ShieldCheck, Power, RefreshCw } from "lucide-react";
+import { Power, RefreshCw } from "lucide-react";
+import { VerificationIntroBanner } from "../VerificationIntroBanner";
 
 type Policy = {
   id: number;
@@ -133,22 +134,16 @@ export default function VerificationPolicyCenterPage() {
 
   return (
     <div className="p-6">
-      <div className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-teal-700">
-        <ShieldCheck className="h-3.5 w-3.5" /> Verification
-      </div>
-      <h1 className="text-2xl font-semibold text-slate-900">Policy Center</h1>
-      <div className="mt-1 flex gap-3 text-xs text-slate-500">
+      <div className="mb-3 flex gap-3 text-xs text-slate-500">
         <a href="/dashboard/super-admin/verification/analytics" className="text-teal-700 hover:underline">Analytics ↗</a>
         <a href="/dashboard/super-admin/verification/rider-queue" className="text-teal-700 hover:underline">Rider queue ↗</a>
         <a href="/dashboard/super-admin/verification/merchant-queue" className="text-teal-700 hover:underline">Merchant queue ↗</a>
       </div>
-      <p className="mt-1 max-w-3xl text-sm text-slate-500">
-        Control how each document type is verified. <b>Manual</b> is the safe fallback — an
-        agent checks by hand. <b>Auto</b> sends the doc to Cashfree; a failure falls back to a
-        manual review row for the agent queue. <b>Hybrid</b> auto-verifies then routes
-        low-confidence hits to an agent. <b>Disabled</b> stops accepting this doc entirely.
-        Kill-switches below cut all Cashfree traffic instantly if the provider goes bad.
-      </p>
+      <div>
+        <VerificationIntroBanner>
+          Control how each document type is verified. Manual is the safe fallback — an agent checks by hand. Auto sends the doc to Cashfree; a failure falls back to a manual review row for the agent queue. Hybrid auto-verifies then routes low-confidence hits to an agent. Disabled stops accepting this doc entirely. Kill-switches below cut all Cashfree traffic instantly if the provider goes bad.
+        </VerificationIntroBanner>
+      </div>
 
       {error ? (
         <div className="mt-6 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">

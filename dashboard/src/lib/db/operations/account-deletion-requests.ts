@@ -54,9 +54,35 @@ export async function listAccountDeletionRequests(input?: {
         c.id AS customers_pk,
         c.full_name,
         c.primary_mobile,
-        c.account_status
+        c.account_status,
+        COALESCE(
+          NULLIF(BTRIM(a.address_line1), ''),
+          NULLIF(BTRIM(a.address_auto), ''),
+          NULLIF(BTRIM(a.address_manual), ''),
+          NULLIF(BTRIM(CONCAT_WS(', ',
+            NULLIF(BTRIM(c.address_line1), ''),
+            NULLIF(BTRIM(c.address_line2), ''),
+            NULLIF(BTRIM(c.city), ''),
+            NULLIF(BTRIM(c.state), ''),
+            NULLIF(BTRIM(c.pincode), '')
+          )), '')
+        ) AS address,
+        (
+          SELECT COUNT(*)::int
+          FROM orders_core o
+          WHERE o.customer_id = c.id
+        ) AS order_count
       FROM account_deletion_requests r
       LEFT JOIN customers c ON c.customer_id = r.customer_id
+      LEFT JOIN LATERAL (
+        SELECT ca.address_line1, ca.address_auto, ca.address_manual
+        FROM customer_addresses ca
+        WHERE ca.customer_id = c.id
+          AND ca.deleted_at IS NULL
+          AND COALESCE(ca.is_active, true) = true
+        ORDER BY ca.is_default DESC NULLS LAST, ca.is_last_used DESC NULLS LAST, ca.updated_at DESC NULLS LAST
+        LIMIT 1
+      ) a ON true
       WHERE r.status = ${status}
       ORDER BY r.requested_at ASC
       LIMIT ${limit}
@@ -93,6 +119,8 @@ export async function listAccountDeletionRequests(input?: {
             : null,
       accountStatus: r.account_status != null ? String(r.account_status) : null,
       customersPk: asNum(r.customers_pk),
+      address: r.address != null && String(r.address).trim() ? String(r.address).trim() : null,
+      orderCount: asNum(r.order_count) ?? 0,
     }));
   } catch {
     return [];

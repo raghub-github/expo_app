@@ -229,12 +229,8 @@ export function DocumentDetailModalShell({
   return (
     <ModalPortal>
       <div className="fixed inset-0 z-[120] flex items-end justify-center p-0 sm:items-center sm:p-4">
-        <button
-          type="button"
-          className="absolute inset-0 cursor-pointer bg-slate-900/35 backdrop-blur-md"
-          aria-label="Close"
-          onClick={onClose}
-        />
+        {/* Outside click intentionally does nothing — only X closes. */}
+        <div className="absolute inset-0 bg-slate-900/35 backdrop-blur-md" aria-hidden />
         <div
           role="dialog"
           aria-modal="true"

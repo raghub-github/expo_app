@@ -1,11 +1,9 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
 import { useAppSearchParams } from "@/hooks/useAppSearchParams";
 import { useRouter } from "next/navigation";
 import {
-  Package,
   Search,
   Download,
   ChevronRight,
@@ -53,6 +51,9 @@ export function AreaManagerRidersClient() {
   const [searchInput, setSearchInput] = useState(urlSearch);
   const [localityInput, setLocalityInput] = useState(urlLocalityCode);
   const [exporting, setExporting] = useState(false);
+  const [draftStatus, setDraftStatus] = useState<Record<number, string>>({});
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const [rowError, setRowError] = useState<string | null>(null);
 
   // Sync input fields with URL params
   useEffect(() => {
@@ -91,7 +92,11 @@ export function AreaManagerRidersClient() {
           throw new Error(j?.error ?? "Failed to load riders");
         }
         const json = await res.json();
-        setItems(json.data?.items ?? []);
+        const nextItems = (json.data?.items ?? []) as RiderItem[];
+        setItems(nextItems);
+        setDraftStatus(
+          Object.fromEntries(nextItems.map((item) => [item.id, item.status]))
+        );
         setNextCursor(json.data?.nextCursor ?? null);
       } catch (e) {
         setError(e instanceof Error ? e.message : "Something went wrong");
@@ -176,6 +181,40 @@ export function AreaManagerRidersClient() {
     }
   };
 
+  const handleSaveStatus = async (rider: RiderItem) => {
+    const nextStatus = draftStatus[rider.id] ?? rider.status;
+    if (nextStatus === rider.status) return;
+    setSavingId(rider.id);
+    setRowError(null);
+    try {
+      const res = await fetch(`/api/area-manager/riders/${rider.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error(j?.error ?? "Failed to update status");
+      }
+      const urlStatus = searchParams.get("status");
+      if (urlStatus && urlStatus !== "ALL" && urlStatus !== nextStatus) {
+        setItems((current) => current.filter((item) => item.id !== rider.id));
+      } else {
+        setItems((current) =>
+          current.map((item) =>
+            item.id === rider.id ? { ...item, status: nextStatus } : item
+          )
+        );
+      }
+    } catch (e) {
+      setRowError(e instanceof Error ? e.message : "Failed to update status");
+      setDraftStatus((current) => ({ ...current, [rider.id]: rider.status }));
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   const tabs: { key: TabStatus; label: string }[] = [
     { key: "ALL", label: "All" },
     { key: "ACTIVE", label: "Active" },
@@ -243,10 +282,10 @@ export function AreaManagerRidersClient() {
         ))}
       </div>
 
-      {error && (
+      {(error || rowError) && (
         <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
           <AlertCircle className="h-4 w-4 flex-shrink-0" />
-          {error}
+          {error || rowError}
         </div>
       )}
 
@@ -319,12 +358,35 @@ export function AreaManagerRidersClient() {
                       {r.localityCode ?? "-"}
                     </td>
                     <td className="whitespace-nowrap px-4 py-2">
-                      <Link
-                        href={`/dashboard/area-managers/riders/${r.id}`}
-                        className="text-sm font-medium text-blue-600 hover:underline"
-                      >
-                        Manage
-                      </Link>
+                      <div className="flex items-center gap-2">
+                        <select
+                          aria-label={`Change status for rider ${r.id}`}
+                          value={draftStatus[r.id] ?? r.status}
+                          onChange={(e) =>
+                            setDraftStatus((current) => ({
+                              ...current,
+                              [r.id]: e.target.value,
+                            }))
+                          }
+                          disabled={savingId === r.id}
+                          className="rounded-lg border border-gray-300 px-2 py-1.5 text-sm"
+                        >
+                          <option value="INACTIVE">Inactive</option>
+                          <option value="ACTIVE">Active</option>
+                          <option value="BLOCKED">Blocked</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveStatus(r)}
+                          disabled={
+                            savingId === r.id ||
+                            (draftStatus[r.id] ?? r.status) === r.status
+                          }
+                          className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                        >
+                          {savingId === r.id ? "Saving..." : "Save"}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

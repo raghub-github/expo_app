@@ -15,7 +15,8 @@ interface SummaryCardsProps {
   loading?: boolean;
 }
 
-const CARD_MIN_HEIGHT = "min-h-[120px]";
+const CARD =
+  "rounded-lg border border-slate-200 bg-white px-4 py-3";
 
 export const SummaryCards = React.memo(function SummaryCards({
   allUsers,
@@ -78,27 +79,25 @@ export const SummaryCards = React.memo(function SummaryCards({
         const body = (
           <div className="flex items-center justify-between h-full">
             <div className="flex-1">
-              <p className="text-sm font-medium text-gray-600 mb-1">{card.title}</p>
-              <p className="text-3xl font-bold text-gray-900">
+              <p className="text-xs font-medium text-slate-500">{card.title}</p>
+              <p className="mt-1 text-2xl font-semibold text-slate-900">
                 {loading ? (
-                  <span className="inline-block w-12 h-8 bg-gray-200 rounded animate-pulse" />
+                  <span className="inline-block h-7 w-12 animate-pulse rounded bg-slate-100" />
                 ) : (
                   card.value.toLocaleString()
                 )}
               </p>
               {card.hint ? (
-                <p className="mt-1 text-[11px] font-medium text-blue-600/80">{card.hint}</p>
+                <p className="mt-0.5 text-[11px] text-slate-400">{card.hint}</p>
               ) : null}
             </div>
-            <div className={`${card.color} p-3 rounded-lg`}>
-              <Icon className="h-6 w-6 text-white" />
-            </div>
+            <Icon className="h-4 w-4 shrink-0 text-slate-400" />
           </div>
         );
 
-        const className = `${card.bgColor} rounded-lg border border-gray-200 p-6 shadow-sm hover:shadow-md transition-all duration-200 ${CARD_MIN_HEIGHT} ${
+        const className = `${CARD} ${
           card.href
-            ? "cursor-pointer hover:border-blue-300 hover:ring-1 hover:ring-blue-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            ? "cursor-pointer hover:border-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
             : ""
         }`;
 

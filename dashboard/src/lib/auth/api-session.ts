@@ -5,9 +5,8 @@ import { cookies, headers } from "next/headers";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { resolveSupabaseUser } from "@/lib/auth/resolve-supabase-user";
 import {
-  isRefreshTokenAlreadyUsed,
-  isRefreshTokenNotFound,
   isTransientAuthError,
+  isUnrecoverableSessionError,
 } from "@/lib/auth/session-errors";
 import {
   hasSupabaseAuthCookies,
@@ -226,29 +225,19 @@ export async function getAuthenticatedApiUser(
       supabase,
     });
 
-  // Loser of a parallel refresh often sees refresh_token_not_found while the
-  // winner already wrote new cookies. Never treat that as a dead session — but
-  // recover only from THIS request's own cookie.
-  if (userError && isRefreshTokenNotFound(userError)) {
+  // These cookies can never authenticate again. Answering 503 here left the
+  // dashboard retrying forever instead of asking for a new login. A parallel
+  // refresh loser can also land here; the client re-checks with its current
+  // cookies before logging out, so the winner's session survives.
+  if (hasSbCookies && userError && isUnrecoverableSessionError(userError)) {
     if (cookieFallbackUser?.id) {
       return succeedWithFallback(cookieFallbackUser);
-    }
-    if (hasSbCookies) {
-      return serviceUnavailableAfterRetry(request);
     }
     return {
       ok: false,
       status: 401,
-      body: { success: false, error: "Not authenticated", code: "SESSION_REQUIRED" },
+      body: { success: false, error: "Session invalid", code: "SESSION_INVALID" },
     };
-  }
-
-  if (userError && isRefreshTokenAlreadyUsed(userError)) {
-    if (cookieFallbackUser?.id) {
-      return succeedWithFallback(cookieFallbackUser);
-    }
-    // Parallel refresh races — do not force logout; client should retry.
-    return serviceUnavailableAfterRetry(request);
   }
 
   if (userError && isTransientAuthError(userError)) {

@@ -6,7 +6,7 @@ import { DashboardStatsFilters } from "@/hooks/queries/useCustomerDashboardStats
 import { usePermissions } from "@/hooks/queries/usePermissionsQuery";
 
 const controlClass =
-  "h-9 rounded-md border border-[#121212]/12 bg-white px-2.5 text-xs text-[#121212] outline-none focus:border-[#121212]/35";
+  "h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-800 outline-none focus:border-slate-400";
 
 export function HorizontalFilters() {
   const pathname = useAppPathname();
@@ -44,16 +44,21 @@ export function HorizontalFilters() {
     return null;
   }
 
+  const commitFilters = (next: DashboardStatsFilters) => {
+    setLocalFilters(next);
+    localStorage.setItem("customerDashboardFilters", JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent("customerFiltersUpdated", { detail: next }));
+  };
+
   const handleFilterChange = (key: keyof DashboardStatsFilters, value: string) => {
-    setLocalFilters({
+    commitFilters({
       ...localFilters,
       [key]: value || undefined,
     });
   };
 
   const applyFilters = () => {
-    localStorage.setItem("customerDashboardFilters", JSON.stringify(localFilters));
-    window.dispatchEvent(new CustomEvent("customerFiltersUpdated", { detail: localFilters }));
+    commitFilters(localFilters);
   };
 
   const clearAllFilters = () => {
@@ -72,8 +77,8 @@ export function HorizontalFilters() {
   );
 
   return (
-    <div className="sticky top-0 z-20 shrink-0 bg-white py-2">
-      <div className="flex h-11 flex-nowrap items-center gap-2 overflow-x-auto rounded-md border-[0.5px] border-[#121212]/40 bg-white px-2.5 [scrollbar-width:thin]">
+    <div className="shrink-0">
+      <div className="flex flex-nowrap items-center justify-end gap-2 overflow-x-auto [scrollbar-width:thin]">
         <select
           value={localFilters.orderType || ""}
           onChange={(e) =>
@@ -111,6 +116,7 @@ export function HorizontalFilters() {
         >
           <option value="">All statuses</option>
           <option value="ACTIVE">Active</option>
+          <option value="INACTIVE">Inactive</option>
           <option value="SUSPENDED">Suspended</option>
           <option value="BLOCKED">Blocked</option>
         </select>
@@ -128,12 +134,12 @@ export function HorizontalFilters() {
           <option value="CRITICAL">Critical</option>
         </select>
 
-        <div className="ml-auto flex shrink-0 items-center gap-1.5 pl-1">
+        <div className="flex shrink-0 items-center gap-1.5">
           {hasAnyFilter ? (
             <button
               type="button"
               onClick={clearAllFilters}
-              className="inline-flex h-9 cursor-pointer items-center rounded-md border border-[#121212]/12 bg-white px-3 text-xs font-semibold text-[#121212]/65 hover:bg-[#F7F7F7]"
+              className="inline-flex h-8 cursor-pointer items-center rounded-md border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50"
             >
               Reset
             </button>
@@ -141,7 +147,7 @@ export function HorizontalFilters() {
           <button
             type="button"
             onClick={applyFilters}
-            className="inline-flex h-9 cursor-pointer items-center rounded-md bg-[#121212] px-3 text-xs font-semibold text-white hover:bg-black"
+            className="inline-flex h-8 cursor-pointer items-center rounded-md bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-black"
           >
             Apply
           </button>
