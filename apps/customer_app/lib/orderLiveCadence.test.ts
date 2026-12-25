@@ -5,6 +5,7 @@ import {
   foodScreenRefreshTickMs,
   isDetailFresh,
   liveOrderKind,
+  myOrdersListPollMs,
   orderDetailPollMs,
   orderEtaPollMs,
   orderTrackingPollMs,
@@ -77,4 +78,11 @@ test("freshness skip and kind mapping", () => {
   assert.equal(liveOrderKind("PARCEL"), "parcel");
   assert.equal(liveOrderKind("food"), "food");
   assert.equal(liveOrderKind(null), "food");
+});
+
+test("my-orders list: 8 s while push is down, 30 s while healthy, off without live orders or in background", () => {
+  assert.equal(myOrdersListPollMs({ appActive: true, hasLiveOrders: true, pushHealthy: false }), 8_000);
+  assert.equal(myOrdersListPollMs({ appActive: true, hasLiveOrders: true, pushHealthy: true }), LIVE_CADENCE.pushFallbackMs);
+  assert.equal(myOrdersListPollMs({ appActive: true, hasLiveOrders: false, pushHealthy: false }), false);
+  assert.equal(myOrdersListPollMs({ appActive: false, hasLiveOrders: true, pushHealthy: false }), false);
 });

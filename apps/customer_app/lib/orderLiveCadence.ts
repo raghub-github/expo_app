@@ -20,6 +20,8 @@ export const LIVE_CADENCE = {
   screenEtaMs: 30_000,
   rootStatusMs: 4_000,
   foodScreenRefreshTickMs: 8_000,
+  /** My-orders list (live-order dock hydration) while any live order exists. */
+  myOrdersListMs: 8_000,
   /** Slow safety-net poll while push is healthy. */
   pushFallbackMs: 30_000,
   /** The ETA also arrives as `eta.updated.v1` while the socket is up. */
@@ -77,6 +79,20 @@ export function rootStatusPollMs(input: { appActive: boolean; pushHealthy: boole
 export function foodScreenRefreshTickMs(input: LiveVisibility & { pushHealthy: boolean }): number | false {
   if (!input.appActive || !input.screenFocused) return false;
   return input.pushHealthy ? false : LIVE_CADENCE.foodScreenRefreshTickMs;
+}
+
+/**
+ * My-orders list poll that hydrates the live-order dock (root layout), only while a live order
+ * exists. A hint for an order the app does not know yet invalidates the list immediately, so the
+ * list only needs the slow safety net while push is healthy. Background → no polling.
+ */
+export function myOrdersListPollMs(input: {
+  appActive: boolean;
+  hasLiveOrders: boolean;
+  pushHealthy: boolean;
+}): number | false {
+  if (!input.appActive || !input.hasLiveOrders) return false;
+  return input.pushHealthy ? LIVE_CADENCE.pushFallbackMs : LIVE_CADENCE.myOrdersListMs;
 }
 
 /**
