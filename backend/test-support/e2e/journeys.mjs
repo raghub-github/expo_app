@@ -40,6 +40,13 @@ const knownGaps = opt.knownGaps && existsSync(opt.knownGaps) ? JSON.parse(readFi
 // Synthetic customer location: inside the seeded store cluster (seed.sql).
 const HOME = { lat: 22.573, lng: 88.3645 };
 const DROP = { lat: 22.5805, lng: 88.372 };
+const haversineKm = (a, b) => {
+  const R = 6371;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+};
 const RUN = Date.now().toString(36);
 const PHONE = `+91700002${String(Date.now()).slice(-4)}`;
 const DEVICE = `e2e-device-${RUN}`;
@@ -372,40 +379,55 @@ await step("wallet", "transactions", ["token"], http("GET", "/v1/me/wallet/trans
 // J10 Ride and parcel: quote and booking
 // ---------------------------------------------------------------------------
 const trip = { pickupLat: HOME.lat, pickupLng: HOME.lng, dropLat: DROP.lat, dropLng: DROP.lng };
-await step("ride", "availability", ["token"], http("GET", `/v1/rides/availability?${q}`, { token: ctx.token }, is2xx));
-await step("ride", "quote (batch)", ["token"], async () => {
-  const r = await call("POST", "/v1/rides/quote-batch", { token: ctx.token, body: trip });
-  const list = r.json?.quotes ?? r.json?.items ?? r.json?.results ?? (Array.isArray(r.json) ? r.json : []);
-  const first = Array.isArray(list) ? list.find((x) => x && (x.catalogCode || x.code || x.rideType)) : null;
-  if (first) {
-    ctx.rideCode = first.catalogCode ?? first.code ?? first.rideType;
-    ctx.rideFare = Number(first.totalFare ?? first.fare ?? first.estimatedFare ?? first.total ?? 0);
+// Request shapes as the customer app sends them (services/rideAvailability.service.ts,
+// rideQuote.service.ts, parcelQuote.service.ts, ride-searching.tsx, parcel-searching.tsx).
+const firstEligible = (quotes) => {
+  for (const [code, q] of Object.entries(quotes ?? {})) {
+    if (q && q.ok !== false && q.eligible && Number(q.finalFare) > 0) return { code, fare: Number(q.finalFare) };
   }
-  return { ok: is2xx(r), status: r.status, method: "POST", path: "/v1/rides/quote-batch", ms: r.ms, note: is2xx(r) ? `options=${Array.isArray(list) ? list.length : "?"}` : brief(r) };
+  return null;
+};
+await step("ride", "availability", ["token"], async () => {
+  const r = await call("GET", `/v1/rides/availability?pickupLat=${HOME.lat}&pickupLng=${HOME.lng}&serviceType=person_ride`, { token: ctx.token });
+  if (is2xx(r) && Array.isArray(r.json?.catalogCodes) && r.json.catalogCodes.length > 0) ctx.rideCatalog = r.json.catalogCodes;
+  return { ok: is2xx(r) && !!ctx.rideCatalog, status: r.status, method: "GET", path: "/v1/rides/availability", ms: r.ms, note: is2xx(r) ? `catalogCodes=${(ctx.rideCatalog ?? []).length} nearbyRiders=${r.json?.nearbyRiderCount}` : brief(r) };
+});
+await step("ride", "quote (batch)", ["token", "rideCatalog"], async () => {
+  const r = await call("POST", "/v1/rides/quote-batch", { token: ctx.token, body: { ...trip, stops: [], catalogCodes: ctx.rideCatalog.slice(0, 20) } });
+  const pick = is2xx(r) ? firstEligible(r.json?.quotes) : null;
+  if (pick) {
+    ctx.rideCode = pick.code;
+    ctx.rideFare = pick.fare;
+  }
+  const n = Object.keys(r.json?.quotes ?? {}).length;
+  return { ok: is2xx(r) && !!pick, status: r.status, method: "POST", path: "/v1/rides/quote-batch", ms: r.ms, note: is2xx(r) ? (pick ? `quotes=${n}, ${pick.code} fare ${pick.fare}` : `quotes=${n}, none eligible`) : brief(r) };
 });
 await step("ride", "book a ride (cash)", ["token", "rideCode"], async () => {
   const r = await call("POST", "/v1/rides", {
     token: ctx.token,
     body: { ...trip, pickupAddress: "1 Synthetic Lane", dropAddress: "9 Synthetic Road", rideType: ctx.rideCode, estimatedFare: ctx.rideFare, paymentMethod: "cash", bookedForSelf: true },
   });
-  if (is2xx(r)) ctx.rideOrderId = r.json?.orderId;
+  if (is2xx(r)) ctx.rideOrderId = r.json?.orderId ?? r.json?.id ?? r.json?.ride?.id;
   return { ok: is2xx(r), status: r.status, method: "POST", path: "/v1/rides", ms: r.ms, note: is2xx(r) ? `status=${r.json?.status}` : brief(r) };
 });
 await step("ride", "ride status", ["token", "rideOrderId"], http("GET", `/v1/rides/${encodeURIComponent(ctx.rideOrderId ?? "")}`, { token: ctx.token }, is2xx, (r) => `status=${r.json?.status}`));
 await step("parcel", "quote (batch)", ["token"], async () => {
-  const r = await call("POST", "/v1/parcel/quote-batch", { token: ctx.token, body: { ...trip, paymentMode: "cash" } });
-  const list = r.json?.quotes ?? r.json?.items ?? r.json?.results ?? (Array.isArray(r.json) ? r.json : []);
-  const first = Array.isArray(list) ? list.find((x) => x && (x.vehicleCategory || x.vehicleType || x.code)) : null;
-  if (first) {
-    ctx.parcelVehicle = first.vehicleCategory ?? first.vehicleType ?? first.code;
-    ctx.parcelFare = Number(first.totalFare ?? first.fare ?? first.estimatedFare ?? first.total ?? 0);
+  const r = await call("POST", "/v1/parcel/quote-batch", {
+    token: ctx.token,
+    body: { ...trip, tripKm: Math.round(haversineKm(HOME, DROP) * 1.3 * 100) / 100, vehicleTypes: ["2_wheeler", "3_wheeler", "4_wheeler_non_ac"], paymentMode: "cash" },
+  });
+  const pick = is2xx(r) ? firstEligible(r.json?.quotes) : null;
+  if (pick) {
+    ctx.parcelVehicle = pick.code;
+    ctx.parcelFare = pick.fare;
   }
-  return { ok: is2xx(r), status: r.status, method: "POST", path: "/v1/parcel/quote-batch", ms: r.ms, note: is2xx(r) ? `options=${Array.isArray(list) ? list.length : "?"}` : brief(r) };
+  const n = Object.keys(r.json?.quotes ?? {}).length;
+  return { ok: is2xx(r) && !!pick, status: r.status, method: "POST", path: "/v1/parcel/quote-batch", ms: r.ms, note: is2xx(r) ? (pick ? `quotes=${n}, ${pick.code} fare ${pick.fare}` : `quotes=${n}, none eligible`) : brief(r) };
 });
 await step("parcel", "book a parcel (cash)", ["token", "parcelVehicle"], async () => {
   const r = await call("POST", "/v1/parcel/", {
     token: ctx.token,
-    body: { ...trip, pickupAddress: "1 Synthetic Lane", dropAddress: "9 Synthetic Road", vehicleCategory: ctx.parcelVehicle, estimatedFare: ctx.parcelFare, receiverName: "E2E Receiver", receiverMobile: "+917000030001", paymentMethod: "cash" },
+    body: { ...trip, pickupAddress: "1 Synthetic Lane", dropAddress: "9 Synthetic Road", vehicleCategory: ctx.parcelVehicle, estimatedFare: ctx.parcelFare, strictFareCheck: true, payAt: "pickup", receiverName: "E2E Receiver", receiverMobile: "+917000030001", paymentMethod: "cash" },
   });
   return { ok: is2xx(r), status: r.status, method: "POST", path: "/v1/parcel/", ms: r.ms, note: is2xx(r) ? `status=${r.json?.status}` : brief(r) };
 });

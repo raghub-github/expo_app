@@ -1,0 +1,29 @@
+# Real migrations from backend/drizzle/, all already in production, that build
+# the tables the frozen pg-ci baseline lacks and the customer journeys read.
+# stack.sh applies them, in this order, after fixture-schema.sql. MOCK-BASED e2e
+# and load tests only; the pg-ci baseline and its lists are not changed.
+#
+# merchant_store_operating_hours (created whole by 0037)
+0037_redesign_operating_hours_single_row.sql
+# user_device_sessions (customer/rider/merchant session check in plugins/auth.ts)
+0119_user_device_sessions.sql
+0120_user_device_sessions_device_id.sql
+0378_rider_device_session_tracker.sql
+0379_user_device_sessions_login_geo.sql
+0650_user_device_sessions_app_source.sql
+0651_customer_device_sessions.sql
+# merchant_store_settings (created by fixture-schema.sql), columns since 0011
+0121_merchant_store_settings_floating_orders.sql
+0228_show_floating_orders_default_true.sql
+0350_order_auto_accept_cron_index.sql
+0351_merchant_store_preparation_buffer.sql
+0442_merchant_thermal_printer_width.sql
+# merchant_store_availability (created by fixture-schema.sql), columns since 0011
+0122_store_availability_manual_closure.sql
+0133_merchant_store_availability_close_reason.sql
+0134_merchant_store_availability_clear_manual_close_cache.sql
+0135_merchant_store_availability_complete.sql
+0214_store_availability_unified_engine.sql
+0368_store_schedule_transition_cursor.sql
+# store_ranking_config (store list ranking profile)
+0623_store_ranking_config.sql
