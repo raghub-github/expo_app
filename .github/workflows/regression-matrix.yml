@@ -1,0 +1,82 @@
+name: regression-matrix
+
+# Typecheck, lint (where a real lint script exists), unit tests and a
+# production-compatible build for every app and service, one matrix job each,
+# fail-fast off. Each job runs scripts/ci/regression-target.sh, which records
+# every step as its own row (a failing step does not hide the later ones) in the
+# job summary and the uploaded logs.
+#   - Expo apps (customer, rider, merchant): typecheck + tests + an Android
+#     JavaScript bundle via `expo export` (bundle check only; no native build,
+#     nothing is signed or distributed).
+#   - Next apps: their production build with public placeholder NEXT_PUBLIC_*
+#     values (no secrets exist in this workflow).
+#   - Workers: tsc (their build scripts are no-op echoes).
+# The backend's tests run in backend-full-suite.yml; Redis/queue integration in
+# integration.yml.
+#
+# Safety: no repository secrets, nothing is deployed or published. The repo is
+# PUBLIC: this workflow never prints environment variables.
+on:
+  push:
+    branches: [ci/wave3-test-infra]
+    paths:
+      - "apps/**"
+      - "backend/**"
+      - "packages/**"
+      - "services/**"
+      - "dashboard/**"
+      - "partnersite/**"
+      - "cxsite/**"
+      - "rider-web/**"
+      - "Coredash/**"
+      - "package-lock.json"
+      - "scripts/ci/regression-target.sh"
+      - ".github/workflows/regression-matrix.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regression-matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  target:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: backend, install: root, lock: package-lock.json, timeout: 30 }
+          - { target: packages, install: root, lock: package-lock.json, timeout: 30 }
+          - { target: workers, install: root, lock: package-lock.json, timeout: 30 }
+          - { target: customer-app, install: root, lock: package-lock.json, timeout: 45 }
+          - { target: rider-app, install: root, lock: package-lock.json, timeout: 45 }
+          - { target: merchant-app, install: root, lock: package-lock.json, timeout: 45 }
+          - { target: dashboard, install: root, lock: package-lock.json, timeout: 60 }
+          - { target: partnersite, install: root, lock: package-lock.json, timeout: 45 }
+          - { target: cxsite, install: own, lock: cxsite/package-lock.json, timeout: 30 }
+          - { target: rider-web, install: own, lock: rider-web/package-lock.json, timeout: 30 }
+          - { target: coredash, install: own, lock: Coredash/package-lock.json, timeout: 30 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ matrix.lock }}
+      - name: Install (root workspaces)
+        if: matrix.install == 'root'
+        run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Typecheck, lint, tests, build
+        run: bash scripts/ci/regression-target.sh "${{ matrix.target }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regression-${{ matrix.target }}
+          path: test-results/regression/
+          if-no-files-found: ignore
+          retention-days: 14
