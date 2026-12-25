@@ -145,6 +145,7 @@ import { registerRiderNearbyStoresRoutes } from "./rider-nearby-stores.routes.js
 import { registerRiderEligibilityStatusRoutes } from "../rider-eligibility/riderEligibilityStatus.routes.js";
 import { listRiderAppCancellationReasons } from "../../lib/rider-cancellation-reason-catalog.js";
 import { speedMpsToKmh, upsertRiderCurrentLocation } from "../../lib/rider-current-location.js";
+import { hintOrderStateChanged } from "../realtime/customer-order-state.js";
 
 function parseRiderIdFromAuth(sub: string): number | null {
   const match = sub.match(/usr_(\d+)/);
@@ -4415,6 +4416,7 @@ export async function riderRoutes(app: FastifyInstance) {
           id,
           idempotencyKey ? { idempotencyKey: String(idempotencyKey).trim() } : undefined
         );
+        hintOrderStateChanged(id, "RIDER_ASSIGNED", "rider");
         req.log.info(
           {
             event: "accept_response_sent",
@@ -4770,6 +4772,7 @@ export async function riderRoutes(app: FastifyInstance) {
       try {
         const { markReachedPickupForRider } = await import("./rider.orders.service.js");
         const summary = await markReachedPickupForRider(riderId, id, body);
+        hintOrderStateChanged(id, "RIDER_AT_PICKUP", "rider");
         logRiderSlideSent(req, "reached_pickup", riderId, id, receivedAt);
         return summary;
       } catch (e) {
@@ -4820,6 +4823,7 @@ export async function riderRoutes(app: FastifyInstance) {
       try {
         const { verifyPickupOtpForRider } = await import("./rider.orders.service.js");
         const summary = await verifyPickupOtpForRider(riderId, id, body.otp, body);
+        hintOrderStateChanged(id, null, "rider");
         logRiderSlideSent(req, "verify_pickup_otp", riderId, id, receivedAt);
         return summary;
       } catch (e) {
@@ -4859,7 +4863,9 @@ export async function riderRoutes(app: FastifyInstance) {
       const { id } = req.params as { id: string };
       try {
         const { acknowledgeFoodPickupForRider } = await import("./rider.orders.service.js");
-        return await acknowledgeFoodPickupForRider(riderId, id);
+        const acknowledged = await acknowledgeFoodPickupForRider(riderId, id);
+        hintOrderStateChanged(id, null, "rider");
+        return acknowledged;
       } catch (e) {
         const err = e as Error & { statusCode?: number };
         const status = err.statusCode ?? 500;
@@ -4904,6 +4910,7 @@ export async function riderRoutes(app: FastifyInstance) {
           body,
           body.deviceTimestamp
         );
+        hintOrderStateChanged(id, null, "rider");
         logRiderSlideSent(req, "mark_pickup", riderId, id, receivedAt);
         return summary;
       } catch (e) {
@@ -4948,13 +4955,15 @@ export async function riderRoutes(app: FastifyInstance) {
       };
       try {
         const { verifyFoodPickupBarcodeForRider } = await import("./rider.orders.service.js");
-        return await verifyFoodPickupBarcodeForRider(
+        const verified = await verifyFoodPickupBarcodeForRider(
           riderId,
           id,
           body.barcode,
           body,
           body.deviceTimestamp
         );
+        hintOrderStateChanged(id, null, "rider");
+        return verified;
       } catch (e) {
         const err = e as Error & { statusCode?: number };
         const status = err.statusCode ?? 500;
@@ -4991,6 +5000,7 @@ export async function riderRoutes(app: FastifyInstance) {
       try {
         const { startRideForRider } = await import("./rider.orders.service.js");
         const summary = await startRideForRider(riderId, id, body);
+        hintOrderStateChanged(id, "RIDE_IN_PROGRESS", "rider");
         logRiderSlideSent(req, "start_ride", riderId, id, receivedAt);
         return summary;
       } catch (e) {
@@ -5026,6 +5036,7 @@ export async function riderRoutes(app: FastifyInstance) {
       try {
         const { completePersonRideForRider } = await import("./rider.orders.service.js");
         const summary = await completePersonRideForRider(riderId, id, body);
+        hintOrderStateChanged(id, "DELIVERED", "rider");
         logRiderSlideSent(req, "complete_ride", riderId, id, receivedAt);
         return summary;
       } catch (e) {
@@ -5061,6 +5072,7 @@ export async function riderRoutes(app: FastifyInstance) {
       try {
         const { markReachedCustomerForRider } = await import("./rider.orders.service.js");
         const summary = await markReachedCustomerForRider(riderId, id, body);
+        hintOrderStateChanged(id, "REACHED_CUSTOMER", "rider");
         logRiderSlideSent(req, "reached_drop", riderId, id, receivedAt);
         return summary;
       } catch (e) {
@@ -5185,9 +5197,11 @@ export async function riderRoutes(app: FastifyInstance) {
       const body = (req.body ?? {}) as { method?: "cash" | "online" };
       try {
         const { confirmParcelCashCollectedForRider } = await import("./rider.orders.service.js");
-        return await confirmParcelCashCollectedForRider(riderId, id, {
+        const collected = await confirmParcelCashCollectedForRider(riderId, id, {
           method: body.method === "online" ? "online" : "cash",
         });
+        hintOrderStateChanged(id, null, "rider");
+        return collected;
       } catch (e) {
         const err = e as Error & { statusCode?: number; code?: string };
         const status = err.statusCode ?? 500;
@@ -5645,6 +5659,7 @@ export async function riderRoutes(app: FastifyInstance) {
       try {
         const { verifyDeliveryOtpForRider } = await import("./rider.orders.service.js");
         const summary = await verifyDeliveryOtpForRider(riderId, id, body.otp, body);
+        hintOrderStateChanged(id, "DELIVERED", "rider");
         logRiderSlideSent(req, "verify_delivery_otp", riderId, id, receivedAt);
         return summary;
       } catch (e) {
@@ -5951,7 +5966,9 @@ export async function riderRoutes(app: FastifyInstance) {
       const body = req.body as { reasonCode: string; reasonText?: string };
       try {
         const { cancelAssignedOrderForRider } = await import("./rider.orders.service.js");
-        return await cancelAssignedOrderForRider(riderId, id, body);
+        const cancelled = await cancelAssignedOrderForRider(riderId, id, body);
+        hintOrderStateChanged(id, null, "rider");
+        return cancelled;
       } catch (e) {
         const err = e as Error & { statusCode?: number };
         const status = err.statusCode ?? 500;

@@ -95,6 +95,15 @@ import {
 import { navigateToFoodHome } from "@/lib/navigateToFoodHome";
 import { buildRideSearchingResumeParams } from "@/lib/person-ride-orders";
 import { getRideOrderStatus, isRideCaptainAssigned } from "@/services/rideBooking.service";
+import { useIsFocused } from "@react-navigation/native";
+import { useOrderStatePushHealthy } from "@/lib/orderStatePushHealth";
+import { useAppInBackground } from "@/hooks/useAppInBackground";
+import {
+  liveOrderKind,
+  orderDetailPollMs,
+  orderEtaPollMs,
+  orderTrackingPollMs,
+} from "@/lib/orderLiveCadence";
 
 const GREEN = GatiMitraColors.primaryMint;
 const LINK_BLUE = "#2563EB";
@@ -194,6 +203,10 @@ export default function OrderDetailsScreen() {
   /** Past orders opened from Orders → History use the bill/invoice details UI. */
   const useHistoryOrderDetails = view === "history";
   const liveLocationWsConnected = useLiveLocationWsConnected();
+  // W10-01: poll cadence follows order-state push health, screen focus and app state.
+  const orderPushHealthy = useOrderStatePushHealthy();
+  const screenFocused = useIsFocused();
+  const appActive = !useAppInBackground();
   const [mapReady, setMapReady] = useState(false);
   const [customizationItem, setCustomizationItem] = useState<OrderDetailLineItem | null>(null);
   const [ratingSheetVisible, setRatingSheetVisible] = useState(false);
@@ -234,21 +247,20 @@ export default function OrderDetailsScreen() {
       // also checks the rider's QR with Razorpay on each poll, and the rider's
       // cash confirmation must flip this screen too (it used to stop at DELIVERED,
       // leaving the passenger on "Pay cash" after the rider had confirmed it).
-      if (
-        data &&
+      // That money path keeps its 3 s cadence whether or not push is healthy.
+      const rideFarePending =
+        !!data &&
         isPersonRideOrder(data) &&
         status === "DELIVERED" &&
-        (shouldShowRideFarePaymentPendingScreen(data) || shouldShowRideCashPayScreen(data))
-      ) {
-        return 3_000;
-      }
-      if (!status || isTerminalOrderStatus(status)) {
-        return false;
-      }
-      if (data && !isPersonRideOrder(data) && !isParcelOrder(data)) {
-        return 4_000;
-      }
-      return 5_000;
+        (shouldShowRideFarePaymentPendingScreen(data) || shouldShowRideCashPayScreen(data));
+      return orderDetailPollMs({
+        kind: !data ? "food" : isPersonRideOrder(data) ? "ride" : isParcelOrder(data) ? "parcel" : liveOrderKind(data.orderType),
+        terminal: !status || isTerminalOrderStatus(status),
+        rideFarePending,
+        pushHealthy: orderPushHealthy,
+        appActive,
+        screenFocused,
+      });
     },
     retry: 2,
     retryDelay: (attempt) => Math.min(1_500 * 2 ** attempt, 20_000),
@@ -413,7 +425,12 @@ export default function OrderDetailsScreen() {
     queryKey: ["orderEta", orderId],
     queryFn: () => etaService.getForOrder(orderId),
     enabled: !!orderId && !!isInProgress,
-    refetchInterval: isInProgress ? 30_000 : false,
+    refetchInterval: orderEtaPollMs({
+      inProgress: isInProgress,
+      pushHealthy: orderPushHealthy,
+      appActive,
+      screenFocused,
+    }),
     staleTime: 15_000,
   });
 
@@ -430,7 +447,12 @@ export default function OrderDetailsScreen() {
     // Always fetch once on enter so ETA/distance are not empty while WS warms up.
     refetchOnMount: "always",
     // WebSocket is primary; HTTP poll only while the socket is down.
-    refetchInterval: isInProgress && !liveLocationWsConnected ? 5_000 : false,
+    refetchInterval: orderTrackingPollMs({
+      inProgress: isInProgress,
+      locationSocketConnected: liveLocationWsConnected,
+      appActive,
+      screenFocused,
+    }),
     staleTime: liveLocationWsConnected ? 30_000 : 0,
   });
 

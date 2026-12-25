@@ -88,6 +88,8 @@ import { canCustomerUpdateAlternateContact } from "@/lib/alternate-contact";
 import { canCustomerUpdateDeliveryInstructions } from "@/lib/delivery-instructions";
 import { orderService } from "@/services/order.service";
 import { usePartnerChatUnread } from "@/hooks/usePartnerChatUnread";
+import { useOrderStatePushHealthy } from "@/lib/orderStatePushHealth";
+import { foodScreenRefreshTickMs } from "@/lib/orderLiveCadence";
 import { useDiscoveryLayout } from "@/hooks/useDiscoveryLayout";
 
 const MINT = GatiMitraColors.primaryMint;
@@ -241,7 +243,10 @@ export function FoodLiveTrackingScreen({
   );
 
   // While this screen is focused, refresh order status often so accept/prep
-  // headlines update instantly even if a WS status event was missed.
+  // headlines update instantly even if a WS status event was missed. With healthy
+  // order-state push (W10-01) every status change already triggers a refetch, so
+  // only the on-focus refresh remains.
+  const orderPushHealthy = useOrderStatePushHealthy();
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
@@ -250,12 +255,17 @@ export function FoodLiveTrackingScreen({
         void queryClient.invalidateQueries({ queryKey: ["order", order.orderId] });
       };
       tick();
-      const id = setInterval(tick, 8_000);
+      const every = foodScreenRefreshTickMs({
+        appActive: true,
+        screenFocused: true,
+        pushHealthy: orderPushHealthy,
+      });
+      const id = every === false ? null : setInterval(tick, every);
       return () => {
         cancelled = true;
-        clearInterval(id);
+        if (id) clearInterval(id);
       };
-    }, [queryClient, order.orderId])
+    }, [queryClient, order.orderId, orderPushHealthy])
   );
 
   /** Device clock for the "restaurant is reviewing" sentence. Not the ETA clock. */

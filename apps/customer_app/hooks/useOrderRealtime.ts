@@ -17,7 +17,7 @@ import { AppState, type AppStateStatus } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useOrderStore } from "@/store/orderStore";
 import { useAuthStore } from "@/store/authStore";
-import { orderService, type OrderTrackingResponse } from "@/services/order.service";
+import { orderService, type OrderDetail, type OrderTrackingResponse } from "@/services/order.service";
 import { etaService } from "@/services/eta.service";
 import { buildPrepDelayMessage, resolveLiveEtaMinutes } from "@/lib/order-eta-display";
 import { getConfig } from "@/config/env";
@@ -38,6 +38,7 @@ import {
 } from "@/lib/applyEtaUpdatedEvent";
 import { applyServerCustomerOrderStatus } from "@/lib/apply-customer-order-status";
 import {
+  customerOrderStatusRank,
   isCustomerOrderStatusEventType,
   isCustomerOrderTerminalStatus,
 } from "@/lib/customer-order-status-machine";
@@ -48,18 +49,29 @@ import {
 } from "@/lib/realtime-lifecycle";
 import { subscribeConfirmedAppState } from "@/lib/confirmedAppState";
 import { thermalAudit } from "@/lib/thermalAudit";
+import {
+  CONFIRM_REFETCH_DELAYS_MS,
+  createCoalescedRunner,
+  createOrderStateHintGate,
+  isPushHealthy,
+  needsConfirmRefetch,
+  orderStateEventAliases,
+  parseOrderStateEvent,
+  pushHealthChangeActions,
+  socketOpenActions,
+  type OrderStateEvent,
+} from "@/lib/orderStatePush";
+import { setOrderStatePushHealthy } from "@/lib/orderStatePushHealth";
+import { isDetailFresh, rootStatusPollMs } from "@/lib/orderLiveCadence";
 
 /**
- * Poll cadence is transport-aware. The WebSocket pushes rider location and ETA,
- * but NOT order status transitions (ACCEPTED → PREPARING → PICKED_UP), so status
- * polling can never be switched off entirely — only slowed down and slimmed:
- * while the socket is healthy we skip the per-order ETA request (it arrives as
- * `eta.updated.v1`) and halve the frequency. That takes an active food order
- * from 24 req/min to 6 req/min without changing status latency materially.
+ * Poll cadence is transport-aware (lib/orderLiveCadence.ts). The socket pushes rider location and
+ * ETA, and — when order-state push is healthy (W10-01: ticket carries the customer channel, the
+ * backend and the gateway both advertise `order-state-v1`) — a hint for every status change,
+ * which triggers an immediate refetch of that order's snapshot. Then the status poll is only a
+ * slow safety net (30 s). Without healthy push the poll keeps the pre-W10-01 4 s cadence. While
+ * the socket is up the per-order ETA request is skipped (it arrives as `eta.updated.v1`).
  */
-const STATUS_POLL_INTERVAL_MS = 4_000;
-/** Location socket being up does not mean status events arrived — keep the same cadence. */
-const STATUS_POLL_INTERVAL_WS_HEALTHY_MS = 4_000;
 const LOCATION_FALLBACK_POLL_MS = 20_000;
 const RECONNECT_BASE_MS = 2_000;
 const RECONNECT_MAX_MS = 60_000;
@@ -204,6 +216,11 @@ async function isWsGatewayReachable(wsOrigin: string): Promise<boolean> {
   }
 }
 
+type SyncStatusOptions = {
+  /** Fetch even if the order screen fetched this detail moments ago (hint, reconnect). */
+  force?: boolean;
+};
+
 type RiderLocationWsEvent = {
   type?: string;
   orderIdText?: string;
@@ -234,8 +251,12 @@ export function useOrderRealtime() {
   const wsConnectedRef = useRef(false);
   const prevActiveIdsRef = useRef<string>("");
   const fetchLatestLocationRef = useRef<(() => Promise<void>) | null>(null);
-  const syncStatusRef = useRef<(() => Promise<void>) | null>(null);
+  const syncStatusRef = useRef<((opts?: SyncStatusOptions) => Promise<void>) | null>(null);
+  const syncOrderRef = useRef<((orderId: string, opts?: SyncStatusOptions) => Promise<string | null>) | null>(null);
+  const rescheduleStatusRef = useRef<((catchUpFetch: boolean) => void) | null>(null);
   const reconnectNowRef = useRef<((reason: string) => void) | null>(null);
+  const pushHealthyRef = useRef(false);
+  const hintGateRef = useRef(createOrderStateHintGate());
 
   // Both arrays were rebuilt on every render and then used directly as effect
   // dependencies, so the cleanup effect below re-ran on every render of the root
@@ -297,6 +318,8 @@ export function useOrderRealtime() {
     if (pollOrderIds.length === 0) {
       fetchLatestLocationRef.current = null;
       syncStatusRef.current = null;
+      syncOrderRef.current = null;
+      rescheduleStatusRef.current = null;
       setLiveLocationWsConnected(false);
       wsConnectedRef.current = false;
       return;
@@ -304,15 +327,22 @@ export function useOrderRealtime() {
 
     const { wsEnabled } = getConfig();
 
-    const syncStatus = async () => {
+    const syncOrder = async (orderId: string, opts: SyncStatusOptions = {}): Promise<string | null> => {
       // While the socket is healthy, ETA arrives as `eta.updated.v1` — skipping
       // the REST ETA call here halves the request count with no added latency.
       const skipEtaFetch = wsEnabled && wsConnectedRef.current;
-      await Promise.all(
-        pollOrderIds.map(async (orderId) => {
           try {
+            // The order screen polls the same detail; a periodic tick reuses a detail fetched
+            // in the last moments instead of requesting it a second time.
+            const cachedState = opts.force
+              ? undefined
+              : queryClient.getQueryState<OrderDetail>(["order", orderId]);
+            const cachedDetail =
+              cachedState?.data && isDetailFresh(cachedState.dataUpdatedAt, Date.now())
+                ? cachedState.data
+                : undefined;
             const [detail, eta] = await Promise.all([
-              orderService.getOrder(orderId),
+              cachedDetail ? Promise.resolve(cachedDetail) : orderService.getOrder(orderId),
               skipEtaFetch ? Promise.resolve(null) : etaService.getForOrder(orderId),
             ]);
 
@@ -335,7 +365,7 @@ export function useOrderRealtime() {
               void queryClient.invalidateQueries({ queryKey: ["my-orders"] });
               const { refreshCustomerWallet } = await import("@/lib/refreshCustomerWallet");
               void refreshCustomerWallet(queryClient);
-              return;
+              return status;
             }
             const etaMins = resolveLiveEtaMinutes(eta);
             const orderType = String(detail?.orderType ?? "").trim().toLowerCase();
@@ -409,14 +439,18 @@ export function useOrderRealtime() {
                 lastPrepMinutesRef.current[orderId] = Number(eta.prep.minutes);
               }
             }
+            return status;
           } catch (err) {
             if (httpStatusOf(err) === 404) {
               removeActiveOrder(orderId);
               clearTrackingForOrders(queryClient, [orderId], lastAcceptedMsRef.current);
             }
+            return null;
           }
-        })
-      );
+    };
+
+    const syncStatus = async (opts: SyncStatusOptions = {}) => {
+      await Promise.all(pollOrderIds.map((orderId) => syncOrder(orderId, opts)));
     };
 
     const syncLocationOnce = async () => {
@@ -453,6 +487,7 @@ export function useOrderRealtime() {
 
     fetchLatestLocationRef.current = syncLocationOnce;
     syncStatusRef.current = syncStatus;
+    syncOrderRef.current = syncOrder;
 
     // ── Scheduling ─────────────────────────────────────────────────────────
     // Self-rescheduling timeouts, not setInterval, for two reasons:
@@ -470,13 +505,27 @@ export function useOrderRealtime() {
 
     const scheduleStatus = () => {
       if (disposed) return;
-      const wsHealthy = wsEnabled && wsConnectedRef.current;
-      const delay = wsHealthy ? STATUS_POLL_INTERVAL_WS_HEALTHY_MS : STATUS_POLL_INTERVAL_MS;
+      // Background: the timer keeps a slow heartbeat but fetches nothing (resume reconciles).
+      const delay =
+        rootStatusPollMs({ appActive: true, pushHealthy: wsEnabled && pushHealthyRef.current }) || 4_000;
       statusTimer = setTimeout(async () => {
+        statusTimer = null;
         if (disposed) return;
-        if (isForeground()) await syncStatus();
-        scheduleStatus();
+        if (rootStatusPollMs({ appActive: isForeground(), pushHealthy: pushHealthyRef.current }) !== false) {
+          await syncStatus();
+        }
+        if (!statusTimer) scheduleStatus();
       }, delay);
+    };
+
+    // Push went down (or came up): drop the pending tick and re-plan now, with one catch-up
+    // fetch when falling back to polling, so a missed hint is not left waiting 30 s.
+    rescheduleStatusRef.current = (catchUpFetch: boolean) => {
+      if (disposed) return;
+      if (statusTimer) clearTimeout(statusTimer);
+      statusTimer = null;
+      if (catchUpFetch) void syncStatus({ force: true });
+      scheduleStatus();
     };
 
     const scheduleLocation = () => {
@@ -509,6 +558,8 @@ export function useOrderRealtime() {
       locationTimer = null;
       fetchLatestLocationRef.current = null;
       syncStatusRef.current = null;
+      syncOrderRef.current = null;
+      rescheduleStatusRef.current = null;
     };
   }, [activeKey, pollOrderIds, updateOrderStatus, removeActiveOrder, showPrepDelayBanner, queryClient]);
 
@@ -517,10 +568,78 @@ export function useOrderRealtime() {
     const { wsEnabled, apiBaseUrl, wsBaseUrl } = getConfig();
     const ticketOrderIds = orderIdsForWsTicket(orderIds);
 
+    // Order-state push health: socket open + ticket and gateway both advertise the feature +
+    // the customer channel is subscribed. Anything else keeps the pre-W10-01 poll cadence.
+    let ticketFeatures: string[] = [];
+    let gatewayFeatures: string[] = [];
+    let subscribedChannels: string[] = [];
+    const updatePushHealth = () => {
+      const next = isPushHealthy({
+        socketOpen: wsConnectedRef.current,
+        ticketFeatures,
+        gatewayFeatures,
+        subscribedChannels,
+      });
+      const actions = pushHealthChangeActions(
+        pushHealthyRef.current,
+        next,
+        AppState.currentState === "active"
+      );
+      pushHealthyRef.current = next;
+      setOrderStatePushHealthy(next);
+      if (actions.reschedule) rescheduleStatusRef.current?.(actions.catchUpFetch);
+    };
+
     const markWs = (connected: boolean) => {
       wsConnectedRef.current = connected;
       setLiveLocationWsConnected(connected);
       if (connected) setLiveLocationReconnecting(false);
+      if (!connected) {
+        gatewayFeatures = [];
+        subscribedChannels = [];
+      }
+      updatePushHealth();
+    };
+
+    // One refetch in flight per order; the latest announced status per order decides whether
+    // the snapshot has caught up (an event can overtake the commit it describes).
+    const announcedStatus = new Map<string, string | null>();
+    const confirmTimers = new Set<ReturnType<typeof setTimeout>>();
+    const hintRunner = createCoalescedRunner(async (orderKey) => {
+      const sync = syncOrderRef.current;
+      if (!sync || cancelled) return;
+      const snapshotStatus = await sync(orderKey, { force: true });
+      const want = announcedStatus.get(orderKey) ?? null;
+      if (!needsConfirmRefetch(want, snapshotStatus, customerOrderStatusRank)) return;
+      for (const delay of CONFIRM_REFETCH_DELAYS_MS) {
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(() => {
+            confirmTimers.delete(t);
+            resolve();
+          }, delay);
+          confirmTimers.add(t);
+        });
+        if (cancelled || !syncOrderRef.current) return;
+        const again = await syncOrderRef.current(orderKey, { force: true });
+        if (!needsConfirmRefetch(want, again, customerOrderStatusRank)) return;
+      }
+    });
+
+    const applyOrderStateEvent = (ev: OrderStateEvent) => {
+      if (!hintGateRef.current.accept(ev)) return; // duplicate or delayed
+      const aliases = orderStateEventAliases(ev);
+      const known = pollOrderIds.find((id) => aliases.includes(id.toUpperCase()));
+      if (known) {
+        announcedStatus.set(known, ev.status);
+        hintRunner.request(known);
+        return;
+      }
+      // Not one of the tracked live orders (placed on another device, or already finished
+      // here): refresh the list and any open screen showing it.
+      void queryClient.invalidateQueries({ queryKey: ["my-orders"] });
+      for (const id of [ev.orderId, ev.formattedOrderId]) {
+        if (id) void queryClient.invalidateQueries({ queryKey: ["order", id] });
+      }
     };
 
     if (!wsEnabled || !authHydrated || !session?.accessToken || ticketOrderIds.length === 0) {
@@ -768,7 +887,10 @@ export function useOrderRealtime() {
           return;
         }
 
-        const ticketJson = (await ticketRes.json()) as { ticket?: string };
+        const ticketJson = (await ticketRes.json()) as { ticket?: string; features?: unknown };
+        ticketFeatures = Array.isArray(ticketJson.features)
+          ? ticketJson.features.filter((f): f is string => typeof f === "string")
+          : [];
         if (!ticketJson.ticket || cancelled || gen !== connectGen) {
           failureCount += 1;
           scheduleReconnect("ticket_missing");
@@ -792,13 +914,14 @@ export function useOrderRealtime() {
           lastActivity = Date.now();
           markWs(true);
           if (ws) startHeartbeat(ws);
-          if (shouldCatchUpAfterWsOpen(reason)) {
+          const onOpen = socketOpenActions(shouldCatchUpAfterWsOpen(reason));
+          if (onOpen.refreshEta) {
             void queryClient.invalidateQueries({ queryKey: ["orderEta"] });
             void queryClient.invalidateQueries({ queryKey: ["orderEtaTimeline"] });
-            void syncStatusRef.current?.();
-          } else {
-            void fetchLatestLocationRef.current?.();
           }
+          if (onOpen.fetchLocation) void fetchLatestLocationRef.current?.();
+          // Reconcile on EVERY (re)open: hints published while the socket was down are gone.
+          if (onOpen.reconcileStatus) void syncStatusRef.current?.({ force: true });
           if (__DEV__) {
             console.log("[live-track] customer ws open", { reason, orderIds: ticketOrderIds });
           }
@@ -815,6 +938,22 @@ export function useOrderRealtime() {
                 status?: string;
               };
             if (payload.type === "pong") return;
+            if (payload.type === "ready") {
+              const ready = payload as { features?: unknown; channels?: unknown };
+              gatewayFeatures = Array.isArray(ready.features)
+                ? ready.features.filter((f): f is string => typeof f === "string")
+                : [];
+              subscribedChannels = Array.isArray(ready.channels)
+                ? ready.channels.filter((c): c is string => typeof c === "string")
+                : [];
+              updatePushHealth();
+              return;
+            }
+            const stateEvent = parseOrderStateEvent(payload);
+            if (stateEvent) {
+              applyOrderStateEvent(stateEvent);
+              return;
+            }
             applyLocationEvent(payload);
             applyEtaEvent(payload);
             applyStatusChangedEvent(payload);
@@ -905,6 +1044,8 @@ export function useOrderRealtime() {
       unsubscribeAppState();
       reconnectNowRef.current = null;
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      for (const t of confirmTimers) clearTimeout(t);
+      confirmTimers.clear();
       clearHeartbeat();
       markWs(false);
       setLiveLocationReconnecting(false);

@@ -15,6 +15,10 @@
  * up on next interval.
  */
 import { publish } from "@gatimitra/redis";
+import {
+  ORDER_EVENT_TYPES_THAT_CHANGE_CUSTOMER_STATE,
+  publishCustomerOrderStateHint,
+} from "./customer-order-state.js";
 
 type RealtimeEvent = Record<string, unknown> & { type: string };
 
@@ -32,6 +36,23 @@ export async function publishOrderEvent(
 ): Promise<void> {
   if (!orderIdText) return;
   await safePublish(`order:${orderIdText}`, event);
+  // W10-01: a state-changing order event is also announced on the owner's customer channel
+  // (additive; the order-channel event above is unchanged for rider/merchant/dashboard clients).
+  if (ORDER_EVENT_TYPES_THAT_CHANGE_CUSTOMER_STATE.has(String(event.type))) {
+    const status =
+      typeof event.status === "string"
+        ? event.status
+        : event.type === "tracking.autocancel.v1"
+          ? "CANCELLED"
+          : null;
+    void publishCustomerOrderStateHint({
+      orderRef: orderIdText,
+      status,
+      source: typeof event.source === "string" ? event.source : String(event.type).split(/[._]/)[0],
+      // Merchant status changes are published once per order-id alias: one hint is enough.
+      dedupe: true,
+    });
+  }
 }
 
 export async function publishRiderEvent(
