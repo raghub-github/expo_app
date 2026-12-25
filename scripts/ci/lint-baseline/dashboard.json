@@ -1,0 +1,93 @@
+{
+  "target": "dashboard",
+  "source": "regression-matrix run 51837475235 (commit dacc3a45): ESLint JSON of the site lint script. Lower a count when a change removes errors; never raise it.",
+  "files": 2064,
+  "errors": 1500,
+  "warnings": 956,
+  "rules": {
+    "(no rule id: parse or config error)": {
+      "errors": 0,
+      "warnings": 24
+    },
+    "@next/next/no-img-element": {
+      "errors": 0,
+      "warnings": 47
+    },
+    "@typescript-eslint/no-explicit-any": {
+      "errors": 662,
+      "warnings": 0
+    },
+    "@typescript-eslint/no-unused-expressions": {
+      "errors": 0,
+      "warnings": 74
+    },
+    "@typescript-eslint/no-unused-vars": {
+      "errors": 0,
+      "warnings": 581
+    },
+    "jsx-a11y/alt-text": {
+      "errors": 0,
+      "warnings": 5
+    },
+    "jsx-a11y/role-has-required-aria-props": {
+      "errors": 0,
+      "warnings": 3
+    },
+    "jsx-a11y/role-supports-aria-props": {
+      "errors": 0,
+      "warnings": 2
+    },
+    "prefer-const": {
+      "errors": 49,
+      "warnings": 0
+    },
+    "react-hooks/error-boundaries": {
+      "errors": 3,
+      "warnings": 0
+    },
+    "react-hooks/exhaustive-deps": {
+      "errors": 0,
+      "warnings": 220
+    },
+    "react-hooks/immutability": {
+      "errors": 29,
+      "warnings": 0
+    },
+    "react-hooks/preserve-manual-memoization": {
+      "errors": 31,
+      "warnings": 0
+    },
+    "react-hooks/purity": {
+      "errors": 23,
+      "warnings": 0
+    },
+    "react-hooks/refs": {
+      "errors": 69,
+      "warnings": 0
+    },
+    "react-hooks/rules-of-hooks": {
+      "errors": 3,
+      "warnings": 0
+    },
+    "react-hooks/set-state-in-effect": {
+      "errors": 561,
+      "warnings": 0
+    },
+    "react-hooks/static-components": {
+      "errors": 6,
+      "warnings": 0
+    },
+    "react-hooks/use-memo": {
+      "errors": 18,
+      "warnings": 0
+    },
+    "react/display-name": {
+      "errors": 28,
+      "warnings": 0
+    },
+    "react/no-unescaped-entities": {
+      "errors": 18,
+      "warnings": 0
+    }
+  }
+}

@@ -32,6 +32,8 @@ on:
       - "Coredash/**"
       - "package-lock.json"
       - "scripts/ci/regression-target.sh"
+      - "scripts/ci/lint-ratchet.mjs"
+      - "scripts/ci/lint-baseline/**"
       - ".github/workflows/regression-matrix.yml"
   workflow_dispatch:
 

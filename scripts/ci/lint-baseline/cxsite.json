@@ -1,0 +1,21 @@
+{
+  "target": "cxsite",
+  "source": "regression-matrix run 51837475235 (commit dacc3a45): ESLint JSON of the site lint script. Lower a count when a change removes errors; never raise it.",
+  "files": 20,
+  "errors": 13,
+  "warnings": 36,
+  "rules": {
+    "@next/next/no-img-element": {
+      "errors": 0,
+      "warnings": 21
+    },
+    "react-hooks/exhaustive-deps": {
+      "errors": 0,
+      "warnings": 15
+    },
+    "react/no-unescaped-entities": {
+      "errors": 13,
+      "warnings": 0
+    }
+  }
+}
