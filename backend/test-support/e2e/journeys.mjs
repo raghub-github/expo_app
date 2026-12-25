@@ -11,7 +11,9 @@
  * Each step records method, path, HTTP status, duration and a short note. A step
  * whose prerequisite failed is recorded as "blocked". Steps listed in the
  * known-gaps file (with the reason) are reported as "known gap" and do not fail
- * the run; any other failure exits 1. Writes results.json and results.md.
+ * the run; any other failure exits 1. A listed step that PASSES also exits 1
+ * ("known gap now passes"): the entry must be deleted, so the list cannot go
+ * stale and hide a later regression. Writes results.json and results.md.
  * Reads the job's test-only secrets from $E2E_DIR/secrets.env; never prints them.
  */
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
@@ -103,6 +105,9 @@ async function step(journey, name, needs, fn) {
   }
   if (rec.result !== "pass" && knownGaps[key]) {
     rec.knownGap = knownGaps[key];
+  } else if (rec.result === "pass" && knownGaps[key]) {
+    rec.result = "fail";
+    rec.note = `known gap now passes: delete "${key}" from known-gaps.json (${rec.note ?? ""})`;
   }
   results.push(rec);
   const tag = rec.result === "pass" ? "PASS" : rec.knownGap ? `KNOWN-GAP(${rec.result})` : rec.result.toUpperCase();
@@ -227,7 +232,9 @@ await step("offers", "store offers", ["storeKey"], http("GET", `/v1/offers/store
 // ---------------------------------------------------------------------------
 // J5 Bill quote (server-authoritative)
 // ---------------------------------------------------------------------------
-const cartItems = [{ menuItemId: ctx.itemPk, itemName: "E2E item 1-1-1", quantity: 2, basePrice: ctx.itemPrice, addons: [] }];
+// As the app's cart: menuItemId is the numeric id, sent as a string (orders/pending's
+// schema types it z.string(); orderNormalizer then requires a positive integer).
+const cartItems = [{ menuItemId: ctx.itemPk == null ? undefined : String(ctx.itemPk), itemName: "E2E item 1-1-1", quantity: 2, basePrice: ctx.itemPrice, addons: [] }];
 const merchantKey = String(ctx.storeKey ?? "GME2E-S1");
 await step("bill", "bill quote", ["token", "itemPk"], async () => {
   const r = await call("POST", "/v1/billing/calculate", {
@@ -376,7 +383,11 @@ await step("wallet", "balance shows the credit", ["token", "toppedUp"], async ()
   const after = Number(r.json?.balance ?? r.json?.wallet?.balance ?? r.json?.availableBalance ?? NaN);
   return { ok: is2xx(r) && after === (ctx.walletBefore ?? 0) + 200, status: r.status, method: "GET", path: "/v1/me/wallet", ms: r.ms, note: `before=${ctx.walletBefore} after=${after}` };
 });
-await step("wallet", "transactions", ["token"], http("GET", "/v1/me/wallet/transactions", { token: ctx.token }, is2xx));
+await step("wallet", "transactions list the top-up", ["token", "toppedUp"], async () => {
+  const r = await call("GET", "/v1/me/wallet/transactions", { token: ctx.token });
+  const credit = findObj(r.json, (o) => [o.amount, o.amount_inr, o.amountInr].some((a) => Number(a) === 200));
+  return { ok: is2xx(r) && Boolean(credit), status: r.status, method: "GET", path: "/v1/me/wallet/transactions", ms: r.ms, note: is2xx(r) ? (credit ? "₹200 credit listed" : "no ₹200 credit in the list") : brief(r) };
+});
 
 // ---------------------------------------------------------------------------
 // J10 Ride and parcel: quote and booking
