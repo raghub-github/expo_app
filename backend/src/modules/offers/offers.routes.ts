@@ -2073,4 +2073,114 @@ export async function offersRoutes(app: FastifyInstance) {
       return reply.send({ offers });
     }
   );
+
+  // GET /v1/offers/featured/batch?types=FOOD:6,GROCERY:3,PARCEL:3,RIDE:10 — several
+  // `/featured` answers in one request (discovery rank 14). Each entry is exactly what
+  // `/featured?serviceType=<type>&limit=<n>` returns for the same location and customer;
+  // one customer lookup serves all. A type whose load fails is listed in `failed` (the
+  // others still answer) so the client can retry that type alone.
+  app.get(
+    "/featured/batch",
+    {
+      schema: {
+        description:
+          "Several /v1/offers/featured answers (one per service type, each with its own limit) in one request.",
+        querystring: z.object({
+          types:       z.string().min(1).max(200),
+          pincode:     z.string().optional(),
+          state:       z.string().optional(),
+          city:        z.string().optional(),
+          lat:         z.coerce.number().optional(),
+          lng:         z.coerce.number().optional(),
+        }),
+        response: {
+          200: z.object({
+            results: z.record(z.string(), z.array(featuredOfferItem)),
+            failed: z.array(z.string()),
+          }),
+          400: z.object({ error: z.string() }),
+        },
+      },
+    },
+    async (req, reply) => {
+      const q = req.query as { types: string; pincode?: string; state?: string; city?: string; lat?: number; lng?: number };
+      const parsed = parseFeaturedBatchTypes(q.types);
+      if (!parsed.ok) return reply.status(400).send({ error: parsed.error });
+      const base = {
+        pincode:   q.pincode?.trim() || null,
+        stateName: q.state?.trim() || null,
+        cityName:  q.city?.trim() || null,
+        latitude:  q.lat ?? null,
+        longitude: q.lng ?? null,
+      };
+      const customerPk =
+        req.auth?.role === "customer"
+          ? await resolveCustomerPkForRequest(req.auth, req)
+          : null;
+      const one = (e: { serviceType: string; limit: number }) =>
+        withDbSlot(
+          () =>
+            withSqlRetry(() =>
+              fetchHomeFeaturedOffers({ ...base, serviceType: e.serviceType, limit: e.limit, customerPk })
+            ),
+          req
+        );
+      // Each type takes its own DB slot, as separate requests would. When the request
+      // already holds one (DATABASE_REQUEST_SLOTS=1), run them one after another so a
+      // single slot never covers concurrent statements.
+      const settled: PromiseSettledResult<HomeBannerOffer[]>[] = [];
+      if (req.dbSlotHeld) {
+        for (const e of parsed.entries) settled.push(...(await Promise.allSettled([one(e)])));
+      } else {
+        settled.push(...(await Promise.allSettled(parsed.entries.map(one))));
+      }
+      const results: Record<string, HomeBannerOffer[]> = {};
+      const failed: string[] = [];
+      parsed.entries.forEach((e, i) => {
+        const r = settled[i]!;
+        if (r.status === "fulfilled") results[e.serviceType] = r.value;
+        else {
+          failed.push(e.serviceType);
+          req.log.warn({ serviceType: e.serviceType, err: (r.reason as Error)?.message }, "featured batch: one type failed");
+        }
+      });
+      return reply.send({ results, failed });
+    }
+  );
+}
+
+/** Per-entry limit of `/featured/batch`: same default and cap as `/featured`. */
+const FEATURED_BATCH_DEFAULT_LIMIT = 6;
+const FEATURED_BATCH_MAX_LIMIT = 12;
+
+/**
+ * `types` for `/featured/batch`: comma-separated `TYPE` or `TYPE:limit`, types from
+ * PLATFORM_OFFER_CHECKOUT_SERVICE_TYPES (case-insensitive), limit 1–12 (default 6, as
+ * `/featured`). A repeated type is an error, not a silent pick.
+ */
+export function parseFeaturedBatchTypes(
+  raw: string
+):
+  | { ok: true; entries: Array<{ serviceType: string; limit: number }> }
+  | { ok: false; error: string } {
+  const allowed = new Set<string>(PLATFORM_OFFER_CHECKOUT_SERVICE_TYPES);
+  const entries: Array<{ serviceType: string; limit: number }> = [];
+  for (const part of String(raw ?? "").split(",")) {
+    const token = part.trim();
+    if (!token) continue;
+    const m = /^([A-Za-z_]+)(?::(\d{1,3}))?$/.exec(token);
+    if (!m) return { ok: false, error: `bad entry: ${token.slice(0, 40)}` };
+    const serviceType = m[1]!.toUpperCase();
+    if (!allowed.has(serviceType)) return { ok: false, error: `unknown service type: ${serviceType}` };
+    if (entries.some((e) => e.serviceType === serviceType)) {
+      return { ok: false, error: `repeated service type: ${serviceType}` };
+    }
+    const limit = m[2] == null ? FEATURED_BATCH_DEFAULT_LIMIT : Number(m[2]);
+    if (!Number.isInteger(limit) || limit < 1 || limit > FEATURED_BATCH_MAX_LIMIT) {
+      return { ok: false, error: `limit must be 1-${FEATURED_BATCH_MAX_LIMIT}: ${token}` };
+    }
+    entries.push({ serviceType, limit });
+  }
+  if (entries.length === 0) return { ok: false, error: "types is empty" };
+  return { ok: true, entries };
 }

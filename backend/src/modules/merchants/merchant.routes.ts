@@ -140,6 +140,19 @@ function mapCustomerMenuItem(
   };
 }
 
+/** Most item ids one `/menu/full-configs` request may ask for. */
+export const MENU_FULL_CONFIG_BATCH_MAX = 24;
+
+/** Comma-separated ids: trimmed, empty entries dropped, duplicates removed (first wins). */
+export function parseFullConfigBatchIds(raw: string): string[] {
+  const seen = new Set<string>();
+  for (const part of String(raw ?? "").split(",")) {
+    const id = part.trim();
+    if (id) seen.add(id);
+  }
+  return [...seen];
+}
+
 const querySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional().default(80),
   offset: z.coerce.number().int().min(0).optional().default(0),
@@ -777,6 +790,55 @@ export async function merchantRoutes(app: FastifyInstance) {
     }
   );
 
+  const menuItemFullConfigResponse = z.object({
+    item: z.object({
+      id: z.string(),
+      menuItemId: z.number().optional(),
+      name: z.string(),
+      description: z.string().nullable(),
+      price: z.number(),
+      imageUrl: z.string().nullable(),
+      isVeg: z.boolean(),
+      hasCustomizations: z.boolean(),
+      hasAddons: z.boolean(),
+      hasVariants: z.boolean(),
+      sizeValue: z.string().nullable().optional(),
+      sizeUnit: z.string().nullable().optional(),
+      sizePreset: z.enum(["REGULAR", "STANDARD", "PREMIUM"]).nullable().optional(),
+    }),
+    variants: z.array(z.object({
+      id: z.string(),
+      name: z.string(),
+      type: z.string().nullable(),
+      sizeValue: z.string().nullable().optional(),
+      sizeUnit: z.string().nullable().optional(),
+      sizePreset: z.enum(["REGULAR", "STANDARD", "PREMIUM"]).nullable().optional(),
+      price: z.number(),
+      isDefault: z.boolean(),
+      displayOrder: z.number(),
+    })),
+    customizations: z.array(z.object({
+      id: z.string(),
+      title: z.string(),
+      type: z.string().nullable(),
+      isRequired: z.boolean(),
+      minSelection: z.number(),
+      maxSelection: z.number(),
+      displayOrder: z.number(),
+      addons: z.array(z.object({
+        id: z.string(),
+        name: z.string(),
+        price: z.number(),
+        imageUrl: z.string().nullable(),
+        sizeValue: z.string().nullable().optional(),
+        sizeUnit: z.string().nullable().optional(),
+        sizePreset: z.enum(["REGULAR", "STANDARD", "PREMIUM"]).nullable().optional(),
+        displayOrder: z.number(),
+        isMostOrdered: z.boolean().optional(),
+      })),
+    })),
+  });
+
   // GET /v1/merchants/:id/menu/items/:itemId/full-config – item + variants + customizations + addons for customization sheet.
   app.get<{ Params: { id: string; itemId: string } }>(
     "/merchants/:id/menu/items/:itemId/full-config",
@@ -784,54 +846,7 @@ export async function merchantRoutes(app: FastifyInstance) {
       schema: {
         params: z.object({ id: z.string().min(1), itemId: z.string().min(1) }),
         response: {
-          200: z.object({
-            item: z.object({
-              id: z.string(),
-              menuItemId: z.number().optional(),
-              name: z.string(),
-              description: z.string().nullable(),
-              price: z.number(),
-              imageUrl: z.string().nullable(),
-              isVeg: z.boolean(),
-              hasCustomizations: z.boolean(),
-              hasAddons: z.boolean(),
-              hasVariants: z.boolean(),
-              sizeValue: z.string().nullable().optional(),
-              sizeUnit: z.string().nullable().optional(),
-              sizePreset: z.enum(["REGULAR", "STANDARD", "PREMIUM"]).nullable().optional(),
-            }),
-            variants: z.array(z.object({
-              id: z.string(),
-              name: z.string(),
-              type: z.string().nullable(),
-              sizeValue: z.string().nullable().optional(),
-              sizeUnit: z.string().nullable().optional(),
-              sizePreset: z.enum(["REGULAR", "STANDARD", "PREMIUM"]).nullable().optional(),
-              price: z.number(),
-              isDefault: z.boolean(),
-              displayOrder: z.number(),
-            })),
-            customizations: z.array(z.object({
-              id: z.string(),
-              title: z.string(),
-              type: z.string().nullable(),
-              isRequired: z.boolean(),
-              minSelection: z.number(),
-              maxSelection: z.number(),
-              displayOrder: z.number(),
-              addons: z.array(z.object({
-                id: z.string(),
-                name: z.string(),
-                price: z.number(),
-                imageUrl: z.string().nullable(),
-                sizeValue: z.string().nullable().optional(),
-                sizeUnit: z.string().nullable().optional(),
-                sizePreset: z.enum(["REGULAR", "STANDARD", "PREMIUM"]).nullable().optional(),
-                displayOrder: z.number(),
-                isMostOrdered: z.boolean().optional(),
-              })),
-            })),
-          }),
+          200: menuItemFullConfigResponse,
           404: z.object({ error: z.string() }),
         },
       },
@@ -845,6 +860,55 @@ export async function merchantRoutes(app: FastifyInstance) {
       const config = await getMenuItemFullConfig(storeId, itemId, customerPk);
       if (!config) return reply.status(404).send({ error: "Item not found" });
       return reply.send(config);
+    }
+  );
+
+  // GET /v1/merchants/:id/menu/full-configs?ids=a,b,c – the same options for up to
+  // MENU_FULL_CONFIG_BATCH_MAX items of one store in one request (discovery rank 13). Each
+  // config is exactly what the single-item route returns; ids that do not resolve are listed
+  // in `missing`. Opening a menu warms options for every customisable item, so this turns N
+  // requests (each with its own auth and customer lookup) into one.
+  app.get<{ Params: { id: string }; Querystring: { ids: string } }>(
+    "/merchants/:id/menu/full-configs",
+    {
+      schema: {
+        params: z.object({ id: z.string().min(1) }),
+        querystring: z.object({ ids: z.string().min(1).max(4000) }),
+        response: {
+          200: z.object({
+            configs: z.record(z.string(), menuItemFullConfigResponse),
+            missing: z.array(z.string()),
+          }),
+          400: z.object({ error: z.string() }),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id: storeId } = request.params;
+      const ids = parseFullConfigBatchIds(request.query.ids);
+      if (ids.length === 0) return reply.status(400).send({ error: "ids is empty" });
+      if (ids.length > MENU_FULL_CONFIG_BATCH_MAX) {
+        return reply
+          .status(400)
+          .send({ error: `at most ${MENU_FULL_CONFIG_BATCH_MAX} ids per request` });
+      }
+      const customerPk =
+        request.auth?.role === "customer"
+          ? await resolveCustomerPkForRequest(request.auth, request)
+          : null;
+      // One store lookup, one options snapshot and one set of price inputs serve every id
+      // (all memoised / single-flight per store), so the ids run together.
+      const results = await Promise.all(
+        ids.map((itemId) => getMenuItemFullConfig(storeId, itemId, customerPk))
+      );
+      const configs: Record<string, NonNullable<(typeof results)[number]>> = {};
+      const missing: string[] = [];
+      ids.forEach((itemId, i) => {
+        const c = results[i];
+        if (c) configs[itemId] = c;
+        else missing.push(itemId);
+      });
+      return reply.send({ configs, missing });
     }
   );
 

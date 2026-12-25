@@ -19,6 +19,8 @@
  *     boundary, not at the TTL);
  *   - statements: shared entries cost fewer statements than the direct build
  *     for the same requests (counted on the backend's own client);
+ *   - the batch route (/featured/batch?types=FOOD:6,...) answers, per type, exactly
+ *     what /featured answers for that type and limit; malformed input is a 400;
  *   - Redis L2 (REDIS_INTEGRATION_URL): a cleared in-process copy is served from
  *     Redis without a database load; with Redis refusing connections the answers
  *     are unchanged.
@@ -423,6 +425,43 @@ describe("featured offers shared parts on real PostgreSQL", { skip }, () => {
     t.diagnostic(`shared ${JSON.stringify(shared)}`);
     assert.equal(shared.bytes, direct.bytes, "same response size");
     assert.ok(shared.statements < direct.statements, "fewer statements with shared entries");
+  });
+
+  test("batch route (rank 14): each entry equals the single /featured answer; bad input is a 400", async () => {
+    const { default: Fastify } = await import("fastify");
+    const { serializerCompiler, validatorCompiler } = await import("fastify-type-provider-zod");
+    const app = Fastify({ logger: false });
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
+    await app.register(O.offersRoutes, { prefix: "/v1/offers" });
+    await app.ready();
+    try {
+      const loc = `pincode=${ids.pincode}&state=${encodeURIComponent(ids.stateName)}&lat=${LAT}&lng=${LNG}`;
+      for (const round of ["cold", "warm"]) {
+        if (round === "cold") await freshCaches();
+        const r = await app.inject({ method: "GET", url: `/v1/offers/featured/batch?types=food:6,GROCERY:3,PARCEL:3,RIDE:10&${loc}` });
+        assert.equal(r.statusCode, 200, r.body.slice(0, 300));
+        const body = r.json() as { results: Record<string, unknown[]>; failed: string[] };
+        assert.deepEqual(body.failed, []);
+        assert.deepEqual(Object.keys(body.results).sort(), ["FOOD", "GROCERY", "PARCEL", "RIDE"]);
+        for (const [st, limit] of [["FOOD", 6], ["GROCERY", 3], ["PARCEL", 3], ["RIDE", 10]] as const) {
+          const single = await app.inject({ method: "GET", url: `/v1/offers/featured?serviceType=${st}&limit=${limit}&${loc}` });
+          assert.equal(single.statusCode, 200);
+          assert.equal(JSON.stringify({ offers: body.results[st] }), single.body, `${round}: batch ${st} equals /featured`);
+          assert.ok(body.results[st]!.length <= limit);
+        }
+        assert.ok(body.results.FOOD!.length > 0, "the synthetic area has food offers");
+      }
+      const dflt = await app.inject({ method: "GET", url: `/v1/offers/featured/batch?types=FOOD&${loc}` });
+      const single6 = await app.inject({ method: "GET", url: `/v1/offers/featured?serviceType=FOOD&${loc}` });
+      assert.equal(JSON.stringify({ offers: (dflt.json() as { results: Record<string, unknown[]> }).results.FOOD }), single6.body, "default limit = /featured default");
+      for (const bad of ["", "FOOD,FOOD", "FOOD:0", "FOOD:13", "TAXI", "FOOD;RIDE", " , "]) {
+        const r = await app.inject({ method: "GET", url: `/v1/offers/featured/batch?types=${encodeURIComponent(bad)}&${loc}` });
+        assert.equal(r.statusCode, 400, `"${bad}" is rejected`);
+      }
+    } finally {
+      await app.close();
+    }
   });
 
   test("Redis L2: a cleared in-process copy is served from Redis; Redis refusing connections changes nothing", { skip: REDIS_URL_ ? false : "REDIS_INTEGRATION_URL not set" }, async () => {

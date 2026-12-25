@@ -13,6 +13,8 @@
  *     store does not move this store's version; a statement that changes no row
  *     records nothing;
  *   - a burst for one store costs one store load;
+ *   - the batch route (/menu/full-configs?ids=) answers, per id, exactly what the
+ *     single-item route answers, in one request with one store load;
  *   - Redis L2 (local Redis, REDIS_INTEGRATION_URL): a cleared in-process copy is
  *     served from Redis without a database load; with Redis refusing
  *     connections the answers are unchanged.
@@ -354,6 +356,79 @@ describe("item options snapshot on real PostgreSQL", { skip }, () => {
     // A whole-item delete (cascading to its options) moves the owner's version once per statement.
     await sql`DELETE FROM merchant_menu_items WHERE id = ${Number(o.id)}`;
     assert.ok((await configVersion(ids.other)) > vOther);
+  });
+
+  test("batch route (rank 13): each config equals the single-item route's; one request, one store load", async () => {
+    const { default: Fastify } = await import("fastify");
+    const { serializerCompiler, validatorCompiler } = await import("fastify-type-provider-zod");
+    const { merchantRoutes, MENU_FULL_CONFIG_BATCH_MAX } = await import("./merchant.routes.js");
+    const app = Fastify({ logger: false });
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
+    await app.register(merchantRoutes, { prefix: "/v1" });
+    await app.ready();
+    try {
+      const { getSql } = await import("../../db/client.js");
+      const pg = getSql() as unknown as { options: { debug?: unknown } };
+      let statements = 0;
+      const count = async <T>(fn: () => Promise<T>) => {
+        const prev = pg.options.debug;
+        statements = 0;
+        pg.options.debug = () => {
+          statements += 1;
+        };
+        try {
+          return { value: await fn(), statements };
+        } finally {
+          pg.options.debug = prev;
+        }
+      };
+      const want = [...keys(), ` ${RUN}-pizza `, `${RUN}-pizza`]; // padded and repeated ids collapse
+      const url = `/v1/merchants/${ids.publicId}/menu/full-configs?ids=${encodeURIComponent(want.join(","))}`;
+
+      const { __resetStoreMemo } = await import("./merchant-store-sql.js");
+      const cold = () => {
+        C.__resetMenuFullConfigForTests();
+        P.__resetMenuPriceInputsForTests();
+        __resetStoreMemo();
+      };
+      cold();
+      const batch = await count(() => app.inject({ method: "GET", url }));
+      assert.equal(batch.value.statusCode, 200, batch.value.body.slice(0, 300));
+      const body = batch.value.json() as { configs: Record<string, unknown>; missing: string[] };
+      assert.equal(C.menuFullConfigStats().loads, 1, "one snapshot load for the whole batch");
+      const unique = [...new Set(keys())];
+      for (const k of unique) {
+        const single = await app.inject({ method: "GET", url: `/v1/merchants/${ids.publicId}/menu/items/${encodeURIComponent(k)}/full-config` });
+        if (single.statusCode === 404) {
+          assert.ok(body.missing.includes(k), `missing lists ${k}`);
+          assert.equal(body.configs[k], undefined);
+        } else {
+          assert.equal(single.statusCode, 200);
+          assert.equal(JSON.stringify(body.configs[k]), single.body, `batch answer for ${k} equals the single route's`);
+        }
+      }
+      assert.deepEqual(Object.keys(body.configs).length + body.missing.length, unique.length, "duplicates collapsed");
+
+      // The same items, one request each, from a cold start: the statement cost the batch saves.
+      cold();
+      const singles = await count(() =>
+        Promise.all(unique.map((k) => app.inject({ method: "GET", url: `/v1/merchants/${ids.publicId}/menu/items/${encodeURIComponent(k)}/full-config` })))
+      );
+      console.log(`[bench] full-configs batch: ${unique.length} ids, 1 request, ${batch.statements} statements; singles: ${unique.length} requests, ${singles.statements} statements`);
+      assert.ok(batch.statements <= singles.statements, "never more statements than one request per id");
+
+      const tooMany = Array.from({ length: MENU_FULL_CONFIG_BATCH_MAX + 1 }, (_, i) => `x${i}`).join(",");
+      const r400 = await app.inject({ method: "GET", url: `/v1/merchants/${ids.publicId}/menu/full-configs?ids=${tooMany}` });
+      assert.equal(r400.statusCode, 400);
+      const empty = await app.inject({ method: "GET", url: `/v1/merchants/${ids.publicId}/menu/full-configs?ids=${encodeURIComponent(" , ,")}` });
+      assert.equal(empty.statusCode, 400);
+      const unknownStore = await app.inject({ method: "GET", url: `/v1/merchants/GMFC-no-such-${RUN}/menu/full-configs?ids=a,b` });
+      assert.equal(unknownStore.statusCode, 200);
+      assert.deepEqual(unknownStore.json(), { configs: {}, missing: ["a", "b"] });
+    } finally {
+      await app.close();
+    }
   });
 
   test("Redis L2: a cleared in-process copy is served from Redis; Redis refusing connections changes nothing", { skip: REDIS_URL_ ? false : "REDIS_INTEGRATION_URL not set" }, async () => {
