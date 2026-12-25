@@ -89,6 +89,12 @@ jobs:
           set -euo pipefail
           bash backend/test-support/e2e/stack.sh secrets
           bash backend/test-support/e2e/stack.sh mocks
+      # supabase-js in the backend reads and writes through Supabase's REST server:
+      # a real PostgREST over the e2e database (not a mock), behind the mock host.
+      - name: Supabase REST (PostgREST) over the e2e database
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash backend/test-support/e2e/stack.sh rest
       - name: Boot the backend (production build, mock-based env)
         run: |
           mkdir -p e2e-results
@@ -118,6 +124,7 @@ jobs:
         if: always()
         run: |
           bash backend/test-support/e2e/stack.sh stop 3000 || true
+          docker rm -f gm-e2e-postgrest > /dev/null 2>&1 || true
           cp "${RUNNER_TEMP}/e2e/mock-calls.jsonl" "${RUNNER_TEMP}/e2e/mock.log" e2e-results/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()

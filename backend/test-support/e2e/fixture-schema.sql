@@ -1,10 +1,11 @@
 -- Test-local fixture for the MOCK-BASED e2e and load tests only (never production).
 -- The frozen pg-ci baseline (backend/test-support/pg-ci/schema.sql) has no
--- merchant_store_availability or merchant_store_settings. These are the two
--- CREATE TABLE blocks of backend/drizzle/0011_merchant_domain_operations.sql,
--- copied verbatim (0011 as a whole cannot run on the baseline: it needs the
--- activity_type enum for other tables). The columns added since then come from
--- the real migrations in fixture-migrations.txt, applied after this file.
+-- merchant_store_availability, merchant_store_settings or rider_current_locations.
+-- Below: the two CREATE TABLE blocks of backend/drizzle/0011_merchant_domain_operations.sql
+-- and the table block of 0352_rider_current_locations_dispatch_optimization.sql,
+-- copied verbatim (0011 as a whole needs the activity_type enum for other tables;
+-- 0352 as a whole needs rider_location_events). The columns added since then come
+-- from the real migrations in fixture-migrations.txt, applied after this file.
 
 
 -- Store Real-Time Availability
@@ -74,3 +75,26 @@ CREATE TABLE IF NOT EXISTS merchant_store_settings (
 );
 
 CREATE INDEX IF NOT EXISTS merchant_store_settings_store_id_idx ON merchant_store_settings(store_id);
+
+-- From 0352_rider_current_locations_dispatch_optimization.sql (lines 12-32), verbatim.
+CREATE TABLE IF NOT EXISTS public.rider_current_locations (
+  user_id TEXT PRIMARY KEY,
+  rider_id INTEGER NOT NULL UNIQUE REFERENCES public.riders(id) ON DELETE CASCADE,
+  device_id TEXT,
+  lat DOUBLE PRECISION NOT NULL,
+  lng DOUBLE PRECISION NOT NULL,
+  accuracy_m DOUBLE PRECISION,
+  speed_mps DOUBLE PRECISION,
+  heading_deg DOUBLE PRECISION,
+  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS rider_current_locations_rider_id_idx
+  ON public.rider_current_locations (rider_id);
+
+CREATE INDEX IF NOT EXISTS rider_current_locations_updated_at_idx
+  ON public.rider_current_locations (updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS rider_current_locations_last_seen_at_idx
+  ON public.rider_current_locations (last_seen_at DESC);

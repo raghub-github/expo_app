@@ -27,3 +27,10 @@
 0368_store_schedule_transition_cursor.sql
 # store_ranking_config (store list ranking profile)
 0623_store_ranking_config.sql
+# rider_current_locations (created by fixture-schema.sql): ride availability, dispatch
+0541_rider_current_locations_geo_fresh_idx.sql
+0620_rider_current_locations_gps_captured_at.sql
+# store schedule (rush windows, scheduled closures): store status tick on menu/live status
+0125_merchant_store_rush_windows.sql
+0127_merchant_store_scheduled_closures.sql
+0223_store_schedule_rush_marked_from.sql

@@ -69,4 +69,12 @@ VALUES
   (900000003, '+917000010003', 'E2E Rider Three', 'Kolkata', 'West Bengal', '700001', 22.5690, 88.3610, 'ACTIVE', 'APPROVED', 'ACTIVE', 'OFFLINE')
 ON CONFLICT (id) DO NOTHING;
 
+-- Live positions of the two online riders (rider_current_locations comes from the
+-- e2e fixture schema); the offline rider has none.
+INSERT INTO rider_current_locations (user_id, rider_id, lat, lng, accuracy_m, last_seen_at, updated_at)
+VALUES
+  ('e2e-rider-900000001', 900000001, 22.5731, 88.3646, 8, now(), now()),
+  ('e2e-rider-900000002', 900000002, 22.5751, 88.3661, 8, now(), now())
+ON CONFLICT (user_id) DO NOTHING;
+
 COMMIT;

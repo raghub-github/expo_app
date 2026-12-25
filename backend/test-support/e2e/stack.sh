@@ -10,6 +10,7 @@
 #   seed                 load the synthetic dataset (seed.sql)
 #   mocks                CA + certificate, /etc/hosts entries, start the mock server
 #   secrets              generate the test-only secrets for this job (never printed)
+#   rest                 grants + PostgREST (Supabase REST) on 127.0.0.1:E2E_REST_PORT (3001)
 #   start <backend-dir> <port> <log>   start a backend build (node dist/index.js)
 #                        with the mock-based env; waits for /v1/health
 #   stop <port>          stop the backend listening on <port>
@@ -77,8 +78,21 @@ case "$cmd" in
     ;;
   secrets)
     umask 077
+    jwt_secret="$(openssl rand -hex 32)"
     {
-      echo "SUPABASE_JWT_SECRET=$(openssl rand -hex 32)"
+      echo "SUPABASE_JWT_SECRET=$jwt_secret"
+      # Supabase-style API keys: HS256 JWTs with the anon / service_role role claim,
+      # signed with this job's JWT secret, which is what PostgREST verifies.
+      JWT_SECRET="$jwt_secret" node -e '
+        const c = require("node:crypto");
+        const b = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+        const now = Math.floor(Date.now() / 1000);
+        const sign = (role) => {
+          const h = b({ alg: "HS256", typ: "JWT" }) + "." + b({ iss: "supabase", role, iat: now, exp: now + 2 * 86400 });
+          return h + "." + c.createHmac("sha256", process.env.JWT_SECRET).update(h).digest("base64url");
+        };
+        console.log("SUPABASE_ANON_KEY=" + sign("anon"));
+        console.log("SUPABASE_SERVICE_ROLE_KEY=" + sign("service_role"));'
       echo "RAZORPAY_KEY_ID=rzp_test_e2e$(openssl rand -hex 6)"
       echo "RAZORPAY_KEY_SECRET=$(openssl rand -hex 16)"
       echo "RAZORPAY_WEBHOOK_SECRET=$(openssl rand -hex 16)"
@@ -98,27 +112,84 @@ case "$cmd" in
     . "$E2E_DIR/secrets.env"
     set +a
     export NODE_ENV=production PORT="$port" DATABASE_URL="$E2E_DB_URL" DATABASE_POOL_MAX="${DATABASE_POOL_MAX:-10}"
-    export SUPABASE_URL="https://supabase.e2e.test" SUPABASE_ANON_KEY="e2e-anon-key-placeholder"
-    export SUPABASE_SERVICE_ROLE_KEY="e2e-service-role-placeholder"
+    # SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY come from secrets.env (job-signed JWTs);
+    # /rest/v1 reaches the e2e PostgREST through the mock (see `rest`).
+    export SUPABASE_URL="https://supabase.e2e.test"
     export MSG91_AUTH_KEY="e2e-msg91-authkey-placeholder" MSG91_TEMPLATE_ID="e2e-template-id"
     export MAPBOX_ACCESS_TOKEN="pk.e2e-mock-mapbox-token-000000000000"
     export DISABLE_BACKGROUND_JOBS=true API_BASE_URL="http://127.0.0.1:$port"
     export NODE_EXTRA_CA_CERTS="$E2E_DIR/ca.pem"
     if [ -n "${E2E_REDIS_URL:-}" ]; then export REDIS_URL="$E2E_REDIS_URL"; else unset REDIS_URL; fi
     for kv in ${E2E_TEST_ENV:-} ${E2E_EXTRA_ENV:-}; do export "${kv?}"; done
-    (cd "$dir" && nohup node dist/index.js > "$log" 2>&1 & echo $! > "$E2E_DIR/backend-$port.pid")
+    # Nothing may already listen on the port: a leftover backend would answer the
+    # health check (and every request) in place of the one started here.
+    if [ -n "$(ss -ltnH "sport = :$port" 2>/dev/null)" ]; then
+      echo "::error::port $port is already in use before starting $dir"; ss -ltnpH "sport = :$port" | cut -c1-200; exit 1
+    fi
+    # `nohup node … &` as a simple command, so $! is node's own pid (an `a && b &`
+    # list would background a subshell, and killing that pid would orphan node).
+    ( cd "$dir" || exit 1; nohup node dist/index.js > "$log" 2>&1 & echo $! > "$E2E_DIR/backend-$port.pid" )
+    pid="$(cat "$E2E_DIR/backend-$port.pid")"
     ok=0
     for _ in $(seq 1 180); do
+      if ! kill -0 "$pid" 2>/dev/null; then break; fi
       if curl -fsS "http://127.0.0.1:$port/v1/health" > /dev/null 2>&1; then ok=1; break; fi
-      if ! kill -0 "$(cat "$E2E_DIR/backend-$port.pid")" 2>/dev/null; then break; fi
       sleep 1
     done
+    # The listener must be this process, not some other one.
+    if [ "$ok" -eq 1 ] && ! ss -ltnpH "sport = :$port" 2>/dev/null | grep -q "pid=$pid,"; then
+      echo "::error:::$port answers, but not from the backend started here (pid $pid)"; ok=0
+    fi
     if [ "$ok" -ne 1 ]; then
       echo "::error::backend on :$port did not become healthy"
       tail -n 60 "$log" | cut -c1-400
       exit 1
     fi
-    echo "backend on :$port healthy (pid $(cat "$E2E_DIR/backend-$port.pid"))"
+    echo "backend on :$port healthy (pid $pid, $(readlink "/proc/$pid/cwd" 2>/dev/null | sed "s#^$REPO/##; s#^${RUNNER_TEMP:-/nonexistent}/##"))"
+    ;;
+  rest)
+    # Supabase's REST server (PostgREST) over the e2e database, reached by the backend's
+    # supabase-js client through the mock host. Test-local grants: the frozen baseline
+    # has none; service_role bypasses RLS as it does on Supabase.
+    set -a
+    # shellcheck disable=SC1091
+    . "$E2E_DIR/secrets.env"
+    set +a
+    psql_run <<'SQL'
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO service_role;
+ALTER ROLE service_role BYPASSRLS;
+SQL
+    rest_port="${E2E_REST_PORT:-3001}"
+    (
+      umask 077
+      {
+        echo "PGRST_DB_URI=$E2E_DB_URL"
+        echo "PGRST_DB_SCHEMAS=public"
+        echo "PGRST_DB_ANON_ROLE=anon"
+        echo "PGRST_JWT_SECRET=$SUPABASE_JWT_SECRET"
+        echo "PGRST_SERVER_HOST=127.0.0.1"
+        echo "PGRST_SERVER_PORT=$rest_port"
+        echo "PGRST_ADMIN_SERVER_PORT=$((rest_port + 1))"
+        echo "PGRST_DB_POOL=10"
+      } > "$E2E_DIR/postgrest.env"
+    )
+    docker rm -f gm-e2e-postgrest > /dev/null 2>&1 || true
+    docker run -d --name gm-e2e-postgrest --network host --env-file "$E2E_DIR/postgrest.env" \
+      "${E2E_POSTGREST_IMAGE:-postgrest/postgrest:v12.2.3}" > /dev/null
+    ok=0
+    for _ in $(seq 1 60); do
+      if curl -fsS "http://127.0.0.1:$((rest_port + 1))/ready" > /dev/null 2>&1; then ok=1; break; fi
+      sleep 1
+    done
+    if [ "$ok" -ne 1 ]; then
+      echo "::error::PostgREST did not become ready"
+      docker logs --tail 40 gm-e2e-postgrest 2>&1 | grep -viE 'postgres(ql)?://|secret|password' | cut -c1-300
+      exit 1
+    fi
+    echo "PostgREST ready on 127.0.0.1:$rest_port ($(docker exec gm-e2e-postgrest postgrest --version 2>/dev/null | head -1 || echo version n/a))"
     ;;
   stop)
     port="$1"; pidf="$E2E_DIR/backend-$port.pid"
@@ -128,6 +199,11 @@ case "$cmd" in
       kill -9 "$(cat "$pidf")" 2>/dev/null || true
       rm -f "$pidf"
     fi
+    # The port must be free afterwards, or the next start would measure a leftover.
+    for _ in $(seq 1 20); do [ -z "$(ss -ltnH "sport = :$port" 2>/dev/null)" ] && break; sleep 0.5; done
+    if [ -n "$(ss -ltnH "sport = :$port" 2>/dev/null)" ]; then
+      echo "::error::port $port still in use after stop"; ss -ltnpH "sport = :$port" | cut -c1-200; exit 1
+    fi
     ;;
-  *) echo "usage: stack.sh schema|seed|mocks|secrets|start|stop"; exit 2 ;;
+  *) echo "usage: stack.sh schema|seed|mocks|secrets|rest|start|stop"; exit 2 ;;
 esac
