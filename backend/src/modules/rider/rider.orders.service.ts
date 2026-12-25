@@ -3208,7 +3208,15 @@ async function acceptFoodOrderForRider(
         and(
           eq(ordersCore.id, preCheck.id),
           isNull(ordersCore.riderId),
-          eq(ordersCore.orderType, "food")
+          eq(ordersCore.orderType, "food"),
+          // W11-01: the pre-check's availability rule, re-evaluated atomically with the claim, so a
+          // cancellation that commits between the pre-check and this UPDATE is never overwritten.
+          sql`EXISTS (
+            SELECT 1 FROM orders_food claim_f
+            WHERE claim_f.order_id = orders_core.id
+              AND claim_f.cancelled_at IS NULL
+              AND claim_f.order_status IN ${dispatchableStatuses}
+          )`
         )
       )
       .returning({ id: ordersCore.id, orderId: ordersCore.orderId });
@@ -3435,6 +3443,14 @@ async function acceptFoodOrderForRider(
   return { ...accepted, status: "assigned" };
 }
 
+/** Parcel current_status values a rider may claim (pre-check and the atomic claim). */
+const PARCEL_CLAIMABLE_CURRENT_STATUSES = [
+  "SEARCHING_RIDER",
+  "PLACED",
+  "CREATED",
+  "READY_FOR_PICKUP",
+] as const;
+
 async function acceptParcelOrderForRider(
   riderId: number,
   orderRef: string,
@@ -3464,12 +3480,7 @@ async function acceptParcelOrderForRider(
         orderRefWhere(orderRef),
         eq(ordersCore.orderType, "parcel"),
         isNull(ordersCore.riderId),
-        inArray(ordersCore.currentStatus, [
-          "SEARCHING_RIDER",
-          "PLACED",
-          "CREATED",
-          "READY_FOR_PICKUP",
-        ])
+        inArray(ordersCore.currentStatus, [...PARCEL_CLAIMABLE_CURRENT_STATUSES])
       )
     )
     .limit(1);
@@ -3521,7 +3532,15 @@ async function acceptParcelOrderForRider(
         currentStatus: "RIDER_ASSIGNED",
         updatedAt: now,
       })
-      .where(and(eq(ordersCore.id, existing.id), isNull(ordersCore.riderId)))
+      .where(
+        and(
+          eq(ordersCore.id, existing.id),
+          isNull(ordersCore.riderId),
+          // W11-01: same statuses as the pre-check, checked atomically with the claim (a
+          // cancellation committed in between must not be overwritten).
+          inArray(ordersCore.currentStatus, [...PARCEL_CLAIMABLE_CURRENT_STATUSES])
+        )
+      )
       .returning({ id: ordersCore.id });
 
     if (!updated?.id) {

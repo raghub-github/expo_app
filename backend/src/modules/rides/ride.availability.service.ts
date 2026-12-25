@@ -10,10 +10,32 @@ import {
   loadRideVehicleLimitsForState,
   resolveRideStateIdFromCoords,
 } from "../ride-state-config/index.js";
+import { riderDispatchLocationStaleMaxAgeSeconds } from "../../lib/order-assignment-engine.js";
 
-/** Bounding-box candidate radius. Duty ON riders in-box are listed even if GPS is older. */
+/** Bounding-box candidate radius. */
 export const DEFAULT_RIDE_SUPPLY_RADIUS_KM = 8;
 export const RIDER_LOCATION_MAX_AGE_MINUTES = 15;
+
+/**
+ * W11-01 — a rider counts as available to a customer only while dispatch could actually offer them
+ * a NEW order: duty ON and a GPS fix in rider_current_locations no older than the dispatch offer
+ * window (`riderDispatchLocationStaleMaxAgeSeconds()`, measured from COALESCE(gps_captured_at,
+ * updated_at) exactly as `loadRiderGps` does). Riders known only from an old duty-log point or their
+ * home address, or whose last fix is older than that window, are never offered an order, so they no
+ * longer appear as nearby supply either.
+ *
+ * Kill switch: RIDE_SUPPLY_LOCATION_FRESHNESS=off restores the earlier listing (any-age GPS while
+ * duty is ON, plus duty-log and home coordinates). Default on.
+ */
+export function rideSupplyFreshnessEnabled(): boolean {
+  const raw = (process.env.RIDE_SUPPLY_LOCATION_FRESHNESS ?? "").trim().toLowerCase();
+  return !(raw === "off" || raw === "false" || raw === "0");
+}
+
+/** GPS age limit (seconds) for customer-visible supply; null = no limit (kill switch off). */
+export function rideSupplyLocationMaxAgeSeconds(): number | null {
+  return rideSupplyFreshnessEnabled() ? riderDispatchLocationStaleMaxAgeSeconds() : null;
+}
 
 export type NearbySupplyRider = {
   riderId: number;
@@ -119,6 +141,8 @@ export async function getNearbyRideSupply(input: {
   const dutyService = input.serviceType === "parcel" ? "parcel" : "person_ride";
   const db = getDb();
   const sqlClient = getSql();
+  const maxGpsAgeSeconds = rideSupplyLocationMaxAgeSeconds();
+  const legacySupply = maxGpsAgeSeconds == null;
 
   // Approx bounding box — cuts candidates before haversine / duty lookups.
   const latDelta = radiusKm / 111;
@@ -146,8 +170,9 @@ export async function getNearbyRideSupply(input: {
       .from(customerRideServiceCatalog)
       .where(eq(customerRideServiceCatalog.isActive, true))
       .orderBy(asc(customerRideServiceCatalog.sortOrder)),
-    // GPS in the pickup bbox (any age while duty ON), plus duty-log / home coords
-    // when rider_current_locations is missing. LATERAL latest duty_logs per rider.
+    // GPS in the pickup bbox no older than the dispatch offer window (any age, plus duty-log / home
+    // coords when rider_current_locations is missing, only with the kill switch off).
+    // LATERAL latest duty_logs per rider.
     sqlClient`
       SELECT
         rp.rider_id,
@@ -176,6 +201,11 @@ export async function getNearbyRideSupply(input: {
         WHERE rcl.lat BETWEEN ${minLat} AND ${maxLat}
           AND rcl.lng BETWEEN ${minLng} AND ${maxLng}
           AND NOT (rcl.lat = 0 AND rcl.lng = 0)
+          AND (
+            ${legacySupply}::boolean
+            OR COALESCE(rcl.gps_captured_at, rcl.updated_at)
+              >= NOW() - make_interval(secs => ${maxGpsAgeSeconds ?? 0}::int)
+          )
         UNION ALL
         SELECT
           latest.rider_id,
@@ -197,7 +227,8 @@ export async function getNearbyRideSupply(input: {
             AND dl.lon BETWEEN ${minLng} AND ${maxLng}
           ORDER BY dl.rider_id, dl.timestamp DESC
         ) latest
-        WHERE latest.status = 'ON'
+        WHERE ${legacySupply}::boolean
+          AND latest.status = 'ON'
           AND NOT EXISTS (
             SELECT 1 FROM rider_current_locations g
             WHERE g.rider_id = latest.rider_id
@@ -210,7 +241,8 @@ export async function getNearbyRideSupply(input: {
           rhome.lon AS lng,
           NULL::double precision AS heading
         FROM riders rhome
-        WHERE rhome.deleted_at IS NULL
+        WHERE ${legacySupply}::boolean
+          AND rhome.deleted_at IS NULL
           AND rhome.status <> 'BLOCKED'
           AND rhome.status <> 'BANNED'
           AND rhome.lat IS NOT NULL

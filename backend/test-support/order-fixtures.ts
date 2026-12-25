@@ -367,14 +367,18 @@ export async function cleanupOrderFixtures(sql: Sql, runIdOrSet: string | OrderF
     await sql`DELETE FROM orders_core WHERE id = ANY(${corePks}::bigint[])`;
   }
 
+  const runRiderIds = Array.from({ length: MAX_EXTRA_FIXTURE_RIDERS + 1 }, (_, k) =>
+    fixtureRiderId(runId.toUpperCase(), k),
+  );
   const riders = await sql<{ id: number }[]>`
     SELECT id FROM riders WHERE id >= 900000000 AND name = 'Fixture Rider'
-      ${runId === "*" ? sql`` : sql`AND id = ${fixtureRiderId(runId.toUpperCase())}`}`;
+      ${runId === "*" ? sql`` : sql`AND id = ANY(${runRiderIds}::int[])`}`;
   const riderIds = riders.map((r) => Number(r.id));
   if (riderIds.length > 0) {
     for (const { tbl, col } of await restrictingRefs(sql, "riders")) {
       await sql.unsafe(`DELETE FROM ${tbl} WHERE ${ident(col)} = ANY($1::int[])`, [riderIds]);
     }
+    await sql`DELETE FROM duty_logs WHERE rider_id = ANY(${riderIds}::int[])`;
     await sql`DELETE FROM rider_current_locations WHERE rider_id = ANY(${riderIds}::int[])`;
     await sql`UPDATE riders SET active_vehicle_id = NULL WHERE id = ANY(${riderIds}::int[])`;
     await sql`DELETE FROM riders WHERE id = ANY(${riderIds}::int[])`;
@@ -404,6 +408,46 @@ export async function cleanupOrderFixtures(sql: Sql, runIdOrSet: string | OrderF
     }
     await sql`DELETE FROM customers WHERE id = ANY(${customerPks}::bigint[])`;
   }
+}
+
+/** Upper bound on `createFixtureRiders(count)`, so per-run cleanup knows every id a run can own. */
+export const MAX_EXTRA_FIXTURE_RIDERS = 16;
+
+/**
+ * Extra dispatch-ready riders for a fixture run (W11-01 assignment races): onboarding complete,
+ * a verified active bike that serves food, parcel and person_ride, duty ON for all three, and a
+ * fresh live location at the fixture rider point. Ids are `fixtureRiderId(runId, 1..count)`;
+ * `cleanupOrderFixtures(sql, runId)` removes them with the run.
+ */
+export async function createFixtureRiders(sql: Sql, runId: string, count: number): Promise<number[]> {
+  await assertLocalDatabase(sql);
+  if (!Number.isInteger(count) || count < 1 || count > MAX_EXTRA_FIXTURE_RIDERS) {
+    throw new Error(`count must be 1..${MAX_EXTRA_FIXTURE_RIDERS}`);
+  }
+  const run = runId.toUpperCase();
+  const ids: number[] = [];
+  for (let k = 1; k <= count; k++) {
+    const id = fixtureRiderId(run, k);
+    await sql`
+      INSERT INTO riders (id, mobile, name, status, kyc_status, onboarding_stage, availability_status, lat, lon)
+      OVERRIDING SYSTEM VALUE
+      VALUES (${id}, ${phoneFor(run, 10 + k)}, 'Fixture Rider', 'ACTIVE', 'APPROVED', 'ACTIVE', 'ONLINE',
+              ${RIDER_AT.lat}, ${RIDER_AT.lng})`;
+    await sql`
+      INSERT INTO rider_vehicles (rider_id, vehicle_type, registration_number, make, model, verified, is_active,
+                                  service_types)
+      VALUES (${id}, 'bike', ${`WB00FX${run.slice(-3)}${String(k).padStart(2, "0")}`}, 'Fixture', 'Bike', TRUE, TRUE,
+              '["food","parcel","person_ride"]'::jsonb)`;
+    await sql`
+      INSERT INTO duty_logs (rider_id, status, service_types, lat, lon)
+      VALUES (${id}, 'ON', '["food","parcel","person_ride"]'::jsonb, ${RIDER_AT.lat}, ${RIDER_AT.lng})`;
+    await sql`
+      INSERT INTO rider_current_locations (user_id, rider_id, lat, lng, accuracy_m, updated_at, gps_captured_at)
+      VALUES (${`${FIXTURE_PREFIX.toLowerCase()}${run.toLowerCase()}-rider-${k}`}, ${id}, ${RIDER_AT.lat},
+              ${RIDER_AT.lng}, 8, now(), now())`;
+    ids.push(id);
+  }
+  return ids;
 }
 
 export async function cleanupAllOrderFixtures(sql: Sql): Promise<void> {
