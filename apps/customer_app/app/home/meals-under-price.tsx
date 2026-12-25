@@ -77,6 +77,12 @@ import { DiscoveryWaveDivider } from "@/features/discovery-home/DiscoveryWaveDiv
 import { filterVegSafeCategories, isMerchantPureVeg, textLooksNonVeg } from "@/lib/pureVegFilter";
 import { textIncludes } from "@/lib/safe-text";
 import { geoQueryBucket } from "@/lib/geoQueryBucket";
+import {
+  MEALS_UNDER_PRICE_GROUPED_ITEMS_PER_STORE,
+  MEALS_UNDER_PRICE_GROUPED_MAX_STORES,
+  mealsUnderPriceGroupedQueryKey,
+  mealsUnderPricePlaceholder,
+} from "@/lib/mealsUnderPriceGroupedQuery";
 
 const STORE_TYPE = "FOOD";
 const PAD = 16;
@@ -109,7 +115,6 @@ function parseDeliveryMinutes(deliveryTime: string | null | undefined): number {
 }
 
 const MEALS_CARDS_PER_STORE = 8;
-const MEALS_ITEMS_FETCH_PER_STORE = 8;
 
 function resolveMenuItemForCart(
   item: FoodItemUnderPrice,
@@ -376,31 +381,26 @@ export default function MealsUnderPriceScreen() {
     isError,
     refetch,
   } = useQuery({
-    queryKey: [
-      "meals-under-price-grouped",
-      "food-only",
+    queryKey: mealsUnderPriceGroupedQueryKey(
       merchantsAnchorCoords?.latitude,
       merchantsAnchorCoords?.longitude,
       maxPrice,
-      vegOnly,
-    ],
+      vegOnly
+    ),
     queryFn: () =>
       fetchFoodItemsUnderPriceGrouped({
         lat: merchantsAnchorCoords!.latitude,
         lng: merchantsAnchorCoords!.longitude,
         maxPrice,
         vegOnly,
-        maxStores: 15,
-        itemsPerStore: MEALS_ITEMS_FETCH_PER_STORE,
+        maxStores: MEALS_UNDER_PRICE_GROUPED_MAX_STORES,
+        itemsPerStore: MEALS_UNDER_PRICE_GROUPED_ITEMS_PER_STORE,
       }),
     enabled: merchantsAnchorCoords?.latitude != null && merchantsAnchorCoords?.longitude != null,
     staleTime: 60_000,
     gcTime: 5 * 60_000,
-    placeholderData: (previousData, previousQuery) => {
-      const prevVeg = previousQuery?.queryKey?.[4];
-      if (prevVeg !== vegOnly) return undefined;
-      return previousData;
-    },
+    placeholderData: (previousData, previousQuery) =>
+      mealsUnderPricePlaceholder(vegOnly, previousData, previousQuery),
     refetchOnMount: true,
   });
 
