@@ -169,7 +169,7 @@ if (REDIS_URL && !LOCAL_REDIS.test(REDIS_URL)) throw new Error("REDIS_INTEGRATIO
 
 describe("ws-gateway with real Redis Pub/Sub", { skip: REDIS_URL ? false : "REDIS_INTEGRATION_URL not set" }, () => {
   test("a hint published on customer:A reaches A and not B", async () => {
-    const { default: Redis } = await import("ioredis");
+    const { Redis } = await import("ioredis");
     const sub = new Redis(REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
     const pub = new Redis(REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
     const registry = createRegistry();
