@@ -23,6 +23,7 @@ import { clearCachedMyOrders } from "@/lib/myOrdersCache";
 import { clearCachedMerchantMenus } from "@/lib/merchantMenuCache";
 import { clearAllCachedMenuItemFullConfigs } from "@/lib/menu-item-config-cache";
 import { clearMenuItemConfigWarmQueue } from "@/lib/menu-item-config-query";
+import { clearLocationSearchCache } from "@/lib/locationSearchResultCache";
 import { clearLastPayInstrument } from "@/lib/checkoutLastPayInstrument";
 import { clearActivePersonRideIds } from "@/lib/active-person-ride-persist";
 import { clearDismissedNotificationIds } from "@/lib/dismissedNotifications";
@@ -68,6 +69,8 @@ function clearInMemoryCustomerStores(): void {
   // Item options carry the customer's own prices, like store menus.
   clearAllCachedMenuItemFullConfigs();
   clearMenuItemConfigWarmQueue();
+  // Location suggestions include the customer's own saved addresses (/v1/me/location-search).
+  clearLocationSearchCache();
 }
 
 /** Location pin + the reconcile gate that would otherwise re-pin the old address. */
