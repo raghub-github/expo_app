@@ -49,24 +49,18 @@ import {
   selectStoreRowByPublicIdSql,
 } from "./merchant-store-sql.js";
 import { buildPartnerStoreStatusSnapshot } from "../merchant-partner/partner-store-status-snapshot.js";
-import { resolveStoreCommission } from "../commission/commission.resolver.js";
 import { markupRupeesPaise } from "../commission/pricing.js";
 import {
   isStoreFundedItemOfferType,
   resolveItemPricing,
   serializeCanonicalPricing,
 } from "../pricing/canonicalItemPricing.js";
-import { loadMerchantOffersForPricing } from "../pricing/loadMerchantOffersForPricing.js";
 import { overlayFlashSaleOnMenuRows } from "../billing/flashSaleApply.js";
-import { loadActiveFoodFlashSalesForStore } from "../billing/flashSaleRedemption.service.js";
 import { previewEtaRange } from "../eta/eta.preview.js";
-import {
-  fetchAddonsForCustomizationIds,
-  fetchVariantsForFullConfig,
-} from "../../lib/menu-full-config-sql.js";
 import { prependBaseMenuItemVariant } from "../../lib/menu-item-base-variant.js";
 import { parseSizePreset } from "../../lib/menu-size-preset.js";
 import { getMenuSnapshotRows } from "./menu-snapshot.cache.js";
+import { getFullConfigSource } from "./menu-full-config.js";
 import {
   customerFlashChangedAtMs,
   flashOffersForCustomer,
@@ -2497,76 +2491,41 @@ function markMostOrderedAddons<T extends { numericId: number }>(
 /**
  * Full config for one menu item: item + variants + customizations (with addons). Used by customization sheet.
  * Lazy-loaded when user taps item that has has_variants / has_addons / has_customizations.
+ *
+ * The rows come from the store's shared item-options snapshot (menu-full-config.ts:
+ * one statement per store and config version, no per-customer data); prices are
+ * applied here on every request from the same inputs the menu uses
+ * (getMenuPriceInputs: authoritative commission, item offers, flash sales) plus this
+ * customer's own flash-sale use.
  */
 export async function getMenuItemFullConfig(
   storeId: string,
   itemId: string,
   customerId?: number | null
 ): Promise<MenuItemFullConfig | null> {
-  const supabase = getSupabase();
   // Opening a store warms options for every customisable item at once, so these
   // requests arrive in a burst for the same store: share one store lookup.
   const store = await getStoreByStoreIdMemo(storeId);
   if (!store) return null;
+  const storePk = Number(store.id);
+  if (!Number.isFinite(storePk) || storePk <= 0) return null;
 
-  const itemSelect =
-    "id, item_id, item_name, short_name, item_description, item_image_url, food_type, base_price, selling_price, packaging_charges, item_size_value, item_size_unit, size_preset, has_customizations, has_addons, has_variants";
+  const source = await getFullConfigSource(storePk, itemId);
+  if (!source) return null;
+  const item = source.item as unknown as MerchantMenuItemRow & {
+    has_customizations?: boolean;
+    has_addons?: boolean;
+    has_variants?: boolean;
+  };
 
-  let itemRow: Record<string, unknown> | null = null;
-
-  const { data: byItemId, error: byItemIdError } = await supabase
-    .from("merchant_menu_items")
-    .select(itemSelect)
-    .eq("store_id", store.id)
-    .eq("item_id", itemId)
-    .eq("is_active", true)
-    .in("approval_status", ["APPROVED", "PENDING"])
-    .maybeSingle();
-
-  if (!byItemIdError && byItemId) {
-    itemRow = byItemId;
-  } else if (/^\d+$/.test(itemId)) {
-    const numericId = Number(itemId);
-    if (Number.isFinite(numericId) && numericId > 0) {
-      const { data: byPk, error: byPkError } = await supabase
-        .from("merchant_menu_items")
-        .select(itemSelect)
-        .eq("store_id", store.id)
-        .eq("id", numericId)
-        .eq("is_active", true)
-        .in("approval_status", ["APPROVED", "PENDING"])
-        .maybeSingle();
-      if (!byPkError && byPk) itemRow = byPk;
-    }
-  }
-
-  if (!itemRow) return null;
-  const item = itemRow as MerchantMenuItemRow & { has_customizations?: boolean; has_addons?: boolean; has_variants?: boolean };
-
-  const menuItemPk = Number(item.id);
-  const pg = getSql();
-  const customerImage = getCustomerVisibleItemImageExpr(pg, "m");
-
-  const [variantRowsRaw, customizationsRes, imageRows, commission, offers] = await Promise.all([
-    fetchVariantsForFullConfig(Number(item.id)),
-    supabase
-      .from("merchant_menu_item_customizations")
-      .select("id, customization_id, customization_title, customization_type, is_required, min_selection, max_selection, display_order")
-      .eq("menu_item_id", item.id)
-      .order("display_order", { ascending: true }),
-    Number.isFinite(menuItemPk) && menuItemPk > 0
-      ? pg<{ item_image_url: string | null }[]>`
-          SELECT ${customerImage} AS item_image_url
-          FROM merchant_menu_items m
-          WHERE m.id = ${menuItemPk}
-          LIMIT 1
-        `
-      : Promise.resolve([] as { item_image_url: string | null }[]),
-    resolveStoreCommission(store.id),
-    loadMerchantOffersForPricing(store.id),
-  ]);
+  // Shared with the menu (memoised per store, never across an offer/flash boundary).
+  const priceInputs = await getMenuPriceInputs(storePk);
+  const commission = { percent: priceInputs.commissionPercent };
+  const offers = priceInputs.offers;
+  const variantRowsRaw = source.variants;
+  const customizationsRes = { data: source.customizations };
   const addonOrderCounts = new Map<number, number>();
-  const visibleImageUrl = imageRows[0]?.item_image_url ?? null;
+  const visibleImageUrl = source.visibleImageUrl ?? null;
 
   const variants = dedupeVariantRows(
     variantRowsRaw.map(
@@ -2596,7 +2555,7 @@ export async function getMenuItemFullConfig(
   const customizationPkIds = customizations.map((c) => c.id);
   const addonsByCustomizationPk = new Map<number, MenuItemAddonRow[]>();
   if (customizationPkIds.length > 0) {
-    const allAddonRows = await fetchAddonsForCustomizationIds(customizationPkIds);
+    const allAddonRows = source.addons;
     for (const row of allAddonRows) {
       const cid = Number(row.customization_id);
       if (!Number.isFinite(cid)) continue;
@@ -2678,9 +2637,8 @@ export async function getMenuItemFullConfig(
       effective_in_stock: (item as { effective_in_stock?: boolean | null }).effective_in_stock,
     },
   ];
-  // Kept after the parallel group on purpose, to limit concurrent database connections
-  // (see DB-01 in docs/customer-app-optimization).
-  const flashOffers = await loadActiveFoodFlashSalesForStore(Number(store.id), customerId);
+  // This customer's flash sales: the store's shared list minus offers they already used here.
+  const flashOffers = await flashOffersForCustomer(priceInputs, storePk, customerId);
   overlayFlashSaleOnMenuRows(flashRows, flashOffers);
   const customerItemUnit = parseFloat(flashRows[0]!.selling_price);
   const itemSizePreset = parseSizePreset(
