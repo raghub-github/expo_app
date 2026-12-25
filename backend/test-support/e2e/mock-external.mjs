@@ -269,12 +269,21 @@ async function handle(req, res) {
   try {
     if (host === "control.msg91.com" || host === "api.msg91.com") {
       const b = req.method === "POST" ? await readBody(req) : {};
-      if (url.pathname.startsWith("/api/v5/otp") && !url.pathname.includes("verify")) {
-        const mobile = url.searchParams.get("mobile") ?? b.mobile;
-        const otp = b.otp ?? url.searchParams.get("otp");
+      // Every send channel the backend may pick (v5 OTP, Flow, legacy sendotp.php, v2
+      // sendsms): the number and the code arrive in the query string or the body.
+      if (!url.pathname.includes("verify")) {
+        const sp = url.searchParams;
+        const mobile = sp.get("mobile") ?? sp.get("mobiles") ?? b.mobile ?? b.mobiles;
+        const otp = sp.get("otp") ?? sp.get("OTP") ?? b.otp ?? b.OTP;
         if (mobile && otp) otps.set(last10(mobile), String(otp));
-      } else if (url.pathname.startsWith("/api/v5/flow")) {
-        for (const r of b.recipients ?? []) if (r.mobiles) otps.set(last10(r.mobiles), String(r.OTP ?? r.otp ?? r.VAR1 ?? ""));
+        for (const r of b.recipients ?? []) {
+          const code = r.OTP ?? r.otp ?? r.Code ?? r.VAR1;
+          if (r.mobiles && code) otps.set(last10(r.mobiles), String(code));
+        }
+        for (const m of b.sms ?? []) {
+          const code = /\b(\d{4,8})\b/.exec(String(m.message ?? ""))?.[1];
+          for (const to of m.to ?? []) if (code) otps.set(last10(to), code);
+        }
       }
       status = send(res, 200, { type: "success", message: "e2e mock", request_id: randomBytes(12).toString("hex") });
     } else if (host === "api.razorpay.com") {

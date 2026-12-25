@@ -15,8 +15,8 @@
 #   stop <port>          stop the backend listening on <port>
 #
 # Env: E2E_DIR (work dir, default $RUNNER_TEMP/e2e), E2E_DB_URL, PG_CONTAINER,
-#      E2E_REDIS_URL (empty = no REDIS_URL), extra backend env via E2E_EXTRA_ENV
-#      ("K=V K=V"). Safety: synthetic data, local service containers, mock
+#      E2E_REDIS_URL (empty = no REDIS_URL), extra backend env via E2E_TEST_ENV
+#      and E2E_EXTRA_ENV ("K=V K=V", applied in that order). Safety: synthetic data, local service containers, mock
 #      providers; the secrets are random per job and exist only on the runner.
 set -euo pipefail
 
@@ -97,7 +97,7 @@ case "$cmd" in
     export DISABLE_BACKGROUND_JOBS=true API_BASE_URL="http://127.0.0.1:$port"
     export NODE_EXTRA_CA_CERTS="$E2E_DIR/ca.pem"
     if [ -n "${E2E_REDIS_URL:-}" ]; then export REDIS_URL="$E2E_REDIS_URL"; else unset REDIS_URL; fi
-    for kv in ${E2E_EXTRA_ENV:-}; do export "${kv?}"; done
+    for kv in ${E2E_TEST_ENV:-} ${E2E_EXTRA_ENV:-}; do export "${kv?}"; done
     (cd "$dir" && nohup node dist/index.js > "$log" 2>&1 & echo $! > "$E2E_DIR/backend-$port.pid")
     ok=0
     for _ in $(seq 1 180); do
