@@ -19,6 +19,7 @@ on:
     branches: [ci/wave3-test-infra]
     paths:
       - "backend/**"
+      - "!backend/test-support/e2e/**"
       - "packages/**"
       - "services/financial-rule-worker/**"
       - "scripts/ci/junit-summary.mjs"
@@ -29,6 +30,7 @@ on:
   pull_request:
     paths:
       - "backend/**"
+      - "!backend/test-support/e2e/**"
       - "packages/**"
       - "services/financial-rule-worker/**"
       - "scripts/ci/junit-summary.mjs"

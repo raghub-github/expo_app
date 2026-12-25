@@ -28,13 +28,13 @@ VALUES
    22.5726, 88.3639, 8, 'FOOD', FALSE, TRUE, TRUE, TRUE, 'APPROVED', TRUE, TRUE, TRUE, TRUE, 20, 0, 10,
    ARRAY['Biryani','North Indian'], ARRAY['biryani'], 'OPEN'),
   (990102, 'GME2E-S2', 990001, 'E2E Green Bowl', 'E2E Green Bowl', '2 Synthetic Lane', 'Kolkata', 'West Bengal', '700001',
-   22.5760, 88.3680, 8, 'FOOD', TRUE, TRUE, TRUE, TRUE, 'APPROVED', TRUE, TRUE, TRUE, TRUE, 15, 0, 0,
+   22.5760, 88.3680, 8, 'FOOD', TRUE, TRUE, TRUE, TRUE, 'APPROVED', TRUE, TRUE, TRUE, TRUE, 15, 0, NULL,
    ARRAY['South Indian'], ARRAY['dosa'], 'OPEN'),
   (990103, 'GME2E-S3', 990001, 'E2E Daily Mart', 'E2E Daily Mart', '3 Synthetic Lane', 'Kolkata', 'West Bengal', '700001',
-   22.5700, 88.3600, 6, 'GROCERY', FALSE, TRUE, TRUE, TRUE, 'APPROVED', TRUE, TRUE, TRUE, TRUE, 10, 0, 0,
+   22.5700, 88.3600, 6, 'GROCERY', FALSE, TRUE, TRUE, TRUE, 'APPROVED', TRUE, TRUE, TRUE, TRUE, 10, 0, NULL,
    ARRAY[]::text[], ARRAY[]::text[], 'OPEN'),
   (990104, 'GME2E-S4', 990001, 'E2E Far Away Cafe', 'E2E Far Away Cafe', '4 Synthetic Road', 'Kolkata', 'West Bengal', '700150',
-   22.9000, 88.7000, 5, 'FOOD', FALSE, TRUE, TRUE, TRUE, 'APPROVED', TRUE, TRUE, TRUE, TRUE, 25, 0, 0,
+   22.9000, 88.7000, 5, 'FOOD', FALSE, TRUE, TRUE, TRUE, 'APPROVED', TRUE, TRUE, TRUE, TRUE, 25, 0, NULL,
    ARRAY['Cafe'], ARRAY['coffee'], 'OPEN')
 ON CONFLICT (id) DO NOTHING;
 
