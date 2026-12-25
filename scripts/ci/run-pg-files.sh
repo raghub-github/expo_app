@@ -5,10 +5,14 @@
 #
 # <list-file> holds repo-relative paths (backend/src/... or services/<svc>/src/...).
 # Writes test-results/pg-<phase>/<name>.{xml,ndjson,log}, files.md (one row per file:
-# result, duration, and for a failure the missing schema objects the log names)
-# and status.tsv. Exit code 1 if any file failed or timed out. Each file gets
-# PG_FILE_TIMEOUT_S seconds (default 900) and is killed, and recorded as failed,
-# past that. Never prints environment variables.
+# result, duration, results reported, the first failure, and the missing schema
+# objects the log names) and status.tsv. Exit code 1 if any file failed or timed
+# out. Each file gets PG_FILE_TIMEOUT_S seconds (default 90; the slowest file
+# takes about 17 s on a runner) and is killed, and recorded as failed, past that.
+# A file whose tests have all reported but whose process stays alive (an open
+# pool or socket left by a failed before/after hook) is therefore recorded within
+# the timeout as TIMEOUT with its real first failure, not as a silent hang.
+# Never prints environment variables.
 set -uo pipefail
 
 phase="$1"
@@ -16,9 +20,9 @@ list="$2"
 out="test-results/pg-${phase}"
 mkdir -p "$out"
 root="$(pwd)"
-timeout_s="${PG_FILE_TIMEOUT_S:-900}"
+timeout_s="${PG_FILE_TIMEOUT_S:-90}"
 
-printf '| file | result | seconds | missing schema named in the log (first 3) |\n|---|---|---:|---|\n' > "$out/files.md"
+printf '| file | result | seconds | results (pass/fail/skip) | first failure | missing schema named in the log (first 3) |\n|---|---|---:|---|---|---|\n' > "$out/files.md"
 : > "$out/status.tsv"
 failed=0
 
@@ -60,9 +64,24 @@ while read -r path; do
     missing="$(grep -oE '(relation|function|column|type|table) "?[A-Za-z0-9_.()", ]+"? does not exist' "$out/$name.log" \
       | sort | uniq -c | sort -rn | head -3 | sed -E 's/^ *[0-9]+ //' | paste -sd ';' - | sed 's/|/\\|/g')"
   fi
-  printf '| `%s` | %s | %s | %s |\n' "$path" "$result" "$secs" "${missing:-}" >> "$out/files.md"
+  counts="$(node -e '
+    const fs = require("fs"); let p = 0, f = 0, s = 0, first = "";
+    try {
+      for (const l of fs.readFileSync(process.argv[1], "utf8").split("\n")) {
+        if (!l.trim()) continue; const r = JSON.parse(l);
+        if (r.r === "hook") { if (!first || /cancelled/.test(first)) first = `${r.name} (${r.kind}): ${r.error || ""}`; continue; }
+        if (r.r === "pass") p++; else if (r.r === "fail") { f++; if (!first || (/cancelled/.test(first) && r.kind !== "cancelledByParent")) first = `${r.name}: ${r.error || ""}`; } else s++;
+      }
+    } catch {}
+    process.stdout.write(`${p}/${f}/${s}\t${first.replace(/[|\r\n]+/g, " ").slice(0, 200)}`);
+  ' "$out/$name.ndjson")"
+  rcounts="${counts%%$'\t'*}"; firstfail="${counts#*$'\t'}"
+  if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
+    [ "$rcounts" != "0/0/0" ] && firstfail="process still alive ${timeout_s}s after start although its tests reported ($rcounts); ${firstfail}"
+  fi
+  printf '| `%s` | %s | %s | %s | %s | %s |\n' "$path" "$result" "$secs" "$rcounts" "${firstfail:-}" "${missing:-}" >> "$out/files.md"
   printf '%s\t%s\t%s\t%s\n' "$path" "$code" "$secs" "${missing:-}" >> "$out/status.tsv"
-  echo "[$phase] $path -> $result in ${secs}s ${missing:+(missing: $missing)}"
+  echo "[$phase] $path -> $result in ${secs}s, results $rcounts ${firstfail:+(first failure: $firstfail)} ${missing:+(missing: $missing)}"
 done < <(tr -d '\r' < "$list")
 
 cat "$out/files.md"

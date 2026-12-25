@@ -7,6 +7,10 @@
 // Fields: r (pass | fail | skip | todo), kind (failureType for failures:
 // testCodeFailure, cancelledByParent, hookFailure, testTimeoutFailure, ...),
 // file, name, ms, error (first line of the error and of its cause).
+// A describe block that fails for its own reason (a before/after hook threw,
+// not merely "subtests failed") is written as r: "hook": it is not a test and is
+// not counted as one, but it carries the real cause when its tests were all
+// cancelled by the parent.
 // It writes only test names, files and error messages: no environment values.
 const firstLine = (v) =>
   String(v ?? "")
@@ -19,9 +23,12 @@ export default async function* ndjsonReporter(source) {
   for await (const event of source) {
     if (event.type !== "test:pass" && event.type !== "test:fail") continue;
     const d = event.data ?? {};
-    if (d.details?.type === "suite") continue;
     const err = d.details?.error;
     let r = event.type === "test:pass" ? "pass" : "fail";
+    if (d.details?.type === "suite") {
+      if (r !== "fail" || !err || err.failureType === "subtestsFailed") continue;
+      r = "hook";
+    }
     if (r === "pass" && d.skip !== undefined && d.skip !== false) r = "skip";
     if (r === "pass" && d.todo !== undefined && d.todo !== false) r = "todo";
     const cause = err?.cause;

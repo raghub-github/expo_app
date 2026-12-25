@@ -37,9 +37,14 @@ const rel = (f) => (f && isAbsolute(f) ? relative(root, f).replace(/\\/g, "/") :
 
 const totals = { reports: 0, tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
 const failures = [];
+const hookFailures = [];
 const missing = [];
 
 function addResult(x) {
+  if (x.r === "hook") {
+    hookFailures.push({ file: rel(x.file), name: x.name ?? "", kind: x.kind ?? "", message: x.error ?? "" });
+    return;
+  }
   totals.tests++;
   if (x.r === "pass") totals.pass++;
   else if (x.r === "skip") totals.skipped++;
@@ -106,6 +111,10 @@ if (failures.length) {
     if (!e.first && x.kind !== "cancelledByParent") e.first = `${x.name}: ${x.message}`;
     byFile.set(k, e);
   }
+  for (const h of hookFailures) {
+    const e = byFile.get(h.file || "(file not recorded)");
+    if (e && !e.first) e.first = `${h.name} (${h.kind}): ${h.message}`;
+  }
   out.push("", "Failing files:", "", "| file | failed tests | first failure |", "|---|---:|---|");
   for (const [k, e] of byFile) out.push(`| \`${cell(k)}\` | ${e.n} | ${cell(e.first)} |`);
   out.push("", "<details><summary>Every failure</summary>", "", "| # | file | test | kind | first line |", "|---:|---|---|---|---|");
@@ -114,6 +123,11 @@ if (failures.length) {
   );
   out.push("", "</details>");
 }
+if (hookFailures.length) {
+  out.push("", "Describe blocks that failed for their own reason (a before/after hook; not counted as tests):", "");
+  out.push("| file | describe | kind | first line |", "|---|---|---|---|");
+  for (const h of hookFailures) out.push(`| \`${cell(h.file)}\` | ${cell(h.name)} | ${cell(h.kind)} | ${cell(h.message)} |`);
+}
 out.push("");
 process.stdout.write(out.join("\n") + "\n");
-if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ title, totals, failures, missing }, null, 2));
+if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ title, totals, failures, hookFailures, missing }, null, 2));
