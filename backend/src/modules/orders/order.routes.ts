@@ -9,7 +9,8 @@ import { z } from "zod";
 import { randomBytes } from "crypto";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { verifyRazorpaySignature, verifyRazorpayPaymentDetails } from "../../services/payment/razorpayService.js";
-import { getStoreByStoreId, getStoreByIdForOrder, getStoresByIdsForOrder, getMerchantAboutPayload } from "../merchants/merchant.service.js";
+import { getStoreByStoreId, getStoreByIdForOrder, getMerchantAboutPayload } from "../merchants/merchant.service.js";
+import { loadStoreForOrder, loadStoresForOrders } from "./order-store-lookup.js";
 import { getStoreRatingsForStores } from "../merchants/merchant-store-ratings.js";
 import { auth } from "../../plugins/auth.js";
 import {
@@ -775,7 +776,8 @@ export async function orderRoutes(app: FastifyInstance) {
       const storeIds = [...new Set(pageRows.map((r) => (r.merchantStoreId != null ? Number(r.merchantStoreId) : null)).filter((v): v is number => v != null && Number.isFinite(v) && v > 0))];
       const [ratingMap, storeByPk] = await Promise.all([
         getStoreRatingsForStores(storeIds),
-        getStoresByIdsForOrder(storeIds),
+        // D-01: PostgreSQL instead of a Supabase Data API round trip on every list poll.
+        loadStoresForOrders(storeIds),
       ]);
       for (const sid of storeIds) {
         storeRatingCache.set(sid, ratingMap.get(sid) ?? null);
@@ -1797,9 +1799,10 @@ export async function orderRoutes(app: FastifyInstance) {
         .where(ordersFoodMatchForCoreRow(coreRow.id, coreRow.orderId))
         .limit(1);
 
+      // D-01: PostgreSQL instead of a Supabase Data API round trip on every detail poll.
       const storePromise =
         coreRow.merchantStoreId != null
-          ? getStoreByIdForOrder(Number(coreRow.merchantStoreId))
+          ? loadStoreForOrder(Number(coreRow.merchantStoreId))
           : Promise.resolve(null);
 
       const rideMetaPromise =
