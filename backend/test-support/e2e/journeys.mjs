@@ -109,6 +109,16 @@ const http = (method, path, init, check, note) => async () => {
   return { ok: verdict === true, status: r.status, method, path: path.split("?")[0], ms: r.ms, note: verdict === true ? note?.(r) ?? "" : `${verdict === false ? "" : verdict + "; "}${brief(r)}` };
 };
 const is2xx = (r) => r.status >= 200 && r.status < 300;
+/** First object (depth-first) in a JSON answer that satisfies pred. */
+function findObj(v, pred, depth = 0) {
+  if (!v || typeof v !== "object" || depth > 8) return null;
+  if (!Array.isArray(v) && pred(v)) return v;
+  for (const x of Array.isArray(v) ? v : Object.values(v)) {
+    const hit = findObj(x, pred, depth + 1);
+    if (hit) return hit;
+  }
+  return null;
+}
 const has = (r, s) => r.text.includes(s);
 
 const control = async (path, init) => {
@@ -178,33 +188,41 @@ await step("home", "search", [], http("GET", `/v1/search?q=biryani&${q}`, { toke
 // ---------------------------------------------------------------------------
 // J3 Store list
 // ---------------------------------------------------------------------------
-await step("stores", "store list near the customer", [], http(
-  "GET", `/v1/merchants?${q}&distanceMode=air&limit=80`, { token: ctx.token },
-  (r) => (!is2xx(r) ? false : !has(r, "E2E Biryani House") ? "seeded store missing" : has(r, "E2E Far Away Cafe") ? "out-of-radius store listed" : true),
-  (r) => `in-range stores listed, far store excluded (${r.text.length} bytes)`,
-));
+await step("stores", "store list near the customer", [], async () => {
+  const r = await call("GET", `/v1/merchants?${q}&distanceMode=air&limit=80`, { token: ctx.token });
+  const store = findObj(r.json, (o) => Object.values(o).includes("E2E Biryani House"));
+  if (store) ctx.storeKey = String(store.storeId ?? store.store_id ?? store.publicId ?? store.id);
+  const verdict = !is2xx(r) ? brief(r) : !store ? "seeded store missing" : has(r, "E2E Far Away Cafe") ? "out-of-radius store listed" : "";
+  return { ok: !verdict, status: r.status, method: "GET", path: "/v1/merchants", ms: r.ms, note: verdict || `in-range stores listed, far store excluded; store key ${ctx.storeKey}` };
+});
 await step("stores", "nearby stores", [], http("GET", `/v1/stores/nearby?${q}`, { token: ctx.token }, is2xx));
 
 // ---------------------------------------------------------------------------
-// J4 Menu and item options
+// J4 Menu and item options (ids taken from the API's own answers, as the app does)
 // ---------------------------------------------------------------------------
-await step("menu", "store menu", [], http(
-  "GET", `/v1/merchants/990101/menu?${q}`, { token: ctx.token },
-  (r) => (!is2xx(r) ? false : has(r, "E2E item 1-1-1") ? true : "seeded item missing"),
-));
-await step("menu", "menu version", [], http("GET", "/v1/merchants/990101/menu/version", { token: ctx.token }, is2xx));
-await step("menu", "live status", [], http("GET", "/v1/merchants/990101/live-status", { token: ctx.token }, is2xx));
-await step("menu", "item options (full config)", [], http("GET", "/v1/merchants/990101/menu/items/9900111/full-config", { token: ctx.token }, is2xx));
-await step("offers", "store offers", [], http("GET", "/v1/offers/store/990101", { token: ctx.token }, is2xx));
+await step("menu", "store menu", ["storeKey"], async () => {
+  const r = await call("GET", `/v1/merchants/${encodeURIComponent(ctx.storeKey)}/menu?${q}`, { token: ctx.token });
+  const item = findObj(r.json, (o) => Object.values(o).includes("E2E item 1-1-1"));
+  if (item) {
+    ctx.itemKey = String(item.id ?? item.menuItemId ?? item.itemId ?? item.item_id);
+    ctx.itemPrice = Number(item.sellingPrice ?? item.selling_price ?? item.price ?? item.basePrice ?? item.base_price ?? 105);
+  }
+  return { ok: is2xx(r) && Boolean(item), status: r.status, method: "GET", path: "/v1/merchants/:id/menu", ms: r.ms, note: is2xx(r) ? (item ? `item id ${ctx.itemKey}, price ${ctx.itemPrice}` : "seeded item missing") : brief(r) };
+});
+await step("menu", "menu version", ["storeKey"], http("GET", `/v1/merchants/${encodeURIComponent(ctx.storeKey ?? "")}/menu/version`, { token: ctx.token }, is2xx));
+await step("menu", "live status", ["storeKey"], http("GET", `/v1/merchants/${encodeURIComponent(ctx.storeKey ?? "")}/live-status`, { token: ctx.token }, is2xx));
+await step("menu", "item options (full config)", ["storeKey", "itemKey"], http("GET", `/v1/merchants/${encodeURIComponent(ctx.storeKey ?? "")}/menu/items/${encodeURIComponent(ctx.itemKey ?? "")}/full-config`, { token: ctx.token }, is2xx));
+await step("offers", "store offers", ["storeKey"], http("GET", `/v1/offers/store/${encodeURIComponent(ctx.storeKey ?? "")}`, { token: ctx.token }, is2xx));
 
 // ---------------------------------------------------------------------------
 // J5 Bill quote (server-authoritative)
 // ---------------------------------------------------------------------------
-const cartItems = [{ menuItemId: "9900111", itemName: "E2E item 1-1-1", quantity: 2, basePrice: 105, addons: [] }];
-await step("bill", "bill quote", ["token"], async () => {
+const cartItems = [{ menuItemId: String(ctx.itemKey ?? "9900111"), itemName: "E2E item 1-1-1", quantity: 2, basePrice: ctx.itemPrice ?? 105, addons: [] }];
+const merchantKey = String(ctx.storeKey ?? "GME2E-S1");
+await step("bill", "bill quote", ["token", "itemKey"], async () => {
   const r = await call("POST", "/v1/billing/calculate", {
     token: ctx.token,
-    body: { merchantId: "990101", items: cartItems, dropLat: DROP.lat, dropLon: DROP.lng, serviceType: "FOOD", deliveryType: "delivery" },
+    body: { merchantId: merchantKey, items: cartItems, dropLat: DROP.lat, dropLon: DROP.lng, serviceType: "FOOD", deliveryType: "delivery" },
   });
   const total = r.json?.grandTotal ?? r.json?.grand_total ?? r.json?.total ?? r.json?.bill?.grandTotal;
   if (is2xx(r)) ctx.billTotal = total ?? null;
@@ -217,7 +235,7 @@ await step("bill", "bill quote", ["token"], async () => {
 await step("checkout", "pending order", ["token"], async () => {
   const r = await call("POST", "/v1/orders/pending", {
     token: ctx.token,
-    body: { merchantId: "990101", items: cartItems, paymentMethod: "online", deliveryType: "delivery", idempotencyKey: `e2e-${RUN}-1`, checkoutMetadata: { dropLat: DROP.lat, dropLon: DROP.lng } },
+    body: { merchantId: merchantKey, items: cartItems, paymentMethod: "online", deliveryType: "delivery", idempotencyKey: `e2e-${RUN}-1`, checkoutMetadata: { dropLat: DROP.lat, dropLon: DROP.lng } },
   });
   if (is2xx(r)) {
     ctx.pendingId = r.json?.pendingId;
@@ -277,6 +295,16 @@ await step("checkout", "order finalised (pending → order)", ["token", "pending
   }
   return { ok: Boolean(ctx.orderId), status: r?.status, method: "GET", path: "/v1/orders/pending/:id", ms: r?.ms, note: ctx.orderId ? "finalised by the webhook" : brief(r) };
 });
+
+// Hand the order (and its customer) to the load test, which reads order detail.
+if (ctx.orderId) {
+  try {
+    writeFileSync(join(E2E_DIR, "order-id.txt"), ctx.orderId);
+    writeFileSync(join(E2E_DIR, "e2e-customer-phone.txt"), PHONE);
+  } catch {
+    /* the load test then skips order detail */
+  }
+}
 
 // ---------------------------------------------------------------------------
 // J7 Order status

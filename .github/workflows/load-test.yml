@@ -1,0 +1,194 @@
+name: load-test
+
+# MOCK-BASED load comparison of the customer endpoints on one isolated stack
+# (same as e2e-isolated.yml: PostgreSQL 17.6 + Redis 8 service containers, frozen
+# baseline + migrations, synthetic dataset, local provider mocks, production
+# backend build). Four modes, identical dataset and workload, one at a time:
+#   A  original backend (main branch), Redis present (production settings)
+#   B  this branch, REDIS_CACHE_ENABLED=false
+#   C  this branch, L2 on: REDIS_CACHE_ENABLED=true, MENU_SNAPSHOT_REDIS=true
+#   D  this branch, L2 on but Redis unavailable (REDIS_URL points at a port that refuses)
+# Per endpoint: p50/p95/p99, throughput, errors, SQL statements
+# (pg_stat_database), Redis commands (INFO commandstats delta), backend CPU and
+# memory. Driver: backend/test-support/e2e/load.mjs. Runner numbers are NOT
+# production numbers: they compare modes on one machine.
+#
+# Safety: no repository secrets; test-only secrets are random per job, masked,
+# and never leave the runner. Synthetic data only. The repo is PUBLIC: this
+# workflow never prints environment variables.
+on:
+  workflow_dispatch:
+    inputs:
+      modes:
+        description: "Modes to run, in order (subset of: A B C D)"
+        required: false
+        default: "A B C D"
+      duration:
+        description: "Seconds per endpoint per mode"
+        required: false
+        default: "20"
+      connections:
+        description: "Concurrent connections"
+        required: false
+        default: "8"
+  push:
+    branches: [ci/wave3-test-infra]
+    paths:
+      - ".github/workflows/load-test.yml"
+      - "backend/test-support/e2e/load*.mjs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: load-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  load:
+    name: load test, modes ${{ inputs.modes || 'A B C D' }} (mock-based)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17.6-alpine
+        env:
+          POSTGRES_USER: gatimitra
+          POSTGRES_PASSWORD: dev # disposable container on the runner only
+          POSTGRES_DB: gatimitra
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U gatimitra -d gatimitra"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+      redis:
+        image: redis@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2 # redis:8-alpine, 8.12.2
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      E2E_DB_URL: postgres://gatimitra:dev@127.0.0.1:5432/gatimitra
+      MODES: ${{ inputs.modes || 'A B C D' }}
+      DURATION: ${{ inputs.duration || '20' }}
+      CONNECTIONS: ${{ inputs.connections || '8' }}
+      # Every mode signs the same synthetic customer in once; the per-phone OTP
+      # send guard (60 s apart, 3 per 15 min by default) is widened for this stack.
+      E2E_TEST_ENV: "OTP_SEND_MIN_INTERVAL_SEC=1 OTP_SEND_15M_CAP=100 OTP_SEND_1H_CAP=100 OTP_SEND_DAILY_CAP=100"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: Validate inputs
+        run: |
+          set -euo pipefail
+          for m in $MODES; do case "$m" in A|B|C|D) ;; *) echo "::error::unknown mode $m"; exit 1;; esac; done
+          case "$DURATION" in ''|*[!0-9]*) echo "::error::duration must be a number"; exit 1;; esac
+          case "$CONNECTIONS" in ''|*[!0-9]*) echo "::error::connections must be a number"; exit 1;; esac
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Build this branch's backend
+        run: |
+          set -euo pipefail
+          build() {
+            npm run build \
+              --workspace=@gatimitra/contracts --workspace=@gatimitra/merchant-payout \
+              --workspace=@gatimitra/redis --workspace=@gatimitra/rider-availability \
+              --workspace=@gatimitra/event-contracts --workspace=@gatimitra/financial-rules \
+              --workspace=@gatimitra/slab-pricing --workspace=@gatimitra/store-status \
+              --workspace=@gatimitra/bill-print --workspace=@gatimitra/logger --workspace=@gatimitra/queue \
+              --workspace=@gatimitra/backend > /dev/null
+            node_modules/.bin/esbuild packages/bill-print/src/index.ts --bundle --format=esm --platform=node \
+              --outfile=packages/bill-print/dist/index.js --log-level=warning
+          }
+          build
+          echo "BRANCH_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+      - name: Build the main branch's backend (mode A)
+        if: contains(env.MODES, 'A')
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin main
+          git worktree add --detach "$RUNNER_TEMP/main-src" FETCH_HEAD
+          cd "$RUNNER_TEMP/main-src"
+          echo "MAIN_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          npm ci --no-audit --no-fund --ignore-scripts > /dev/null
+          npm run build \
+            --workspace=@gatimitra/contracts --workspace=@gatimitra/merchant-payout \
+            --workspace=@gatimitra/redis --workspace=@gatimitra/rider-availability \
+            --workspace=@gatimitra/event-contracts --workspace=@gatimitra/financial-rules \
+            --workspace=@gatimitra/slab-pricing --workspace=@gatimitra/store-status \
+            --workspace=@gatimitra/bill-print --workspace=@gatimitra/logger --workspace=@gatimitra/queue \
+            --workspace=@gatimitra/backend > /dev/null
+          node_modules/.bin/esbuild packages/bill-print/src/index.ts --bundle --format=esm --platform=node \
+            --outfile=packages/bill-print/dist/index.js --log-level=warning
+      - name: Schema, synthetic dataset, mocks, test-only secrets
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          bash backend/test-support/e2e/stack.sh schema
+          bash backend/test-support/e2e/stack.sh seed
+          bash backend/test-support/e2e/stack.sh secrets
+          bash backend/test-support/e2e/stack.sh mocks
+      - name: Customer and order for the authenticated endpoints (e2e journeys, this branch)
+        run: |
+          mkdir -p load-results
+          E2E_REDIS_URL=redis://127.0.0.1:6379/0 E2E_EXTRA_ENV="REDIS_CACHE_ENABLED=false" \
+            bash backend/test-support/e2e/stack.sh start backend 3000 "$PWD/load-results/backend-journeys.log"
+          node backend/test-support/e2e/journeys.mjs --out load-results/journeys \
+            --known-gaps backend/test-support/e2e/known-gaps.json > /dev/null \
+            || echo "::warning::some journeys failed (load-results/journeys/results.md); endpoints that need them are skipped"
+          bash backend/test-support/e2e/stack.sh stop 3000
+          if [ -f "$RUNNER_TEMP/e2e/order-id.txt" ]; then echo "order for the order-detail endpoint: created"; else echo "no order: order detail will be skipped"; fi
+      - name: Run the modes (identical dataset and workload)
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          REDIS_CONTAINER: ${{ job.services.redis.id }}
+        run: |
+          set -uo pipefail
+          mkdir -p load-results
+          for m in $MODES; do
+            echo "::group::mode $m"
+            docker exec "$REDIS_CONTAINER" redis-cli FLUSHALL > /dev/null
+            dir=backend
+            case "$m" in
+              A) dir="$RUNNER_TEMP/main-src/backend"; export E2E_REDIS_URL=redis://127.0.0.1:6379/0 E2E_EXTRA_ENV="" ;;
+              B) export E2E_REDIS_URL=redis://127.0.0.1:6379/0 E2E_EXTRA_ENV="REDIS_CACHE_ENABLED=false" ;;
+              C) export E2E_REDIS_URL=redis://127.0.0.1:6379/0 E2E_EXTRA_ENV="REDIS_CACHE_ENABLED=true MENU_SNAPSHOT_REDIS=true" ;;
+              D) export E2E_REDIS_URL=redis://127.0.0.1:6390/0 E2E_EXTRA_ENV="REDIS_CACHE_ENABLED=true MENU_SNAPSHOT_REDIS=true" ;;
+            esac
+            if bash backend/test-support/e2e/stack.sh start "$dir" 3000 "$PWD/load-results/backend-$m.log"; then
+              pid="$(cat "$RUNNER_TEMP/e2e/backend-3000.pid")"
+              node backend/test-support/e2e/load.mjs --mode "$m" --pid "$pid" --out load-results \
+                --duration "$DURATION" --connections "$CONNECTIONS" --warmup 20 \
+                --pg-container "$PG_CONTAINER" --redis-container "$REDIS_CONTAINER" \
+                --order-file "$RUNNER_TEMP/e2e/order-id.txt" || echo "::warning::load driver failed in mode $m"
+            else
+              echo "{\"mode\":\"$m\",\"session\":\"backend did not boot\",\"duration\":$DURATION,\"connections\":$CONNECTIONS,\"warmup\":0,\"results\":[]}" > "load-results/load-$m.json"
+            fi
+            bash backend/test-support/e2e/stack.sh stop 3000
+            echo "::endgroup::"
+          done
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "Branch ${BRANCH_SHA:-?} vs main ${MAIN_SHA:-n/a}; modes: $MODES"
+            echo
+            node backend/test-support/e2e/load-summary.mjs load-results
+          } | tee load-results/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
+          cat load-results/SUMMARY.md
+      - name: Stop the stack
+        if: always()
+        run: |
+          bash backend/test-support/e2e/stack.sh stop 3000 || true
+          cp "${RUNNER_TEMP}/e2e/mock-calls.jsonl" load-results/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: load-test-results
+          path: load-results/
+          if-no-files-found: ignore
+          retention-days: 14
