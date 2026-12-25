@@ -211,10 +211,13 @@ await step("menu", "store menu", ["storeKey"], async () => {
   const r = await call("GET", `/v1/merchants/${encodeURIComponent(ctx.storeKey)}/menu?${q}`, { token: ctx.token });
   const item = findObj(r.json, (o) => Object.values(o).includes("E2E item 1-1-1"));
   if (item) {
-    ctx.itemKey = String(item.id ?? item.menuItemId ?? item.itemId ?? item.item_id);
+    // As the app: the public item id names the item in menu URLs; the numeric
+    // menuItemId goes into the cart (orderNormalizer rejects anything else).
+    ctx.itemKey = String(item.id ?? item.itemId ?? item.item_id);
+    if (Number(item.menuItemId) > 0) ctx.itemPk = Number(item.menuItemId);
     ctx.itemPrice = Number(item.sellingPrice ?? item.selling_price ?? item.price ?? item.basePrice ?? item.base_price ?? 105);
   }
-  return { ok: is2xx(r) && Boolean(item), status: r.status, method: "GET", path: "/v1/merchants/:id/menu", ms: r.ms, note: is2xx(r) ? (item ? `item id ${ctx.itemKey}, price ${ctx.itemPrice}` : "seeded item missing") : brief(r) };
+  return { ok: is2xx(r) && Boolean(item) && Boolean(ctx.itemPk), status: r.status, method: "GET", path: "/v1/merchants/:id/menu", ms: r.ms, note: is2xx(r) ? (item ? `item id ${ctx.itemKey} (menuItemId ${ctx.itemPk ?? "missing"}), price ${ctx.itemPrice}` : "seeded item missing") : brief(r) };
 });
 await step("menu", "menu version", ["storeKey"], http("GET", `/v1/merchants/${encodeURIComponent(ctx.storeKey ?? "")}/menu/version`, { token: ctx.token }, is2xx));
 await step("menu", "live status", ["storeKey"], http("GET", `/v1/merchants/${encodeURIComponent(ctx.storeKey ?? "")}/live-status`, { token: ctx.token }, is2xx));
@@ -224,9 +227,9 @@ await step("offers", "store offers", ["storeKey"], http("GET", `/v1/offers/store
 // ---------------------------------------------------------------------------
 // J5 Bill quote (server-authoritative)
 // ---------------------------------------------------------------------------
-const cartItems = [{ menuItemId: String(ctx.itemKey ?? "9900111"), itemName: "E2E item 1-1-1", quantity: 2, basePrice: ctx.itemPrice ?? 105, addons: [] }];
+const cartItems = [{ menuItemId: ctx.itemPk, itemName: "E2E item 1-1-1", quantity: 2, basePrice: ctx.itemPrice, addons: [] }];
 const merchantKey = String(ctx.storeKey ?? "GME2E-S1");
-await step("bill", "bill quote", ["token", "itemKey"], async () => {
+await step("bill", "bill quote", ["token", "itemPk"], async () => {
   const r = await call("POST", "/v1/billing/calculate", {
     token: ctx.token,
     body: { merchantId: merchantKey, items: cartItems, dropLat: DROP.lat, dropLon: DROP.lng, serviceType: "FOOD", deliveryType: "delivery" },
@@ -239,7 +242,7 @@ await step("bill", "bill quote", ["token", "itemKey"], async () => {
 // ---------------------------------------------------------------------------
 // J6 Checkout with mocked payment + webhook finalisation
 // ---------------------------------------------------------------------------
-await step("checkout", "pending order", ["token"], async () => {
+await step("checkout", "pending order", ["token", "itemPk"], async () => {
   const r = await call("POST", "/v1/orders/pending", {
     token: ctx.token,
     body: { merchantId: merchantKey, items: cartItems, paymentMethod: "online", deliveryType: "delivery", idempotencyKey: `e2e-${RUN}-1`, checkoutMetadata: { dropLat: DROP.lat, dropLon: DROP.lng } },

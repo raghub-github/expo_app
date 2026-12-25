@@ -146,7 +146,7 @@ function findObj(v, pred, depth = 0) {
 
 const session = await signIn();
 // Ids as the API exposes them (the app takes them from the list and the menu).
-const ids = { store: "GME2E-S1", item: "9900111", price: 105 };
+const ids = { store: "GME2E-S1", item: 9900111, price: 105 };
 {
   const list = json((await request("GET", `/v1/merchants?lat=${HOME.lat}&lng=${HOME.lng}&distanceMode=air&limit=80`)).text);
   const st = findObj(list, (o) => Object.values(o).includes("E2E Biryani House"));
@@ -154,7 +154,8 @@ const ids = { store: "GME2E-S1", item: "9900111", price: 105 };
   const menu = json((await request("GET", `/v1/merchants/${encodeURIComponent(ids.store)}/menu?lat=${HOME.lat}&lng=${HOME.lng}`)).text);
   const it = findObj(menu, (o) => Object.values(o).includes("E2E item 1-1-1"));
   if (it) {
-    ids.item = String(it.id ?? it.menuItemId ?? it.itemId ?? it.item_id);
+    // The cart carries the numeric menuItemId (the public item id is for menu URLs).
+    if (Number(it.menuItemId) > 0) ids.item = Number(it.menuItemId);
     ids.price = Number(it.sellingPrice ?? it.selling_price ?? it.price ?? it.basePrice ?? it.base_price ?? 105);
   }
 }

@@ -1,10 +1,17 @@
 #!/usr/bin/env node
-// Markdown summary of load-<mode>.json files written by load.mjs.
-//   node load-summary.mjs <dir>
+// Markdown summary of load-<mode>.json files written by load.mjs, and the verdict.
+//   node load-summary.mjs <dir> [--expect "A B C D"]
+// Exit 1 if an expected mode has no results, did not sign in or boot, skipped an
+// endpoint, answered any request with an error, sent no requests, or has no
+// CPU/memory sample: a run like that measured nothing (or the wrong process) and
+// must not pass as a comparison.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const dir = process.argv[2] ?? "load-results";
+const argv = process.argv.slice(2);
+const dir = argv[0] && !argv[0].startsWith("--") ? argv[0] : "load-results";
+const ei = argv.indexOf("--expect");
+const expected = ei >= 0 ? String(argv[ei + 1] ?? "").split(/\s+/).filter(Boolean) : [];
 const MODES = {
   A: "A: original (main branch backend)",
   B: "B: this branch, REDIS_CACHE_ENABLED=false",
@@ -59,4 +66,24 @@ if (runs.length > 1 && names.length) {
   }
   out.push("");
 }
+const problems = [];
+for (const m of expected) if (!runs.some((r) => r.mode === m)) problems.push(`${m}: no results file`);
+for (const r of runs) {
+  if (!/^signed in/.test(String(r.session ?? ""))) problems.push(`${r.mode}: ${r.session ?? "no session"}`);
+  if (!r.results?.length) problems.push(`${r.mode}: no endpoint results`);
+  for (const x of r.results ?? []) {
+    if (x.endpoint === "(idle, no requests)") continue;
+    if (x.skipped) problems.push(`${r.mode} ${x.endpoint}: skipped (${x.skipped})`);
+    else if (!x.requests) problems.push(`${r.mode} ${x.endpoint}: no requests`);
+    else {
+      if (x.errors) problems.push(`${r.mode} ${x.endpoint}: ${x.errors} of ${x.requests} requests failed`);
+      if (x.cpuMs == null || x.rssMb == null) problems.push(`${r.mode} ${x.endpoint}: no CPU/memory sample of the backend process`);
+    }
+  }
+}
+out.push("#### Verdict", "");
+out.push(problems.length ? `**FAILED** (${problems.length}):` : "pass: every mode signed in, measured every endpoint with zero errors, and sampled the backend process.");
+if (problems.length) out.push("", ...problems.map((p) => `- ${p}`));
+out.push("");
 process.stdout.write(out.join("\n") + "\n");
+if (problems.length) process.exit(1);

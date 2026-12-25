@@ -12,7 +12,10 @@
  *   - api.razorpay.com: orders, payments, refunds, methods, QR codes;
  *   - api.mapbox.com: fixed routes (straight line x 1.3, 8 m/s), matrix, geocoding;
  *   - exp.host, fcm.googleapis.com, oauth2.googleapis.com: push accepted;
- *   - the Supabase host named by E2E_SUPABASE_HOST: empty answers;
+ *   - the Supabase host named by E2E_SUPABASE_HOST: /rest/v1/* is proxied to a real
+ *     PostgREST (Supabase's REST server) on 127.0.0.1:E2E_REST_PORT (default 3001)
+ *     that serves the e2e database, so supabase-js reads and writes the same rows
+ *     the backend's SQL does; /auth/v1/* answers "no users"; anything else {};
  *   - anything else: 502 and recorded as "unmocked".
  *
  * Control API (plain HTTP, 127.0.0.1:E2E_MOCK_CONTROL_PORT, default 4011):
@@ -40,6 +43,33 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === "--control-port") opt.control = Number(args[++i]);
 }
 const SUPABASE_HOST = (process.env.E2E_SUPABASE_HOST || "supabase.e2e.test").toLowerCase();
+const REST_PORT = Number(process.env.E2E_REST_PORT || 3001);
+const REST_HEADERS = ["accept", "accept-profile", "authorization", "apikey", "content-profile", "content-type", "prefer", "range", "range-unit", "x-client-info"];
+
+// supabase-js -> PostgREST: same path below /rest/v1, same query, method, body and
+// the PostgREST-relevant headers; the answer is passed back unchanged.
+async function proxyRest(req, res, url) {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  const body = Buffer.concat(chunks);
+  const headers = {};
+  for (const h of REST_HEADERS) if (req.headers[h] !== undefined) headers[h] = req.headers[h];
+  if (body.length) headers["content-length"] = String(body.length);
+  return await new Promise((resolve) => {
+    const up = http.request(
+      { host: "127.0.0.1", port: REST_PORT, method: req.method, path: url.pathname.slice("/rest/v1".length) + url.search, headers },
+      (ur) => {
+        const out = {};
+        for (const h of ["content-type", "content-range", "preference-applied", "location"]) if (ur.headers[h] !== undefined) out[h] = ur.headers[h];
+        res.writeHead(ur.statusCode ?? 502, out);
+        ur.pipe(res);
+        ur.on("end", () => resolve(ur.statusCode ?? 502));
+      },
+    );
+    up.on("error", (e) => resolve(send(res, 502, { message: `e2e: PostgREST unreachable: ${String(e?.message ?? e).slice(0, 120)}` })));
+    up.end(body);
+  });
+}
 
 const otps = new Map(); // last 10 digits -> otp
 const orders = new Map(); // order id -> order
@@ -333,7 +363,7 @@ async function handle(req, res) {
     } else if (host === "fcm.googleapis.com") {
       status = send(res, 200, { name: `projects/e2e/messages/${randomBytes(6).toString("hex")}` });
     } else if (host === SUPABASE_HOST) {
-      if (url.pathname.startsWith("/rest/v1/")) status = send(res, 200, []);
+      if (url.pathname.startsWith("/rest/v1/")) status = await proxyRest(req, res, url);
       else if (url.pathname.startsWith("/auth/v1/")) status = send(res, 404, { code: 404, msg: "e2e mock: no auth users" });
       else status = send(res, 200, {});
     } else if (host === "api.open-meteo.com" || host === "geocoding-api.open-meteo.com") {

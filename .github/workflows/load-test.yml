@@ -35,7 +35,7 @@ on:
     branches: [ci/wave3-test-infra]
     paths:
       - ".github/workflows/load-test.yml"
-      - "backend/test-support/e2e/load*.mjs"
+      - "backend/test-support/e2e/**"
 
 permissions:
   contents: read
@@ -132,6 +132,8 @@ jobs:
           bash backend/test-support/e2e/stack.sh seed
           bash backend/test-support/e2e/stack.sh secrets
           bash backend/test-support/e2e/stack.sh mocks
+          # supabase-js reads through a real PostgREST over the same database.
+          bash backend/test-support/e2e/stack.sh rest
       - name: Customer and order for the authenticated endpoints (e2e journeys, this branch)
         run: |
           mkdir -p load-results
@@ -139,7 +141,7 @@ jobs:
             bash backend/test-support/e2e/stack.sh start backend 3000 "$PWD/load-results/backend-journeys.log"
           node backend/test-support/e2e/journeys.mjs --out load-results/journeys \
             --known-gaps backend/test-support/e2e/known-gaps.json > /dev/null \
-            || echo "::warning::some journeys failed (load-results/journeys/results.md); endpoints that need them are skipped"
+            || echo "::warning::some journeys failed (load-results/journeys/results.md); an endpoint that needs them is skipped, which fails the verdict"
           bash backend/test-support/e2e/stack.sh stop 3000
           if [ -f "$RUNNER_TEMP/e2e/order-id.txt" ]; then echo "order for the order-detail endpoint: created"; else echo "no order: order detail will be skipped"; fi
       - name: Run the modes (identical dataset and workload)
@@ -164,7 +166,7 @@ jobs:
               node backend/test-support/e2e/load.mjs --mode "$m" --pid "$pid" --out load-results \
                 --duration "$DURATION" --connections "$CONNECTIONS" --warmup 20 \
                 --pg-container "$PG_CONTAINER" --redis-container "$REDIS_CONTAINER" \
-                --order-file "$RUNNER_TEMP/e2e/order-id.txt" || echo "::warning::load driver failed in mode $m"
+                --order-file "$RUNNER_TEMP/e2e/order-id.txt" || echo "::error::load driver failed in mode $m (the verdict fails on its missing or partial results)"
             else
               echo "{\"mode\":\"$m\",\"session\":\"backend did not boot\",\"duration\":$DURATION,\"connections\":$CONNECTIONS,\"warmup\":0,\"results\":[]}" > "load-results/load-$m.json"
             fi
@@ -174,16 +176,24 @@ jobs:
       - name: Summary
         if: ${{ !cancelled() }}
         run: |
+          set +e
+          node backend/test-support/e2e/load-summary.mjs load-results --expect "$MODES" > load-results/SUMMARY.body.md
+          verdict=$?
+          set -e
           {
             echo "Branch ${BRANCH_SHA:-?} vs main ${MAIN_SHA:-n/a}; modes: $MODES"
             echo
-            node backend/test-support/e2e/load-summary.mjs load-results
+            cat load-results/SUMMARY.body.md
           } | tee load-results/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
           cat load-results/SUMMARY.md
+          # The verdict (end of the summary) fails the job if a mode measured nothing,
+          # answered with errors, or was not sampled.
+          exit "$verdict"
       - name: Stop the stack
         if: always()
         run: |
           bash backend/test-support/e2e/stack.sh stop 3000 || true
+          docker rm -f gm-e2e-postgrest > /dev/null 2>&1 || true
           cp "${RUNNER_TEMP}/e2e/mock-calls.jsonl" load-results/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
