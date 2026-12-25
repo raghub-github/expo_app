@@ -23,10 +23,19 @@ import { listStores } from "../merchants/merchant.service.js";
 import { computeLiveStatus } from "../merchants/merchant.types.js";
 import { listActiveCustomerCoupons } from "../billing/billing.repository.js";
 import {
+  resolveCheckoutCouponGeoBindingEffectiveIds,
   resolveDropGeoRefsFromPincode,
   resolvePlatformOfferGeoBindingEffectiveIds,
 } from "../billing/geoRefFromPincode.js";
-import { resolveGeoLocation } from "../billing/geoLocationResolver.js";
+import { resolveGeoLocation, resolveGeoRefs } from "../billing/geoLocationResolver.js";
+import {
+  getSharedFeaturedPart,
+  keyHash,
+  nextBoundary,
+  noteFeaturedBypass,
+  readFeaturedOffersVersion,
+  type TimedValue,
+} from "./featured-offers.cache.js";
 import { PLATFORM_OFFER_CHECKOUT_SERVICE_TYPES } from "../billing/platformOfferServiceTypes.js";
 import { resolveCustomerPkForRequest } from "../../lib/customer-auth.js";
 import { usedFoodFlashOfferIdsForCustomerStore } from "../billing/flashSaleRedemption.service.js";
@@ -939,15 +948,8 @@ async function resolveNearbyStores(
   return out;
 }
 
-async function fetchMerchantBannerOffers(nearby: NearbyStoreRef[]): Promise<HomeBannerOffer[]> {
-  if (nearby.length === 0) return [];
-  const meta = new Map(nearby.map((s) => [s.internalId, s]));
-  const db = getDb();
-  const now = new Date();
-  const internalIds = nearby.map((s) => s.internalId);
-
-  const rows = await db
-    .select({
+function merchantBannerColumns() {
+  return {
       id: merchantOffers.id,
       storeId: merchantOffers.storeId,
       offerTitle: merchantOffers.offerTitle,
@@ -964,7 +966,17 @@ async function fetchMerchantBannerOffers(nearby: NearbyStoreRef[]): Promise<Home
       offerImageUrl: merchantOffers.offerImageUrl,
       offerMetadata: merchantOffers.offerMetadata,
       validTill: merchantOffers.validTill,
-    })
+  };
+}
+
+async function fetchMerchantBannerOffers(nearby: NearbyStoreRef[]): Promise<HomeBannerOffer[]> {
+  if (nearby.length === 0) return [];
+  const db = getDb();
+  const now = new Date();
+  const internalIds = nearby.map((s) => s.internalId);
+
+  const rows = await db
+    .select(merchantBannerColumns())
     .from(merchantOffers)
     .where(
       and(
@@ -977,7 +989,56 @@ async function fetchMerchantBannerOffers(nearby: NearbyStoreRef[]): Promise<Home
     )
     .orderBy(sql`${merchantOffers.displayPriority} DESC NULLS LAST`, asc(merchantOffers.id));
 
-  const ribbonRows = (rows as MerchantBannerRow[]).filter(isStoreRibbonMerchantRow);
+  return buildMerchantBanners(rows as MerchantBannerRow[], nearby);
+}
+
+/**
+ * Shared-cache variant of fetchMerchantBannerOffers: also reads offers that start
+ * later (filtered here instead of in SQL) so the entry knows when it must expire —
+ * the next start or end among them. Same banners as fetchMerchantBannerOffers.
+ */
+async function fetchMerchantBannerOffersTimed(nearby: NearbyStoreRef[]): Promise<TimedValue<HomeBannerOffer[]>> {
+  if (nearby.length === 0) return { value: [], nextChangeAt: null };
+  const db = getDb();
+  const now = new Date();
+  const nowMs = now.getTime();
+  const internalIds = nearby.map((s) => s.internalId);
+
+  const rows = await db
+    .select({ ...merchantBannerColumns(), validFrom: merchantOffers.validFrom })
+    .from(merchantOffers)
+    .where(
+      and(
+        inArray(merchantOffers.storeId, internalIds),
+        eq(merchantOffers.isActive, true),
+        gte(merchantOffers.validTill, now),
+        sql`COALESCE(${merchantOffers.lifecycleStatus}, 'ACTIVE') IN ('ACTIVE', 'SCHEDULED')`
+      )
+    )
+    .orderBy(sql`${merchantOffers.displayPriority} DESC NULLS LAST`, asc(merchantOffers.id));
+
+  const boundaries: number[] = [];
+  const live: MerchantBannerRow[] = [];
+  for (const r of rows) {
+    const till = r.validTill ? new Date(r.validTill).getTime() : NaN;
+    // gte(valid_till, now) stops holding 1 ms after valid_till.
+    if (Number.isFinite(till)) boundaries.push(till + 1);
+    const from = r.validFrom ? new Date(r.validFrom).getTime() : NaN;
+    // lte(valid_from, now): a NULL valid_from never qualifies; a later one starts then.
+    if (!Number.isFinite(from)) continue;
+    if (from > nowMs) {
+      boundaries.push(from);
+      continue;
+    }
+    const { validFrom: _validFrom, ...row } = r;
+    live.push(row as MerchantBannerRow);
+  }
+  return { value: await buildMerchantBanners(live, nearby), nextChangeAt: nextBoundary(nowMs, boundaries) };
+}
+
+async function buildMerchantBanners(rows: MerchantBannerRow[], nearby: NearbyStoreRef[]): Promise<HomeBannerOffer[]> {
+  const meta = new Map(nearby.map((s) => [s.internalId, s]));
+  const ribbonRows = rows.filter(isStoreRibbonMerchantRow);
   const pickedRows = pickBestMerchantOfferPerStore(ribbonRows);
   let itemImages = new Map<number, { url: string | null; urls: string[]; names: string[]; name: string | null }>();
   try {
@@ -1120,69 +1181,58 @@ async function fetchPlatformBannerOffers(
       continue;
     }
 
-    const scope = String(o.targetScope ?? "GLOBAL").toUpperCase();
     // Every customer-facing platform banner requires an effective geo binding.
     // MERCHANT / GEO_MERCHANT also need a nearby mapped store (below).
     if (!geoBoundHas(geoBoundIds, o.id)) continue;
 
-    const platformCoupon = String(o.couponCode ?? "").trim() || null;
+    const banner = platformBannerForRow(o, oSt, nearbyInternal, storeByInternal);
+    if (banner) banners.push(banner);
+  }
 
-    if (scope === "GLOBAL" || scope === "GEO") {
-      const kind = String(o.offerKind ?? "DISCOUNT").toUpperCase();
-      const value = n(o.valueNumeric);
-      const maxDisc = n(o.maxDiscountAmount);
-      const minOrder = n(o.minOrderAmount);
-      banners.push({
-        id: scope === "GEO" ? `platform-geo-${o.id}` : `platform-global-${o.id}`,
-        store_id: "",
-        store_name: null,
-        title: buildPlatformBannerTitle(o.name, kind, o.discountType, value, maxDisc),
-        sub: buildPlatformBannerSub(minOrder, maxDisc, o.customerSegment, o.discountType, value, oSt),
-        kind: "platform",
-        source_offer_id: o.id,
-        offer_type: kind,
-        coupon_code: platformCoupon,
-        min_order_amount: minOrder,
-        max_discount_amount: maxDisc,
-        discount_percentage: o.discountType === "PERCENTAGE" ? value : null,
-        discount_value: o.discountType !== "PERCENTAGE" ? value : null,
-        valid_till: o.endsAt ? new Date(o.endsAt).toISOString() : null,
-        is_geo_bound: true,
-      });
-      continue;
-    }
+  return banners;
+}
 
-    if (scope !== "MERCHANT" && scope !== "GEO_MERCHANT") continue;
+/** The platform offer fields a home banner is built from (a database row or a shared candidate). */
+type PlatformBannerSource = {
+  id: number;
+  name: string | null;
+  couponCode: string | null;
+  offerKind: string | null;
+  discountType: string | null;
+  valueNumeric: unknown;
+  maxDiscountAmount: unknown;
+  minOrderAmount: unknown;
+  targetScope: string | null;
+  customerSegment: string | null;
+  merchantIds: unknown;
+  endsAt: Date | string | null;
+};
 
-    const rawIds = Array.isArray(o.merchantIds) ? o.merchantIds : [];
-    const merchantInternalIds = rawIds
-      .map((x) => (typeof x === "number" ? x : parseInt(String(x), 10)))
-      .filter((id) => Number.isFinite(id) && id > 0);
+/**
+ * Banner for a platform offer that already passed the service, audience, time,
+ * first-order and geo-binding checks: GLOBAL/GEO always; MERCHANT/GEO_MERCHANT only
+ * with a nearby mapped store; any other scope none.
+ */
+function platformBannerForRow(
+  o: PlatformBannerSource,
+  oSt: string,
+  nearbyInternal: ReadonlySet<number>,
+  storeByInternal: ReadonlyMap<number, NearbyStoreRef>
+): HomeBannerOffer | null {
+  const scope = String(o.targetScope ?? "GLOBAL").toUpperCase();
+  const platformCoupon = String(o.couponCode ?? "").trim() || null;
 
-    let store: NearbyStoreRef | null = null;
-    if (scope === "MERCHANT" || scope === "GEO_MERCHANT") {
-      const matchId = merchantInternalIds.find((id) => nearbyInternal.has(id));
-      if (matchId == null) continue;
-      store = storeByInternal.get(matchId) ?? null;
-      if (!store) continue;
-    }
-
+  if (scope === "GLOBAL" || scope === "GEO") {
     const kind = String(o.offerKind ?? "DISCOUNT").toUpperCase();
     const value = n(o.valueNumeric);
     const maxDisc = n(o.maxDiscountAmount);
     const minOrder = n(o.minOrderAmount);
-    const bannerSub =
-      buildPlatformBannerSub(minOrder, maxDisc, o.customerSegment, o.discountType, value, oSt) ||
-      (store && minOrder != null && minOrder > 0
-        ? `on orders above ₹${Math.round(minOrder)} · ${store.name}`
-        : store?.name ?? "Tap to explore deals");
-
-    banners.push({
-      id: store ? `platform-${o.id}-${store.storeId}` : `platform-geo-${o.id}`,
-      store_id: store?.storeId ?? "",
-      store_name: store?.name ?? null,
+    return {
+      id: scope === "GEO" ? `platform-geo-${o.id}` : `platform-global-${o.id}`,
+      store_id: "",
+      store_name: null,
       title: buildPlatformBannerTitle(o.name, kind, o.discountType, value, maxDisc),
-      sub: bannerSub,
+      sub: buildPlatformBannerSub(minOrder, maxDisc, o.customerSegment, o.discountType, value, oSt),
       kind: "platform",
       source_offer_id: o.id,
       offer_type: kind,
@@ -1193,10 +1243,51 @@ async function fetchPlatformBannerOffers(
       discount_value: o.discountType !== "PERCENTAGE" ? value : null,
       valid_till: o.endsAt ? new Date(o.endsAt).toISOString() : null,
       is_geo_bound: true,
-    });
+    };
   }
 
-  return banners;
+  if (scope !== "MERCHANT" && scope !== "GEO_MERCHANT") return null;
+
+  const rawIds = Array.isArray(o.merchantIds) ? o.merchantIds : [];
+  const merchantInternalIds = rawIds
+    .map((x) => (typeof x === "number" ? x : parseInt(String(x), 10)))
+    .filter((id) => Number.isFinite(id) && id > 0);
+
+  let store: NearbyStoreRef | null = null;
+  if (scope === "MERCHANT" || scope === "GEO_MERCHANT") {
+    const matchId = merchantInternalIds.find((id) => nearbyInternal.has(id));
+    if (matchId == null) return null;
+    store = storeByInternal.get(matchId) ?? null;
+    if (!store) return null;
+  }
+
+  const kind = String(o.offerKind ?? "DISCOUNT").toUpperCase();
+  const value = n(o.valueNumeric);
+  const maxDisc = n(o.maxDiscountAmount);
+  const minOrder = n(o.minOrderAmount);
+  const bannerSub =
+    buildPlatformBannerSub(minOrder, maxDisc, o.customerSegment, o.discountType, value, oSt) ||
+    (store && minOrder != null && minOrder > 0
+      ? `on orders above ₹${Math.round(minOrder)} · ${store.name}`
+      : store?.name ?? "Tap to explore deals");
+
+  return {
+    id: store ? `platform-${o.id}-${store.storeId}` : `platform-geo-${o.id}`,
+    store_id: store?.storeId ?? "",
+    store_name: store?.name ?? null,
+    title: buildPlatformBannerTitle(o.name, kind, o.discountType, value, maxDisc),
+    sub: bannerSub,
+    kind: "platform",
+    source_offer_id: o.id,
+    offer_type: kind,
+    coupon_code: platformCoupon,
+    min_order_amount: minOrder,
+    max_discount_amount: maxDisc,
+    discount_percentage: o.discountType === "PERCENTAGE" ? value : null,
+    discount_value: o.discountType !== "PERCENTAGE" ? value : null,
+    valid_till: o.endsAt ? new Date(o.endsAt).toISOString() : null,
+    is_geo_bound: true,
+  };
 }
 
 async function fetchCouponBannerOffers(
@@ -1207,42 +1298,52 @@ async function fetchCouponBannerOffers(
   if (geoBoundCouponIds == null || geoBoundCouponIds.size === 0) return [];
   const db = getDb();
   const coupons = await listActiveCustomerCoupons(db, serviceType, { geoBoundCouponIds });
-  return coupons.map((coupon, idx) => {
-    const value = coupon.valueNumeric;
-    const isPct = String(coupon.discountType).toUpperCase() === "PERCENTAGE";
-    const title =
-      isPct && value != null && value > 0
-        ? `Flat ${Math.round(value)}% OFF`
-        : value != null && value > 0
-          ? `Flat ₹${Math.round(value)} OFF`
-          : String(coupon.code);
-    const maxCap = coupon.maxDiscountCap;
-    const amountLine =
-      isPct && value != null && value > 0
-        ? maxCap != null && maxCap > 0
-          ? `${Math.round(value)}% off · save up to ₹${Math.round(maxCap)}`
-          : `${Math.round(value)}% off`
-        : value != null && value > 0
-          ? `₹${Math.round(value)} off`
-          : null;
-    return {
-      id: `coupon-${String(coupon.code).toLowerCase()}`,
-      store_id: "",
-      store_name: null,
-      title,
-      sub: amountLine ? `${amountLine} · Use code ${coupon.code}` : `Use code ${coupon.code}`,
-      kind: "platform",
-      source_offer_id: -(idx + 1),
-      offer_type: "COUPON",
-      coupon_code: coupon.code,
-      min_order_amount: null,
-      max_discount_amount: maxCap,
-      discount_percentage: isPct ? value : null,
-      discount_value: !isPct ? value : null,
-      valid_till: null,
-      is_geo_bound: true,
-    };
-  });
+  return coupons.map(couponBannerFromRow);
+}
+
+/** The coupon fields a home banner shows. `idx` is its position in the listed coupons. */
+type CouponBannerSource = {
+  code: string;
+  discountType: string | null;
+  valueNumeric: number | null;
+  maxDiscountCap: number | null;
+};
+
+function couponBannerFromRow(coupon: CouponBannerSource, idx: number): HomeBannerOffer {
+  const value = coupon.valueNumeric;
+  const isPct = String(coupon.discountType).toUpperCase() === "PERCENTAGE";
+  const title =
+    isPct && value != null && value > 0
+      ? `Flat ${Math.round(value)}% OFF`
+      : value != null && value > 0
+        ? `Flat ₹${Math.round(value)} OFF`
+        : String(coupon.code);
+  const maxCap = coupon.maxDiscountCap;
+  const amountLine =
+    isPct && value != null && value > 0
+      ? maxCap != null && maxCap > 0
+        ? `${Math.round(value)}% off · save up to ₹${Math.round(maxCap)}`
+        : `${Math.round(value)}% off`
+      : value != null && value > 0
+        ? `₹${Math.round(value)} off`
+        : null;
+  return {
+    id: `coupon-${String(coupon.code).toLowerCase()}`,
+    store_id: "",
+    store_name: null,
+    title,
+    sub: amountLine ? `${amountLine} · Use code ${coupon.code}` : `Use code ${coupon.code}`,
+    kind: "platform",
+    source_offer_id: -(idx + 1),
+    offer_type: "COUPON",
+    coupon_code: coupon.code,
+    min_order_amount: null,
+    max_discount_amount: maxCap,
+    discount_percentage: isPct ? value : null,
+    discount_value: !isPct ? value : null,
+    valid_till: null,
+    is_geo_bound: true,
+  };
 }
 
 const RIDE_EXCLUDED_PLATFORM_OFFER_KINDS = new Set([
@@ -1296,7 +1397,14 @@ async function fetchRideFeaturedOffersFast(params: {
     return [];
   }
 
-  const platformRows = await db
+  const platformRows = await selectRidePlatformRows(db, serviceType);
+  const couponBanners = await fetchCouponBannerOffers(serviceType, geoBoundCouponIds);
+  const platformBanners = ridePlatformBanners(platformRows, geoBoundIds, now).banners;
+  return mergeRideBanners(platformBanners, couponBanners, params.limit);
+}
+
+function selectRidePlatformRows(db: ReturnType<typeof getDb>, serviceType: "RIDE" | "PARCEL") {
+  return db
       .select({
         id: billingPlatformOffers.id,
         name: billingPlatformOffers.name,
@@ -1324,11 +1432,23 @@ async function fetchRideFeaturedOffersFast(params: {
         )
       )
       .orderBy(asc(billingPlatformOffers.priority));
-  const couponBanners = await fetchCouponBannerOffers(serviceType, geoBoundCouponIds);
+}
 
+/**
+ * RIDE/PARCEL platform banners at `now`, plus every instant at which a row's
+ * start/end window opens or closes (for shared-entry expiry).
+ */
+function ridePlatformBanners(
+  platformRows: Awaited<ReturnType<typeof selectRidePlatformRows>>,
+  geoBoundIds: ReadonlySet<number>,
+  now: Date
+): { banners: HomeBannerOffer[]; boundaries: number[] } {
   const platformBanners: HomeBannerOffer[] = [];
+  const boundaries: number[] = [];
   for (const o of platformRows) {
     if (String(o.offerAudience ?? "CUSTOMER").toUpperCase() !== "CUSTOMER") continue;
+    if (o.startsAt) boundaries.push(o.startsAt.getTime());
+    if (o.endsAt) boundaries.push(o.endsAt.getTime() + 1);
     if (o.startsAt && now < o.startsAt) continue;
     if (o.endsAt && now > o.endsAt) continue;
 
@@ -1389,7 +1509,14 @@ async function fetchRideFeaturedOffersFast(params: {
       is_geo_bound: true,
     });
   }
+  return { banners: platformBanners, boundaries };
+}
 
+function mergeRideBanners(
+  platformBanners: HomeBannerOffer[],
+  couponBanners: HomeBannerOffer[],
+  limit: number
+): HomeBannerOffer[] {
   const seen = new Set<string>();
   const merged: HomeBannerOffer[] = [];
   const push = (b: HomeBannerOffer) => {
@@ -1412,10 +1539,10 @@ async function fetchRideFeaturedOffersFast(params: {
     push(b);
   }
 
-  return merged.slice(0, params.limit);
+  return merged.slice(0, limit);
 }
 
-async function fetchHomeFeaturedOffers(params: {
+export async function fetchHomeFeaturedOffers(params: {
   pincode: string | null;
   stateName: string | null;
   cityName: string | null;
@@ -1425,6 +1552,12 @@ async function fetchHomeFeaturedOffers(params: {
   limit: number;
   customerPk?: number | null;
 }): Promise<HomeBannerOffer[]> {
+  // Shared entries need the offer configuration version (migration 0667); without
+  // it (or with FEATURED_OFFERS_CACHE=off) everything is read for this request.
+  const version = await readFeaturedOffersVersion();
+  if (version != null) return fetchHomeFeaturedOffersShared(params, version);
+  noteFeaturedBypass();
+
   if (params.serviceType.toUpperCase() === "RIDE") {
     return fetchRideFeaturedOffersFast({
       pincode: params.pincode,
@@ -1476,6 +1609,16 @@ async function fetchHomeFeaturedOffers(params: {
   );
   const couponBanners = await fetchCouponBannerOffers(params.serviceType, geo.geoBoundCouponIds);
 
+  return mergeHomeBanners(platformBanners, couponBanners, merchantBanners, params.serviceType, params.limit);
+}
+
+function mergeHomeBanners(
+  platformBanners: HomeBannerOffer[],
+  couponBanners: HomeBannerOffer[],
+  merchantBanners: HomeBannerOffer[],
+  serviceType: string,
+  limit: number
+): HomeBannerOffer[] {
   const seen = new Set<string>();
   const merged: HomeBannerOffer[] = [];
   const push = (b: HomeBannerOffer) => {
@@ -1485,7 +1628,7 @@ async function fetchHomeFeaturedOffers(params: {
     merged.push(b);
   };
 
-  const isRide = params.serviceType.toUpperCase() === "RIDE";
+  const isRide = serviceType.toUpperCase() === "RIDE";
   const rideEligible = (b: HomeBannerOffer) => !isRide || isRideFeaturedBannerEligible(b);
 
   const globalPlatform = platformBanners.filter((b) => b.id.startsWith("platform-global-"));
@@ -1504,7 +1647,234 @@ async function fetchHomeFeaturedOffers(params: {
     for (const b of merchantBanners) push(b);
   }
 
-  return merged.slice(0, params.limit);
+  return merged.slice(0, limit);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Shared (cross-customer) path — see featured-offers.cache.ts                */
+/* ------------------------------------------------------------------------- */
+
+/** A checkout coupon as the carousel shows it; `limited` = has a usage limit (re-checked per request). */
+type SharedCoupon = CouponBannerSource & { id: number; limited: boolean };
+
+/** A platform offer that passed every check except first-order eligibility and the nearby-store match. */
+type PlatformCandidate = Omit<PlatformBannerSource, "endsAt"> & {
+  endsAt: string | null;
+  oSt: string;
+  isFd: boolean;
+};
+
+type FoodPlatformShared = { candidates: PlatformCandidate[]; coupons: SharedCoupon[] };
+type RideShared = { platform: HomeBannerOffer[]; coupons: SharedCoupon[] };
+
+/** Geo-bound coupons as listed now, and when that list can next change by time alone. */
+async function loadSharedCoupons(
+  serviceType: string,
+  geoBoundCouponIds: ReadonlySet<number>
+): Promise<{ coupons: SharedCoupon[]; boundaries: number[] }> {
+  if (geoBoundCouponIds.size === 0) return { coupons: [], boundaries: [] };
+  const rows = await listActiveCustomerCoupons(getDb(), serviceType, { geoBoundCouponIds });
+  const boundaries: number[] = [];
+  for (const r of rows) {
+    const until = r.validUntil ? new Date(r.validUntil).getTime() : NaN;
+    if (Number.isFinite(until)) boundaries.push(until + 1);
+  }
+  // A coupon that starts later is not listed yet: the entry ends when the next one starts.
+  const [next] = await getSql()<{ ms: string | null }[]>`
+    SELECT (EXTRACT(EPOCH FROM MIN(valid_from)) * 1000)::bigint::text AS ms
+    FROM billing_discounts
+    WHERE is_active = true AND is_hidden = false AND valid_from > now()
+  `;
+  if (next?.ms) boundaries.push(Number(next.ms));
+  return {
+    coupons: rows.map((r) => ({
+      id: Number(r.id),
+      code: r.code,
+      discountType: r.discountType,
+      valueNumeric: r.valueNumeric,
+      maxDiscountCap: r.maxDiscountCap,
+      limited: r.usageLimit != null,
+    })),
+    boundaries,
+  };
+}
+
+/**
+ * Coupons with a usage limit may reach it on any order (not versioned): drop those
+ * that have, exactly as the listing query would now. One statement, only when the
+ * list holds a limited coupon.
+ */
+async function couponsStillUnderLimit(coupons: SharedCoupon[]): Promise<SharedCoupon[]> {
+  const limited = coupons.filter((c) => c.limited).map((c) => c.id);
+  if (limited.length === 0) return coupons;
+  const rows = await getSql()<{ id: string }[]>`
+    SELECT id::text AS id
+    FROM billing_discounts
+    WHERE id = ANY(${limited}::bigint[])
+      AND (usage_limit IS NULL OR used_count < usage_limit)
+  `;
+  const open = new Set(rows.map((r) => Number(r.id)));
+  return coupons.filter((c) => !c.limited || open.has(c.id));
+}
+
+async function loadFoodPlatformShared(
+  serviceType: string,
+  refs: Awaited<ReturnType<typeof resolveGeoRefs>>["refs"]
+): Promise<TimedValue<FoodPlatformShared>> {
+  const st = serviceType.toUpperCase();
+  const now = new Date();
+  const nowMs = now.getTime();
+  const [geoBoundIds, geoBoundCouponIds] = await Promise.all([
+    resolvePlatformOfferGeoBindingEffectiveIds(refs),
+    resolveCheckoutCouponGeoBindingEffectiveIds(refs),
+  ]);
+  const rows = await getDb()
+    .select({
+      id: billingPlatformOffers.id,
+      name: billingPlatformOffers.name,
+      couponCode: billingPlatformOffers.couponCode,
+      serviceType: billingPlatformOffers.serviceType,
+      offerKind: billingPlatformOffers.offerKind,
+      discountType: billingPlatformOffers.discountType,
+      valueNumeric: billingPlatformOffers.valueNumeric,
+      maxDiscountAmount: billingPlatformOffers.maxDiscountAmount,
+      minOrderAmount: billingPlatformOffers.minOrderAmount,
+      targetScope: billingPlatformOffers.targetScope,
+      offerAudience: billingPlatformOffers.offerAudience,
+      customerSegment: billingPlatformOffers.customerSegment,
+      merchantIds: billingPlatformOffers.merchantIds,
+      startsAt: billingPlatformOffers.startsAt,
+      endsAt: billingPlatformOffers.endsAt,
+      priority: billingPlatformOffers.priority,
+      conditions: billingPlatformOffers.conditions,
+    })
+    .from(billingPlatformOffers)
+    .where(and(eq(billingPlatformOffers.isActive, true), eq(billingPlatformOffers.isHidden, false)))
+    .orderBy(asc(billingPlatformOffers.priority));
+
+  const boundaries: number[] = [];
+  const candidates: PlatformCandidate[] = [];
+  for (const o of rows) {
+    const oSt = String(o.serviceType ?? "FOOD").toUpperCase();
+    if (oSt !== st && oSt !== "ALL") continue;
+    if (String(o.offerAudience ?? "CUSTOMER").toUpperCase() !== "CUSTOMER") continue;
+    if (o.startsAt) boundaries.push(o.startsAt.getTime());
+    if (o.endsAt) boundaries.push(o.endsAt.getTime() + 1);
+    if (o.startsAt && now < o.startsAt) continue;
+    if (o.endsAt && now > o.endsAt) continue;
+    if (!geoBoundHas(geoBoundIds, o.id)) continue;
+    const scope = String(o.targetScope ?? "GLOBAL").toUpperCase();
+    if (scope !== "GLOBAL" && scope !== "GEO" && scope !== "MERCHANT" && scope !== "GEO_MERCHANT") continue;
+    candidates.push({
+      id: o.id,
+      name: o.name,
+      couponCode: o.couponCode,
+      offerKind: o.offerKind,
+      discountType: o.discountType,
+      valueNumeric: o.valueNumeric,
+      maxDiscountAmount: o.maxDiscountAmount,
+      minOrderAmount: o.minOrderAmount,
+      targetScope: o.targetScope,
+      customerSegment: o.customerSegment,
+      merchantIds: o.merchantIds,
+      endsAt: o.endsAt ? o.endsAt.toISOString() : null,
+      oSt,
+      isFd: isFirstOrderFreeDeliveryCampaign({
+        offerKind: o.offerKind,
+        customerSegment: o.customerSegment,
+        conditions: o.conditions,
+      }),
+    });
+  }
+  const c = await loadSharedCoupons(serviceType, geoBoundCouponIds);
+  return {
+    value: { candidates, coupons: c.coupons },
+    nextChangeAt: nextBoundary(nowMs, [...boundaries, ...c.boundaries]),
+  };
+}
+
+async function loadRideShared(
+  serviceType: "RIDE" | "PARCEL",
+  refs: Awaited<ReturnType<typeof resolveGeoRefs>>["refs"]
+): Promise<TimedValue<RideShared>> {
+  const now = new Date();
+  const [geoBoundIds, geoBoundCouponIds] = await Promise.all([
+    resolvePlatformOfferGeoBindingEffectiveIds(refs),
+    resolveCheckoutCouponGeoBindingEffectiveIds(refs),
+  ]);
+  if (geoBoundIds.size === 0 && geoBoundCouponIds.size === 0) {
+    return { value: { platform: [], coupons: [] }, nextChangeAt: null };
+  }
+  const platformRows = await selectRidePlatformRows(getDb(), serviceType);
+  const c = await loadSharedCoupons(serviceType, geoBoundCouponIds);
+  const p = ridePlatformBanners(platformRows, geoBoundIds, now);
+  return {
+    value: { platform: p.banners, coupons: c.coupons },
+    nextChangeAt: nextBoundary(now.getTime(), [...p.boundaries, ...c.boundaries]),
+  };
+}
+
+/**
+ * fetchHomeFeaturedOffers from shared entries: the location's platform offers and
+ * coupons and the nearby stores' merchant banners are reused across customers;
+ * the nearby list, first-order eligibility and coupon usage limits are read for
+ * this request. Same banners, same order as the direct path.
+ */
+async function fetchHomeFeaturedOffersShared(
+  params: Parameters<typeof fetchHomeFeaturedOffers>[0],
+  version: string
+): Promise<HomeBannerOffer[]> {
+  const st = params.serviceType.toUpperCase();
+  const geoInput = {
+    livePincode: params.pincode,
+    liveState: params.stateName,
+    liveCity: params.cityName,
+    latitude: params.latitude,
+    longitude: params.longitude,
+  };
+
+  if (st === "RIDE" || st === "PARCEL") {
+    const geo = await resolveGeoRefs(geoInput);
+    const part = await getSharedFeaturedPart(`r:${st}:${keyHash(geo.refs ?? null)}:${version}`, () =>
+      loadRideShared(st, geo.refs)
+    );
+    const coupons = await couponsStillUnderLimit(part.value.coupons);
+    return mergeRideBanners(part.value.platform, coupons.map(couponBannerFromRow), params.limit);
+  }
+
+  const [nearby, geo] = await Promise.all([
+    resolveNearbyStores(params.latitude, params.longitude, 30),
+    resolveGeoRefs(geoInput),
+  ]);
+  const plat = await getSharedFeaturedPart(`p:${st}:${keyHash(geo.refs ?? null)}:${version}`, () =>
+    loadFoodPlatformShared(params.serviceType, geo.refs)
+  );
+  // Merchant banners depend only on which stores are nearby (and their names), not on their order.
+  const nearbyKey = keyHash(
+    [...nearby].sort((a, b) => a.internalId - b.internalId).map((s) => [s.internalId, s.storeId, s.name])
+  );
+  const merch = await getSharedFeaturedPart(`m:${nearbyKey}:${version}`, () => fetchMerchantBannerOffersTimed(nearby));
+
+  // Per customer: first-order free delivery eligibility, only when such a banner is on offer.
+  const fdEligible = plat.value.candidates.some((c) => c.isFd)
+    ? await customerEligibleForFirstOrderFreeDelivery(params.customerPk ?? null)
+    : false;
+  const nearbyInternal = new Set(nearby.map((s) => s.internalId));
+  const storeByInternal = new Map(nearby.map((s) => [s.internalId, s]));
+  const platformBanners: HomeBannerOffer[] = [];
+  for (const c of plat.value.candidates) {
+    if (c.isFd && !fdEligible) continue;
+    const banner = platformBannerForRow(c, c.oSt, nearbyInternal, storeByInternal);
+    if (banner) platformBanners.push(banner);
+  }
+  const coupons = await couponsStillUnderLimit(plat.value.coupons);
+  return mergeHomeBanners(
+    platformBanners,
+    coupons.map(couponBannerFromRow),
+    merch.value,
+    params.serviceType,
+    params.limit
+  );
 }
 
 export async function offersRoutes(app: FastifyInstance) {
@@ -1617,6 +1987,36 @@ export async function offersRoutes(app: FastifyInstance) {
     }
   );
 
+  const featuredOfferItem = z.object({
+    id:              z.string(),
+    store_id:        z.string(),
+    store_name:      z.string().nullable(),
+    title:           z.string(),
+    sub:             z.string(),
+    kind:            z.enum(["merchant", "platform"]),
+    source_offer_id: z.number(),
+    offer_type:            z.string().nullable().optional(),
+    coupon_code:           z.string().nullable().optional(),
+    min_order_amount:      z.number().nullable().optional(),
+    max_discount_amount:   z.number().nullable().optional(),
+    discount_percentage:   z.number().nullable().optional(),
+    discount_value:        z.number().nullable().optional(),
+    offer_image_url:       z.string().nullable().optional(),
+    item_image_url:        z.string().nullable().optional(),
+    item_image_urls:       z.array(z.string()).nullable().optional(),
+    item_names:            z.array(z.string()).nullable().optional(),
+    menu_item_ids:         z.array(z.string()).nullable().optional(),
+    conditions_mode:       z.enum(["boost", "precision"]).nullable().optional(),
+    valid_till:            z.string().nullable().optional(),
+    vehicle_types:         z.array(z.string()).nullable().optional(),
+    peak_slots:            z.array(z.string()).nullable().optional(),
+    promo_type:            z.string().nullable().optional(),
+    first_n_completed:     z.number().nullable().optional(),
+    max_km:                z.number().nullable().optional(),
+    auto_apply:            z.boolean().optional(),
+    is_geo_bound:          z.boolean().optional(),
+  });
+
   // GET /v1/offers/featured — home banners: active merchant + geo/platform store offers near customer
   app.get(
     "/featured",
@@ -1635,35 +2035,7 @@ export async function offersRoutes(app: FastifyInstance) {
         }),
         response: {
           200: z.object({
-            offers: z.array(z.object({
-              id:              z.string(),
-              store_id:        z.string(),
-              store_name:      z.string().nullable(),
-              title:           z.string(),
-              sub:             z.string(),
-              kind:            z.enum(["merchant", "platform"]),
-              source_offer_id: z.number(),
-              offer_type:            z.string().nullable().optional(),
-              coupon_code:           z.string().nullable().optional(),
-              min_order_amount:      z.number().nullable().optional(),
-              max_discount_amount:   z.number().nullable().optional(),
-              discount_percentage:   z.number().nullable().optional(),
-              discount_value:        z.number().nullable().optional(),
-              offer_image_url:       z.string().nullable().optional(),
-              item_image_url:        z.string().nullable().optional(),
-              item_image_urls:       z.array(z.string()).nullable().optional(),
-              item_names:            z.array(z.string()).nullable().optional(),
-              menu_item_ids:         z.array(z.string()).nullable().optional(),
-              conditions_mode:       z.enum(["boost", "precision"]).nullable().optional(),
-              valid_till:            z.string().nullable().optional(),
-              vehicle_types:         z.array(z.string()).nullable().optional(),
-              peak_slots:            z.array(z.string()).nullable().optional(),
-              promo_type:            z.string().nullable().optional(),
-              first_n_completed:     z.number().nullable().optional(),
-              max_km:                z.number().nullable().optional(),
-              auto_apply:            z.boolean().optional(),
-              is_geo_bound:          z.boolean().optional(),
-            })),
+            offers: z.array(featuredOfferItem),
           }),
         },
       },
