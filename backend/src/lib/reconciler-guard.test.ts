@@ -1,5 +1,14 @@
-import { test, type TestContext } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+
+// The code under test unrefs its timers (they must never hold a server process
+// open). A test process has nothing else keeping its event loop alive, so on
+// some Node versions (CI: 22.24) the loop drains while a test still awaits such
+// a timer and node:test cancels it ("Promise resolution is still pending but the
+// event loop has already resolved"). Hold the loop open for this file's tests,
+// as a server's listening socket does.
+const keepAlive = setInterval(() => undefined, 60_000);
+after(() => clearInterval(keepAlive));
 
 function mockDb(t: TestContext) {
   const inserts: unknown[][] = [];
