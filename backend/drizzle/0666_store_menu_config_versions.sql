@@ -11,10 +11,13 @@
 -- response reads was inserted, updated or deleted:
 --   merchant_menu_items, merchant_menu_item_images,
 --   merchant_menu_item_variants, merchant_menu_item_customizations,
---   merchant_menu_item_addons.
--- The backend keys its shared item-options snapshot by this time; a write moves
--- it, and the next read loads a new snapshot. Customer prices (commission,
--- offers, flash sales) are NOT in the snapshot and are applied per request.
+--   merchant_menu_item_addons,
+-- and the store's menu categories (merchant_menu_categories), which the
+-- grocery home category chips read together with items and photos.
+-- The backend keys its shared item-options snapshot and its grocery category
+-- chips by this time; a write moves it, and the next read loads anew. Customer
+-- prices (commission, offers, flash sales) are NOT in either and are applied
+-- per request.
 --
 -- Safety:
 --   • New small table, no backfill, no rewrite of existing tables.
@@ -85,7 +88,7 @@ AS $$
 DECLARE
   v_ids bigint[] := ARRAY[]::bigint[];
 BEGIN
-  IF TG_TABLE_NAME = 'merchant_menu_items' THEN
+  IF TG_TABLE_NAME IN ('merchant_menu_items', 'merchant_menu_categories') THEN
     IF TG_OP IN ('INSERT', 'UPDATE') THEN
       v_ids := v_ids || ARRAY(SELECT DISTINCT n.store_id FROM new_rows n);
     END IF;
@@ -149,6 +152,7 @@ DECLARE
 BEGIN
   FOREACH t IN ARRAY ARRAY[
     'merchant_menu_items',
+    'merchant_menu_categories',
     'merchant_menu_item_images',
     'merchant_menu_item_variants',
     'merchant_menu_item_customizations',

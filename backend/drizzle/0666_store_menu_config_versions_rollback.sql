@@ -12,6 +12,7 @@ DECLARE
 BEGIN
   FOREACH t IN ARRAY ARRAY[
     'merchant_menu_items',
+    'merchant_menu_categories',
     'merchant_menu_item_images',
     'merchant_menu_item_variants',
     'merchant_menu_item_customizations',
