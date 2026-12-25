@@ -34,3 +34,11 @@
 0125_merchant_store_rush_windows.sql
 0127_merchant_store_scheduled_closures.sql
 0223_store_schedule_rush_marked_from.sql
+# menu item options (customizations, addons, variants; blocks in fixture-schema.sql):
+# item full-config, bill quote, checkout. 0120's price CHECKs are left out: 0120 also
+# needs merchant_menu_combos, which the baseline lacks.
+0115_merchant_menu_aux_tables_ensure_all.sql
+0119_merchant_menu_variants_item_id_nullable.sql
+0237_menu_addon_image_size.sql
+0238_variant_size_value_text.sql
+0603_menu_size_preset.sql

@@ -1,1 +1,13 @@
-{}
+{
+  "wallet / wallet balance": "GAP-E2E-WALLET: customer_wallet is not in the frozen pg-ci baseline. The customer wallet tables, enums and balance triggers are money schema spread over backend/drizzle 0013/0015/0028/0029/0346/0347/0484 and dashboard/drizzle 0345/0346 (independent sequences; 0346 also needs order_refunds and the customer_wallet_balance_lot_type enum). Rebuilding them from fragments is what pg-ci/README.md rejects; owner action: add a production-checked definition through baseline-migrations.txt",
+  "wallet / top-up intent": "GAP-E2E-WALLET: customer_wallet_topup_intents (0347) and its wallet tables are not in the baseline (see wallet balance)",
+  "wallet / top-up paid and confirmed": "GAP-E2E-WALLET: blocked by the top-up intent (customer wallet tables not in the baseline)",
+  "wallet / balance shows the credit": "GAP-E2E-WALLET: blocked by the top-up (customer wallet tables not in the baseline)",
+  "wallet / transactions list the top-up": "GAP-E2E-WALLET: blocked by the top-up; customer_wallet_transactions is not in the baseline (the endpoint answers 200 with an empty list when the table is missing)",
+  "ride / availability": "GAP-E2E-RIDE: customer_ride_service_catalog (0265) is not in the baseline, and its later state needs ride_catalog_vehicle_type_assignments (0503, which needs rider_onboarding_vehicle_types from 0251), billing_pricing_rules (dashboard/drizzle 0160) and app_static_assets (0373; updated by 0573-0575)",
+  "ride / quote (batch)": "GAP-E2E-RIDE: blocked by availability; ride pricing also needs ride_customer_pricing (0332), ride_vehicle_limits and state_surge_* (0334/0337), service_payout_rules (0413) and the geo hierarchy that geo_pricing_chain_steps() reads (states, regions, districts, divisions, pincodes, post_offices; function in 0193 / dashboard 0174), none in the baseline",
+  "ride / book a ride (cash)": "GAP-E2E-RIDE: blocked by the ride quote (ride catalog and pricing tables not in the baseline)",
+  "ride / ride status": "GAP-E2E-RIDE: blocked by the booking (ride catalog and pricing tables not in the baseline)",
+  "parcel / quote (batch)": "GAP-E2E-PARCEL: the route is computed (mock Mapbox), but no vehicle is priced: parcel_customer_pricing (0502), service_payout_rules (0413) and the geo hierarchy behind geo_pricing_chain_steps() (0193; states, regions, districts, pincodes, post_offices) are not in the baseline, so every quote is ineligible",
+  "parcel / book a parcel (cash)": "GAP-E2E-PARCEL: blocked by the parcel quote (parcel pricing tables not in the baseline)"
+}

@@ -167,7 +167,7 @@ const endpoints = [
   { name: "featured offers", method: "GET", path: `/v1/offers/featured?${q}` },
   {
     name: "bill quote", method: "POST", path: "/v1/billing/calculate", auth: true,
-    body: { merchantId: ids.store, items: [{ menuItemId: ids.item, itemName: "E2E item 1-1-1", quantity: 2, basePrice: ids.price, addons: [] }], dropLat: DROP.lat, dropLon: DROP.lng, serviceType: "FOOD", deliveryType: "delivery" },
+    body: { merchantId: ids.store, items: [{ menuItemId: String(ids.item), itemName: "E2E item 1-1-1", quantity: 2, basePrice: ids.price, addons: [] }], dropLat: DROP.lat, dropLon: DROP.lng, serviceType: "FOOD", deliveryType: "delivery" },
   },
   { name: "order detail", method: "GET", path: orderId ? `/v1/orders/${encodeURIComponent(orderId)}` : "", auth: true },
 ];
