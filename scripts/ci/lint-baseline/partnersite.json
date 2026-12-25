@@ -1,0 +1,85 @@
+{
+  "target": "partnersite",
+  "source": "regression-matrix run 51837475235 (commit dacc3a45): ESLint JSON of the site lint script. Lower a count when a change removes errors; never raise it.",
+  "files": 823,
+  "errors": 1066,
+  "warnings": 442,
+  "rules": {
+    "(no rule id: parse or config error)": {
+      "errors": 0,
+      "warnings": 3
+    },
+    "@next/next/no-img-element": {
+      "errors": 0,
+      "warnings": 42
+    },
+    "@typescript-eslint/no-explicit-any": {
+      "errors": 728,
+      "warnings": 0
+    },
+    "@typescript-eslint/no-require-imports": {
+      "errors": 10,
+      "warnings": 0
+    },
+    "@typescript-eslint/no-unused-expressions": {
+      "errors": 0,
+      "warnings": 1
+    },
+    "@typescript-eslint/no-unused-vars": {
+      "errors": 0,
+      "warnings": 326
+    },
+    "@typescript-eslint/prefer-as-const": {
+      "errors": 1,
+      "warnings": 0
+    },
+    "import/no-anonymous-default-export": {
+      "errors": 0,
+      "warnings": 2
+    },
+    "jsx-a11y/alt-text": {
+      "errors": 0,
+      "warnings": 2
+    },
+    "jsx-a11y/role-supports-aria-props": {
+      "errors": 0,
+      "warnings": 2
+    },
+    "prefer-const": {
+      "errors": 28,
+      "warnings": 0
+    },
+    "react-hooks/exhaustive-deps": {
+      "errors": 0,
+      "warnings": 64
+    },
+    "react-hooks/immutability": {
+      "errors": 7,
+      "warnings": 0
+    },
+    "react-hooks/preserve-manual-memoization": {
+      "errors": 19,
+      "warnings": 0
+    },
+    "react-hooks/purity": {
+      "errors": 14,
+      "warnings": 0
+    },
+    "react-hooks/refs": {
+      "errors": 49,
+      "warnings": 0
+    },
+    "react-hooks/set-state-in-effect": {
+      "errors": 192,
+      "warnings": 0
+    },
+    "react-hooks/static-components": {
+      "errors": 8,
+      "warnings": 0
+    },
+    "react/no-unescaped-entities": {
+      "errors": 10,
+      "warnings": 0
+    }
+  }
+}

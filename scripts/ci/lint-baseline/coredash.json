@@ -1,0 +1,29 @@
+{
+  "target": "coredash",
+  "source": "regression-matrix run 51837475235 (commit dacc3a45): ESLint JSON of the site lint script. Lower a count when a change removes errors; never raise it.",
+  "files": 102,
+  "errors": 24,
+  "warnings": 15,
+  "rules": {
+    "@typescript-eslint/no-unused-vars": {
+      "errors": 0,
+      "warnings": 7
+    },
+    "react-hooks/exhaustive-deps": {
+      "errors": 0,
+      "warnings": 8
+    },
+    "react-hooks/purity": {
+      "errors": 1,
+      "warnings": 0
+    },
+    "react-hooks/refs": {
+      "errors": 1,
+      "warnings": 0
+    },
+    "react-hooks/set-state-in-effect": {
+      "errors": 22,
+      "warnings": 0
+    }
+  }
+}
