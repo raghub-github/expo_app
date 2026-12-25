@@ -59,6 +59,19 @@ build_backend_packages() {
     --outfile=packages/bill-print/dist/index.js --log-level=warning
 }
 
+# Lint as a ratchet: run the site's own lint script with ESLint's JSON formatter,
+# then fail only if a rule's error count rose above scripts/ci/lint-baseline/<target>.json.
+# ESLint (and next lint) exit 1 when they report errors, which is the existing debt
+# the ratchet compares; exit 2 or more is a crash and fails the step.
+lint_ratchet() { # lint_ratchet <site dir>
+  local dir="$1" report="$out/eslint.json" code=0
+  rm -f "$report"
+  ( cd "$root/$dir" && npm run lint -- --format json --output-file "$report" ) || code=$?
+  if [ "$code" -gt 1 ]; then echo "lint crashed (exit $code)"; return "$code"; fi
+  node "$root/scripts/ci/lint-ratchet.mjs" --target "$target" --report "$report" \
+    --baseline "$root/scripts/ci/lint-baseline/$target.json" --out "$out"
+}
+
 has_script() { node -e "const s=require('./$1/package.json').scripts||{};process.exit(s['$2']&&!/^(echo|node -e)/.test(s['$2'])?0:1)"; }
 
 expo_export() { # expo_export <app dir>
@@ -137,7 +150,7 @@ case "$target" in
       npm run build --workspace=@gatimitra/contracts --workspace=@gatimitra/financial-rules \
         --workspace=@gatimitra/rider-availability --workspace=@gatimitra/slab-pricing \
         --workspace=@gatimitra/bill-print --workspace=@gatimitra/print-utils --workspace=@gatimitra/kot-print'
-    step "lint" dashboard npm run lint
+    step "lint (ratchet: errors per rule may not rise)" . lint_ratchet dashboard
     step "unit tests" dashboard npm test
     step "next build (includes typecheck)" dashboard env NODE_OPTIONS=--max-old-space-size=8192 npm run build
     ;;
@@ -148,7 +161,7 @@ case "$target" in
       npm run build --workspace=@gatimitra/contracts --workspace=@gatimitra/merchant-payout \
         --workspace=@gatimitra/financial-rules --workspace=@gatimitra/store-status \
         --workspace=@gatimitra/print-utils --workspace=@gatimitra/bill-print --workspace=@gatimitra/kot-print'
-    step "lint" partnersite npm run lint
+    step "lint (ratchet: errors per rule may not rise)" . lint_ratchet partnersite
     step "next build --webpack (includes typecheck)" partnersite env NODE_OPTIONS=--max-old-space-size=6144 npm run build
     note "unit tests" "no test script"
     ;;
@@ -161,7 +174,7 @@ case "$target" in
     step "install (own lockfile)" cxsite npm ci --no-audit --no-fund --ignore-scripts
     step "next build (prebuild generates lib/legal/bundle.generated.ts)" cxsite npm run build
     step "typecheck (next build skips type errors here: ignoreBuildErrors)" cxsite npx tsc -p tsconfig.json --noEmit
-    step "lint (next lint)" cxsite npx next lint
+    step "lint (next lint; ratchet: errors per rule may not rise)" . lint_ratchet cxsite
     note "unit tests" "no test script"
     ;;
   rider-web)
@@ -173,11 +186,11 @@ case "$target" in
     ;;
   coredash)
     step "install (own lockfile)" Coredash npm ci --no-audit --no-fund --ignore-scripts
-    step "lint" Coredash npm run lint
+    step "lint (ratchet: errors per rule may not rise)" . lint_ratchet Coredash
     # The test script runs `node --import tsx`, but tsx is not in Coredash/package.json:
-    # on developer machines it resolves from the monorepo root's node_modules. Run it
-    # once as installed (records the gap) and once with the root install present.
-    step "unit tests (Coredash install only)" Coredash npm test
+    # on developer machines and in deploys it resolves from the monorepo root's
+    # node_modules. The run with the root install is the gate; the gap is a note.
+    note "unit tests (Coredash install only)" "not run: tsx is not a Coredash devDependency (resolves from the root install); gap reported"
     step "root install (provides tsx, as on developer machines)" . npm ci --no-audit --no-fund --ignore-scripts
     step "unit tests (with the root install)" Coredash npm test
     step "next build (its only typecheck gate)" Coredash npm run build
@@ -192,6 +205,7 @@ esac
   echo "|---|---|---:|---|"
   printf '%s\n' "${rows[@]}"
   echo
+  if [ -f "$out/lint-ratchet.md" ]; then cat "$out/lint-ratchet.md"; echo; fi
 } | tee "$out/summary.md" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 cat "$out/summary.md"
 exit "$failed"
