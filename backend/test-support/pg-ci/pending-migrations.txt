@@ -1,0 +1,8 @@
+# Migrations not yet applied in production, in release order. CI loads the
+# frozen schema.sql baseline plus baseline-migrations.txt (production today),
+# runs the tests, applies these, checks each rollback, re-applies, then runs the
+# tests again. Once a migration is applied in production, move its line to
+# baseline-migrations.txt. schema.sql is never regenerated (README.md).
+0661_cache_versions_commission.sql
+0662_store_menu_versions.sql
+0663_rider_subscription_renewal_ref_unique.sql

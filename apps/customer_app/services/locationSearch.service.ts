@@ -16,10 +16,13 @@ import {
   primaryMatchScore,
   simplifySearchQuery,
 } from "@/lib/location-search-ranking";
+import {
+  getCachedLocationSearch,
+  locationSearchCacheOwner,
+  setCachedLocationSearch,
+} from "@/lib/locationSearchResultCache";
 
 const COUNTRY_INDIA = "IN";
-const CACHE_TTL_MS = 5 * 60_000;
-const CACHE_MAX_ENTRIES = 100;
 /** Each search provider gets this long before it counts as failed. */
 const PROVIDER_TIMEOUT_MS = 3_500;
 /** Once one provider has results, how long to hold them for the other before showing. */
@@ -52,31 +55,12 @@ const INDIA_LOCALITY_KEYWORDS = [
   "nagar", "colony", "tola", "chowk", "bazar", "bazaar", "mandir", "road", "lane",
   "ward", "block", "sector", "phase", "extension", "extn", "near", "opp", "behind",
 ];
-// ——— LRU cache for search results (by query + proximity) ———
-type CacheEntry = { results: EnrichedPlaceResult[]; ts: number };
-const searchCache = new Map<string, CacheEntry>();
-
+// ——— Result cache (by query + proximity), owner-stamped: see lib/locationSearchResultCache ———
 /** Proximity is rounded to ~1 km: a GPS wobble must not miss the cache. */
 function cacheKey(query: string, proximity?: { longitude: number; latitude: number }): string {
   const q = query.trim().toLowerCase().slice(0, 120);
   const p = proximity ? `${proximity.longitude.toFixed(2)},${proximity.latitude.toFixed(2)}` : "";
   return `${q}|${p}`;
-}
-
-function getCached(key: string): EnrichedPlaceResult[] | null {
-  const entry = searchCache.get(key);
-  if (!entry || Date.now() - entry.ts > CACHE_TTL_MS) return null;
-  return entry.results;
-}
-
-/** Only real answers are cached. An empty one may be a blip, and must be free to retry. */
-function setCache(key: string, results: EnrichedPlaceResult[]) {
-  if (results.length === 0) return;
-  if (searchCache.size >= CACHE_MAX_ENTRIES) {
-    const oldest = [...searchCache.entries()].sort((a, b) => a[1].ts - b[1].ts)[0];
-    if (oldest) searchCache.delete(oldest[0]);
-  }
-  searchCache.set(key, { results, ts: Date.now() });
 }
 
 export function locationKey(lat: number, lng: number, primary: string): string {
@@ -701,15 +685,17 @@ export async function searchLocations(
   const recentKeys = options?.recentLocationKeys ?? new Set<string>();
 
   const cacheKeyStr = cacheKey(trimmed, options?.proximity);
-  const cached = getCached(cacheKeyStr);
+  const cached = getCachedLocationSearch<EnrichedPlaceResult>(cacheKeyStr);
   if (cached) return cached;
+  // Results can include this customer's saved addresses: cache them for this customer only.
+  const cacheOwner = locationSearchCacheOwner();
 
   // Rule 1 & 2 & 5: Pincode mode – exact match only, no fuzzy, no proximity, no local/city fallback.
   if (isPincodeSearchMode(trimmed)) {
     if (!mapboxAccessToken) return [];
     const results = await searchPincode(trimmed, options?.signal, mapboxAccessToken);
     if (options?.signal?.aborted) return [];
-    setCache(cacheKeyStr, results);
+    setCachedLocationSearch(cacheKeyStr, results, cacheOwner);
     return results;
   }
 
@@ -823,7 +809,7 @@ export async function searchLocations(
   if (finalized.length === 0 && providersFailed) {
     throw new LocationSearchUnavailableError();
   }
-  setCache(cacheKeyStr, finalized);
+  setCachedLocationSearch(cacheKeyStr, finalized, cacheOwner);
   return finalized;
 }
 

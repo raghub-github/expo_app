@@ -1722,7 +1722,7 @@ export async function finalizeOrder(
   // the pool under load and hit statement_timeout, aborting paid orders.
   let storeCommission: ResolvedCommission | null = null;
   try {
-    storeCommission = await resolveStoreCommission(pending.merchantStoreId);
+    storeCommission = await resolveStoreCommission(pending.merchantStoreId, { authoritative: true });
   } catch (e) {
     console.warn(
       "[commission] pre-resolve before finalize failed — item snapshots may skip:",
@@ -2726,7 +2726,7 @@ export async function finalizePendingOrderFromWebhook(
 
       let storeCommissionWebhook: ResolvedCommission | null = null;
       try {
-        storeCommissionWebhook = await resolveStoreCommission(Number(pending.merchant_store_id));
+        storeCommissionWebhook = await resolveStoreCommission(Number(pending.merchant_store_id), { authoritative: true });
       } catch (e) {
         console.warn(
           "[commission] pre-resolve before webhook finalize failed — item snapshots may skip:",
@@ -3459,6 +3459,37 @@ export async function reconcilePendingPayments(
   // and is retried later, instead of being hammered every tick — or wrongly failed.
   const RECONCILE_RETRY_MS = 5 * 60 * 1000;
 
+  /**
+   * Every reconciler write is compare-and-set: it applies only while the row is
+   * still unfinalized and in the state this sweep read. Webhooks, client verify
+   * and QR recovery can move the row while the gateway call is in flight; their
+   * outcome must win over a decision based on the older read.
+   */
+  const unchangedSinceRead = (row: (typeof pendingOrders.$inferSelect)) =>
+    and(
+      eq(pendingOrders.pendingId, row.pendingId),
+      isNull(pendingOrders.finalizedOrderId),
+      eq(pendingOrders.paymentState, row.paymentState)
+    );
+
+  /** Records that a guarded write was skipped because the row moved on. */
+  const logSkippedStaleWrite = async (
+    row: (typeof pendingOrders.$inferSelect),
+    intendedState: string,
+    reason: string
+  ) => {
+    await logPaymentEvent(db, {
+      eventType: "RECONCILER_WRITE_SKIPPED_ROW_CHANGED",
+      source: "reconciler",
+      pendingId: row.pendingId,
+      razorpayOrderId: row.razorpayOrderId ?? null,
+      razorpayPaymentId: row.razorpayPaymentId ?? null,
+      prevState: row.paymentState,
+      newState: intendedState,
+      payload: { via: "reconciler", reason },
+    });
+  };
+
   /** Escalate a row that can't be auto-resolved to a VISIBLE, non-lossy state. */
   const escalateReconciliationRequired = async (
     row: (typeof pendingOrders.$inferSelect),
@@ -3466,7 +3497,7 @@ export async function reconcilePendingPayments(
     message: string,
     extra?: { razorpayPaymentId?: string | null }
   ) => {
-    await db
+    const updated = await db
       .update(pendingOrders)
       .set({
         paymentState: PENDING_PAYMENT_STATES.RECONCILIATION_REQUIRED,
@@ -3475,7 +3506,12 @@ export async function reconcilePendingPayments(
         ...(extra?.razorpayPaymentId ? { razorpayPaymentId: extra.razorpayPaymentId } : {}),
         updatedAt: new Date(),
       })
-      .where(eq(pendingOrders.pendingId, row.pendingId));
+      .where(unchangedSinceRead(row))
+      .returning({ pendingId: pendingOrders.pendingId });
+    if (updated.length === 0) {
+      await logSkippedStaleWrite(row, PENDING_PAYMENT_STATES.RECONCILIATION_REQUIRED, code);
+      return;
+    }
     await logPaymentEvent(db, {
       eventType: "RECONCILIATION_REQUIRED",
       source: "reconciler",
@@ -3496,10 +3532,15 @@ export async function reconcilePendingPayments(
     eventType: string,
     detail: Record<string, unknown>
   ) => {
-    await db
+    const updated = await db
       .update(pendingOrders)
       .set({ paymentConfirmBy: new Date(Date.now() + RECONCILE_RETRY_MS), updatedAt: new Date() })
-      .where(eq(pendingOrders.pendingId, row.pendingId));
+      .where(unchangedSinceRead(row))
+      .returning({ pendingId: pendingOrders.pendingId });
+    if (updated.length === 0) {
+      await logSkippedStaleWrite(row, row.paymentState, eventType);
+      return;
+    }
     await logPaymentEvent(db, {
       eventType,
       source: "reconciler",
@@ -3525,7 +3566,7 @@ export async function reconcilePendingPayments(
       // Dummy-mode orders never reach a real gateway — preserve the timeout-fail
       // behavior so local/dev sweeps don't hang forever.
       if (orderId.startsWith("dummy_")) {
-        await db
+        const updated = await db
           .update(pendingOrders)
           .set({
             paymentState: PENDING_PAYMENT_STATES.FAILED,
@@ -3533,7 +3574,12 @@ export async function reconcilePendingPayments(
             paymentFailureMessage: "Payment confirmation window expired.",
             updatedAt: now,
           })
-          .where(eq(pendingOrders.pendingId, row.pendingId));
+          .where(unchangedSinceRead(row))
+          .returning({ pendingId: pendingOrders.pendingId });
+        if (updated.length === 0) {
+          await logSkippedStaleWrite(row, PENDING_PAYMENT_STATES.FAILED, "dummy_timeout");
+          continue;
+        }
         await logPaymentEvent(db, {
           eventType: "RECONCILER_TIMEOUT_FAILED",
           source: "reconciler",
@@ -3568,7 +3614,7 @@ export async function reconcilePendingPayments(
         const failureMessage = wallet
           ? "Customer closed the placing screen before GatiCash was confirmed"
           : "Customer closed checkout before payment was confirmed";
-        await db
+        const closed = await db
           .update(pendingOrders)
           .set({
             paymentState: PENDING_PAYMENT_STATES.FAILED,
@@ -3582,7 +3628,12 @@ export async function reconcilePendingPayments(
               eq(pendingOrders.paymentState, PENDING_PAYMENT_STATES.CREATED),
               isNull(pendingOrders.finalizedOrderId)
             )
-          );
+          )
+          .returning({ pendingId: pendingOrders.pendingId });
+        if (closed.length === 0) {
+          await logSkippedStaleWrite(row, PENDING_PAYMENT_STATES.FAILED, failureCode);
+          continue;
+        }
         await logPaymentEvent(db, {
           eventType: "CHECKOUT_ABANDONED_BEFORE_GATEWAY",
           source: "reconciler",
@@ -3704,7 +3755,7 @@ export async function reconcilePendingPayments(
 
       // truth.state === "NONE": gateway is reachable and confirms NO captured or
       // live payment (and no food QR capture). Safe to FAILED — never charged.
-      await db
+      const failed = await db
         .update(pendingOrders)
         .set({
           paymentState: PENDING_PAYMENT_STATES.FAILED,
@@ -3712,7 +3763,12 @@ export async function reconcilePendingPayments(
           paymentFailureMessage: "No payment was captured at the gateway before the window expired.",
           updatedAt: now,
         })
-        .where(eq(pendingOrders.pendingId, row.pendingId));
+        .where(unchangedSinceRead(row))
+        .returning({ pendingId: pendingOrders.pendingId });
+      if (failed.length === 0) {
+        await logSkippedStaleWrite(row, PENDING_PAYMENT_STATES.FAILED, "gateway_none_timeout");
+        continue;
+      }
       await logPaymentEvent(db, {
         eventType: "GATEWAY_RECONCILIATION_FOUND_NO_PAYMENT",
         source: "reconciler",

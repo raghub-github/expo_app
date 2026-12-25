@@ -9,6 +9,8 @@
  * memory (never unlimited).
  */
 
+import { redisTlsOptions } from "../redis-tls";
+
 /** Last 10 digits — "+91 91131 94305", "919113194305" and "9113194305" share a key. */
 export function phoneKey(phone: string | null | undefined): string {
   const d = String(phone ?? "").replace(/\D/g, "");
@@ -153,13 +155,16 @@ async function getRedisClient(env: Env): Promise<RedisLike | null> {
       maxRetriesPerRequest: 1,
       enableOfflineQueue: false,
       connectTimeout: 2000,
+      ...redisTlsOptions(url, env),
     });
     await client.connect().catch(async () => {
       // Some ioredis versions auto-connect; ignore if already connecting.
     });
     _redis = client as unknown as RedisLike;
     return _redis;
-  } catch {
+  } catch (err) {
+    // A TLS configuration error must be visible; its message never contains the URL.
+    if (err instanceof Error && err.name === "RedisTlsConfigError") console.error("[sms-guard]", err.message);
     _redisInitFailed = true;
     return null;
   }

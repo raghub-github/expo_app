@@ -200,6 +200,33 @@ async function reconcileStaleFlashSaleRedemptions(
   if (!(customerId > 0) || !(storePk > 0)) return;
   const { getSql } = await import("../../db/client.js");
   const sqlClient = getSql();
+  await reconcileStaleFlashSaleRedemptionsWhere(
+    customerId,
+    sqlClient`r.store_id IS NOT DISTINCT FROM ${storePk}`
+  );
+}
+
+/** reconcileStaleFlashSaleRedemptions for several stores of one customer: two statements in all. */
+async function reconcileStaleFlashSaleRedemptionsForStores(
+  customerId: number,
+  storePks: readonly number[]
+): Promise<void> {
+  const ids = storePks.filter((id) => Number.isInteger(id) && id > 0);
+  if (!(customerId > 0) || ids.length === 0) return;
+  const { getSql } = await import("../../db/client.js");
+  const sqlClient = getSql();
+  await reconcileStaleFlashSaleRedemptionsWhere(
+    customerId,
+    sqlClient`r.store_id = ANY(${ids}::bigint[])`
+  );
+}
+
+async function reconcileStaleFlashSaleRedemptionsWhere(
+  customerId: number,
+  storeCondition: import("postgres").PendingQuery<import("postgres").Row[]>
+): Promise<void> {
+  const { getSql } = await import("../../db/client.js");
+  const sqlClient = getSql();
   await sqlClient`
     UPDATE flash_sale_redemptions r
     SET
@@ -210,7 +237,7 @@ async function reconcileStaleFlashSaleRedemptions(
     FROM billing_platform_offers o, orders_core oc
     WHERE o.id = r.platform_offer_id
       AND r.customer_id = ${customerId}
-      AND r.store_id IS NOT DISTINCT FROM ${storePk}
+      AND ${storeCondition}
       AND r.status IN ('reserved', 'consumed')
       AND COALESCE(o.restore_on_cancel, TRUE) = TRUE
       AND (
@@ -234,7 +261,7 @@ async function reconcileStaleFlashSaleRedemptions(
     FROM billing_platform_offers o, orders_core oc
     WHERE o.id = r.platform_offer_id
       AND r.customer_id = ${customerId}
-      AND r.store_id IS NOT DISTINCT FROM ${storePk}
+      AND ${storeCondition}
       AND r.status IN ('reserved', 'consumed')
       AND COALESCE(o.restore_on_refund, TRUE) = TRUE
       AND (
@@ -247,10 +274,11 @@ async function reconcileStaleFlashSaleRedemptions(
   `;
 }
 
-export async function loadActiveFoodFlashSalesForStore(
-  storePk: number,
-  customerId?: number | null
-): Promise<import("./types.js").PlatformOfferRow[]> {
+/**
+ * Active FOOD flash sales (in their window, within budget) for every store: one
+ * statement. The per-store lists are this filtered by merchant id.
+ */
+async function loadActiveFoodFlashSalesAllStores(): Promise<import("./types.js").PlatformOfferRow[]> {
   const { getSql } = await import("../../db/client.js");
   const sqlClient = getSql();
   const rows = await sqlClient<
@@ -301,7 +329,6 @@ export async function loadActiveFoodFlashSalesForStore(
     const ids = Array.isArray(r.merchant_ids)
       ? r.merchant_ids.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0)
       : [];
-    if (!ids.includes(storePk)) continue;
     if (r.starts_at && now < new Date(r.starts_at)) continue;
     if (r.ends_at && now > new Date(r.ends_at)) continue;
     const budgetTotal = r.budget_total != null ? Number(r.budget_total) : null;
@@ -357,6 +384,14 @@ export async function loadActiveFoodFlashSalesForStore(
       isHidden: false,
     });
   }
+  return out;
+}
+
+export async function loadActiveFoodFlashSalesForStore(
+  storePk: number,
+  customerId?: number | null
+): Promise<import("./types.js").PlatformOfferRow[]> {
+  const out = (await loadActiveFoodFlashSalesAllStores()).filter((o) => o.merchantIds.includes(storePk));
   if (customerId != null && customerId > 0 && out.length > 0) {
     const usedSet = await usedFoodFlashOfferIdsForCustomerStore(
       customerId,
@@ -364,6 +399,70 @@ export async function loadActiveFoodFlashSalesForStore(
       out.map((o) => o.id)
     );
     return out.filter((o) => !usedSet.has(o.id));
+  }
+  return out;
+}
+
+/**
+ * loadActiveFoodFlashSalesForStore for several stores: one statement for the
+ * offers and, for a signed-in customer, one reconcile pass (two statements) and
+ * one usage read across the stores that have an offer — instead of those per
+ * store. Every requested store is in the result.
+ */
+export async function loadActiveFoodFlashSalesForStores(
+  storePks: readonly number[],
+  customerId?: number | null
+): Promise<Map<number, import("./types.js").PlatformOfferRow[]>> {
+  const ids = [...new Set(storePks.filter((id) => Number.isInteger(id) && id > 0))];
+  const out = new Map<number, import("./types.js").PlatformOfferRow[]>();
+  if (ids.length === 0) return out;
+  const all = await loadActiveFoodFlashSalesAllStores();
+  for (const id of ids) out.set(id, all.filter((o) => o.merchantIds.includes(id)));
+  if (customerId != null && customerId > 0) {
+    const withOffers = ids.filter((id) => (out.get(id) ?? []).length > 0);
+    if (withOffers.length > 0) {
+      const offerIds = [...new Set(withOffers.flatMap((id) => (out.get(id) ?? []).map((o) => o.id)))];
+      const used = await usedFoodFlashOfferIdsForCustomerStores(customerId, withOffers, offerIds);
+      for (const id of withOffers) {
+        const u = used.get(id);
+        if (u && u.size > 0) out.set(id, (out.get(id) ?? []).filter((o) => !u.has(o.id)));
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * usedFoodFlashOfferIdsForCustomerStore for several stores of one customer:
+ * store id → offer ids reserved or consumed there.
+ */
+export async function usedFoodFlashOfferIdsForCustomerStores(
+  customerId: number,
+  storePks: readonly number[],
+  offerIds: readonly number[]
+): Promise<Map<number, Set<number>>> {
+  const stores = [...new Set(storePks.filter((n) => Number.isInteger(n) && n > 0))];
+  const ids = [...new Set(offerIds.filter((n) => Number.isInteger(n) && n > 0))];
+  const out = new Map<number, Set<number>>();
+  if (!(customerId > 0) || stores.length === 0 || ids.length === 0) return out;
+  await reconcileStaleFlashSaleRedemptionsForStores(customerId, stores).catch(() => undefined);
+  const { getSql } = await import("../../db/client.js");
+  const sqlClient = getSql();
+  const used = await sqlClient<Array<{ store_id: number | string; platform_offer_id: number | string }>>`
+    SELECT store_id::bigint AS store_id, platform_offer_id::bigint AS platform_offer_id
+    FROM flash_sale_redemptions
+    WHERE customer_id = ${customerId}
+      AND status IN ('reserved', 'consumed')
+      AND platform_offer_id IN ${sqlClient(ids)}
+      AND store_id = ANY(${stores}::bigint[])
+  `;
+  for (const u of used) {
+    const store = Number(u.store_id);
+    const offer = Number(u.platform_offer_id);
+    if (!(store > 0) || !(offer > 0)) continue;
+    const set = out.get(store) ?? new Set<number>();
+    set.add(offer);
+    out.set(store, set);
   }
   return out;
 }

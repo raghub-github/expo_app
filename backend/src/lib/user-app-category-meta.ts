@@ -1,5 +1,6 @@
 import { getSql } from "../db/client.js";
 import { toAbsoluteClientMediaUrl } from "../utils/publicAttachmentUrl.js";
+import { invalidatePublicConfig, publicConfigKeys } from "./public-config-cache.js";
 
 export type UserAppCategoryAllTab = {
   label: string;
@@ -49,5 +50,7 @@ export async function upsertUserAppCategoryAllTab(
       all_tab_image_url = EXCLUDED.all_tab_image_url,
       updated_at = now()
   `;
+  // The customer category list embeds this tab; drop its cached copy on every instance.
+  await invalidatePublicConfig(publicConfigKeys.userAppCategories(st));
   return getUserAppCategoryAllTab(st);
 }

@@ -36,7 +36,7 @@ test("peak hour surge active inside configured slot", () => {
       isEnabled: true,
     },
   ];
-  const now = new Date("2026-06-15T08:30:00");
+  const now = new Date("2026-06-15T08:30:00+05:30") /* Monday, local (IST) */;
   const res = resolveRiderSurges({
     definitions: [peakDef()],
     timeSlotsBySurgeId: new Map([[1, slots]]),

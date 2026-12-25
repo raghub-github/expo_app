@@ -127,13 +127,18 @@ gain. `@fastify/redis` is not needed (the shared package already owns lifecycle)
 
 | Role | Used by | Options |
 |---|---|---|
-| `cmd` | cache, limits, locks, publish | `commandTimeout` 250 ms (locks 1 s), `connectTimeout` 2 s, `keepAlive` 30 s, `enableOfflineQueue:false`, `maxRetriesPerRequest:1`, breaker |
+| `cmd` | cache, limits, locks, publish | **as built:** cache calls 250 ms deadline (`REDIS_CACHE_TIMEOUT_MS`), every other command 500 ms (`REDIS_COMMAND_TIMEOUT_MS`, the connection's `commandTimeout`) — measured round trip p95 3.33 ms; `connectTimeout` 2 s, `keepAlive`, `enableOfflineQueue:false`, `maxRetriesPerRequest:0`, no re-send of in-flight commands, breaker |
 | `sub` | Pub/Sub subscribers (backend config bus, ws-gateway) | separate connection (a subscribed connection cannot run commands); auto-resubscribe |
 | `queue` | BullMQ producers/workers | **no** `commandTimeout` (blocking `BZPOPMIN`), `maxRetriesPerRequest:null` for workers; today BullMQ shares the `cmd` client — it must get its own before timeouts are added |
 
 Health: `/v1/health` keeps reporting the API as healthy when Redis is down (Redis is degraded, not fatal); a separate
-`/v1/internal/redis-health` reports breaker state and last round-trip time. Worker health checks stop opening a new
-connection per probe (they report the existing connection's state).
+`/v1/internal/redis-health` reports breaker state and last round-trip time. **As built:** workers write a heartbeat
+file every 30 s; their Docker HEALTHCHECK reads its age and opens no connection. The heartbeat stops when a worker's
+own queue connection is terminally closed, so only a frozen process or a dead connection turns the container unhealthy.
+
+Development isolation (as built): outside `NODE_ENV=production` the Redis client refuses a non-local `REDIS_URL`
+(opt in: `REDIS_ALLOW_REMOTE_IN_DEV=true`) and the backend refuses a non-local `DATABASE_URL`
+(`ALLOW_REMOTE_DB_IN_DEV=true`). Production images set `NODE_ENV=production`.
 
 ## 6. Environment configuration (brief §29, reconciled with existing names)
 
@@ -270,6 +275,11 @@ cached and the personal overlay is computed per request (menu flash-sale overlay
   ruleset version), no Redis marker is kept: writers that bypass the backend (partnersite) still move the version.
 * **TTL is a safety net, not the mechanism**, for correctness-sensitive data; no pattern deletes (`SCAN … DEL`) in
   request paths.
+* **`getOrLoad` guarantees (as built):** single-flight per process (N instances → at most N loads per miss); an
+  invalidation marks in-flight loads stale (they answer their own waiters, are not cached, later callers reload);
+  `invalidateCached` waits for this instance's pending L2 write of the key before its `DEL`; instances that wrote the
+  key in the last 10 s re-delete it when the broadcast arrives; `maxAgeMs` caps an entry at the validity of the data
+  it holds (commission rule `effective_to`, subscription expiry). Redis L2 is opt-in (`REDIS_CACHE_ENABLED=true`).
 * Sources of invalidation: merchant app + partnersite (menu, prices, availability, store open/close, offers),
   dashboard (pricing, commission, offers, zones), backend ticks (store schedule), rider events (tracking).
 

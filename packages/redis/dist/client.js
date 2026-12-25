@@ -4,8 +4,10 @@
  * Three connection roles (one TCP connection each, created on first use):
  *
  *   cmd    getRedis()            cache, locks, rate limits, publish, ad-hoc commands.
- *                                Every command has a reply deadline
- *                                (REDIS_COMMAND_TIMEOUT_MS, default 1 s) so a stalled
+ *                                Every command has a reply ceiling
+ *                                (REDIS_COMMAND_TIMEOUT_MS, default 500 ms); cache calls
+ *                                have a tighter per-call deadline (REDIS_CACHE_TIMEOUT_MS,
+ *                                default 250 ms, connect included) so a stalled
  *                                Redis costs a bounded wait instead of a hang. In-flight
  *                                commands are failed (not re-sent) when the socket drops,
  *                                so a counter is never applied twice after a timeout.
@@ -90,27 +92,41 @@ function withTimeout(p, ms, message) {
             clearTimeout(timer);
     });
 }
+/**
+ * One shared "becomes ready" wait per connection: a burst of callers arriving
+ * while the socket is still opening (cold start, reconnect under load) attaches
+ * three listeners once, not three per caller. Each caller still applies its
+ * own deadline.
+ */
+const readyWaits = new WeakMap();
 function waitForReady(instance, ms) {
     if (instance.status === "ready")
         return Promise.resolve();
-    return withTimeout(new Promise((resolve, reject) => {
-        const onReady = () => {
-            cleanup();
-            resolve();
-        };
-        const onClosed = () => {
-            cleanup();
-            reject(new RedisUnavailableError("@gatimitra/redis: connection closed before ready"));
-        };
-        const cleanup = () => {
-            instance.off("ready", onReady);
-            instance.off("close", onClosed);
-            instance.off("end", onClosed);
-        };
-        instance.on("ready", onReady);
-        instance.on("close", onClosed);
-        instance.on("end", onClosed);
-    }), ms, "@gatimitra/redis: connect timed out");
+    let shared = readyWaits.get(instance);
+    if (!shared) {
+        shared = new Promise((resolve, reject) => {
+            const onReady = () => {
+                cleanup();
+                resolve();
+            };
+            const onClosed = () => {
+                cleanup();
+                reject(new RedisUnavailableError("@gatimitra/redis: connection closed before ready"));
+            };
+            const cleanup = () => {
+                instance.off("ready", onReady);
+                instance.off("close", onClosed);
+                instance.off("end", onClosed);
+                readyWaits.delete(instance);
+            };
+            instance.on("ready", onReady);
+            instance.on("close", onClosed);
+            instance.on("end", onClosed);
+        });
+        shared.catch(() => undefined);
+        readyWaits.set(instance, shared);
+    }
+    return withTimeout(shared, ms, "@gatimitra/redis: connect timed out");
 }
 /**
  * ioredis lazyConnect leaves status "wait" until connect(); commands sent
@@ -208,8 +224,41 @@ function requireUrl(label) {
 function isDead(instance) {
     return instance != null && instance.status === "end";
 }
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal", "redis"]);
+let _isolationWarned = false;
+/**
+ * Development ↔ production isolation: outside production (NODE_ENV !==
+ * "production") refuse a non-local Redis unless REDIS_ALLOW_REMOTE_IN_DEV=true.
+ * Local `.env` files used to point at the production Redis, so a local worker
+ * could consume production jobs. Production containers set NODE_ENV=production.
+ */
+export function assertRedisIsolation(url) {
+    if (process.env.NODE_ENV === "production")
+        return;
+    const allow = (process.env.REDIS_ALLOW_REMOTE_IN_DEV ?? "").trim().toLowerCase();
+    if (allow === "true" || allow === "1" || allow === "yes")
+        return;
+    let host = "";
+    try {
+        host = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    }
+    catch {
+        host = "";
+    }
+    if (host && (LOCAL_HOSTS.has(host) || host.startsWith("127.") || host.endsWith(".localhost")))
+        return;
+    const message = "@gatimitra/redis: refusing a non-local REDIS_URL outside production (NODE_ENV is not 'production'). " +
+        "Use a local/test Redis, or set REDIS_ALLOW_REMOTE_IN_DEV=true if you really intend to.";
+    if (!_isolationWarned) {
+        _isolationWarned = true;
+        // eslint-disable-next-line no-console
+        console.error(`[redis] ${message}`);
+    }
+    throw new RedisUnavailableError(message);
+}
 function create(role) {
     const url = requireUrl(role);
+    assertRedisIsolation(url);
     if (_redisMarkedUnavailable && !shouldAttemptConnect()) {
         throw new RedisUnavailableError(`@gatimitra/redis: Redis ${role} unavailable (optional mode backoff).`);
     }
@@ -249,12 +298,7 @@ function isTimeoutError(err) {
     const msg = String(err?.message ?? "").toLowerCase();
     return msg.includes("timed out") || msg.includes("timeout");
 }
-/**
- * Run one unit of work on the command connection behind the circuit breaker.
- * Throws RedisUnavailableError immediately while the breaker is open, so a
- * Redis outage costs callers nothing after the first few failures.
- */
-export async function runCommand(op, family, fn) {
+export async function runCommand(op, family, fn, opts) {
     if (!isRedisConfigured()) {
         reportCommand(op, family, "unavailable", 0);
         throw new RedisUnavailableError("@gatimitra/redis: REDIS_URL is not set");
@@ -265,9 +309,14 @@ export async function runCommand(op, family, fn) {
     }
     const started = Date.now();
     try {
-        const redis = getRedis();
-        await ensureRedisConnected(redis);
-        const out = await fn(redis);
+        const work = (async () => {
+            const redis = getRedis();
+            await ensureRedisConnected(redis);
+            return fn(redis);
+        })();
+        const out = opts?.deadlineMs
+            ? await withTimeout(work, opts.deadlineMs, "@gatimitra/redis: call timed out (deadline)")
+            : await work;
         recordSuccess();
         reportCommand(op, family, "ok", Date.now() - started);
         return out;

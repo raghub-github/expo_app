@@ -1044,7 +1044,9 @@ async function fetchPlatformBannerOffers(
   latitude: number | null,
   longitude: number | null,
   nearby: NearbyStoreRef[],
-  customerPk: number | null = null
+  customerPk: number | null = null,
+  /** Already resolved for this request (the caller also needs it): skips a second resolve. */
+  resolvedGeo?: Awaited<ReturnType<typeof resolveGeoLocation>>
 ): Promise<HomeBannerOffer[]> {
   const db = getDb();
   const st = serviceType.toUpperCase();
@@ -1052,13 +1054,15 @@ async function fetchPlatformBannerOffers(
   const nearbyInternal = new Set(nearby.map((s) => s.internalId));
   const storeByInternal = new Map(nearby.map((s) => [s.internalId, s]));
 
-  const geo = await resolveGeoLocation({
-    livePincode: pincode,
-    liveState: stateName,
-    liveCity: cityName,
-    latitude,
-    longitude,
-  });
+  const geo =
+    resolvedGeo ??
+    (await resolveGeoLocation({
+      livePincode: pincode,
+      liveState: stateName,
+      liveCity: cityName,
+      latitude,
+      longitude,
+    }));
   const geoBoundIds = geo.geoBoundOfferIds;
 
   const rows = await db
@@ -1445,7 +1449,19 @@ async function fetchHomeFeaturedOffers(params: {
     });
   }
 
-  const nearby = await resolveNearbyStores(params.latitude, params.longitude, 30);
+  // One geo resolve for the platform and coupon banners (it was done twice), and
+  // in parallel with the nearby-store lookup, which does not depend on it. The
+  // banner loads stay one after another (DB-01: few connections per request).
+  const [nearby, geo] = await Promise.all([
+    resolveNearbyStores(params.latitude, params.longitude, 30),
+    resolveGeoLocation({
+      livePincode: params.pincode,
+      liveState: params.stateName,
+      liveCity: params.cityName,
+      latitude: params.latitude,
+      longitude: params.longitude,
+    }),
+  ]);
   const merchantBanners = await fetchMerchantBannerOffers(nearby);
   const platformBanners = await fetchPlatformBannerOffers(
     params.pincode,
@@ -1455,15 +1471,9 @@ async function fetchHomeFeaturedOffers(params: {
     params.latitude,
     params.longitude,
     nearby,
-    params.customerPk ?? null
+    params.customerPk ?? null,
+    geo
   );
-  const geo = await resolveGeoLocation({
-    livePincode: params.pincode,
-    liveState: params.stateName,
-    liveCity: params.cityName,
-    latitude: params.latitude,
-    longitude: params.longitude,
-  });
   const couponBanners = await fetchCouponBannerOffers(params.serviceType, geo.geoBoundCouponIds);
 
   const seen = new Set<string>();

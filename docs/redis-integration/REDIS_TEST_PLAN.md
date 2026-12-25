@@ -18,6 +18,8 @@ lint → build (`npm run build` per package; customer app `expo export` when app
 | Cache-adjacent suites: distance service, matrix distances, best route, authoritative trip distance, merchant road list, merchant service, parcel/ride placement distance, ride quote route, force-assignment radius | local, Redis not configured (the test imports do not load `backend/.env`) | **88 / 88 pass** |
 | Failure modes of the real `@gatimitra/redis` build (`dist`) with `NODE_ENV=production` against a local fake RESP server: healthy, connection refused, stall | local only | healthy: all work; refused: `withLock` → `null` (tick skipped), cache → miss, OTP guard → in-process; **stall: `withLock`, `cacheGet`, `cacheSet` and the OTP guard still pending after 6 s** |
 | Same harness after R1-04/R1-05 (`feat/redis-foundation`), plus a "recover" scenario | local only | healthy / refused / stall / recover all pass: stalled calls settle at the 1 s deadline, then fail fast while the breaker is open; idempotent ticks run locally, others skip; OTP guard limits in-process; recovery closes the breaker and opens a fresh socket. Lua limiter verified on a Lua VM against the previous algorithm (2,000 random sequences) |
+| `feat/redis-wave2`: package units (redis 31, queue 5), harness v4 (+ write ordering, stale loads, cross-instance repair, per-workload deadlines), 8 sabotage runs, new backend suites (reconcile lock, isolation, commission resolver, store load + prevent rules), full backend suite | local only | all pass; full suite 1833/1833; details in `REDIS_PROGRESS.md` |
+| Real Redis integration suite | needs a local Redis (U-04) | **not run** — starting a local server from the agent session was refused; run the dev compose Redis to unblock |
 | Production Redis inspection with a hard allowlist of read-only commands (`INFO`, `CLIENT LIST`, `DBSIZE`, `SCAN`, `TYPE`, `TTL`, `MEMORY USAGE`, `CONFIG GET`, `ACL WHOAMI`, …; anything else refused before sending); BullMQ job inspection limited to `failedReason` and timestamps | production, read-only | see `REDIS_EXISTING_AUDIT.md` §4 |
 | TCP connect and `PING` round trips from a developer machine | production, read-only | Redis PING p50 108 ms / p95 241 ms (developer network; not representative of the VPS) |
 | Server timing (`Server-Timing: app;dur=`) of 10 public endpoints, sequential low-rate sampling | production public endpoints, read-only GETs | `REDIS_API_COVERAGE.md` timing table |
@@ -49,6 +51,22 @@ lint → build (`npm run build` per package; customer app `expo export` when app
   runner per lease.
 * BullMQ on a separate `queue` connection: blocking pops longer than the command timeout keep working; reconcile job
   re-registers on a fresh database.
+
+### 4a. Implemented integration suites (2026-12-21)
+
+| Suite | Command | Needs | Runs in CI |
+|---|---|---|---|
+| Redis client, cache, invalidation, locks, limiter (`packages/redis/integration/redis.itest.ts`) | `npm run test:integration -w @gatimitra/redis` | `REDIS_INTEGRATION_URL` (local only, database 9) | yes (`integration.yml`) |
+| Redis failure modes on a disposable container (`redis.failure.itest.ts`) | same | Docker (`REDIS_IT_DOCKER`) | yes |
+| BullMQ queues, retries, schedules, heartbeat (`packages/queue/integration/*.itest.ts`) | `npm run test:integration -w @gatimitra/queue` | as above | yes |
+| Payment reconcile lock across processes (`backend/src/lib/payment/reconcile-all.test.ts`) | backend test command | `REDIS_INTEGRATION_URL` | yes |
+| Commission versioning on PostgreSQL (`commission.versioning.pg.test.ts`) | backend test command | `DB_INTEGRATION_URL` (local database with `gm_local_dev_marker`, migration 0661) | no (U-19) |
+| Menu versioning + snapshot on PostgreSQL (`menu.versioning.pg.test.ts`) | backend test command | `DB_INTEGRATION_URL`, migration 0662 | no (U-19) |
+| Rider subscription renewal on PostgreSQL (`rider-subscription.renewal.pg.test.ts`) | backend test command | `DB_INTEGRATION_URL`, migration 0663 | no (U-19) |
+| Subscription wallet postings on PostgreSQL (`rider-subscription-wallet.pg.test.ts`) | backend test command | `DB_INTEGRATION_URL` | no (U-19) |
+
+Every suite refuses a non-local URL. Database test files hold a PostgreSQL advisory lock so that only one runs at a
+time, and each creates and deletes its own synthetic rows.
 
 ## 5. Failure tests (local / staging only)
 

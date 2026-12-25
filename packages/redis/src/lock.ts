@@ -21,7 +21,16 @@
  *   backend containers exist for a minute, and both would run local fallbacks
  *   if Redis were down at that moment. Work that moves money or is not
  *   idempotent must not opt in — it is skipped while Redis is down, as before.
- *   In optional mode (development) every lock falls back locally, as before.
+ *   In optional mode (development) locks fall back locally, as before — except
+ *   calls that pass `{ fallback: "skip" }`, which never run without Redis, in
+ *   any mode (money and dispatch work: even a mis-set REDIS_OPTIONAL=true in
+ *   production cannot make them run on every instance at once).
+ *
+ * A lock attempt whose reply missed the deadline may still be executed by the
+ * server later (a stall, not a refusal). The caller is told "unavailable", and
+ * a token-checked release is sent right behind it on the same connection, so a
+ * SET NX that lands late is cleared at once instead of blocking the work for a
+ * whole TTL.
  *
  * The local mutex has the same TTL as the Redis lock, so a hung run (a query
  * with no server-side deadline) frees the slot when its TTL ends, exactly like
@@ -65,7 +74,10 @@ function lockKey(key: string): string {
 
 export type LockHandle = { release: () => Promise<void> };
 export type LockOptions = {
-  /** "local": run under the in-process mutex when Redis is unavailable (see header). */
+  /**
+   * "local": run under the in-process mutex when Redis is unavailable (see header).
+   * "skip": never run without Redis, even in optional (development) mode.
+   */
   fallback?: "local" | "skip";
 };
 export type LockAttempt =
@@ -125,9 +137,13 @@ export async function acquireLock(key: string, ttlMs: number, opts?: LockOptions
   }
 
   const runLocally =
-    isRedisOptional() || (opts?.fallback === "local" && lockFallbackMode() === "local");
+    opts?.fallback !== "skip" &&
+    (isRedisOptional() || (opts?.fallback === "local" && lockFallbackMode() === "local"));
   if (!runLocally) {
     localRelease(key, token);
+    // Our SET NX may still land (stalled server): clear it by token, queued
+    // behind it on the same connection. Harmless when it never landed.
+    void releaseRedis();
     reportLock(fam, "unavailable");
     return { outcome: "unavailable", handle: null };
   }

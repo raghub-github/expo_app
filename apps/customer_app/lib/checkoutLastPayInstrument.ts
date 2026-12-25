@@ -26,6 +26,15 @@ export async function loadLastPayInstrument(): Promise<CheckoutPayMethodItem | n
   }
 }
 
+/** Logout / account switch: the last instrument belongs to the outgoing customer. */
+export async function clearLastPayInstrument(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Best-effort.
+  }
+}
+
 export async function saveLastPayInstrument(item: CheckoutPayMethodItem): Promise<void> {
   try {
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(item));

@@ -22,7 +22,7 @@ import {
   type RecentOrder,
 } from "@/services/customerSupport.service";
 import { orderService } from "@/services/order.service";
-import { profileService } from "@/services/profile.service";
+import { useProfile } from "@/hooks/useProfile";
 import { AndroidBackHandler } from "@/components/AndroidBackHandler";
 import { LegalFooter } from "@/components/LegalLinks";
 import { isPersonRideOrder, isParcelOrder } from "@/lib/customer-order-status-display";
@@ -204,11 +204,9 @@ export default function OrderRaiseTicketScreen() {
     retry: 1,
   });
 
-  const profileQ = useQuery({
-    queryKey: ["profile"],
-    queryFn: () => profileService.getProfile(),
-    staleTime: 120_000,
-  });
+  // Shared profile query: the old ["profile"] key fetched /me/profile again per visit
+  // and was not refreshed by profile edits.
+  const profileQ = useProfile();
 
   const resolved = resolvedOrderQ.data;
   const order = orderDetailQ.data;

@@ -1,0 +1,38 @@
+# Seed tables for the CI schema fixture (schema.sql). The extractor adds what
+# they need: foreign-key parents, partitions, trigger functions and the tables
+# those functions touch. Add a table here when a real-PostgreSQL test starts
+# using it directly. Regenerate with backend/scripts/ci-db/build-pg-fixture.mjs.
+
+# Rider wallet, subscriptions, settlement postings
+riders
+rider_wallet
+wallet_ledger
+rider_negative_wallet_blocks
+ride_wallet_config
+subscription_plans
+subscription_plan_prices
+subscription_plan_benefits
+rider_subscriptions
+duty_logs
+
+# Merchant stores, commission and menus
+merchant_parents
+merchant_stores
+merchant_plans
+merchant_subscriptions
+merchant_store_commission_rules
+store_onboarding_commission_config
+merchant_menu_categories
+merchant_menu_items
+merchant_menu_item_images
+
+# Menu prices: store offers, platform flash sales and their use
+merchant_offers
+merchant_offer_applicability
+billing_platform_offers
+flash_sale_redemptions
+
+# Public configuration and the outbox
+user_app_category
+user_app_category_meta
+event_outbox

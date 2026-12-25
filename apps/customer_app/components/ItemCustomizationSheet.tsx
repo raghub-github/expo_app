@@ -38,12 +38,13 @@ import {
   menuItemConfigQueryKey,
   menuItemNeedsServerOptions,
   prefetchMenuItemFullConfig,
+  queueMenuItemFullConfigPrefetch,
   resolveFullConfigItemId,
   fullConfigMatchesItemKey,
   setCachedMenuItemFullConfig,
   seedMenuItemFullConfigQuery,
 } from "@/lib/menu-item-config-query";
-import { MENU_ITEM_CONFIG_CACHE_TTL_MS } from "@/lib/menu-item-config-cache";
+import { MENU_ITEM_CONFIG_CACHE_TTL_MS, menuItemConfigCacheOwner } from "@/lib/menu-item-config-cache";
 import {
   normalizeMenuItemFullConfig,
   resolveInitialVariantId,
@@ -513,9 +514,10 @@ export function ItemCustomizationSheet({
   } = useQuery({
     queryKey: menuItemConfigQueryKey(storeId, configItemKey),
     queryFn: async () => {
+      const fetchedFor = menuItemConfigCacheOwner();
       const data = await merchantService.getMenuItemFullConfig(storeId, configItemKey);
       if (!data) throw new Error("Item config unavailable");
-      setCachedMenuItemFullConfig(storeId, configItemKey, data);
+      setCachedMenuItemFullConfig(storeId, configItemKey, data, fetchedFor);
       return data;
     },
     enabled: visible && !!storeId && !!configItemKey,
@@ -577,6 +579,17 @@ export function ItemCustomizationSheet({
     () => mapAnchorPairsToCompanionItems(storeMenu, configItemKey, anchorCoPurchasePairs),
     [storeMenu, configItemKey, anchorCoPurchasePairs]
   );
+
+  // Adding a companion with options opens this sheet for it; warm those while shown.
+  useEffect(() => {
+    if (!visible || !storeId || companionItems.length === 0) return;
+    queueMenuItemFullConfigPrefetch(
+      queryClient,
+      storeId,
+      companionItems.map((c) => c.item),
+      { front: true }
+    );
+  }, [visible, storeId, companionItems, queryClient]);
 
   useEffect(() => {
     if (!visible) {

@@ -4,8 +4,10 @@
  * Three connection roles (one TCP connection each, created on first use):
  *
  *   cmd    getRedis()            cache, locks, rate limits, publish, ad-hoc commands.
- *                                Every command has a reply deadline
- *                                (REDIS_COMMAND_TIMEOUT_MS, default 1 s) so a stalled
+ *                                Every command has a reply ceiling
+ *                                (REDIS_COMMAND_TIMEOUT_MS, default 500 ms); cache calls
+ *                                have a tighter per-call deadline (REDIS_CACHE_TIMEOUT_MS,
+ *                                default 250 ms, connect included) so a stalled
  *                                Redis costs a bounded wait instead of a hang. In-flight
  *                                commands are failed (not re-sent) when the socket drops,
  *                                so a counter is never applied twice after a timeout.
@@ -20,7 +22,8 @@
  *
  * REDIS_URL semantics:
  *   redis://[:password@]host[:port][/db]
- *   rediss://...                         TLS
+ *   rediss://...                         TLS, certificate and host name always verified;
+ *                                        CA bundle / servername / TLS-required settings in tls.ts
  *
  * Missing env: getters throw on first call, never at import time. Helpers in
  * cache.ts / lock.ts / pubsub.ts / ratelimit.ts degrade instead of throwing.
@@ -33,6 +36,7 @@ import type { Redis as RedisInstance, RedisOptions } from "ioredis";
 import { breakerAllows, breakerState, isReplyError, onBreakerOpen, recordFailure, recordSuccess, RedisUnavailableError } from "./breaker.js";
 import { commandTimeoutMs, connectTimeoutMs, keepAliveMs } from "./config.js";
 import { getRedisStats, reportCommand } from "./metrics.js";
+import { redisTlsOptions } from "./tls.js";
 
 const RedisCtor = (IORedisNs as unknown as {
   default: new (url: string, options?: RedisOptions) => RedisInstance;
@@ -103,10 +107,19 @@ function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> 
   });
 }
 
+/**
+ * One shared "becomes ready" wait per connection: a burst of callers arriving
+ * while the socket is still opening (cold start, reconnect under load) attaches
+ * three listeners once, not three per caller. Each caller still applies its
+ * own deadline.
+ */
+const readyWaits = new WeakMap<RedisInstance, Promise<void>>();
+
 function waitForReady(instance: RedisInstance, ms: number): Promise<void> {
   if (instance.status === "ready") return Promise.resolve();
-  return withTimeout(
-    new Promise<void>((resolve, reject) => {
+  let shared = readyWaits.get(instance);
+  if (!shared) {
+    shared = new Promise<void>((resolve, reject) => {
       const onReady = () => {
         cleanup();
         resolve();
@@ -119,14 +132,16 @@ function waitForReady(instance: RedisInstance, ms: number): Promise<void> {
         instance.off("ready", onReady);
         instance.off("close", onClosed);
         instance.off("end", onClosed);
+        readyWaits.delete(instance);
       };
       instance.on("ready", onReady);
       instance.on("close", onClosed);
       instance.on("end", onClosed);
-    }),
-    ms,
-    "@gatimitra/redis: connect timed out",
-  );
+    });
+    shared.catch(() => undefined);
+    readyWaits.set(instance, shared);
+  }
+  return withTimeout(shared, ms, "@gatimitra/redis: connect timed out");
 }
 
 /**
@@ -232,12 +247,44 @@ function isDead(instance: RedisInstance | null): boolean {
   return instance != null && instance.status === "end";
 }
 
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal", "redis"]);
+let _isolationWarned = false;
+
+/**
+ * Development ↔ production isolation: outside production (NODE_ENV !==
+ * "production") refuse a non-local Redis unless REDIS_ALLOW_REMOTE_IN_DEV=true.
+ * Local `.env` files used to point at the production Redis, so a local worker
+ * could consume production jobs. Production containers set NODE_ENV=production.
+ */
+export function assertRedisIsolation(url: string): void {
+  if (process.env.NODE_ENV === "production") return;
+  const allow = (process.env.REDIS_ALLOW_REMOTE_IN_DEV ?? "").trim().toLowerCase();
+  if (allow === "true" || allow === "1" || allow === "yes") return;
+  let host = "";
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  } catch {
+    host = "";
+  }
+  if (host && (LOCAL_HOSTS.has(host) || host.startsWith("127.") || host.endsWith(".localhost"))) return;
+  const message =
+    "@gatimitra/redis: refusing a non-local REDIS_URL outside production (NODE_ENV is not 'production'). " +
+    "Use a local/test Redis, or set REDIS_ALLOW_REMOTE_IN_DEV=true if you really intend to.";
+  if (!_isolationWarned) {
+    _isolationWarned = true;
+    // eslint-disable-next-line no-console
+    console.error(`[redis] ${message}`);
+  }
+  throw new RedisUnavailableError(message);
+}
+
 function create(role: Role): RedisInstance {
   const url = requireUrl(role);
+  assertRedisIsolation(url);
   if (_redisMarkedUnavailable && !shouldAttemptConnect()) {
     throw new RedisUnavailableError(`@gatimitra/redis: Redis ${role} unavailable (optional mode backoff).`);
   }
-  const instance = new RedisCtor(url, buildOptions(role));
+  const instance = new RedisCtor(url, { ...buildOptions(role), ...redisTlsOptions(url) });
   attachErrorHandler(instance, role);
   return instance;
 }
@@ -280,10 +327,21 @@ function isTimeoutError(err: unknown): boolean {
  * Throws RedisUnavailableError immediately while the breaker is open, so a
  * Redis outage costs callers nothing after the first few failures.
  */
+export type RunCommandOptions = {
+  /**
+   * Per-call deadline (connect + reply). Shorter than the connection ceiling
+   * for cache calls. A command that misses it may still execute on the server
+   * later — use deadlines only where a late execution is harmless (cache
+   * reads/writes), never as a reason to re-send a mutation.
+   */
+  deadlineMs?: number;
+};
+
 export async function runCommand<T>(
   op: string,
   family: string,
   fn: (redis: RedisInstance) => Promise<T>,
+  opts?: RunCommandOptions,
 ): Promise<T> {
   if (!isRedisConfigured()) {
     reportCommand(op, family, "unavailable", 0);
@@ -295,9 +353,14 @@ export async function runCommand<T>(
   }
   const started = Date.now();
   try {
-    const redis = getRedis();
-    await ensureRedisConnected(redis);
-    const out = await fn(redis);
+    const work = (async () => {
+      const redis = getRedis();
+      await ensureRedisConnected(redis);
+      return fn(redis);
+    })();
+    const out = opts?.deadlineMs
+      ? await withTimeout(work, opts.deadlineMs, "@gatimitra/redis: call timed out (deadline)")
+      : await work;
     recordSuccess();
     reportCommand(op, family, "ok", Date.now() - started);
     return out;

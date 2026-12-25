@@ -17,6 +17,7 @@ import { isItemSurfaceMerchantOffer } from "../billing/discountEligibility.js";
 import { parseMenuItemIdsFromMeta } from "../offers/offer-display-surface.js";
 import type { MerchantOfferRow } from "../billing/types.js";
 import { markupRupeesPaise, rupeesToPaise } from "../commission/pricing.js";
+import { merchantOfferScheduleOpen } from "../billing/merchantOfferSchedule.js";
 
 export const ITEM_PRICING_CALCULATION_VERSION = 2;
 
@@ -102,26 +103,15 @@ function isBoostType(offer: MerchantOfferRow): boolean {
   return isItemSurfaceMerchantOffer(offer);
 }
 
+/** Recurring days/time window, in the store's local time (see merchantOfferSchedule.ts). */
 function timeEligible(offer: MerchantOfferRow, now: Date): boolean {
-  if (offer.applicableOnDays && offer.applicableOnDays.length > 0) {
-    const dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-    const today = dayNames[now.getDay()];
-    const allowed = offer.applicableOnDays.map((d) => d.toLowerCase().slice(0, 3));
-    if (!allowed.includes(today ?? "")) return false;
-  }
-  if (offer.applicableTimeStart && offer.applicableTimeEnd) {
-    const hhmm = now.toTimeString().slice(0, 5);
-    if (hhmm < offer.applicableTimeStart || hhmm > offer.applicableTimeEnd) return false;
-  }
-  return true;
+  return merchantOfferScheduleOpen(offer, now);
 }
 
 function boostOwnedBogoAliases(offers: MerchantOfferRow[]): Set<string> {
   const out = new Set<string>();
   for (const o of offers) {
-    if (!isBogoType(o.offerType) && String(o.offerType).toUpperCase() !== "FREE_ITEM" && String(o.offerType).toUpperCase() !== "BUNDLE") {
-      continue;
-    }
+    if (!ownsItemsAgainstBoost(o.offerType)) continue;
     const ids = parseMenuItemIdsFromMeta(o.metadata ?? {});
     if (!ids || ids.length === 0) continue;
     for (const id of ids) {
@@ -202,6 +192,48 @@ export function pickWinningItemBoost(
     });
 
   return candidates[0] ?? null;
+}
+
+/** Offer types whose targeted items no boost may discount (boostOwnedBogoAliases). */
+function ownsItemsAgainstBoost(offerType: string): boolean {
+  const upper = String(offerType).toUpperCase();
+  return isBogoType(offerType) || upper === "FREE_ITEM" || upper === "BUNDLE";
+}
+
+/**
+ * Everything about `offers` that can change a menu item's displayed price or
+ * its canonical pricing payload at `now` — the inputs pickWinningItemBoost,
+ * boostDiscountOnCtmLine and the winner snapshot read. Usage counters and
+ * budgets are left out on purpose: the item price does not depend on them, and
+ * they change on every order.
+ *
+ * The menu version folds a hash of this in (merchants/menu-price-inputs.ts), so a
+ * change here must accompany any change to what the pricer reads.
+ */
+export function itemPricingOfferSignature(offers: MerchantOfferRow[], now: Date = new Date()): unknown[] {
+  const out: Array<[string, number, ...unknown[]]> = [];
+  for (const o of offers) {
+    const ids = parseMenuItemIdsFromMeta(o.metadata ?? {}) ?? [];
+    const targets = [...new Set(ids.flatMap((id) => menuIdAliases(id)))].sort();
+    if (ownsItemsAgainstBoost(o.offerType)) {
+      if (targets.length > 0) out.push(["owner", o.id, targets]);
+      continue;
+    }
+    if (!isBoostType(o) || !timeEligible(o, now)) continue;
+    out.push([
+      "boost",
+      o.id,
+      o.offerType,
+      o.title ?? null,
+      o.discountPercentage ?? null,
+      o.discountValue ?? null,
+      o.maxDiscountAmount ?? null,
+      o.maxDiscountPerOrder ?? null,
+      o.displayPriority ?? 0,
+      targets,
+    ]);
+  }
+  return out.sort((a, b) => (a[0] === b[0] ? a[1] - b[1] : a[0] < b[0] ? -1 : 1));
 }
 
 export type ResolveItemPricingInput = {

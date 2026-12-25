@@ -3,7 +3,7 @@
  * Central runtime engine used by placement, geo/services, and /v1/prevent-services/check.
  */
 
-import { cacheDel, cacheGet, cacheSet } from "@gatimitra/redis";
+import { cacheDel, getOrLoad, invalidateCached } from "@gatimitra/redis";
 import { getSql, withSqlRetry, isDbConnectionError } from "../../db/client.js";
 import { isTransientDbError } from "../../lib/db/is-transient-db-error.js";
 
@@ -130,7 +130,10 @@ export function preventCodesForStoreType(storeType: string | null | undefined): 
 let lastSignalBumpLogAt = 0;
 
 export async function invalidatePreventServicesCache(): Promise<void> {
-  await cacheDel(CACHE_KEY_ACTIVE);
+  // Every instance drops its copy (pub/sub); in-flight loads are not cached.
+  await invalidateCached(CACHE_KEY_ACTIVE);
+  // Transitional: instances still on the previous build read this legacy key.
+  await cacheDel(CACHE_KEY_ACTIVE).catch(() => undefined);
   // Rate-limit signal_bumped rows — admin CRUD can touch many tables at once.
   const now = Date.now();
   if (now - lastSignalBumpLogAt > 2_000) {
@@ -504,12 +507,35 @@ type ActiveRuleCacheRow = {
   locationName: string;
 };
 
-/** Cached snapshot of active rules (for batch / listing filters). */
+/**
+ * Cached snapshot of active rules (for batch / listing filters).
+ *
+ * getOrLoad: in-process L1 for CACHE_TTL_SEC (a Redis round trip used to be
+ * paid on every call), one load per instance however many requests arrive
+ * together (the load also runs prevent_services_expire_due()), Redis L2 only
+ * when REDIS_CACHE_ENABLED=true. Backend admin writes invalidate everywhere;
+ * rules edited elsewhere are picked up within CACHE_TTL_SEC (unchanged bound).
+ * The returned array is shared: callers must not mutate it.
+ */
 export async function loadActivePreventRulesCached(): Promise<ActiveRuleCacheRow[]> {
-  const cached = await cacheGet<ActiveRuleCacheRow[]>(CACHE_KEY_ACTIVE);
-  if (cached) return cached;
-
   try {
+    const rules = await getOrLoad<ActiveRuleCacheRow[]>(CACHE_KEY_ACTIVE, loadActivePreventRules, {
+      ttlSec: CACHE_TTL_SEC,
+      l1TtlMs: CACHE_TTL_SEC * 1000,
+      family: "prevent_services",
+    });
+    return rules ?? [];
+  } catch (err) {
+    // Missing prevent_service_* tables (migration not applied) → no rules,
+    // not cached, exactly as before.
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/prevent_service_/i.test(msg)) return [];
+    throw err;
+  }
+}
+
+async function loadActivePreventRules(): Promise<ActiveRuleCacheRow[]> {
+  {
     const sql = getSql();
     await sql`SELECT public.prevent_services_expire_due()`.catch(() => undefined);
     const rows = await sql<
@@ -552,12 +578,7 @@ export async function loadActivePreventRulesCached(): Promise<ActiveRuleCacheRow
         (PREVENT_SERVICE_CODES as readonly string[]).includes(s)
       ),
     }));
-    await cacheSet(CACHE_KEY_ACTIVE, mapped, CACHE_TTL_SEC);
     return mapped;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (/prevent_service_/i.test(msg)) return [];
-    throw err;
   }
 }
 

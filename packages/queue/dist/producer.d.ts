@@ -43,6 +43,26 @@ export declare function scheduleRepeating<K extends QueueName>(topic: K, payload
     every?: number;
     pattern?: string;
 }, opts?: Omit<JobsOptions, "repeat" | "jobId">): Promise<void>;
+/**
+ * Keep a repeatable job registered: register now, then re-assert it every
+ * `reassertMs` (default 5 min) until the returned stop() is called.
+ *
+ * Why: a one-shot registration at boot is lost when (a) Redis was unreachable
+ * at that moment (the error was only logged), or (b) Redis restarts or fails
+ * over without persistence — the schedule disappears until the worker
+ * restarts. Re-adding the same name + repeat options is idempotent in BullMQ
+ * (one schedule, one pending run), so re-asserting costs one call per period.
+ */
+export declare function keepRepeatingScheduled<K extends QueueName>(topic: K, payload: JobShape[K], repeat: {
+    every?: number;
+    pattern?: string;
+}, opts?: {
+    reassertMs?: number;
+    jobOpts?: Omit<JobsOptions, "repeat" | "jobId">;
+    log?: {
+        warn: (...args: unknown[]) => void;
+    };
+}): () => void;
 /** Useful for graceful-shutdown handlers. */
 export declare function closeAllQueues(): Promise<void>;
 export { QUEUE_NAMES };

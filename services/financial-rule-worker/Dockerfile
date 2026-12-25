@@ -23,4 +23,7 @@ RUN addgroup -S app && adduser -S app -G app && chown -R app:app /repo
 USER app
 
 WORKDIR /repo/services/financial-rule-worker
+# Same liveness rule as the other workers: runWorker rewrites this file every 30 s.
+HEALTHCHECK --interval=60s --timeout=10s --start-period=60s --retries=3 \
+  CMD node -e "const s=require('fs').statSync(process.env.WORKER_HEALTH_FILE||'/tmp/worker-health.json');process.exit(Date.now()-s.mtimeMs<120000?0:1)" || exit 1
 CMD ["npx", "tsx", "src/index.ts"]

@@ -11,6 +11,7 @@ import { getSql } from "../db/client.js";
 import { resolveDropGeoRefsFromPincode } from "../modules/billing/geoRefFromPincode.js";
 import type { BillingResult, DropGeoRefByLevel } from "../modules/billing/types.js";
 import type { RideVehiclePricingType } from "../modules/rider-payout-pricing/types.js";
+import { businessClock } from "./business-time.js";
 
 export type DynamicPricingMode =
   | "NIGHT" | "RAIN" | "PEAK" | "FESTIVAL" | "HOLIDAY" | "HIGH_DEMAND" | "LOW_SUPPLY" | "MANUAL";
@@ -63,17 +64,14 @@ export type ResolvedDynamicSurcharge = {
   customerGst: number;
 };
 
-const IST_OFFSET_MIN = 330; // Asia/Kolkata, no DST
-
 function round2(n: number): number {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
 
-/** Minutes-since-midnight + ISO day-of-week (0=Sun) for `now` in IST.
- * getTime() is already the UTC epoch, so we only add the fixed IST offset (no DST). */
+/** Minutes-since-midnight + day-of-week (0=Sun) for `now` in local business time (Asia/Kolkata). */
 export function istClock(now: Date): { minutes: number; dow: number } {
-  const ist = new Date(now.getTime() + IST_OFFSET_MIN * 60_000);
-  return { minutes: ist.getUTCHours() * 60 + ist.getUTCMinutes(), dow: ist.getUTCDay() };
+  const c = businessClock(now);
+  return { minutes: c.minuteOfDay, dow: c.weekday };
 }
 
 function parseTimeToMinutes(t: string | null): number | null {

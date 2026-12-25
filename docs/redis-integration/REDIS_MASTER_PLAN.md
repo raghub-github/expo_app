@@ -1,6 +1,6 @@
 # GatiMitra — Redis Master Plan
 
-Date: 2026-12-20 · Base: `main` @ `1d2e14f7` · Status: **plan approved 2026-12-20; first-wave code foundation implemented (not deployed) — see `REDIS_PROGRESS.md`**
+Date: 2026-12-20 · Base: `main` @ `1d2e14f7` · Status: **plan approved 2026-12-20; Waves 0–2 implemented and tested locally, not deployed — see `REDIS_PROGRESS.md` and `REDIS_TASK_REGISTER.md`**
 
 Security-sensitive specifics (endpoint, transport details, credential locations, client addresses) are kept in the
 private, git-ignored audit and appear here only as S-01 … S-05. These documents contain no credentials.
@@ -61,6 +61,11 @@ private, git-ignored audit and appear here only as S-01 … S-05. These document
 | 41 | Audit coverage | this file §5 |
 | 42 | Unresolved questions | this file §6 |
 | — | Status tracker | `REDIS_PROGRESS.md` |
+| — | Per-task register (status, evidence, rollback) | `REDIS_TASK_REGISTER.md` |
+| — | Function-level Redis usage and outage behaviour | `REDIS_FUNCTION_COVERAGE.md` |
+| — | Measured baseline / results | `REDIS_PERFORMANCE_BASELINE.md`, `REDIS_PERFORMANCE_RESULTS.md` |
+| — | Deployment order, gates and cut-over runbook | `REDIS_DEPLOYMENT_PLAN.md` |
+| — | Blockers and owner decisions | `REDIS_UNRESOLVED_ISSUES.md` |
 
 All 12 required Mermaid diagrams are in `REDIS_ARCHITECTURE.md` (current, proposed, multi-layer, hit/miss,
 invalidation, home loading, menu retrieval, Mapbox route caching, pricing configuration, order status distribution,

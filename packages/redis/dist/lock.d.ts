@@ -3,7 +3,10 @@ export type LockHandle = {
     release: () => Promise<void>;
 };
 export type LockOptions = {
-    /** "local": run under the in-process mutex when Redis is unavailable (see header). */
+    /**
+     * "local": run under the in-process mutex when Redis is unavailable (see header).
+     * "skip": never run without Redis, even in optional (development) mode.
+     */
     fallback?: "local" | "skip";
 };
 export type LockAttempt = {

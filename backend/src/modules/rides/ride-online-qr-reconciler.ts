@@ -152,7 +152,7 @@ async function pollOnce(): Promise<void> {
       } catch (e) {
         console.warn("[online-qr-reconciler] late-capture refund retry failed", (e as Error).message);
       }
-    }));
+    }, { fallback: "skip" }));
   } catch (err) {
     await recordReconcilerFailure({
       eventType: "ONLINE_QR_RECONCILER_RUN_FAILED",

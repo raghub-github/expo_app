@@ -16,7 +16,6 @@ import { HOME_TAB_FALLBACK, safeRouterBack } from "@/lib/safeRouterBack";
 import { useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { useQuery } from "@tanstack/react-query";
 import { Ionicons } from "@expo/vector-icons";
 import { AppText } from "@/components/AppText";
 import { AppAssetImage } from "@/components/AppAssetImage";
@@ -24,7 +23,7 @@ import { CX } from "@/lib/appAssetKeys";
 import { GatiMitraColors } from "@/constants/gatimitra";
 import { useLocationStore } from "@/store/locationStore";
 import { useScreenChromeStore } from "@/store/screenChromeStore";
-import { profileService } from "@/services/profile.service";
+import { useProfile } from "@/hooks/useProfile";
 import { resolveRideImage } from "@/features/ride/rideOptionAssets";
 import { ParcelGuidelinesBottomSheet } from "./ParcelGuidelinesBottomSheet";
 import { ParcelProhibitedItemsBottomSheet } from "./ParcelProhibitedItemsBottomSheet";
@@ -103,11 +102,9 @@ export function ParcelBookingScreen() {
     [recentParcelJourneys, lastCompletedParcelJourney]
   );
 
-  const { data: profile } = useQuery({
-    queryKey: ["me", "profile", "parcel"],
-    queryFn: () => profileService.getProfile(),
-    staleTime: 60_000,
-  });
+  // Shared profile query (warm from startup, refreshed by profile edits) — a separate
+  // key here fetched /me/profile again on every visit.
+  const { data: profile } = useProfile();
 
   // Status bar strip = same mint as hero (location search uses its own white chrome).
   // Fresh entry (closed + reopened) clears drop; returning from location/book keeps draft.

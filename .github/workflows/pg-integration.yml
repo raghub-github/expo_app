@@ -1,0 +1,333 @@
+name: pg-integration
+
+# Real PostgreSQL tests on a throwaway CI service container.
+#
+# Schema: backend/test-support/pg-ci/schema.sql is a frozen, reviewed baseline
+# of the tables these tests use (tables, partitions, constraints, indexes,
+# triggers, trigger functions, types — no data, grants or policies); CI checks
+# its hash and it is never regenerated. It is loaded on top of
+# scripts/dev-db/bootstrap.sql (Supabase roles and extensions), followed by
+# baseline-migrations.txt (in production since the baseline). The suite runs
+# twice: on that schema, and after the pending migrations (pending-migrations.txt)
+# are applied in release order — each rollback is also applied and the
+# migration re-applied. See backend/test-support/pg-ci/README.md.
+#
+# Safety: no repository secrets, nothing is deployed, the database is a
+# disposable container that never leaves the runner, and every test refuses a
+# non-local URL and checks for gm_local_dev_marker before writing. The repo is
+# public: this workflow never prints environment variables.
+on:
+  pull_request:
+    paths:
+      - "backend/src/lib/rider-subscription*.ts"
+      - "backend/src/lib/rider-wallet*.ts"
+      - "backend/src/lib/postpaid-settlement*.ts"
+      - "backend/src/modules/rider/rider-subscription*.ts"
+      - "backend/src/modules/commission/**"
+      - "backend/src/modules/merchants/menu*.ts"
+      - "backend/src/modules/merchants/merchant.service.ts"
+      - "backend/src/modules/merchants/merchant.routes.ts"
+      - "backend/src/modules/merchants/foodHomeItemsUnderPrice*.ts"
+      - "backend/src/modules/merchants/merchant-store-sql.ts"
+      - "backend/src/modules/merchants/search*.ts"
+      - "backend/src/modules/merchants/merchant-list-enrichment-cache*.ts"
+      - "backend/src/modules/merchants/merchant-menu-*.ts"
+      - "backend/src/modules/merchants/merchant-store-ratings.ts"
+      - "backend/src/modules/merchants/merchant-store-order-stats.ts"
+      - "backend/src/**/*cache*.ts"
+      - "backend/src/modules/pricing/canonicalItemPricing*.ts"
+      - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
+      - "backend/src/modules/billing/flashSale*.ts"
+      - "backend/src/lib/business-time*.ts"
+      - "backend/scripts/test/**"
+      - "backend/src/modules/outbox/**"
+      - "backend/scripts/ops/outbox-*.sql"
+      - "backend/src/lib/dynamic-pricing*.ts"
+      - "backend/src/modules/billing/merchantOffer*.ts"
+      - "backend/src/modules/billing/discountEligibility*.ts"
+      - "backend/src/modules/billing/checkoutCoupon*.ts"
+      - "backend/src/modules/billing/conditions*.ts"
+      - "backend/src/modules/billing/executeBillingPipeline*.ts"
+      - "backend/src/modules/billing/applyRule.ts"
+      - "backend/src/modules/billing/billing.golden*.ts"
+      - "backend/src/modules/billing/__fixtures__/**"
+      - "backend/src/modules/billing/types.ts"
+      - "backend/src/modules/billing/money.ts"
+      - "backend/src/modules/billing/rateCard*.ts"
+      - "backend/src/modules/billing/rideParcelPromoApply*.ts"
+      - "backend/src/modules/delivery-rate-card/**"
+      - "backend/src/modules/rider-surge/**"
+      - "backend/src/modules/ride-state-config/stateSurge*.ts"
+      - "backend/src/modules/rides/pricing/rideNightCharge*.ts"
+      - "backend/src/modules/rides/pricing/rideWaitingNight*.ts"
+      - "backend/src/modules/eta/etaContext*.ts"
+      - "backend/src/lib/public-config*.ts"
+      - "backend/src/lib/cache-version*.ts"
+      - "services/financial-rule-worker/src/**"
+      - "backend/src/db/**"
+      - "backend/src/lib/db/**"
+      - "backend/drizzle/**"
+      - "backend/test-support/pg-ci/**"
+      - "backend/scripts/ci-db/**"
+      - "scripts/dev-db/**"
+      - ".github/workflows/pg-integration.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backend/src/lib/rider-subscription*.ts"
+      - "backend/src/lib/rider-wallet*.ts"
+      - "backend/src/lib/postpaid-settlement*.ts"
+      - "backend/src/modules/rider/rider-subscription*.ts"
+      - "backend/src/modules/commission/**"
+      - "backend/src/modules/merchants/menu*.ts"
+      - "backend/src/modules/merchants/merchant.service.ts"
+      - "backend/src/modules/merchants/merchant.routes.ts"
+      - "backend/src/modules/merchants/foodHomeItemsUnderPrice*.ts"
+      - "backend/src/modules/merchants/merchant-store-sql.ts"
+      - "backend/src/modules/merchants/search*.ts"
+      - "backend/src/modules/merchants/merchant-list-enrichment-cache*.ts"
+      - "backend/src/modules/merchants/merchant-menu-*.ts"
+      - "backend/src/modules/merchants/merchant-store-ratings.ts"
+      - "backend/src/modules/merchants/merchant-store-order-stats.ts"
+      - "backend/src/**/*cache*.ts"
+      - "backend/src/modules/pricing/canonicalItemPricing*.ts"
+      - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
+      - "backend/src/modules/billing/flashSale*.ts"
+      - "backend/src/lib/business-time*.ts"
+      - "backend/scripts/test/**"
+      - "backend/src/modules/outbox/**"
+      - "backend/scripts/ops/outbox-*.sql"
+      - "backend/src/lib/dynamic-pricing*.ts"
+      - "backend/src/modules/billing/merchantOffer*.ts"
+      - "backend/src/modules/billing/discountEligibility*.ts"
+      - "backend/src/modules/billing/checkoutCoupon*.ts"
+      - "backend/src/modules/billing/conditions*.ts"
+      - "backend/src/modules/billing/executeBillingPipeline*.ts"
+      - "backend/src/modules/billing/applyRule.ts"
+      - "backend/src/modules/billing/billing.golden*.ts"
+      - "backend/src/modules/billing/__fixtures__/**"
+      - "backend/src/modules/billing/types.ts"
+      - "backend/src/modules/billing/money.ts"
+      - "backend/src/modules/billing/rateCard*.ts"
+      - "backend/src/modules/billing/rideParcelPromoApply*.ts"
+      - "backend/src/modules/delivery-rate-card/**"
+      - "backend/src/modules/rider-surge/**"
+      - "backend/src/modules/ride-state-config/stateSurge*.ts"
+      - "backend/src/modules/rides/pricing/rideNightCharge*.ts"
+      - "backend/src/modules/rides/pricing/rideWaitingNight*.ts"
+      - "backend/src/modules/eta/etaContext*.ts"
+      - "backend/src/lib/public-config*.ts"
+      - "backend/src/lib/cache-version*.ts"
+      - "services/financial-rule-worker/src/**"
+      - "backend/src/db/**"
+      - "backend/src/lib/db/**"
+      - "backend/drizzle/**"
+      - "backend/test-support/pg-ci/**"
+      - "scripts/dev-db/**"
+      - ".github/workflows/pg-integration.yml"
+  workflow_dispatch:
+    inputs:
+      wallet_repeat_runs:
+        description: "After the suite, repeat the wallet concurrency test this many times (0 = no; max 200). Every run's log and diagnostics are uploaded."
+        required: false
+        default: "0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pg-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postgres:
+    name: backend on real PostgreSQL 17.6
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 120 || 30 }}
+    services:
+      postgres:
+        image: postgres:17.6-alpine # production major.minor
+        env:
+          POSTGRES_USER: gatimitra
+          POSTGRES_PASSWORD: dev # disposable container on the runner only
+          POSTGRES_DB: gatimitra
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U gatimitra -d gatimitra"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DB_INTEGRATION_URL: postgres://gatimitra:dev@127.0.0.1:5432/gatimitra
+      NODE_ENV: test
+      WALLET_STRESS_ROUNDS: "40"
+      WALLET_SCALING_LEVELS: "16,32,64,96"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+
+      # schema.sql is a frozen, reviewed baseline: it is never regenerated. New
+      # schema reaches CI only as migrations (baseline-migrations.txt, then
+      # pending-migrations.txt). See backend/test-support/pg-ci/README.md.
+      - name: Baseline schema is unchanged
+        run: |
+          sha256sum -c backend/test-support/pg-ci/schema.sql.sha256 || {
+            echo "::error::backend/test-support/pg-ci/schema.sql changed. It is a frozen baseline; add schema as a migration instead (see backend/test-support/pg-ci/README.md)."
+            exit 1
+          }
+
+      - name: Load schema (bootstrap, frozen baseline, migrations since, local marker)
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          mkdir -p test-results
+          cat scripts/dev-db/bootstrap.sql backend/test-support/pg-ci/schema.sql scripts/dev-db/post-load.sql \
+            | docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null
+          # (grep finds no lines while the list is empty: not an error)
+          { grep -vE '^\s*(#|$)' backend/test-support/pg-ci/baseline-migrations.txt || true; } | tr -d '\r' | while read -r m; do
+            echo "baseline migration $m"
+            docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null < "backend/drizzle/$m"
+          done
+          docker exec "$PG_CONTAINER" psql -U gatimitra -d gatimitra -Atc \
+            "select 'server ' || current_setting('server_version') || ', public tables ' || count(*) from pg_tables where schemaname = 'public'"
+
+      - name: Tests on the current production schema
+        working-directory: backend
+        run: >-
+          node --import tsx/esm --experimental-test-module-mocks --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../test-results/pg-before-migrations.xml
+          src/lib/rider-subscription-wallet.pg.test.ts
+          src/modules/rider/rider-subscription.renewal.pg.test.ts
+          src/lib/rider-wallet-concurrency.pg.test.ts
+          src/lib/public-config-cache.pg.test.ts
+          src/modules/merchants/searchSuggest.geo.pg.test.ts
+          src/modules/merchants/merchant-list-enrichment-cache.pg.test.ts
+
+      - name: Financial-rule worker outbox on the current production schema
+        working-directory: services/financial-rule-worker
+        run: >-
+          node --import tsx --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../../test-results/pg-outbox.xml
+          src/outbox.pg.test.ts
+
+      - name: Apply pending migrations, roll each back, re-apply
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          psql_run() { docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null; }
+          grep -vE '^\s*(#|$)' backend/test-support/pg-ci/pending-migrations.txt | tr -d '\r' | while read -r m; do
+            echo "apply $m"
+            psql_run < "backend/drizzle/$m"
+            rollback="backend/drizzle/${m%.sql}_rollback.sql"
+            if [ -f "$rollback" ]; then
+              echo "rollback $(basename "$rollback")"
+              psql_run < "$rollback"
+              echo "re-apply $m"
+              psql_run < "backend/drizzle/$m"
+            fi
+            echo "apply again (must be idempotent) $m"
+            psql_run < "backend/drizzle/$m"
+          done
+
+      - name: Tests after the pending migrations
+        working-directory: backend
+        run: >-
+          node --import tsx/esm --experimental-test-module-mocks --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../test-results/pg-after-migrations.xml
+          src/lib/rider-subscription-wallet.pg.test.ts
+          src/modules/rider/rider-subscription.renewal.pg.test.ts
+          src/lib/rider-wallet-concurrency.pg.test.ts
+          src/lib/public-config-cache.pg.test.ts
+          src/modules/commission/commission.versioning.pg.test.ts
+          src/modules/merchants/menu.versioning.pg.test.ts
+          src/modules/merchants/foodHomeItemsUnderPrice.pg.test.ts
+          src/modules/merchants/search.geo.pg.test.ts
+          src/modules/merchants/merchant-list-enrichment-cache.pg.test.ts
+          src/modules/outbox/outbox-disposition.pg.test.ts
+
+      - name: Financial-rule worker outbox after the pending migrations
+        working-directory: services/financial-rule-worker
+        run: >-
+          node --import tsx --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../../test-results/pg-outbox-after-migrations.xml
+          src/outbox.pg.test.ts
+
+      # Recurring schedules are read in store local time (Asia/Kolkata), so the same
+      # tests run under three server zones and must give the same answers.
+      - name: Price and business-time unit tests (no database, three server zones)
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          for tz in UTC Asia/Kolkata America/Los_Angeles; do
+            echo "::group::TZ=$tz"
+            TZ="$tz" node --import tsx/esm --experimental-test-module-mocks --test --test-concurrency=1 \
+              --test-reporter=spec --test-reporter-destination=stdout \
+              --test-reporter=junit --test-reporter-destination="../test-results/price-time-unit-${tz//\//-}.xml" \
+              src/lib/business-time.test.ts \
+              src/modules/billing/merchantOfferSchedule.test.ts \
+              src/modules/merchants/menu-price-inputs.test.ts \
+              src/modules/merchants/menu-price-inputs.memo.test.ts \
+              src/modules/pricing/canonicalItemPricing.test.ts \
+              src/modules/billing/flashSale.test.ts \
+              src/modules/billing/flashSaleApply.test.ts \
+              src/modules/billing/discountEligibility.test.ts \
+              src/modules/billing/checkoutCouponConfig.test.ts \
+              src/modules/billing/conditions.test.ts \
+              src/modules/billing/rideParcelPromoApply.test.ts \
+              src/modules/rider-surge/riderSurge.service.test.ts \
+              src/modules/ride-state-config/stateSurge.service.test.ts \
+              src/modules/rides/pricing/rideWaitingNight.test.ts \
+              src/lib/dynamic-pricing.test.ts \
+              src/modules/billing/billing.golden.test.ts \
+              src/modules/billing/executeBillingPipeline.test.ts
+            echo "::endgroup::"
+          done
+
+      - name: Backend cache unit tests (no database)
+        working-directory: backend
+        run: >-
+          node --import tsx/esm --experimental-test-module-mocks --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../test-results/cache-unit.xml
+          src/lib/store-batch-cache.test.ts
+          src/modules/merchants/merchant-list-enrichment-cache.test.ts
+          src/modules/merchants/menu-snapshot.cache.test.ts
+          src/lib/device-session-cache.test.ts
+          src/modules/commission/commission.resolver.cache.test.ts
+          src/modules/distance/distance.route-cache.test.ts
+          src/modules/eta/restaurantLoad.cache.test.ts
+
+      # Manual only: repeat the wallet harness to catch a rare failure (U-24).
+      # Each run's full output and diagnostics file go into the uploaded results.
+      - name: Repeat the wallet concurrency test (manual runs only)
+        if: github.event_name == 'workflow_dispatch' && inputs.wallet_repeat_runs != '0'
+        working-directory: backend
+        env:
+          RUNS: ${{ inputs.wallet_repeat_runs }}
+        run: |
+          set -euo pipefail
+          case "$RUNS" in ''|*[!0-9]*) echo "::error::wallet_repeat_runs must be a number"; exit 1;; esac
+          if [ "$RUNS" -gt 200 ]; then RUNS=200; fi
+          node scripts/test/repeat-pg-test.mjs --runs "$RUNS" --out ../test-results/wallet-repeat \
+            --timeout-ms 600000 src/lib/rider-wallet-concurrency.pg.test.ts
+
+      - name: Server log on failure (synthetic data only)
+        if: failure()
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker logs --tail 400 "$PG_CONTAINER" 2>&1 | cut -c1-400
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pg-integration-results
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14

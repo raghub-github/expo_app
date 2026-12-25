@@ -36,9 +36,12 @@ RUN addgroup -S app && adduser -S app -G app \
 USER app
 
 WORKDIR /repo/services/eta-worker
-# Every probe boots a whole node process + Redis client. At 30s/5s that was a
-# steady CPU tax on a 2-vCPU VPS, and probes killed at the 5s timeout piled up
-# as zombies (1,300+ on Nov 7). Informational only (autoheal watches backend).
-HEALTHCHECK --interval=120s --timeout=30s --start-period=60s --retries=3 \
-  CMD node --input-type=module -e "import('@gatimitra/redis').then(async m => { const c = m.getRedis(); await c.connect(); await c.ping(); process.exit(0); }).catch(()=>process.exit(1))" || exit 1
+# Liveness = age of the heartbeat file the worker rewrites every 30 s
+# (@gatimitra/queue startWorkerHeartbeat). The probe opens no Redis
+# connection: the old probe booted a Redis client per run (CPU tax, zombie
+# probes on Nov 7, one extra authenticated connection per probe). A frozen
+# event loop or a terminally closed queue connection stops the heartbeat.
+# Informational only (autoheal watches backend).
+HEALTHCHECK --interval=60s --timeout=10s --start-period=60s --retries=3 \
+  CMD node -e "const s=require('fs').statSync(process.env.WORKER_HEALTH_FILE||'/tmp/worker-health.json');process.exit(Date.now()-s.mtimeMs<120000?0:1)" || exit 1
 CMD ["npx", "tsx", "src/index.ts"]

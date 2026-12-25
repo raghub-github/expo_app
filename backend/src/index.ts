@@ -54,7 +54,10 @@ import { runParcelSearchTimeoutTick } from "./services/parcel-search-timeout.js"
 import { runRiderTrackingWatchdogTick } from "./lib/rider-tracking-watchdog.service.js";
 import { runOrderDispatchWaveTick } from "./lib/order-dispatch-tick.js";
 import { withLock, closeRedis, setRedisObserver, startInvalidationListener, redisHealth, pingRedis } from "@gatimitra/redis";
+import { startCacheVersionPoller } from "./lib/cache-versions.js";
+import { registerCommissionVersionListener } from "./modules/commission/commission.cache.js";
 import { timingSafeEqual } from "node:crypto";
+import { runAllPaymentReconcilersLocked } from "./lib/payment/reconcile-all.js";
 import { incrCounter, renderPrometheus } from "@gatimitra/logger";
 import { merchantMenuRoutes } from "./modules/merchant-menu/merchant-menu.routes.js";
 import { pushRoutes } from "./modules/push/push.routes.js";
@@ -72,14 +75,6 @@ import { dbSlotRequest } from "./plugins/db-slot-request.js";
 import { requestLogger } from "./plugins/requestLogger.js";
 import { responseCompression } from "./plugins/responseCompression.js";
 import { getDb } from "./db/client.js";
-import { reconcilePendingPayments } from "./modules/orders/order.placement.service.js";
-import { reconcileOnboardingPayments } from "./lib/rider-onboarding-payment.service.js";
-import { reconcileMerchantSubscriptionPayments } from "./lib/merchant-subscription-payment-reconcile.service.js";
-import { reconcileRideFarePayments } from "./lib/ride-fare-payment-reconcile.service.js";
-import { reconcileParcelFarePayments } from "./lib/parcel-fare-payment-reconcile.service.js";
-import { reconcileAnchoredPayments } from "./lib/payment/anchored-payment-recovery.js";
-import { reconcileWalletTopups } from "./lib/wallet-topup-payment.service.js";
-import { reconcileMerchantOnboardingPayments } from "./lib/merchant-onboarding-payment-reconcile.service.js";
 import { runCompetitorSnapshotsTick } from "./services/merchant-competitor-snapshots-tick.js";
 import { runMerchantRankingMetricsRefresh } from "./modules/store-ranking/metrics-refresh.js";
 import { runOrderSideEffectsReconcile } from "./lib/order-side-effects-reconciler.js";
@@ -1357,6 +1352,9 @@ setRedisObserver({
  * down (their correctness relies on the cross-instance lock).
  */
 const LOCAL_FALLBACK = { fallback: "local" } as const;
+// Money and dispatch ticks: never run without Redis, in any mode — even a
+// mis-set REDIS_OPTIONAL=true cannot make every instance run them at once.
+const NO_LOCAL_FALLBACK = { fallback: "skip" } as const;
 
 // Count every HTTP request by route + status. Lightweight, no histograms.
 app.addHook("onResponse", async (req, reply) => {
@@ -1762,7 +1760,7 @@ try {
 
   const orderDispatchWaveIntervalMs = 10_000;
   const runDispatchWaveTickLocked = () =>
-    withLock("tick:order-dispatch-waves", 20_000, () => runOrderDispatchWaveTick(app.log))
+    withLock("tick:order-dispatch-waves", 20_000, () => runOrderDispatchWaveTick(app.log), NO_LOCAL_FALLBACK)
       .then((result) => {
         incrCounter(
           "tick_runs_total",
@@ -1783,35 +1781,18 @@ try {
     // when RECONCILER_LEGACY_TICK_ENABLED=false (recommended in production).
     if (env.RECONCILER_LEGACY_TICK_ENABLED) {
       const paymentReconcilerIntervalMs = env.PAYMENT_RECONCILER_INTERVAL_SEC * 1000;
-      const paymentLockTtlMs = Math.max(paymentReconcilerIntervalMs * 2, 60_000);
+      // Same lock as POST /v1/internal/payments/reconcile (payment-worker), so the
+      // two schedulers never sweep at the same time.
       const runPaymentReconcilerLocked = () =>
-        withLock("tick:payment-reconciler", paymentLockTtlMs, async () => {
-          // Each sweep is isolated so one flow's failure never blocks the others.
-          await reconcilePendingPayments(getDb()).catch((err) =>
-            app.log.error({ err }, "reconcile_customer_pending")
-          );
-          await reconcileOnboardingPayments(getDb()).catch((err) =>
-            app.log.error({ err }, "reconcile_onboarding")
-          );
-          await reconcileMerchantSubscriptionPayments().catch((err) =>
-            app.log.error({ err }, "reconcile_merchant_subscription")
-          );
-          await reconcileRideFarePayments().catch((err) =>
-            app.log.error({ err }, "reconcile_ride_fare")
-          );
-          await reconcileParcelFarePayments().catch((err) =>
-            app.log.error({ err }, "reconcile_parcel_fare")
-          );
-          await reconcileAnchoredPayments().catch((err) =>
-            app.log.error({ err }, "reconcile_anchored_payments")
-          );
-          await reconcileWalletTopups().catch((err) =>
-            app.log.error({ err }, "reconcile_wallet_topups")
-          );
-          await reconcileMerchantOnboardingPayments().catch((err) =>
-            app.log.error({ err }, "reconcile_merchant_onboarding")
-          );
-        })
+        runAllPaymentReconcilersLocked(app.log, env.PAYMENT_RECONCILER_INTERVAL_SEC)
+          .then((run) => {
+            incrCounter(
+              "tick_runs_total",
+              "Polling tick outcomes by lock state",
+              1,
+              { tick: "payment_reconciler", outcome: run.ran ? "ran" : "skipped" },
+            );
+          })
           .catch((err) => app.log.error({ err }, "pending_payment_reconciler"));
       void runPaymentReconcilerLocked();
       pendingPaymentReconcilerInterval = setInterval(() => { void runPaymentReconcilerLocked(); }, paymentReconcilerIntervalMs);
@@ -1879,7 +1860,7 @@ try {
           "./modules/rider/rider-subscription.service.js"
         );
         return processRiderSubscriptionRenewals();
-      })
+      }, NO_LOCAL_FALLBACK)
         .then((result) => {
           incrCounter(
             "tick_runs_total",
@@ -1908,7 +1889,7 @@ try {
           "./modules/merchant-partner/merchant-subscription-lifecycle.js"
         );
         return runMerchantSubscriptionLifecycleTick();
-      })
+      }, NO_LOCAL_FALLBACK)
         .then((result) => {
           incrCounter(
             "tick_runs_total",
@@ -1958,13 +1939,19 @@ try {
   // Shares the one subscriber connection; retries in the background if Redis is down.
   if (process.env.REDIS_URL?.trim()) startInvalidationListener();
 
+  // DB-backed cache versions (migration 0661): commission changes made by any
+  // app (dashboard, partner site, SQL) drop this instance's commission entries
+  // within one poll (CACHE_VERSION_POLL_MS, default 5 s). No Redis needed.
+  registerCommissionVersionListener();
+  startCacheVersionPoller(["commission"], app.log);
+
   // Referral queue: SKIP LOCKED, limit 25. Stays on when DISABLE_BACKGROUND_JOBS
   // so local wallet credits are not stuck behind the heavy-tick kill switch.
   const runReferralQueueTickLocked = () =>
     withLock("tick:referral-reward-queue", 25_000, async () => {
       const { processReferralRewardJobs } = await import("./modules/referral/referral.queue.js");
       return processReferralRewardJobs({ limit: 25 });
-    })
+    }, NO_LOCAL_FALLBACK)
       .then((result) => {
         incrCounter(
           "tick_runs_total",
@@ -1982,7 +1969,7 @@ try {
     withLock("tick:referral-reconcile", 120_000, async () => {
       const { runReferralReconciliation } = await import("./modules/referral/referral.queue.js");
       return runReferralReconciliation();
-    })
+    }, NO_LOCAL_FALLBACK)
       .then((result) => {
         incrCounter(
           "tick_runs_total",

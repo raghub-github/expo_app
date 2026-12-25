@@ -9,6 +9,7 @@ import type {
   ZoneRow,
 } from "./deliveryRateCard.types.js";
 import { pointInGeoJSON } from "./geo.js";
+import { businessClock } from "../../lib/business-time.js";
 
 function clamp0(n: number): number {
   return Math.max(0, n);
@@ -20,12 +21,13 @@ function normalizeServiceType(v: string): string {
   return "FOOD";
 }
 
+// Time slots and weekends are store-local (Asia/Kolkata), not the server's zone.
 function nowMinutes(now: Date): number {
-  return now.getHours() * 60 + now.getMinutes();
+  return businessClock(now).minuteOfDay;
 }
 
 function isWeekend(now: Date): boolean {
-  const d = now.getDay(); // 0 sun
+  const d = businessClock(now).weekday; // 0 sun
   return d === 0 || d === 6;
 }
 

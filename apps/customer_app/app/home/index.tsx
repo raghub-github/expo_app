@@ -189,6 +189,12 @@ import { useFloatingDockUiStore } from "@/store/floatingDockUiStore";
 import { Image } from "expo-image";
 import { filterPureVegMerchants, filterVegSafeCategories } from "@/lib/pureVegFilter";
 import { filterHiddenStores, useHiddenStores } from "@/lib/hiddenStores";
+import { geoQueryBucket } from "@/lib/geoQueryBucket";
+import {
+  MEALS_UNDER_PRICE_GROUPED_ITEMS_PER_STORE,
+  MEALS_UNDER_PRICE_GROUPED_MAX_STORES,
+  mealsUnderPriceGroupedQueryKey,
+} from "@/lib/mealsUnderPriceGroupedQuery";
 import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
 import { LovedMerchantsHorizontal } from "@/components/home/LovedMerchantsHorizontal";
 import { AppText } from "@/components/AppText";
@@ -999,8 +1005,7 @@ export default function FoodMerchantsScreen() {
   const classicMealsQuery = useQuery({
     queryKey: [
       "classic-meals-under-price",
-      merchantsAnchorCoords?.latitude,
-      merchantsAnchorCoords?.longitude,
+      geoQueryBucket(merchantsAnchorCoords?.latitude, merchantsAnchorCoords?.longitude),
       classicMealsMaxPrice,
       vegOnly,
     ],
@@ -1026,8 +1031,7 @@ export default function FoodMerchantsScreen() {
   const classicGroupedStoresQuery = useQuery({
     queryKey: [
       "classic-store-rails-grouped",
-      merchantsAnchorCoords?.latitude,
-      merchantsAnchorCoords?.longitude,
+      geoQueryBucket(merchantsAnchorCoords?.latitude, merchantsAnchorCoords?.longitude),
       classicStoreRailMaxPrice,
       vegOnly,
     ],
@@ -1060,8 +1064,7 @@ export default function FoodMerchantsScreen() {
   const flashDealsPresenceQuery = useQuery({
     queryKey: [
       "flash-deals-presence",
-      merchantsAnchorCoords?.latitude,
-      merchantsAnchorCoords?.longitude,
+      geoQueryBucket(merchantsAnchorCoords?.latitude, merchantsAnchorCoords?.longitude),
       vegOnly,
     ],
     enabled:
@@ -1465,22 +1468,20 @@ export default function FoodMerchantsScreen() {
     if (merchantsAnchorCoords?.latitude == null || merchantsAnchorCoords.longitude == null) return;
     const maxPrice = gridFirstUnder250MaxPrice || DEFAULT_GRID_FIRST_UNDER_250.maxPrice;
     void queryClient.prefetchQuery({
-      queryKey: [
-        "meals-under-price-grouped",
-        "food-only",
+      queryKey: mealsUnderPriceGroupedQueryKey(
         merchantsAnchorCoords.latitude,
         merchantsAnchorCoords.longitude,
         maxPrice,
-        vegOnly,
-      ],
+        vegOnly
+      ),
       queryFn: () =>
         fetchFoodItemsUnderPriceGrouped({
           lat: merchantsAnchorCoords.latitude,
           lng: merchantsAnchorCoords.longitude,
           maxPrice,
           vegOnly,
-          maxStores: 15,
-          itemsPerStore: 8,
+          maxStores: MEALS_UNDER_PRICE_GROUPED_MAX_STORES,
+          itemsPerStore: MEALS_UNDER_PRICE_GROUPED_ITEMS_PER_STORE,
         }),
       staleTime: 60_000,
     });

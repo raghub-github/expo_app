@@ -1,5 +1,6 @@
 import type { BillContext, ConditionRow, MutableBillState } from "./types.js";
 import { cartPromoQualifyingSubtotal } from "./discountEligibility.js";
+import { businessClock } from "../../lib/business-time.js";
 
 function num(v: unknown): number | null {
   if (v == null) return null;
@@ -51,7 +52,7 @@ export function evaluateCondition(
       const j = row.valueJson as { startHour?: number; endHour?: number } | null;
       const sh = j?.startHour ?? vmin ?? 0;
       const eh = j?.endHour ?? vmax ?? 24;
-      const h = ctx.now.getHours();
+      const h = businessClock(ctx.now).hour; // local business hour, not the server's zone
       if (sh <= eh) return h >= sh && h < eh;
       return h >= sh || h < eh;
     }

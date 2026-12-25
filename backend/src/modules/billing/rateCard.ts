@@ -1,4 +1,5 @@
 import type { BillContext, DeliveryRateCardRow } from "./types.js";
+import { businessClock } from "../../lib/business-time.js";
 
 function num(v: unknown): number {
   if (v == null) return 0;
@@ -10,7 +11,7 @@ function num(v: unknown): number {
 export function timeSlotMatches(slot: string | null | undefined, now: Date): boolean {
   const s = (slot ?? "").trim().toUpperCase();
   if (!s || s === "ALL") return true;
-  const h = now.getHours();
+  const h = businessClock(now).hour; // local business hour, not the server's zone
   if (s === "NIGHT") return h >= 22 || h < 6;
   if (s === "DAY") return h >= 6 && h < 22;
   if (s === "PEAK") return (h >= 12 && h < 15) || (h >= 19 && h < 22);

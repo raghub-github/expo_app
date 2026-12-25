@@ -1,109 +1,90 @@
 /**
- * Commission resolver cache — Redis backed, multi-replica safe.
+ * Commission resolver cache, on the shared cache-aside layer (@gatimitra/redis
+ * getOrLoad): bounded in-process L1 + optional Redis L2, single-flight per
+ * process, cross-instance invalidation.
  *
- * Read path stays sync from the resolver's POV (returns null if no cache or
- * Redis unreachable). The resolver always falls back to a fresh DB query so
- * Redis being down degrades latency but never correctness.
+ * Each entry carries the `cache_versions('commission')` counter read BEFORE
+ * its resolution queries (migration 0661: triggers bump it on every change to
+ * the rules, subscriptions, plans or the global default — from any app).
  *
- * Layered design:
- *   - Process-local Map gives microsecond hit on hot stores within ONE request
- *     hop. Bounded TTL = 30 s so a stale value never lives long.
- *   - Redis is the source of truth for cross-replica consistency. TTL 5 min.
+ * Freshness:
+ *   - Money paths (`authoritative`) compare the entry's version with the
+ *     current counter (one indexed read) and re-resolve on any difference:
+ *     a charge never uses a superseded rule.
+ *   - Display paths use the entry as is; every instance polls the counter
+ *     (5 s) and drops its entries when it moves, so a dashboard change reaches
+ *     menus within ~5 s (previously 30 s, and up to 5 min before that).
+ *   - An entry never outlives its own validity: the chosen rule's end
+ *     (`validUntil`) or the start of the store's next scheduled rule
+ *     (`nextChangeAt`) — time passing does not bump any counter.
+ *   - Without the migration (`v` null) money paths always read the database.
  *
- * Eviction contract: any mutator that changes a store's effective commission
- * (admin override write, subscription activation, default change) must call
- * `invalidateStore` — this evicts both layers, including across replicas via
- * Redis DEL.
- *
- * Keys:
- *   cache:commission:store:{id}
+ * Key: commission:store:{id} (schema 2: the entry shape changed)
  */
+import { cacheDel, getOrLoad, invalidateCached, invalidateL1Prefix } from "@gatimitra/redis";
+import { onCacheVersionChange } from "../../lib/cache-versions.js";
 import type { ResolvedCommission } from "./commission.resolver.js";
-import { cacheGet, cacheSet, cacheDel } from "@gatimitra/redis";
 
-const REDIS_TTL_SEC = 5 * 60;
-const LOCAL_TTL_MS = 30_000;
-const LOCAL_MAX_ENTRIES = 5000;
+export const COMMISSION_REDIS_TTL_SEC = 5 * 60;
+export const COMMISSION_L1_TTL_MS = 30_000;
+const KEY_PREFIX = "commission:store:";
+const ENTRY_SCHEMA = 2;
 
-type LocalEntry = { value: ResolvedCommission; expiresAt: number };
-const localStore = new Map<number, LocalEntry>();
+export type CommissionEntry = {
+  c: ResolvedCommission;
+  /** cache_versions('commission') read before the resolution; null = versioning unavailable. */
+  v: string | null;
+  /** Earliest start of another scheduled rule for this store (ISO), if any. */
+  nextChangeAt: string | null;
+};
 
-function localGet(storeId: number): ResolvedCommission | null {
-  const e = localStore.get(storeId);
-  if (!e) return null;
-  if (e.expiresAt < Date.now()) {
-    localStore.delete(storeId);
-    return null;
+export function commissionCacheKey(storeId: number): string {
+  return `${KEY_PREFIX}${storeId}`;
+}
+
+/** ms until this entry stops being valid (rule end or next scheduled rule); null = no time bound. */
+export function commissionMaxAgeMs(entry: CommissionEntry): number | null {
+  let bound: number | null = null;
+  for (const iso of [entry.c.validUntil, entry.nextChangeAt]) {
+    if (!iso) continue;
+    const t = Date.parse(iso);
+    if (Number.isFinite(t)) bound = bound === null ? t : Math.min(bound, t);
   }
-  // touch for LRU
-  localStore.delete(storeId);
-  localStore.set(storeId, e);
-  return e.value;
+  return bound === null ? null : bound - Date.now();
 }
 
-function localSet(storeId: number, value: ResolvedCommission): void {
-  if (localStore.size >= LOCAL_MAX_ENTRIES) {
-    const oldest = localStore.keys().next().value;
-    if (oldest !== undefined) localStore.delete(oldest);
-  }
-  localStore.set(storeId, { value, expiresAt: Date.now() + LOCAL_TTL_MS });
-}
-
-function redisKey(storeId: number): string {
-  return `commission:store:${storeId}`;
-}
-
-/**
- * Returns the cached resolved commission, or null on miss / any error.
- * Resolver is responsible for repopulating on miss; this function never
- * throws so a transient Redis outage degrades latency only.
- */
-export async function getCached(storeId: number): Promise<ResolvedCommission | null> {
-  const local = localGet(storeId);
-  if (local) return local;
-  try {
-    const remote = await cacheGet<ResolvedCommission>(redisKey(storeId));
-    if (remote) {
-      localSet(storeId, remote);
-      return remote;
-    }
-  } catch {
-    // Redis down — fall through to null so caller re-fetches from DB.
-  }
-  return null;
-}
-
-export async function setCached(
+export async function getOrLoadCommissionEntry(
   storeId: number,
-  value: ResolvedCommission,
-): Promise<void> {
-  localSet(storeId, value);
-  try {
-    await cacheSet(redisKey(storeId), value, REDIS_TTL_SEC);
-  } catch {
-    /* tolerated */
-  }
+  load: () => Promise<CommissionEntry>,
+): Promise<CommissionEntry> {
+  const value = await getOrLoad(commissionCacheKey(storeId), load, {
+    ttlSec: COMMISSION_REDIS_TTL_SEC,
+    l1TtlMs: COMMISSION_L1_TTL_MS,
+    family: "commission",
+    schema: ENTRY_SCHEMA,
+    maxAgeMs: commissionMaxAgeMs,
+  });
+  // The loader never resolves null; this only guards the type.
+  return value ?? load();
 }
 
 export async function invalidateStore(storeId: number): Promise<void> {
-  localStore.delete(storeId);
-  try {
-    await cacheDel(redisKey(storeId));
-  } catch {
-    /* tolerated */
-  }
+  await invalidateCached(commissionCacheKey(storeId));
+  // Transitional: instances still on the previous build read this legacy key.
+  await cacheDel(commissionCacheKey(storeId)).catch(() => undefined);
 }
 
-/**
- * Used when the global default changes — every store could be affected.
- * We can't scan-and-delete every Redis key cheaply, so we bump a generation
- * counter that the resolver mixes into its key. Existing keys orphan and
- * expire via TTL within 5 minutes.
- *
- * For now we just clear the local map; Redis stale entries expire naturally.
- * A future enhancement is the generation-counter trick if 5-min staleness
- * after a default change is too much.
- */
-export function invalidateAll(): void {
-  localStore.clear();
+/** Every store may be affected (global default, a plan, or an unknown change). */
+export async function invalidateAll(): Promise<void> {
+  await invalidateL1Prefix(KEY_PREFIX);
+}
+
+let unregister: (() => void) | null = null;
+
+/** Drop this instance's commission entries whenever the poller sees a new counter. Idempotent. */
+export function registerCommissionVersionListener(): void {
+  if (unregister) return;
+  unregister = onCacheVersionChange("commission", () => {
+    void invalidateAll().catch(() => undefined);
+  });
 }

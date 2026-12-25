@@ -20,6 +20,11 @@ import { clearCachedStoreBookmarks } from "@/lib/storeBookmarkCache";
 import { clearWalletBalanceCache } from "@/lib/walletBalanceCache";
 import { clearCachedAddresses } from "@/lib/addressesCache";
 import { clearCachedMyOrders } from "@/lib/myOrdersCache";
+import { clearCachedMerchantMenus } from "@/lib/merchantMenuCache";
+import { clearAllCachedMenuItemFullConfigs } from "@/lib/menu-item-config-cache";
+import { clearMenuItemConfigWarmQueue } from "@/lib/menu-item-config-query";
+import { clearLocationSearchCache } from "@/lib/locationSearchResultCache";
+import { clearLastPayInstrument } from "@/lib/checkoutLastPayInstrument";
 import { clearActivePersonRideIds } from "@/lib/active-person-ride-persist";
 import { clearDismissedNotificationIds } from "@/lib/dismissedNotifications";
 import { resetActiveLocationReconcileGate } from "@/lib/activeLocationReconcileGate";
@@ -61,6 +66,11 @@ function clearInMemoryCustomerStores(): void {
   void resetHiddenStoresMemory();
   useDietaryPreferenceStore.getState().reset();
   useParcelBookingStore.getState().clear();
+  // Item options carry the customer's own prices, like store menus.
+  clearAllCachedMenuItemFullConfigs();
+  clearMenuItemConfigWarmQueue();
+  // Location suggestions include the customer's own saved addresses (/v1/me/location-search).
+  clearLocationSearchCache();
 }
 
 /** Location pin + the reconcile gate that would otherwise re-pin the old address. */
@@ -93,6 +103,9 @@ async function clearPersistedCustomerCaches(): Promise<void> {
     clearCachedProfile(),
     clearWalletBalanceCache(),
     clearDismissedNotificationIds(),
+    // Signed-in menus carry the customer's own prices (used flash sales) and ratings.
+    clearCachedMerchantMenus(),
+    clearLastPayInstrument(),
     removeSecureItem(STORAGE_KEYS.CART),
     removeSecureItem(STORAGE_KEYS.RECENTLY_REMOVED),
     removeSecureItem(STORAGE_KEYS.SHOP_CART),
@@ -101,6 +114,7 @@ async function clearPersistedCustomerCaches(): Promise<void> {
       STORAGE_KEYS.SUBSCRIPTION_PLANS_CACHE,
       STORAGE_KEYS.SAVED_DELIVERY_TIP,
       STORAGE_KEYS.HIDDEN_STORES,
+      STORAGE_KEYS.RECENTLY_VIEWED_STORES,
       DIETARY_PREFERENCE_STORAGE_KEY,
     ]).catch(() => {}),
   ]);

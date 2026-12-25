@@ -37,11 +37,11 @@ import {
 import { formatStoreStatusLabel, type LiveSchedulePhase } from "@gatimitra/store-status";
 import { getPrimaryOfferHeadlinesForStores } from "./merchant-offer-headline.js";
 import { getStoreRatingsForStores, getStorePersonalizedRating } from "./merchant-store-ratings.js";
+import { isBrandOrPlaceholderHeroUrl } from "./merchant-menu-hero.js";
+import { storeListEnrichments } from "./merchant-list-enrichment-cache.js";
 import { getScheduleTimesForStores } from "./merchant-store-schedule-times.js";
-import { getCompletedOrderCountsForStores } from "./merchant-store-order-stats.js";
 import {
   averagePrepMinutesFromMenuItemRows,
-  getAverageMenuPrepMinutesForStores,
   getPreparationBufferMinutesForStores,
   resolveStorePrepMinutesForEta,
 } from "./merchant-menu-prep.js";
@@ -49,82 +49,15 @@ import { toAbsoluteClientMediaUrl } from "../../utils/publicAttachmentUrl.js";
 import { parseSizePreset } from "../../lib/menu-size-preset.js";
 import { foodTypeIsListedAsVeg } from "../../lib/food-order-veg.js";
 import { previewEtaRange } from "../eta/eta.preview.js";
-import { getSql } from "../../db/client.js";
 import type { MerchantMenuItemRow } from "./merchant.types.js";
 import { getSupabase } from "../../lib/supabase.js";
 import { selectStoreListMediaSql } from "./merchant-store-sql.js";
 import { auth } from "../../plugins/auth.js";
 import { resolveCustomerPkForRequest } from "../../lib/customer-auth.js";
 
-function isBrandOrPlaceholderHeroUrl(url: string | null | undefined): boolean {
-  const u = String(url ?? "").trim().toLowerCase();
-  if (!u) return false;
-  return (
-    u.includes("partner-control") ||
-    u.includes("partner_control") ||
-    u.includes("mxappicon") ||
-    u.includes("store_logo") ||
-    u.includes("store-logo") ||
-    u.includes("parent_logo") ||
-    u.includes("merchant_logo") ||
-    u.includes("/logo.") ||
-    u.includes("default-banner") ||
-    u.includes("default_banner") ||
-    u.includes("placeholder")
-  );
-}
-
 function isFoodHeroMediaUrl(url: string | null | undefined): boolean {
   const abs = toAbsoluteClientMediaUrl(url);
   return Boolean(abs && !isBrandOrPlaceholderHeroUrl(abs));
-}
-
-async function getStoreMenuHeroPhotos(storeInternalIds: number[]): Promise<Map<number, string>> {
-  const out = new Map<number, string>();
-  if (storeInternalIds.length === 0) return out;
-  try {
-    const rows = (await getSql()`
-      SELECT DISTINCT ON (m.store_id)
-        m.store_id,
-        COALESCE(
-          NULLIF(TRIM(m.item_image_url), ''),
-          (
-            SELECT img.image_url FROM merchant_menu_item_images img
-            WHERE img.menu_item_id = m.id AND img.is_primary = true
-            ORDER BY img.id ASC LIMIT 1
-          ),
-          (
-            SELECT img.image_url FROM merchant_menu_item_images img
-            WHERE img.menu_item_id = m.id
-            ORDER BY img.display_order ASC NULLS LAST, img.id ASC LIMIT 1
-          )
-        ) AS item_image_url
-      FROM merchant_menu_items m
-      WHERE m.store_id = ANY(${storeInternalIds}::int[])
-        AND (m.is_deleted IS NULL OR m.is_deleted = false)
-        AND COALESCE(m.is_active, true) = true
-      ORDER BY
-        m.store_id,
-        (
-          COALESCE(
-            NULLIF(TRIM(m.item_image_url), ''),
-            (SELECT img.image_url FROM merchant_menu_item_images img WHERE img.menu_item_id = m.id LIMIT 1)
-          ) IS NOT NULL
-        ) DESC,
-        m.is_popular DESC NULLS LAST,
-        m.is_recommended DESC NULLS LAST,
-        m.id ASC
-    `) as Array<{ store_id: number; item_image_url: string | null }>;
-    for (const r of rows) {
-      const url = typeof r.item_image_url === "string" ? r.item_image_url.trim() : "";
-      if (!url || isBrandOrPlaceholderHeroUrl(url)) continue;
-      const abs = toAbsoluteClientMediaUrl(url);
-      if (abs) out.set(Number(r.store_id), abs);
-    }
-  } catch {
-    return out;
-  }
-  return out;
 }
 
 function toFiniteInt(v: unknown): number | undefined {
@@ -526,8 +459,8 @@ export async function merchantRoutes(app: FastifyInstance) {
       const filteredInternalIds = items
         .map((s) => Number((s as { id?: number }).id))
         .filter((id) => Number.isFinite(id) && id > 0);
-      // These four lookups enrich the card (offer labels, rating, schedule,
-      // order count) but none of them are load-bearing — if any one fails
+      // These lookups enrich the card (offer labels, rating, schedule, order
+      // count, prep, photo) but none of them are load-bearing — if any one fails
       // (e.g. pgBouncer statement_timeout under burst load), we still want
       // the list to render. Wrap each so its failure can't 500 the route.
       const settleEnrichment = async <T>(
@@ -556,20 +489,22 @@ export async function merchantRoutes(app: FastifyInstance) {
             : getPrimaryOfferHeadlinesForStores(filteredInternalIds),
           new Map()
         ),
-        settleEnrichment("rating-summaries", getStoreRatingsForStores(filteredInternalIds), new Map()),
+        // Display-only values are cached per store for up to 60 s (in-process; see
+        // merchant-list-enrichment-cache.ts). Offer headlines and schedule are not.
+        settleEnrichment("rating-summaries", storeListEnrichments.ratings.get(filteredInternalIds), new Map()),
         settleEnrichment("schedule-times", getScheduleTimesForStores(filteredInternalIds), new Map()),
-        settleEnrichment("order-counts", getCompletedOrderCountsForStores(filteredInternalIds), new Map()),
+        settleEnrichment("order-counts", storeListEnrichments.orderCounts.get(filteredInternalIds), new Map()),
         settleEnrichment(
           "menu-prep-averages",
-          getAverageMenuPrepMinutesForStores(filteredInternalIds),
+          storeListEnrichments.menuPrepAverages.get(filteredInternalIds),
           new Map()
         ),
         settleEnrichment(
           "prep-buffers",
-          getPreparationBufferMinutesForStores(filteredInternalIds),
+          storeListEnrichments.prepBuffers.get(filteredInternalIds),
           new Map()
         ),
-        settleEnrichment("menu-hero-photos", getStoreMenuHeroPhotos(filteredInternalIds), new Map()),
+        settleEnrichment("menu-hero-photos", storeListEnrichments.menuHeroPhotos.get(filteredInternalIds), new Map()),
       ]);
 
       const body = items.map((s) => {
@@ -1118,9 +1053,15 @@ export async function merchantRoutes(app: FastifyInstance) {
     },
     async (request, reply) => {
       const { id } = request.params;
-      const version = await getMenuVersion(id);
+      // Signed-in customers get their own version: a flash sale they already
+      // used here no longer shows its price to them.
+      const customerPk =
+        request.auth?.role === "customer"
+          ? await resolveCustomerPkForRequest(request.auth, request)
+          : null;
+      const version = await getMenuVersion(id, customerPk);
       if (!version) return reply.status(404).send({ error: "Store not found" });
-      return reply.send(version);
+      return reply.send({ menuVersion: version.menuVersion, etag: version.etag });
     }
   );
 
@@ -1288,7 +1229,12 @@ export async function merchantRoutes(app: FastifyInstance) {
       // Reads in this handler run one after another on purpose: they all use the database
       // pool, and this keeps each menu request to one connection at a time (see DB-01 in
       // docs/customer-app-optimization).
-      const versionInfo = q?.trim() ? null : await getMenuVersion(id);
+      // The customer first: the version and ETag are per customer (see getMenuVersion).
+      const customerPk =
+        request.auth?.role === "customer"
+          ? await resolveCustomerPkForRequest(request.auth, request)
+          : null;
+      const versionInfo = q?.trim() ? null : await getMenuVersion(id, customerPk);
       if (versionInfo) {
         const ifNoneMatch = request.headers["if-none-match"];
         if (ifNoneMatch && ifNoneMatch === versionInfo.etag) {
@@ -1296,11 +1242,11 @@ export async function merchantRoutes(app: FastifyInstance) {
         }
       }
 
-      const customerPk =
-        request.auth?.role === "customer"
-          ? await resolveCustomerPkForRequest(request.auth, request)
-          : null;
-      const { store, items } = await getMenuByStoreId(id, q, customerPk);
+      // The catalog version was read before the menu rows: the shared snapshot
+      // it keys is never older than the version.
+      const { store, items } = await getMenuByStoreId(id, q, customerPk, {
+        catalogVersion: versionInfo?.catalogVersion ?? null,
+      });
       if (!store) {
         return reply.status(404).send({ error: "Store not found" });
       }

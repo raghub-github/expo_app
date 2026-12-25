@@ -177,7 +177,7 @@ none covers an outage or stall.
 | F-18 | Medium (confirmed by code reading) | Timed "out of stock until" never reaches customers who already have the store's menu. The menu fingerprint `getMenuVersion` covers items, categories, images and the store row, but it does not change when `out_of_stock_until` passes (effective stock is computed with `NOW()`, and the response carries only a boolean `inStock`). The customer app keeps menus indefinitely (`MERCHANT_DETAIL_STALE_MS = Infinity`, disk cache) and refreshes only when the version changes, so the item stays "unavailable" until some other edit touches that store. Marking an item out of stock does update the row, so only the expiry direction is affected. Variant/add-on/modifier tables are also outside the fingerprint (no impact on the menu list, which has no such data). Fix: R5-06 (needed before any menu cache) | `merchant.service.ts:1499`, `lib/menu-item-effective-stock.ts`, `merchant.routes.ts:192-196`; customer `lib/merchantMenuSync.ts:57-60`, `lib/merchantMenuCache.ts:12` |
 | F-19 | Medium | Commission changes are not invalidated. `commission.cache.ts` says every mutator (admin override, subscription activation, default change) must call `invalidateStore`; neither it, the `invalidateStoreCommission` wrapper nor `invalidateAll` has a caller, and the dashboard writes commission tables directly. A change reaches menu prices, bills and order commission snapshots only after up to ~5.5 min (L1 30 s + Redis 5 min). Fixing it is part of R7-02 | `commission.cache.ts:13-16,88,107`; `commission.resolver.ts:252` (no callers) |
 | F-20 | Info | The menu tables have **no** `updated_at` triggers in production (only the `…_refresh_customer_visible` triggers exist). The menu fingerprint therefore depends on every writer setting `updated_at` itself. A scan of 82 writers in backend, dashboard and partnersite found one gap — the dashboard modifier-groups route changed `has_addons` without `updated_at` — fixed in PR #374. Any new writer must set `updated_at` (or a trigger must be added) before menus are cached in Redis | production catalog (read-only); `dashboard/…/modifier-groups/route.ts` |
-| F-21 | Medium | The rider subscription renewal tick builds its wallet-debit reference from the current time, so two concurrent runs could debit the same renewal twice. Only the tick lock prevents that. The tick is therefore **not** opted into the local lock fallback (R1-05) and keeps skipping while Redis is unavailable. A durable fix (period-based idempotency key or a Postgres lease, R13-04) is pending | `rider-subscription.service.ts` (`processRiderSubscriptionRenewalsOnce`) |
+| F-21 | Medium | The rider subscription renewal tick builds its wallet-debit reference from the current time, so two concurrent runs could debit the same renewal twice. Only the tick lock prevents that. The tick is therefore **not** opted into the local lock fallback (R1-05) and keeps skipping while Redis is unavailable. A durable fix (period-based idempotency key or a Postgres lease, R13-04) is pending. **Correction (2026-12-21):** the tick lock never covered every run — the rider wallet history screen (`getRiderLedgerForApp` → `ensureRiderSubscriptionRenewalDebited`) runs the same renewal for one rider without it. Fixed in code on `feat/redis-wave2` (1be8c930); see `REDIS_PROGRESS.md` F-21, F-32 | `rider-subscription.service.ts` (`processRiderSubscriptionRenewalsOnce`) |
 
 ---
 
@@ -194,3 +194,19 @@ retire it. Recommended path (details and alternatives in `REDIS_ARCHITECTURE.md`
    re-registers on worker start, completed/failed records are history. Then rotate/retire the old credential.
 5. A separate cache-only database is **not** needed yet; split when cache memory > 50 MB or cache traffic would
    compete with queue/lock traffic (threshold in `REDIS_CAPACITY_PLAN.md`).
+
+## 9. Production facts supplied by the owner (2026-12-20, after the audit)
+
+Read-only output the owner ran on the VPS and the provider console. No values of secrets are recorded.
+
+| Fact | Value |
+|---|---|
+| Backend container → Redis round trip (50 PINGs) | p50 2.52 ms, p95 3.33 ms, max 3.87 ms |
+| Plan | free Essentials: 30 MB, 100 ops/s, 5 GB network per period; Redis 8; no HA, no persistence |
+| Usage at the time | 11.8 MB (39.3 %), ≈ 3,400 keys, 43 ops/s snapshot, 616.7 MB network this period |
+| Transport / access | recorded in the private audit (S-01); target controls in `REDIS_SECURITY.md` |
+| Running services | backend, payment-worker, ws-gateway (healthy, up 2 weeks), eta-worker, notification-worker, outbox-relay, autoheal, nginx, coredash, dashboard, cxsite, partnersite, rider-web |
+| Not running | `financial-rule-worker` — not present at all (U-08) |
+| `REDIS_URL` set | backend, payment-worker, eta-worker, notification-worker, outbox-relay, ws-gateway |
+| `REDIS_URL` not set | coredash, dashboard, cxsite, partnersite, rider-web (resolves F-15) |
+| `RECONCILER_LEGACY_TICK_ENABLED` | `true` — the backend tick and the payment-worker job both reconcile (F-12 confirmed; both now share one lock in code) |
