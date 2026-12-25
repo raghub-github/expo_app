@@ -15,6 +15,7 @@
 #   stop <port>          stop the backend listening on <port>
 #
 # Env: E2E_DIR (work dir, default $RUNNER_TEMP/e2e), E2E_DB_URL, PG_CONTAINER,
+#      E2E_PG_DB (database name for schema/seed, default gatimitra),
 #      E2E_REDIS_URL (empty = no REDIS_URL), extra backend env via E2E_TEST_ENV
 #      and E2E_EXTRA_ENV ("K=V K=V", applied in that order). Safety: synthetic data, local service containers, mock
 #      providers; the secrets are random per job and exist only on the runner.
@@ -26,7 +27,8 @@ REPO="$(cd "$HERE/../../.." && pwd)"
 mkdir -p "$E2E_DIR"
 MOCK_HOSTS="control.msg91.com api.msg91.com api.razorpay.com api.mapbox.com events.mapbox.com exp.host fcm.googleapis.com oauth2.googleapis.com supabase.e2e.test api.open-meteo.com geocoding-api.open-meteo.com"
 
-psql_run() { docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null "$@"; }
+PG_DB="${E2E_PG_DB:-gatimitra}"
+psql_run() { docker exec -i "$PG_CONTAINER" psql -U gatimitra -d "$PG_DB" -v ON_ERROR_STOP=1 -q -o /dev/null "$@"; }
 
 cmd="${1:-}"; shift || true
 case "$cmd" in
@@ -37,13 +39,19 @@ case "$cmd" in
         echo "migration $m"; psql_run < "$REPO/backend/drizzle/$m"
       done
     done
-    if [ -f "$HERE/fixture-schema.sql" ]; then echo "e2e fixture schema"; psql_run < "$HERE/fixture-schema.sql"; fi
-    docker exec "$PG_CONTAINER" psql -U gatimitra -d gatimitra -Atc \
+    # Tables the frozen baseline lacks but the journeys read: verbatim CREATE
+    # TABLE blocks (fixture-schema.sql) plus the real migrations since
+    # (fixture-migrations.txt). See the headers of both files.
+    echo "e2e fixture schema"; psql_run < "$HERE/fixture-schema.sql"
+    { grep -vE '^\s*(#|$)' "$HERE/fixture-migrations.txt" || true; } | tr -d '\r' | while read -r m; do
+      echo "fixture migration $m"; psql_run < "$REPO/backend/drizzle/$m"
+    done
+    docker exec "$PG_CONTAINER" psql -U gatimitra -d "$PG_DB" -Atc \
       "select 'server ' || current_setting('server_version') || ', public tables ' || count(*) from pg_tables where schemaname = 'public'"
     ;;
   seed)
     psql_run < "$HERE/seed.sql"
-    docker exec "$PG_CONTAINER" psql -U gatimitra -d gatimitra -Atc \
+    docker exec "$PG_CONTAINER" psql -U gatimitra -d "$PG_DB" -Atc \
       "select 'stores ' || (select count(*) from merchant_stores) || ', menu items ' || (select count(*) from merchant_menu_items) || ', riders ' || (select count(*) from riders)"
     ;;
   mocks)

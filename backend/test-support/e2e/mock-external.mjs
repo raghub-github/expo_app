@@ -226,6 +226,38 @@ async function razorpay(req, res, url) {
   return send(res, 400, { error: { code: "BAD_REQUEST_ERROR", description: `mock: ${m} ${p} not implemented` } });
 }
 
+// Google/Mapbox encoded polyline of [lng, lat] points (lat first in the encoding).
+function encodePolyline(points, precision) {
+  const f = 10 ** precision;
+  let out = "";
+  let pLat = 0;
+  let pLng = 0;
+  const enc = (v) => {
+    let x = v < 0 ? ~(v << 1) : v << 1;
+    let s = "";
+    while (x >= 0x20) {
+      s += String.fromCharCode((0x20 | (x & 0x1f)) + 63);
+      x >>= 5;
+    }
+    return s + String.fromCharCode(x + 63);
+  };
+  for (const [lng, lat] of points) {
+    const la = Math.round(lat * f);
+    const ln = Math.round(lng * f);
+    out += enc(la - pLat) + enc(ln - pLng);
+    pLat = la;
+    pLng = ln;
+  }
+  return out;
+}
+
+// The geometry format the caller asked for (Mapbox default: polyline, precision 5).
+function routeGeometry(points, url) {
+  const g = url.searchParams.get("geometries") ?? "polyline";
+  if (g === "geojson") return { type: "LineString", coordinates: points };
+  return encodePolyline(points, g === "polyline6" ? 6 : 5);
+}
+
 async function mapbox(req, res, url) {
   const p = url.pathname;
   let mm;
@@ -243,7 +275,7 @@ async function mapbox(req, res, url) {
           duration,
           weight: duration,
           weight_name: "routability",
-          geometry: { type: "LineString", coordinates: c },
+          geometry: routeGeometry(c, url),
           legs: c.slice(1).map((_, i) => ({ distance: haversineM(c[i], c[i + 1]) * 1.3, duration: (haversineM(c[i], c[i + 1]) * 1.3) / 8, steps: [], summary: "" })),
         },
       ],
