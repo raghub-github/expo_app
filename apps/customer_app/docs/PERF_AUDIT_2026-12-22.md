@@ -66,3 +66,41 @@ All commands run from `apps/customer_app` in the worktree.
 
 Not done: device profiling, request counting against a live backend, EAS build. Every saving in section 1 comes
 from reading the code.
+
+## 4. Follow-up pass — 2026-12-25 (Workstream E)
+
+Branch: worktree branch from `feat/redis-wave2` at `c720af45`. Same rules as above: `apps/customer_app` only, no
+UI, copy, business-rule, native-config or dependency change; nothing measured on a device. Route-by-route
+records for all 100 route files: [`docs/redis-integration/CUSTOMER_ROUTE_VERIFICATION.md`](../../../docs/redis-integration/CUSTOMER_ROUTE_VERIFICATION.md).
+
+### 4.1 Changes
+
+| # | Commit | What changed | Saving (unmeasured unless stated) | How it was verified |
+|---|--------|--------------|-----------------------------------|---------------------|
+| 7 | `c51b2c5f` fix(customer): meals-under-price keeps its list while a new cell loads | §2's deferred placeholder bug. The guard read the veg flag at key index 4; e0bc5a34 inserted `"food-only"` at index 1, so index 4 became `maxPrice` and the placeholder never applied. `lib/mealsUnderPriceGroupedQuery.ts` builds the key (veg flag read from the key, not an index), buckets it to the ~110 m cell, and is used by the screen and the Food-home prefetch, which now fill the same entry with the same request shape (15 × 8, unchanged). | Restores the behaviour written in 0a391c49: the previous list stays while a nearby cell or new price cap loads, and is dropped across a veg-mode change. A pin refine inside one cell no longer refetches the grouped list. | 6 tests; sabotage: read the price slot → 1 fails, no veg guard → 2 fail. tsc. |
+| 8 | `454b4ad4` perf(customer): refetch store lists only when a store's visibility changes | Root `merchant_stores` listener (`hooks/useStoreStatusRealtime.ts`) invalidated every `["merchants"]`, `["search"]`, `["food-home"]` query on each UPDATE with `has_customer_visible_menu = true`. The schedule engine rewrites a store row (`live_status_updated_at = NOW()`) on each per-store tick: the 30 s engine for due stores and merchant-app status polls, at most once per store per 20 s (`partner-store-status-snapshot.ts:56-68`). New `lib/storeListVisibilityTracker.ts` keeps each store's last visibility; lists are refetched only on a change, on the first event for a hidden or empty-menu store, or for a visible store that no cached list shows yet. | Every open store list on every device refetched once per heartbeat of every store; now 0 for heartbeats, 1 per real change. | 8 tests; sabotage: refetch on every visible event → 4 fail, no empty-menu transition guard → 2 fail. tsc. |
+| 9 | `971f8389` fix(customer): keep location suggestions out of the next account | The location search engine's 5 min in-memory suggestion cache had no owner, but `GET /v1/me/location-search` merges up to 5 of the signed-in customer's saved addresses into the suggestions. Cache moved to `lib/locationSearchResultCache.ts` with the owner-stamp pattern (owner captured before the search, late answers dropped, reads only for the owner) and cleared in `clearCustomerScopedState`. | Isolation, not speed. | 4 tests; sabotage: read check removed → 1 fails, write check removed → 1 fails. tsc. |
+| 10 | `c9b42bc0` perf(customer): drop live-status patches that change nothing | `patchMerchantDetailLiveStatus` (called for every `GET /live-status` answer and every realtime event of a store opened this session) always replaced the store page's query data and rewrote the persisted menu blob (up to 15 menus: parse + stringify on the JS thread, then an AsyncStorage mirror). It now applies a snapshot only when a field it writes changes. | Synthetic 15 × 60-item blob (567 KB): parse + stringify p50 26.4 ms, p90 116.7 ms (50 runs, Node 24.5, this host; Hermes not measured) saved per unchanged snapshot. | 5 tests (real QueryClient, cache module mocked); sabotage: disk guard removed → 2 fail, query guard removed → 1 fails. tsc. |
+
+### 4.2 Items from §2 re-checked, not changed
+
+- Root `RootStack` re-renders: only on real chrome-value changes (zustand equality) and segment changes, which
+  coincide with navigations; no separate cost shown without a profile.
+- Hidden tabs (`freezeOnBlur:false`, `detachInactiveScreens={false}`): deliberate bug fixes (9d6deeb3, fa03f168,
+  c44fcfb7, 3c5ff840).
+- Per-card measurement polling: already one shared 400 ms ticker (`components/ViewportGate.tsx`, c8895a7b).
+- Leaks: no unpaired interval or listener (10 flagged files are guarded singletons or self-cleaning).
+- Payment-confirming poll, checkout ruleset re-poll, pending-checkout owner stamp: money paths, written up as
+  decisions D-1 to D-3 in the route verification doc §8 with the safe change for each.
+- Support poll while realtime is live, notification detail inbox load, React Query `onlineManager`, deep links
+  handled twice: decisions D-4 to D-7 there.
+
+### 4.3 Verification
+
+| Check | Before (c720af45) | After (c9b42bc0) |
+|---|---|---|
+| TypeScript (`tsc -p tsconfig.json --noEmit`) | exit 0 | exit 0 after each change |
+| Unit tests (`npm test`) | 453 pass / 0 fail | 476 pass / 0 fail |
+| New tests | — | 23 in 4 files, each with a sabotage run (above) |
+
+Not done: device profiling, live request counting, `expo export` (run by the coordinator), EAS build.
