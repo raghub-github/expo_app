@@ -132,7 +132,7 @@ jobs:
           retention-days: 14
 
   pg:
-    name: backend real PostgreSQL 17.6 (every *.pg.test.ts, before + after pending migrations)
+    name: backend real PostgreSQL 17.6 (every *.pg.test.ts, phases as pg-integration.yml)
     runs-on: ubuntu-latest
     timeout-minutes: 75
     services:
@@ -148,23 +148,17 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
-      redis:
-        image: redis@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2 # redis:8-alpine, 8.12.2
-        ports: ["6379:6379"]
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 12
+    # Exactly pg-integration.yml's job env (no Redis: no *.pg.test.ts reads
+    # REDIS_INTEGRATION_URL), so the two workflows run the same tests the same way.
     env:
       DB_INTEGRATION_URL: postgres://gatimitra:dev@127.0.0.1:5432/gatimitra
-      REDIS_INTEGRATION_URL: redis://127.0.0.1:6379/9
       NODE_ENV: test
-      # Same wallet harness size as pg-integration.yml, so the runs compare.
       WALLET_STRESS_ROUNDS: "40"
       WALLET_SCALING_LEVELS: "16,32,64,96"
-      # Per file; a file past this is killed and recorded as TIMEOUT.
-      PG_FILE_TIMEOUT_S: "480"
+      # Per file (harness setting, not a test env): the slowest file takes ~17 s
+      # on a runner; a file past this is killed and recorded as TIMEOUT together
+      # with the first failure its tests reported.
+      PG_FILE_TIMEOUT_S: "90"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -200,17 +194,52 @@ jobs:
           docker exec "$PG_CONTAINER" psql -U gatimitra -d gatimitra -Atc \
             "select 'server ' || current_setting('server_version') || ', public tables ' || count(*) from pg_tables where schemaname = 'public'"
 
-      - name: List the real-PostgreSQL files
+      # The phases mirror pg-integration.yml file for file. Files only in the
+      # "after" list need a pending migration or are run there only by
+      # pg-integration (see docs/redis-integration/WAVE3_TEST_INFRA.md). Every
+      # *.pg.test.ts must be in at least one list, so a new file cannot be skipped.
+      - name: List the real-PostgreSQL files per phase (as pg-integration.yml)
         run: |
           set -euo pipefail
-          { (cd backend && find src -name '*.pg.test.ts' | LC_ALL=C sort | sed 's#^#backend/#');
-            (cd services && find . -path '*/node_modules' -prune -o -name '*.pg.test.ts' -print | LC_ALL=C sort | sed 's#^\./#services/#'); } \
-            > test-results/pg-files.txt
-          cat test-results/pg-files.txt
+          cat > test-results/pg-files-before.txt <<'LIST'
+          backend/src/lib/rider-subscription-wallet.pg.test.ts
+          backend/src/modules/rider/rider-subscription.renewal.pg.test.ts
+          backend/src/lib/rider-wallet-concurrency.pg.test.ts
+          backend/src/lib/public-config-cache.pg.test.ts
+          backend/src/modules/merchants/searchSuggest.geo.pg.test.ts
+          backend/src/modules/merchants/merchant-list-enrichment-cache.pg.test.ts
+          services/financial-rule-worker/src/outbox.pg.test.ts
+          LIST
+          cat > test-results/pg-files-after.txt <<'LIST'
+          backend/src/lib/rider-subscription-wallet.pg.test.ts
+          backend/src/modules/rider/rider-subscription.renewal.pg.test.ts
+          backend/src/lib/rider-wallet-concurrency.pg.test.ts
+          backend/src/lib/public-config-cache.pg.test.ts
+          backend/src/modules/commission/commission.versioning.pg.test.ts
+          backend/src/modules/merchants/menu.versioning.pg.test.ts
+          backend/src/modules/merchants/foodHomeItemsUnderPrice.pg.test.ts
+          backend/src/modules/merchants/search.geo.pg.test.ts
+          backend/src/modules/merchants/merchant-list-enrichment-cache.pg.test.ts
+          backend/src/modules/outbox/outbox-disposition.pg.test.ts
+          services/financial-rule-worker/src/outbox.pg.test.ts
+          LIST
+          sed -i 's/^ *//' test-results/pg-files-before.txt test-results/pg-files-after.txt
+          { (cd backend && find src -name '*.pg.test.ts' | sed 's#^#backend/#');
+            (cd services && find . -path '*/node_modules' -prune -o -name '*.pg.test.ts' -print | sed 's#^\./#services/#'); } \
+            | LC_ALL=C sort > test-results/pg-files-found.txt
+          LC_ALL=C sort -u test-results/pg-files-before.txt test-results/pg-files-after.txt > test-results/pg-files-listed.txt
+          unlisted="$(LC_ALL=C comm -23 test-results/pg-files-found.txt test-results/pg-files-listed.txt)"
+          gone="$(LC_ALL=C comm -13 test-results/pg-files-found.txt test-results/pg-files-listed.txt)"
+          if [ -n "$unlisted" ] || [ -n "$gone" ]; then
+            [ -n "$unlisted" ] && echo "::error::*.pg.test.ts in no phase list (add it here and to pg-integration.yml): $unlisted"
+            [ -n "$gone" ] && echo "::error::listed but not found: $gone"
+            exit 1
+          fi
+          echo "before: $(wc -l < test-results/pg-files-before.txt) files; after: $(wc -l < test-results/pg-files-after.txt) files; found: $(wc -l < test-results/pg-files-found.txt)"
 
-      - name: Every real-PostgreSQL file on the frozen baseline (one file at a time)
+      - name: Real-PostgreSQL files on the frozen baseline (one file at a time)
         id: before
-        run: bash scripts/ci/run-pg-files.sh before test-results/pg-files.txt
+        run: bash scripts/ci/run-pg-files.sh before test-results/pg-files-before.txt
 
       - name: Apply pending migrations, roll each back, re-apply
         if: ${{ !cancelled() }}
@@ -230,10 +259,10 @@ jobs:
             echo "apply again (must be idempotent) $m"; psql_run < "backend/drizzle/$m"
           done
 
-      - name: Every real-PostgreSQL file after the pending migrations (one file at a time)
+      - name: Real-PostgreSQL files after the pending migrations (one file at a time)
         id: after
         if: ${{ !cancelled() }}
-        run: bash scripts/ci/run-pg-files.sh after test-results/pg-files.txt
+        run: bash scripts/ci/run-pg-files.sh after test-results/pg-files-after.txt
 
       - name: Summary
         if: ${{ !cancelled() }}
