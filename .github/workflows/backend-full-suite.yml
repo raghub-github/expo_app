@@ -136,7 +136,6 @@ jobs:
       DB_INTEGRATION_URL: postgres://gatimitra:dev@127.0.0.1:5432/gatimitra
       REDIS_INTEGRATION_URL: redis://127.0.0.1:6379/9
       NODE_ENV: test
-      PG_CONTAINER: ${{ job.services.postgres.id }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -158,6 +157,8 @@ jobs:
         run: sha256sum -c backend/test-support/pg-ci/schema.sql.sha256
 
       - name: Load schema (bootstrap, frozen baseline, local marker, baseline migrations)
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
           mkdir -p test-results
@@ -183,6 +184,8 @@ jobs:
         run: bash scripts/ci/run-pg-files.sh before test-results/pg-files.txt
 
       - name: Apply pending migrations, roll each back, re-apply
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
           psql_run() { docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null; }
@@ -216,6 +219,8 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Server log on failure (synthetic data only)
         if: failure()
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: docker logs --tail 300 "$PG_CONTAINER" 2>&1 | grep -E 'ERROR|FATAL' | cut -c1-300 | tail -80 || true
       - uses: actions/upload-artifact@v4
         if: always()
