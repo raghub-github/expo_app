@@ -1,21 +1,26 @@
 #!/usr/bin/env node
-// Summarise node:test JUnit reports as Markdown (for $GITHUB_STEP_SUMMARY).
+// Summarise node:test results as Markdown (for $GITHUB_STEP_SUMMARY).
 //
-//   node scripts/ci/junit-summary.mjs --title "Backend unit" [--json out.json] a.xml [b.xml ...]
+//   node scripts/ci/junit-summary.mjs --title "Backend unit" [--json out.json] [--root <dir>] a.ndjson|a.xml ...
 //
-// Counts leaf test cases (describe blocks are <testsuite> elements and are not
-// counted), failures and skips, and lists every failure with its file (when the
-// reporter records one) and the first line of its message. No dependencies; it
-// only reads the files it is given and never prints environment variables.
+// Inputs: NDJSON from scripts/ci/node-test-ndjson-reporter.mjs (preferred: it
+// names the file of every test) or node:test JUnit XML (no file names). Counts
+// leaf tests (describe blocks are not counted), failures (cancelled tests are
+// counted as failures and shown separately), skips; lists failing files and
+// every failure with the first line of its message. Reads only the files it is
+// given; never prints environment variables.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { relative, isAbsolute } from "node:path";
 
 const args = process.argv.slice(2);
 let title = "Test results";
 let jsonOut = "";
+let root = process.cwd();
 const files = [];
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--title") title = args[++i];
   else if (args[i] === "--json") jsonOut = args[++i];
+  else if (args[i] === "--root") root = args[++i];
   else files.push(args[i]);
 }
 
@@ -28,67 +33,86 @@ const unescape = (s) =>
     .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
     .replace(/&amp;/g, "&");
 
-const attr = (head, name) => {
-  const m = new RegExp(`\\s${name}="([^"]*)"`).exec(head);
-  return m ? unescape(m[1]) : "";
-};
+const rel = (f) => (f && isAbsolute(f) ? relative(root, f).replace(/\\/g, "/") : f || "");
 
-const totals = { files: 0, tests: 0, pass: 0, fail: 0, skipped: 0 };
+const totals = { reports: 0, tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
 const failures = [];
 const missing = [];
+
+function addResult(x) {
+  totals.tests++;
+  if (x.r === "pass") totals.pass++;
+  else if (x.r === "skip") totals.skipped++;
+  else if (x.r === "todo") totals.todo++;
+  else {
+    totals.fail++;
+    if (x.kind === "cancelledByParent" || x.kind === "cancelledBySignal") totals.cancelled++;
+    failures.push({ file: rel(x.file), name: x.name ?? "", kind: x.kind ?? "", message: x.error ?? "" });
+  }
+}
 
 for (const f of files) {
   if (!existsSync(f)) {
     missing.push(f);
     continue;
   }
-  totals.files++;
-  const xml = readFileSync(f, "utf8");
-  // <testcase ...> either self-closing or with a body up to </testcase>.
-  const re = /<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g;
+  totals.reports++;
+  const text = readFileSync(f, "utf8");
+  if (f.endsWith(".ndjson")) {
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        addResult(JSON.parse(line));
+      } catch {
+        /* a partial last line from a killed run */
+      }
+    }
+    continue;
+  }
+  // JUnit: attributes are parsed as name="value" pairs (values may contain '>').
+  const re = /<testcase((?:\s+[A-Za-z_:][-\w:.]*="[^"]*")*)\s*(\/>|>([\s\S]*?)<\/testcase>)/g;
   let m;
-  while ((m = re.exec(xml))) {
+  while ((m = re.exec(text))) {
     const head = m[1];
     const body = m[3] ?? "";
-    totals.tests++;
-    if (/<failure\b/.test(body) || /<error\b/.test(body)) {
-      totals.fail++;
-      const fm = /<(?:failure|error)\b([^>]*)>?([\s\S]*?)(?:<\/(?:failure|error)>|$)/.exec(body);
-      const message = unescape(attr(fm?.[1] ?? "", "message") || (fm?.[2] ?? "")).trim();
-      failures.push({
-        report: f,
-        file: attr(head, "file"),
-        name: attr(head, "name"),
-        classname: attr(head, "classname"),
-        message: message.split("\n").find((l) => l.trim()) ?? "",
-      });
-    } else if (/<skipped\b/.test(body)) {
-      totals.skipped++;
-    } else {
-      totals.pass++;
-    }
+    const attr = (n) => {
+      const a = new RegExp(`\\s${n}="([^"]*)"`).exec(head);
+      return a ? unescape(a[1]) : "";
+    };
+    if (/<failure\b|<error\b/.test(body)) {
+      const fm = /<(?:failure|error)\b((?:\s+[A-Za-z_:][-\w:.]*="[^"]*")*)\s*\/?>([\s\S]*?)(?:<\/(?:failure|error)>|$)/.exec(body);
+      const msgAttr = fm ? /\smessage="([^"]*)"/.exec(fm[1]) : null;
+      const message = unescape(msgAttr?.[1] || fm?.[2] || "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+      addResult({ r: "fail", file: attr("file"), name: attr("name"), error: message });
+    } else if (/<skipped\b/.test(body)) addResult({ r: "skip" });
+    else addResult({ r: "pass" });
   }
 }
 
-const cell = (s) => String(s).replace(/\|/g, "\\|").replace(/\s+/g, " ").slice(0, 300);
-const out = [];
-out.push(`### ${title}`);
-out.push("");
-out.push("| reports | tests | pass | fail | skipped |");
-out.push("|---:|---:|---:|---:|---:|");
-out.push(`| ${totals.files} | ${totals.tests} | ${totals.pass} | ${totals.fail} | ${totals.skipped} |`);
-if (missing.length) {
-  out.push("");
-  out.push(`Missing reports (the step did not produce them): ${missing.map((x) => `\`${x}\``).join(", ")}`);
-}
+const cell = (s) => String(s ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ").slice(0, 300);
+const out = [`### ${title}`, ""];
+out.push("| reports | tests | pass | fail | of which cancelled | skipped | todo |");
+out.push("|---:|---:|---:|---:|---:|---:|---:|");
+out.push(
+  `| ${totals.reports} | ${totals.tests} | ${totals.pass} | ${totals.fail} | ${totals.cancelled} | ${totals.skipped} | ${totals.todo} |`,
+);
+if (missing.length) out.push("", `Missing reports: ${missing.map((x) => `\`${x}\``).join(", ")}`);
 if (failures.length) {
-  out.push("");
-  out.push("| # | test | file | first line of the failure |");
-  out.push("|---:|---|---|---|");
-  failures.slice(0, 200).forEach((x, i) => {
-    out.push(`| ${i + 1} | ${cell(x.name)} | ${cell(x.file || x.classname || x.report)} | ${cell(x.message)} |`);
-  });
-  if (failures.length > 200) out.push(`| … | ${failures.length - 200} more | | |`);
+  const byFile = new Map();
+  for (const x of failures) {
+    const k = x.file || "(file not recorded)";
+    const e = byFile.get(k) ?? { n: 0, first: "" };
+    e.n++;
+    if (!e.first && x.kind !== "cancelledByParent") e.first = `${x.name}: ${x.message}`;
+    byFile.set(k, e);
+  }
+  out.push("", "Failing files:", "", "| file | failed tests | first failure |", "|---|---:|---|");
+  for (const [k, e] of byFile) out.push(`| \`${cell(k)}\` | ${e.n} | ${cell(e.first)} |`);
+  out.push("", "<details><summary>Every failure</summary>", "", "| # | file | test | kind | first line |", "|---:|---|---|---|---|");
+  failures.slice(0, 300).forEach((x, i) =>
+    out.push(`| ${i + 1} | \`${cell(x.file)}\` | ${cell(x.name)} | ${cell(x.kind)} | ${cell(x.message)} |`),
+  );
+  out.push("", "</details>");
 }
 out.push("");
 process.stdout.write(out.join("\n") + "\n");

@@ -4,7 +4,7 @@
 #   bash scripts/ci/run-pg-files.sh <phase> <list-file>
 #
 # <list-file> holds repo-relative paths (backend/src/... or services/<svc>/src/...).
-# Writes test-results/pg-<phase>/<name>.{xml,log}, files.md (one row per file:
+# Writes test-results/pg-<phase>/<name>.{xml,ndjson,log}, files.md (one row per file:
 # result, duration, and for a failure the missing schema objects the log names)
 # and status.tsv. Exit code 1 if any file failed or timed out. Each file gets
 # PG_FILE_TIMEOUT_S seconds (default 900) and is killed, and recorded as failed,
@@ -41,6 +41,7 @@ while read -r path; do
       node "${loader[@]}" --test --test-concurrency=1 \
         --test-reporter=spec --test-reporter-destination=stdout \
         --test-reporter=junit --test-reporter-destination="$root/$out/$name.xml" \
+        --test-reporter="$root/scripts/ci/node-test-ndjson-reporter.mjs" --test-reporter-destination="$root/$out/$name.ndjson" \
         "$rel"
   ) > "$out/$name.log" 2>&1
   code=$?

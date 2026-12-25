@@ -1,0 +1,421 @@
+#!/usr/bin/env node
+/**
+ * MOCK-BASED customer journeys over HTTP against an isolated backend
+ * (backend/test-support/e2e/stack.sh). Every provider is the local mock
+ * (mock-external.mjs): OTP/SMS, Razorpay, Mapbox, push. Real Razorpay test mode
+ * is out of scope (it needs keys).
+ *
+ *   node backend/test-support/e2e/journeys.mjs --out <dir> [--base http://127.0.0.1:3000]
+ *        [--known-gaps backend/test-support/e2e/known-gaps.json]
+ *
+ * Each step records method, path, HTTP status, duration and a short note. A step
+ * whose prerequisite failed is recorded as "blocked". Steps listed in the
+ * known-gaps file (with the reason) are reported as "known gap" and do not fail
+ * the run; any other failure exits 1. Writes results.json and results.md.
+ * Reads the job's test-only secrets from $E2E_DIR/secrets.env; never prints them.
+ */
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { createHmac, randomBytes } from "node:crypto";
+import { join } from "node:path";
+
+const args = process.argv.slice(2);
+const opt = { out: "e2e-results", base: "http://127.0.0.1:3000", control: "http://127.0.0.1:4011", knownGaps: "" };
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === "--out") opt.out = args[++i];
+  else if (args[i] === "--base") opt.base = args[++i];
+  else if (args[i] === "--control") opt.control = args[++i];
+  else if (args[i] === "--known-gaps") opt.knownGaps = args[++i];
+}
+mkdirSync(opt.out, { recursive: true });
+
+const E2E_DIR = process.env.E2E_DIR || (process.env.RUNNER_TEMP ? join(process.env.RUNNER_TEMP, "e2e") : "/tmp/e2e");
+const secrets = Object.fromEntries(
+  readFileSync(join(E2E_DIR, "secrets.env"), "utf8")
+    .split("\n")
+    .filter((l) => l.includes("="))
+    .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]),
+);
+const knownGaps = opt.knownGaps && existsSync(opt.knownGaps) ? JSON.parse(readFileSync(opt.knownGaps, "utf8")) : {};
+
+// Synthetic customer location: inside the seeded store cluster (seed.sql).
+const HOME = { lat: 22.573, lng: 88.3645 };
+const DROP = { lat: 22.5805, lng: 88.372 };
+const RUN = Date.now().toString(36);
+const PHONE = `+91700002${String(Date.now()).slice(-4)}`;
+const DEVICE = `e2e-device-${RUN}`;
+
+const results = [];
+const ctx = {};
+
+async function call(method, path, { token, body, headers = {}, raw } = {}) {
+  const started = performance.now();
+  const h = { accept: "application/json", ...headers };
+  if (token) h.authorization = `Bearer ${token}`;
+  let payload;
+  if (raw !== undefined) {
+    payload = raw;
+    h["content-type"] = "application/json";
+  } else if (body !== undefined) {
+    payload = JSON.stringify(body);
+    h["content-type"] = "application/json";
+  }
+  const res = await fetch(opt.base + path, { method, headers: h, body: payload, signal: AbortSignal.timeout(30_000) });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    /* not JSON */
+  }
+  return { status: res.status, json, text, ms: Math.round(performance.now() - started) };
+}
+
+const brief = (r) => {
+  const j = r?.json;
+  const msg = j && typeof j === "object" ? j.message ?? j.error ?? j.code ?? "" : "";
+  return String(typeof msg === "string" ? msg : JSON.stringify(msg) || r?.text || "").replace(/\s+/g, " ").slice(0, 200);
+};
+
+/**
+ * step(journey, name, needs[], fn): fn returns { ok, status, method, path, ms, note }.
+ * Throws are failures. Missing prerequisites (ctx keys) → blocked.
+ */
+async function step(journey, name, needs, fn) {
+  const key = `${journey} / ${name}`;
+  const missing = needs.filter((k) => ctx[k] === undefined || ctx[k] === null);
+  let rec;
+  if (missing.length) {
+    rec = { journey, name, result: "blocked", note: `needs ${missing.join(", ")}` };
+  } else {
+    try {
+      const r = await fn();
+      rec = { journey, name, result: r.ok ? "pass" : "fail", status: r.status, method: r.method, path: r.path, ms: r.ms, note: r.note ?? "" };
+    } catch (e) {
+      rec = { journey, name, result: "fail", note: `exception: ${String(e?.message ?? e).slice(0, 200)}` };
+    }
+  }
+  if (rec.result !== "pass" && knownGaps[key]) {
+    rec.knownGap = knownGaps[key];
+  }
+  results.push(rec);
+  const tag = rec.result === "pass" ? "PASS" : rec.knownGap ? `KNOWN-GAP(${rec.result})` : rec.result.toUpperCase();
+  console.log(`[${tag}] ${key} ${rec.status ?? ""} ${rec.ms ?? ""}ms ${rec.note ?? ""}`);
+  return rec;
+}
+
+const http = (method, path, init, check, note) => async () => {
+  const r = await call(method, path, init);
+  const verdict = check(r);
+  return { ok: verdict === true, status: r.status, method, path: path.split("?")[0], ms: r.ms, note: verdict === true ? note?.(r) ?? "" : `${verdict === false ? "" : verdict + "; "}${brief(r)}` };
+};
+const is2xx = (r) => r.status >= 200 && r.status < 300;
+const has = (r, s) => r.text.includes(s);
+
+const control = async (path, init) => {
+  const res = await fetch(opt.control + path, init);
+  return { status: res.status, json: await res.json().catch(() => null) };
+};
+const hmac = (key, data) => createHmac("sha256", key).update(data).digest("hex");
+
+async function sendWebhook(event, paymentEntity, orderEntity) {
+  const bodyObj = {
+    entity: "event",
+    account_id: "acc_E2E",
+    event,
+    contains: orderEntity ? ["payment", "order"] : ["payment"],
+    payload: { payment: { entity: paymentEntity }, ...(orderEntity ? { order: { entity: orderEntity } } : {}) },
+    created_at: Math.floor(Date.now() / 1000),
+  };
+  const raw = JSON.stringify(bodyObj);
+  return call("POST", "/v1/payment/razorpay/webhook", {
+    raw,
+    headers: {
+      "x-razorpay-signature": hmac(secrets.RAZORPAY_WEBHOOK_SECRET, raw),
+      "x-razorpay-event-id": `evt_E2E${randomBytes(6).toString("hex")}`,
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// J1 sign-in via mocked OTP
+// ---------------------------------------------------------------------------
+await step("platform", "health", [], http("GET", "/v1/health", {}, is2xx));
+await step("auth", "OTP request (SMS to the mock)", [], async () => {
+  const r = await call("POST", "/v1/auth/otp/request", { body: { phoneE164: PHONE, appType: "customer" } });
+  if (is2xx(r)) ctx.requestId = r.json?.requestId;
+  return { ok: is2xx(r) && Boolean(r.json?.requestId), status: r.status, method: "POST", path: "/v1/auth/otp/request", ms: r.ms, note: is2xx(r) ? `smsSent=${r.json?.smsSent}` : brief(r) };
+});
+await step("auth", "OTP captured by the SMS mock", ["requestId"], async () => {
+  const r = await control(`/otp?mobile=${PHONE.slice(-10)}`);
+  if (r.status === 200) ctx.otp = r.json.otp;
+  return { ok: r.status === 200, status: r.status, method: "GET", path: "mock:/otp", note: r.status === 200 ? "6-digit code captured" : "no OTP reached the mock" };
+});
+await step("auth", "wrong OTP is rejected", ["requestId"], async () => {
+  const r = await call("POST", "/v1/auth/otp/verify", {
+    body: { requestId: ctx.requestId, phoneE164: PHONE, otp: ctx.otp === "000000" ? "111111" : "000000", deviceId: DEVICE, appType: "customer" },
+  });
+  return { ok: r.status >= 400 && r.status < 500, status: r.status, method: "POST", path: "/v1/auth/otp/verify", ms: r.ms, note: brief(r) };
+});
+await step("auth", "OTP verify issues a customer session", ["requestId", "otp"], async () => {
+  const r = await call("POST", "/v1/auth/otp/verify", {
+    body: { requestId: ctx.requestId, phoneE164: PHONE, otp: ctx.otp, deviceId: DEVICE, appType: "customer", deviceType: "mobile", deviceName: "e2e" },
+  });
+  if (is2xx(r)) ctx.token = r.json?.accessToken;
+  return { ok: is2xx(r) && Boolean(r.json?.accessToken) && r.json?.role === "customer", status: r.status, method: "POST", path: "/v1/auth/otp/verify", ms: r.ms, note: is2xx(r) ? `role=${r.json?.role}` : brief(r) };
+});
+await step("auth", "profile with the session", ["token"], http("GET", "/v1/me/profile", { token: ctx.token }, is2xx));
+
+// ---------------------------------------------------------------------------
+// J2 Home / discovery
+// ---------------------------------------------------------------------------
+const q = `lat=${HOME.lat}&lng=${HOME.lng}`;
+await step("home", "app categories", [], http("GET", "/v1/user-app/categories", {}, is2xx));
+await step("home", "featured offers", [], http("GET", `/v1/offers/featured?${q}`, { token: ctx.token }, is2xx));
+await step("home", "items under price", [], http("GET", `/v1/food-home/items-under-price?${q}`, { token: ctx.token }, is2xx));
+await step("home", "search suggest", [], http("GET", `/v1/search/suggest?q=E2E&${q}`, { token: ctx.token }, is2xx));
+await step("home", "search", [], http("GET", `/v1/search?q=biryani&${q}`, { token: ctx.token }, is2xx));
+
+// ---------------------------------------------------------------------------
+// J3 Store list
+// ---------------------------------------------------------------------------
+await step("stores", "store list near the customer", [], http(
+  "GET", `/v1/merchants?${q}&distanceMode=air&limit=80`, { token: ctx.token },
+  (r) => (!is2xx(r) ? false : !has(r, "E2E Biryani House") ? "seeded store missing" : has(r, "E2E Far Away Cafe") ? "out-of-radius store listed" : true),
+  (r) => `in-range stores listed, far store excluded (${r.text.length} bytes)`,
+));
+await step("stores", "nearby stores", [], http("GET", `/v1/stores/nearby?${q}`, { token: ctx.token }, is2xx));
+
+// ---------------------------------------------------------------------------
+// J4 Menu and item options
+// ---------------------------------------------------------------------------
+await step("menu", "store menu", [], http(
+  "GET", `/v1/merchants/990101/menu?${q}`, { token: ctx.token },
+  (r) => (!is2xx(r) ? false : has(r, "E2E item 1-1-1") ? true : "seeded item missing"),
+));
+await step("menu", "menu version", [], http("GET", "/v1/merchants/990101/menu/version", { token: ctx.token }, is2xx));
+await step("menu", "live status", [], http("GET", "/v1/merchants/990101/live-status", { token: ctx.token }, is2xx));
+await step("menu", "item options (full config)", [], http("GET", "/v1/merchants/990101/menu/items/9900111/full-config", { token: ctx.token }, is2xx));
+await step("offers", "store offers", [], http("GET", "/v1/offers/store/990101", { token: ctx.token }, is2xx));
+
+// ---------------------------------------------------------------------------
+// J5 Bill quote (server-authoritative)
+// ---------------------------------------------------------------------------
+const cartItems = [{ menuItemId: "9900111", itemName: "E2E item 1-1-1", quantity: 2, basePrice: 105, addons: [] }];
+await step("bill", "bill quote", ["token"], async () => {
+  const r = await call("POST", "/v1/billing/calculate", {
+    token: ctx.token,
+    body: { merchantId: "990101", items: cartItems, dropLat: DROP.lat, dropLon: DROP.lng, serviceType: "FOOD", deliveryType: "delivery" },
+  });
+  const total = r.json?.grandTotal ?? r.json?.grand_total ?? r.json?.total ?? r.json?.bill?.grandTotal;
+  if (is2xx(r)) ctx.billTotal = total ?? null;
+  return { ok: is2xx(r), status: r.status, method: "POST", path: "/v1/billing/calculate", ms: r.ms, note: is2xx(r) ? `serviceable=${r.json?.serviceable} total=${total ?? "?"}` : brief(r) };
+});
+
+// ---------------------------------------------------------------------------
+// J6 Checkout with mocked payment + webhook finalisation
+// ---------------------------------------------------------------------------
+await step("checkout", "pending order", ["token"], async () => {
+  const r = await call("POST", "/v1/orders/pending", {
+    token: ctx.token,
+    body: { merchantId: "990101", items: cartItems, paymentMethod: "online", deliveryType: "delivery", idempotencyKey: `e2e-${RUN}-1`, checkoutMetadata: { dropLat: DROP.lat, dropLon: DROP.lng } },
+  });
+  if (is2xx(r)) {
+    ctx.pendingId = r.json?.pendingId;
+    ctx.pendingAmount = r.json?.amount;
+  }
+  return { ok: is2xx(r) && Boolean(r.json?.pendingId), status: r.status, method: "POST", path: "/v1/orders/pending", ms: r.ms, note: is2xx(r) ? `amount=${r.json?.amount}` : brief(r) };
+});
+await step("checkout", "payment order at the (mock) gateway", ["token", "pendingId"], async () => {
+  const r = await call("POST", "/v1/payment/create-order", {
+    token: ctx.token,
+    body: { amount: Math.round(Number(ctx.pendingAmount) * 100), currency: "INR", pendingId: ctx.pendingId },
+  });
+  if (is2xx(r)) ctx.rzpOrderId = r.json?.orderId;
+  return { ok: is2xx(r) && String(r.json?.orderId ?? "").startsWith("order_"), status: r.status, method: "POST", path: "/v1/payment/create-order", ms: r.ms, note: brief(r) };
+});
+await step("checkout", "customer pays (mock capture)", ["rzpOrderId"], async () => {
+  const r = await control("/razorpay/pay", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ order_id: ctx.rzpOrderId }) });
+  if (r.status === 200) ctx.payment = r.json;
+  return { ok: r.status === 200, status: r.status, method: "POST", path: "mock:/razorpay/pay" };
+});
+await step("checkout", "unsigned webhook is refused", ["payment"], async () => {
+  const r = await call("POST", "/v1/payment/razorpay/webhook", {
+    body: { event: "payment.captured", payload: { payment: { entity: ctx.payment } } },
+    headers: { "x-razorpay-signature": "0".repeat(64) },
+  });
+  return { ok: r.status === 400, status: r.status, method: "POST", path: "/v1/payment/razorpay/webhook", ms: r.ms, note: brief(r) };
+});
+await step("checkout", "signed payment.captured webhook", ["payment"], async () => {
+  const order = (await control(`/razorpay/order?id=${ctx.rzpOrderId}`)).json;
+  const r = await sendWebhook("payment.captured", ctx.payment, order);
+  return { ok: is2xx(r), status: r.status, method: "POST", path: "/v1/payment/razorpay/webhook", ms: r.ms, note: brief(r) };
+});
+await step("checkout", "order finalised (pending → order)", ["token", "pendingId"], async () => {
+  let r;
+  for (let i = 0; i < 20; i++) {
+    r = await call("GET", `/v1/orders/pending/${encodeURIComponent(ctx.pendingId)}`, { token: ctx.token });
+    const oid = r.json?.orderId ?? r.json?.order_id ?? r.json?.finalizedOrderId;
+    if (is2xx(r) && oid) {
+      ctx.orderId = String(oid);
+      break;
+    }
+    await new Promise((res) => setTimeout(res, 500));
+  }
+  if (!ctx.orderId && ctx.payment) {
+    // The app's own path after checkout: finalize with the checkout signature.
+    const f = await call("POST", "/v1/orders/finalize", {
+      token: ctx.token,
+      body: {
+        pendingId: ctx.pendingId,
+        razorpayOrderId: ctx.rzpOrderId,
+        razorpayPaymentId: ctx.payment.id,
+        razorpaySignature: hmac(secrets.RAZORPAY_KEY_SECRET, `${ctx.rzpOrderId}|${ctx.payment.id}`),
+      },
+    });
+    if (is2xx(f) && f.json?.orderId) ctx.orderId = String(f.json.orderId);
+    return { ok: Boolean(ctx.orderId), status: f.status, method: "POST", path: "/v1/orders/finalize", ms: f.ms, note: ctx.orderId ? "finalised by the app path (webhook had not)" : brief(f) };
+  }
+  return { ok: Boolean(ctx.orderId), status: r?.status, method: "GET", path: "/v1/orders/pending/:id", ms: r?.ms, note: ctx.orderId ? "finalised by the webhook" : brief(r) };
+});
+
+// ---------------------------------------------------------------------------
+// J7 Order status
+// ---------------------------------------------------------------------------
+await step("order", "order detail", ["token", "orderId"], http("GET", `/v1/orders/${encodeURIComponent(ctx.orderId ?? "")}`, { token: ctx.token }, is2xx, (r) => `status=${r.json?.status ?? r.json?.order?.status ?? "?"}`));
+await step("order", "order list", ["token"], http("GET", "/v1/orders", { token: ctx.token }, is2xx));
+await step("order", "order events", ["token", "orderId"], http("GET", `/v1/orders/${encodeURIComponent(ctx.orderId ?? "")}/events`, { token: ctx.token }, is2xx));
+
+// ---------------------------------------------------------------------------
+// J8 Cancellation and refund
+// ---------------------------------------------------------------------------
+await step("cancel", "customer cancels the paid order", ["token", "orderId"], async () => {
+  const r = await call("POST", `/v1/orders/${encodeURIComponent(ctx.orderId)}/cancel`, {
+    token: ctx.token,
+    body: { reasonCode: "changed_mind", reasonText: "e2e journey cancel" },
+  });
+  if (is2xx(r)) ctx.cancelled = true;
+  return { ok: is2xx(r), status: r.status, method: "POST", path: "/v1/orders/:id/cancel", ms: r.ms, note: is2xx(r) ? `status=${r.json?.status}` : brief(r) };
+});
+await step("cancel", "refund reached the (mock) gateway", ["cancelled"], async () => {
+  let refunds = 0;
+  for (let i = 0; i < 20 && refunds === 0; i++) {
+    refunds = (await control("/calls")).json?.razorpay?.refunds ?? 0;
+    if (!refunds) await new Promise((res) => setTimeout(res, 500));
+  }
+  return { ok: refunds > 0, status: 200, method: "GET", path: "mock:/calls", note: `refunds=${refunds}` };
+});
+
+// ---------------------------------------------------------------------------
+// J9 Wallet top-up (credit) and balance
+// ---------------------------------------------------------------------------
+await step("wallet", "wallet balance", ["token"], async () => {
+  const r = await call("GET", "/v1/me/wallet", { token: ctx.token });
+  if (is2xx(r)) ctx.walletBefore = Number(r.json?.balance ?? r.json?.wallet?.balance ?? r.json?.availableBalance ?? 0);
+  return { ok: is2xx(r), status: r.status, method: "GET", path: "/v1/me/wallet", ms: r.ms, note: is2xx(r) ? `balance=${ctx.walletBefore}` : brief(r) };
+});
+await step("wallet", "top-up intent", ["token"], async () => {
+  const r = await call("POST", "/v1/me/wallet/topup/intent", { token: ctx.token, body: { amount: 200 } });
+  if (is2xx(r)) ctx.topup = r.json;
+  return { ok: is2xx(r) && Boolean(r.json?.razorpay_order_id), status: r.status, method: "POST", path: "/v1/me/wallet/topup/intent", ms: r.ms, note: brief(r) };
+});
+await step("wallet", "top-up paid and confirmed", ["token", "topup"], async () => {
+  const pay = await control("/razorpay/pay", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ order_id: ctx.topup.razorpay_order_id }) });
+  if (pay.status !== 200) return { ok: false, status: pay.status, method: "POST", path: "mock:/razorpay/pay", note: "mock could not capture" };
+  const r = await call("POST", "/v1/me/wallet/topup/confirm", {
+    token: ctx.token,
+    body: {
+      intent_id: ctx.topup.intent_id,
+      razorpay_order_id: ctx.topup.razorpay_order_id,
+      razorpay_payment_id: pay.json.id,
+      razorpay_signature: hmac(secrets.RAZORPAY_KEY_SECRET, `${ctx.topup.razorpay_order_id}|${pay.json.id}`),
+    },
+  });
+  if (is2xx(r)) ctx.toppedUp = true;
+  return { ok: is2xx(r), status: r.status, method: "POST", path: "/v1/me/wallet/topup/confirm", ms: r.ms, note: brief(r) };
+});
+await step("wallet", "balance shows the credit", ["token", "toppedUp"], async () => {
+  const r = await call("GET", "/v1/me/wallet", { token: ctx.token });
+  const after = Number(r.json?.balance ?? r.json?.wallet?.balance ?? r.json?.availableBalance ?? NaN);
+  return { ok: is2xx(r) && after === (ctx.walletBefore ?? 0) + 200, status: r.status, method: "GET", path: "/v1/me/wallet", ms: r.ms, note: `before=${ctx.walletBefore} after=${after}` };
+});
+await step("wallet", "transactions", ["token"], http("GET", "/v1/me/wallet/transactions", { token: ctx.token }, is2xx));
+
+// ---------------------------------------------------------------------------
+// J10 Ride and parcel: quote and booking
+// ---------------------------------------------------------------------------
+const trip = { pickupLat: HOME.lat, pickupLng: HOME.lng, dropLat: DROP.lat, dropLng: DROP.lng };
+await step("ride", "availability", ["token"], http("GET", `/v1/rides/availability?${q}`, { token: ctx.token }, is2xx));
+await step("ride", "quote (batch)", ["token"], async () => {
+  const r = await call("POST", "/v1/rides/quote-batch", { token: ctx.token, body: trip });
+  const list = r.json?.quotes ?? r.json?.items ?? r.json?.results ?? (Array.isArray(r.json) ? r.json : []);
+  const first = Array.isArray(list) ? list.find((x) => x && (x.catalogCode || x.code || x.rideType)) : null;
+  if (first) {
+    ctx.rideCode = first.catalogCode ?? first.code ?? first.rideType;
+    ctx.rideFare = Number(first.totalFare ?? first.fare ?? first.estimatedFare ?? first.total ?? 0);
+  }
+  return { ok: is2xx(r), status: r.status, method: "POST", path: "/v1/rides/quote-batch", ms: r.ms, note: is2xx(r) ? `options=${Array.isArray(list) ? list.length : "?"}` : brief(r) };
+});
+await step("ride", "book a ride (cash)", ["token", "rideCode"], async () => {
+  const r = await call("POST", "/v1/rides", {
+    token: ctx.token,
+    body: { ...trip, pickupAddress: "1 Synthetic Lane", dropAddress: "9 Synthetic Road", rideType: ctx.rideCode, estimatedFare: ctx.rideFare, paymentMethod: "cash", bookedForSelf: true },
+  });
+  if (is2xx(r)) ctx.rideOrderId = r.json?.orderId;
+  return { ok: is2xx(r), status: r.status, method: "POST", path: "/v1/rides", ms: r.ms, note: is2xx(r) ? `status=${r.json?.status}` : brief(r) };
+});
+await step("ride", "ride status", ["token", "rideOrderId"], http("GET", `/v1/rides/${encodeURIComponent(ctx.rideOrderId ?? "")}`, { token: ctx.token }, is2xx, (r) => `status=${r.json?.status}`));
+await step("parcel", "quote (batch)", ["token"], async () => {
+  const r = await call("POST", "/v1/parcel/quote-batch", { token: ctx.token, body: { ...trip, paymentMode: "cash" } });
+  const list = r.json?.quotes ?? r.json?.items ?? r.json?.results ?? (Array.isArray(r.json) ? r.json : []);
+  const first = Array.isArray(list) ? list.find((x) => x && (x.vehicleCategory || x.vehicleType || x.code)) : null;
+  if (first) {
+    ctx.parcelVehicle = first.vehicleCategory ?? first.vehicleType ?? first.code;
+    ctx.parcelFare = Number(first.totalFare ?? first.fare ?? first.estimatedFare ?? first.total ?? 0);
+  }
+  return { ok: is2xx(r), status: r.status, method: "POST", path: "/v1/parcel/quote-batch", ms: r.ms, note: is2xx(r) ? `options=${Array.isArray(list) ? list.length : "?"}` : brief(r) };
+});
+await step("parcel", "book a parcel (cash)", ["token", "parcelVehicle"], async () => {
+  const r = await call("POST", "/v1/parcel/", {
+    token: ctx.token,
+    body: { ...trip, pickupAddress: "1 Synthetic Lane", dropAddress: "9 Synthetic Road", vehicleCategory: ctx.parcelVehicle, estimatedFare: ctx.parcelFare, receiverName: "E2E Receiver", receiverMobile: "+917000030001", paymentMethod: "cash" },
+  });
+  return { ok: is2xx(r), status: r.status, method: "POST", path: "/v1/parcel/", ms: r.ms, note: is2xx(r) ? `status=${r.json?.status}` : brief(r) };
+});
+
+// ---------------------------------------------------------------------------
+// J11 Logout
+// ---------------------------------------------------------------------------
+await step("auth", "logout", ["token"], http("POST", "/v1/me/logout", { token: ctx.token, body: {} }, is2xx));
+
+// ---------------------------------------------------------------------------
+// Report
+// ---------------------------------------------------------------------------
+const calls = (await control("/calls").catch(() => ({ json: null }))).json;
+const counts = { pass: 0, fail: 0, blocked: 0, knownGap: 0 };
+for (const r of results) {
+  if (r.result === "pass") counts.pass++;
+  else if (r.knownGap) counts.knownGap++;
+  else counts[r.result]++;
+}
+const cell = (s) => String(s ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ").slice(0, 220);
+const md = [
+  "### End-to-end journeys (MOCK-BASED: OTP/SMS, Razorpay, Mapbox and push are local mocks)",
+  "",
+  `steps ${results.length}: pass ${counts.pass}, fail ${counts.fail}, blocked ${counts.blocked}, known gaps ${counts.knownGap}`,
+  "",
+  "| journey | step | result | HTTP | ms | note |",
+  "|---|---|---|---:|---:|---|",
+  ...results.map((r) => `| ${r.journey} | ${cell(r.name)} | ${r.result === "pass" ? "pass" : r.knownGap ? `known gap (${r.result})` : `**${r.result}**`} | ${r.status ?? ""} | ${r.ms ?? ""} | ${cell(r.knownGap ? `${r.knownGap} — ${r.note}` : r.note)} |`),
+  "",
+  "Mock provider calls (host method path status → count):",
+  "",
+  "```",
+  ...Object.entries(calls?.calls ?? {}).map(([k, v]) => `${k} → ${v}`),
+  `unmocked hosts: ${JSON.stringify(calls?.unmocked ?? {})}`,
+  "```",
+  "",
+];
+writeFileSync(join(opt.out, "results.json"), JSON.stringify({ counts, results, calls }, null, 2));
+writeFileSync(join(opt.out, "results.md"), md.join("\n"));
+console.log(md.join("\n"));
+process.exit(counts.fail + counts.blocked > 0 ? 1 : 0);

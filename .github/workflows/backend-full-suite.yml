@@ -21,7 +21,9 @@ on:
       - "backend/**"
       - "packages/**"
       - "services/financial-rule-worker/**"
-      - "scripts/ci/**"
+      - "scripts/ci/junit-summary.mjs"
+      - "scripts/ci/node-test-ndjson-reporter.mjs"
+      - "scripts/ci/run-pg-files.sh"
       - "scripts/dev-db/**"
       - ".github/workflows/backend-full-suite.yml"
   pull_request:
@@ -29,7 +31,9 @@ on:
       - "backend/**"
       - "packages/**"
       - "services/financial-rule-worker/**"
-      - "scripts/ci/**"
+      - "scripts/ci/junit-summary.mjs"
+      - "scripts/ci/node-test-ndjson-reporter.mjs"
+      - "scripts/ci/run-pg-files.sh"
       - ".github/workflows/backend-full-suite.yml"
   workflow_dispatch:
 
@@ -42,9 +46,15 @@ concurrency:
 
 jobs:
   unit:
-    name: backend unit + Redis (all non-PostgreSQL files)
+    # Node 22 is the production runtime (backend/Dockerfile: node:22-alpine); 24
+    # is what the developer machines run. Some files behave differently on the two.
+    name: backend unit + Redis (all non-PostgreSQL files, Node ${{ matrix.node }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
     services:
       redis:
         image: redis@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2 # redis:8-alpine, 8.12.2
@@ -57,10 +67,20 @@ jobs:
     env:
       REDIS_INTEGRATION_URL: redis://127.0.0.1:6379/9
       NODE_ENV: test
+      # Placeholders for the four values backend/src/config/env.ts requires, as a
+      # developer's backend/.env provides them. A few files read the config at
+      # call time (e.g. src/lib/rider-takeover-token.test.ts) and fail with
+      # "Invalid environment variables" without them. The database URL points at
+      # a closed port: no test reaches a real database from this job.
+      DATABASE_URL: postgres://ci:ci@127.0.0.1:9/ci
+      SUPABASE_URL: http://127.0.0.1:9
+      SUPABASE_ANON_KEY: ci-placeholder-anon-key
+      SUPABASE_SERVICE_ROLE_KEY: ci-placeholder-service-role
+      SUPABASE_JWT_SECRET: ci-placeholder-jwt-secret-0123456789abcdef
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
+        with: { node-version: "${{ matrix.node }}", cache: npm }
       - run: npm ci --no-audit --no-fund --ignore-scripts
       - name: Build the shared packages the backend imports (Dockerfile order)
         run: |
@@ -87,12 +107,14 @@ jobs:
           node --import tsx/esm --experimental-test-module-mocks --test
           --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=junit --test-reporter-destination=../test-results/backend-unit.xml
+          --test-reporter=../scripts/ci/node-test-ndjson-reporter.mjs --test-reporter-destination=../test-results/backend-unit.ndjson
           $(cat ../test-results/unit-files.txt)
       - name: Summary
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
-          node scripts/ci/junit-summary.mjs --title "Backend unit + Redis (all non-PostgreSQL files)" \
-            --json test-results/backend-unit-summary.json test-results/backend-unit.xml | tee -a "$GITHUB_STEP_SUMMARY"
+          node scripts/ci/junit-summary.mjs --root backend \
+            --title "Backend unit + Redis (all non-PostgreSQL files), Node ${{ matrix.node }}" \
+            --json test-results/backend-unit-summary.json test-results/backend-unit.ndjson | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Redis server state (counts only)
         if: always()
         run: |
@@ -102,7 +124,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: backend-full-suite-unit
+          name: backend-full-suite-unit-node${{ matrix.node }}
           path: test-results/
           if-no-files-found: ignore
           retention-days: 14
@@ -110,7 +132,7 @@ jobs:
   pg:
     name: backend real PostgreSQL 17.6 (every *.pg.test.ts, before + after pending migrations)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     services:
       postgres:
         image: postgres:17.6-alpine # production major.minor
@@ -136,6 +158,11 @@ jobs:
       DB_INTEGRATION_URL: postgres://gatimitra:dev@127.0.0.1:5432/gatimitra
       REDIS_INTEGRATION_URL: redis://127.0.0.1:6379/9
       NODE_ENV: test
+      # Same wallet harness size as pg-integration.yml, so the runs compare.
+      WALLET_STRESS_ROUNDS: "40"
+      WALLET_SCALING_LEVELS: "16,32,64,96"
+      # Per file; a file past this is killed and recorded as TIMEOUT.
+      PG_FILE_TIMEOUT_S: "480"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -184,6 +211,7 @@ jobs:
         run: bash scripts/ci/run-pg-files.sh before test-results/pg-files.txt
 
       - name: Apply pending migrations, roll each back, re-apply
+        if: ${{ !cancelled() }}
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
@@ -202,19 +230,19 @@ jobs:
 
       - name: Every real-PostgreSQL file after the pending migrations (one file at a time)
         id: after
-        if: always()
+        if: ${{ !cancelled() }}
         run: bash scripts/ci/run-pg-files.sh after test-results/pg-files.txt
 
       - name: Summary
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           {
             node scripts/ci/junit-summary.mjs --title "Real PostgreSQL — frozen baseline" \
-              --json test-results/pg-before-summary.json test-results/pg-before/*.xml
+              --json test-results/pg-before-summary.json test-results/pg-before/*.ndjson
             echo; echo "Per file (frozen baseline):"; echo; cat test-results/pg-before/files.md 2>/dev/null || true
             echo
             node scripts/ci/junit-summary.mjs --title "Real PostgreSQL — after pending migrations" \
-              --json test-results/pg-after-summary.json test-results/pg-after/*.xml
+              --json test-results/pg-after-summary.json test-results/pg-after/*.ndjson
             echo; echo "Per file (after pending migrations):"; echo; cat test-results/pg-after/files.md 2>/dev/null || true
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Server log on failure (synthetic data only)

@@ -153,10 +153,15 @@ case "$target" in
     note "unit tests" "no test script"
     ;;
   cxsite)
+    # cxsite/lib/supabase.ts swaps in a mock client unless the URL is https and has no
+    # "placeholder"; the mock cannot chain .select().eq(), so prerendering crashes without
+    # a real-looking URL. A reserved .invalid host never resolves: build-time reads fail
+    # as network errors, the way an unreachable Supabase would.
+    export NEXT_PUBLIC_SUPABASE_URL="https://ci-build.invalid"
     step "install (own lockfile)" cxsite npm ci --no-audit --no-fund --ignore-scripts
-    step "typecheck (next build ignores type errors here)" cxsite npx tsc -p tsconfig.json --noEmit
+    step "next build (prebuild generates lib/legal/bundle.generated.ts)" cxsite npm run build
+    step "typecheck (next build skips type errors here: ignoreBuildErrors)" cxsite npx tsc -p tsconfig.json --noEmit
     step "lint (next lint)" cxsite npx next lint
-    step "next build" cxsite npm run build
     note "unit tests" "no test script"
     ;;
   rider-web)
@@ -169,7 +174,12 @@ case "$target" in
   coredash)
     step "install (own lockfile)" Coredash npm ci --no-audit --no-fund --ignore-scripts
     step "lint" Coredash npm run lint
-    step "unit tests" Coredash npm test
+    # The test script runs `node --import tsx`, but tsx is not in Coredash/package.json:
+    # on developer machines it resolves from the monorepo root's node_modules. Run it
+    # once as installed (records the gap) and once with the root install present.
+    step "unit tests (Coredash install only)" Coredash npm test
+    step "root install (provides tsx, as on developer machines)" . npm ci --no-audit --no-fund --ignore-scripts
+    step "unit tests (with the root install)" Coredash npm test
     step "next build (its only typecheck gate)" Coredash npm run build
     ;;
   *) echo "unknown target $target"; exit 2 ;;
