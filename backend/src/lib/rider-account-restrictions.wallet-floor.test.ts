@@ -46,6 +46,8 @@ async function restrictionsFor(
   opts: { balance: number; blocks?: Block[]; floor?: number; status?: string }
 ) {
   const resyncs: number[] = [];
+  let onResync: () => void = () => undefined;
+  const resynced = new Promise<void>((resolve) => (onResync = resolve));
   const db = fakeDb({ balance: opts.balance, blocks: opts.blocks ?? [], status: opts.status });
   t.mock.module("../db/client.js", {
     namedExports: { getDb: () => db, getSql: () => async () => [] },
@@ -68,6 +70,7 @@ async function restrictionsFor(
       applyFifoAllocation: async () => undefined,
       syncNegativeWalletBlocks: async (riderId: number) => {
         resyncs.push(riderId);
+        onResync();
       },
     },
   });
@@ -75,7 +78,14 @@ async function restrictionsFor(
   const r = await m.getRiderAccountRestrictions(1001);
   await new Promise((res) => setImmediate(res));
   await new Promise((res) => setImmediate(res));
-  return { r, resyncs };
+  return { r, resyncs, resynced };
+}
+
+/** Resolves when `p` settles or after `ms`, whichever is first; never holds the loop after. */
+async function settledWithin(p: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([p, new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
+  clearTimeout(timer);
 }
 
 test("GMR1001 at ₹0 (after withdrawing the whole wallet) is NOT restricted", async (t) => {
@@ -114,11 +124,15 @@ test("balance −₹350 → paused; recharge ₹151 to unlock, ₹350 clears due
 
 test("recharged from −₹250 to −₹150 with a stale global row → unblocked now, resync queued", async (t) => {
   const stale = ["food", "parcel", "person_ride"].map((s) => ({ serviceType: s, reason: "global_emergency" }));
-  const { r, resyncs } = await restrictionsFor(t, { balance: -150, blocks: stale });
+  const { r, resyncs, resynced } = await restrictionsFor(t, { balance: -150, blocks: stale });
   assert.equal(r.globalWalletBlock, false);
   assert.equal(r.accountRestricted, false);
   assert.deepEqual(r.blacklistBlockedServices, []);
   assert.equal(r.penaltyDutyStopped, false);
+  // The resync runs off the request path (setImmediate, then a dynamic import that goes
+  // through the test loader): wait for it, bounded, rather than for a fixed number of
+  // event-loop turns (two turns were not always enough on Node 22 in CI).
+  await settledWithin(resynced, 5_000);
   assert.deepEqual(resyncs, [1001]);
 });
 

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { platformOfferMinCartOnlyLock } from "./platformOffersApply.js";
 import { merchantOfferMinOrderOnlyLock } from "./merchantOffersCheckout.js";
+import { businessClock } from "../../lib/business-time.js";
 import type { BillContext, MerchantOfferRow, PlatformOfferRow } from "./types.js";
 
 const ctx = (over: Partial<BillContext> = {}): BillContext => ({
@@ -229,7 +230,9 @@ describe("merchantOfferMinOrderOnlyLock", () => {
 
   it("outside the offer's time window → blocked", () => {
     const now = new Date();
-    const other = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][(now.getDay() + 1) % 7]!;
+    // The schedule is read in store local time (businessClock), not the server's zone:
+    // with getDay() on a UTC runner, "tomorrow" was today in India from 18:30 to 24:00 UTC.
+    const other = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][(businessClock(now).weekday + 1) % 7]!;
     assert.deepEqual(
       merchantOfferMinOrderOnlyLock(merchantOffer({ applicableOnDays: [other] }), ctx({ now }), 270),
       { ok: false, reason: "time_window" }
