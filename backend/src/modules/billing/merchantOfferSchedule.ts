@@ -12,10 +12,12 @@
  * - The time window applies only when both start and end are set.
  *   Open from start to end inclusive, at minute resolution: 18:00–22:00 is open
  *   from 18:00:00 to 22:00:59.
- * - Start later than end (a window past midnight) never opens — that is what the
- *   backend has always done. The merchant app shows such an offer as live, so
- *   this is an open business decision (REDIS_UNRESOLVED_ISSUES U-23); change it
- *   here, in one place, once decided.
+ * - Start later than end is a window past midnight (owner decision U-25,
+ *   2026-12-23): 22:00–02:00 is open from 22:00 until 02:00:59 the next
+ *   morning, and belongs to the weekday on which it STARTS. A Monday-only
+ *   22:00–02:00 offer applies on Monday 23:00 and on Tuesday 01:00 (Monday's
+ *   window), not on Monday 01:00 (Sunday's window) nor Tuesday 23:00.
+ *   (Before: such a window never opened.) Same-day windows are unchanged.
  * - A start or end that is not a clock time keeps the offer closed.
  */
 import {
@@ -24,14 +26,16 @@ import {
   minuteInDailyWindow,
   msUntilNextLocalBoundary,
   parseClockMinutes,
+  startOfLocalDay,
   weekdayKeyOf,
+  type WeekdayKey,
   type DailyWindowRule,
 } from "../../lib/business-time.js";
 import type { MerchantOfferRow } from "./types.js";
 
 export type MerchantOfferSchedule = Pick<MerchantOfferRow, "applicableOnDays" | "applicableTimeStart" | "applicableTimeEnd">;
 
-export const MERCHANT_OFFER_WINDOW_RULE: DailyWindowRule = { endInclusive: true, overnight: "closed" };
+export const MERCHANT_OFFER_WINDOW_RULE: DailyWindowRule = { endInclusive: true, overnight: "wrap" };
 
 function hasDays(offer: MerchantOfferSchedule): boolean {
   return Array.isArray(offer.applicableOnDays) && offer.applicableOnDays.length > 0;
@@ -49,22 +53,29 @@ export function merchantOfferScheduleOpen(
 ): boolean {
   if (!hasDays(offer) && !hasWindow(offer)) return true;
   const clock = businessClock(now, timeZone);
-  if (hasDays(offer)) {
-    const allowed = new Set(offer.applicableOnDays!.map((d) => weekdayKeyOf(d)));
-    if (!allowed.has(clock.weekdayKey)) return false;
-  }
+  // The weekday the schedule is judged on: today, except in the after-midnight
+  // part of an overnight window, which belongs to the day it started.
+  let day: WeekdayKey = clock.weekdayKey;
   if (hasWindow(offer)) {
     const start = parseClockMinutes(offer.applicableTimeStart);
     const end = parseClockMinutes(offer.applicableTimeEnd);
     if (start == null || end == null) return false;
     if (!minuteInDailyWindow(clock.minuteOfDay, start, end, MERCHANT_OFFER_WINDOW_RULE)) return false;
+    if (start > end && clock.minuteOfDay < start) {
+      day = businessClock(startOfLocalDay(now, timeZone).getTime() - 1, timeZone).weekdayKey;
+    }
+  }
+  if (hasDays(offer)) {
+    const allowed = new Set(offer.applicableOnDays!.map((d) => weekdayKeyOf(d)));
+    if (!allowed.has(day)) return false;
   }
   return true;
 }
 
 /**
  * Milliseconds until any of these offers' schedules could next open or close
- * (window start, the minute after window end, and local midnight for day lists),
+ * (window start, the minute after window end — the next morning for an
+ * overnight window — and local midnight for day lists),
  * or null when none has a recurring schedule. Caches of anything priced from
  * these offers should not outlive this.
  */
