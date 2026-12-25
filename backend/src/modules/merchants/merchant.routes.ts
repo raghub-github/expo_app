@@ -288,8 +288,9 @@ export async function merchantRoutes(app: FastifyInstance) {
       // (RPC is mixed-type; slicing too early dropped nearby restaurants).
       const fetchLimit =
         requestedStoreType === "ALL" ? pageLimit : Math.min(100, Math.max(pageLimit * 3, pageLimit));
-      // Air rows first (one RPC on the pool); road distances (Mapbox, budgeted) and card media
-      // are independent, so they run together.
+      // Air rows first (one RPC on the pool), then card media (store type, radius), then road
+      // distances (Mapbox Matrix, budgeted) only for the rows that pass the type and air-radius
+      // gates (B-04): a hidden row never costs a Matrix element. Road km is display/ETA/sort only.
       const { items: airItems } = await listStores({
         limit: fetchLimit,
         offset: q.offset,
@@ -342,16 +343,7 @@ export async function merchantRoutes(app: FastifyInstance) {
       };
       const wantRoad =
         (q.distanceMode ?? "road") === "road" && q.lat != null && q.lng != null;
-      const [rawItems, mediaRows] = await Promise.all([
-        wantRoad
-          ? enrichStoresWithRoadDistance({
-              userLat: q.lat as number,
-              userLng: q.lng as number,
-              items: airItems as NearbyStoreRow[],
-            })
-          : Promise.resolve(airItems),
-        loadMediaRows(),
-      ]);
+      const mediaRows = await loadMediaRows();
       for (const row of (mediaRows ??
         []) as Array<{
         id: number;
@@ -396,10 +388,10 @@ export async function merchantRoutes(app: FastifyInstance) {
 
       const GLOBAL_LIST_RADIUS_KM = 15;
 
-      const eligiblePool =
+      const airEligible =
         requestedStoreType === "ALL"
-          ? rawItems
-          : rawItems.filter((s) => {
+          ? airItems
+          : airItems.filter((s) => {
               const id = Number((s as { id?: number }).id);
               const fromMedia =
                 Number.isFinite(id) && id > 0
@@ -430,6 +422,14 @@ export async function merchantRoutes(app: FastifyInstance) {
                   : null;
               return distanceKm <= effectiveServiceRadiusKm(GLOBAL_LIST_RADIUS_KM, storeRadius);
             });
+      // Sorting by road km after the gates gives the same order as gating a road-sorted list.
+      const eligiblePool = wantRoad
+        ? await enrichStoresWithRoadDistance({
+            userLat: q.lat as number,
+            userLng: q.lng as number,
+            items: airEligible as NearbyStoreRow[],
+          })
+        : airEligible;
 
       // Phase B-wire: rank the ELIGIBLE FOOD pool (quality + proximity), THEN paginate (§29).
       // Dark by default (STORE_RANKING_HOME_FOOD_ENABLED) and fail-open — on disabled/failure the

@@ -559,15 +559,39 @@ function matrixPairCacheSet(key: string, value: MatrixDistance): void {
   }
 }
 
+/** Pair answers being fetched right now (pair key → answer), so concurrent lists from one cell ask once. */
+const matrixPairFlights = new Map<string, Promise<MatrixDistance | null>>();
+const MATRIX_DEFAULT_MAX_CONCURRENCY = 4;
+const matrixCounters = { requests: 0, elements: 0, deduped: 0, joinedInFlight: 0, cacheHits: 0 };
+
+/** Batches of one call in flight at once (MAPBOX_MATRIX_MAX_CONCURRENCY, 1–16, default 4). */
+function matrixMaxConcurrency(): number {
+  const n = Number((process.env.MAPBOX_MATRIX_MAX_CONCURRENCY ?? "").trim() || NaN);
+  return Number.isFinite(n) ? Math.min(16, Math.max(1, Math.floor(n))) : MATRIX_DEFAULT_MAX_CONCURRENCY;
+}
+
+/** Matrix use since start (or the last reset): HTTP requests, elements asked, duplicates folded, joined flights, pair-cache hits. */
+export function matrixStats(): typeof matrixCounters {
+  return { ...matrixCounters };
+}
+
 /** Test helper. */
 export function __resetMatrixPairCache(): void {
   matrixPairCache.clear();
+  matrixPairFlights.clear();
+  for (const k of Object.keys(matrixCounters) as (keyof typeof matrixCounters)[]) matrixCounters[k] = 0;
 }
 
 /**
  * Road distance/time from one origin to many destinations (Mapbox Matrix), with an optional
- * per-pair cache and time budget. Batches of 24 run in parallel. Never throws: a failed or
- * slow batch leaves nulls for its destinations.
+ * per-pair cache and time budget. Never throws: a failed or slow batch leaves nulls for its
+ * destinations (callers keep their own fallback; a null is never replaced by a straight line
+ * here).
+ *
+ * Elements asked are kept to the minimum: destinations equal to 5 decimals (~1 m; exactly
+ * equal without the cache) are asked once; with the cache, a pair another list from the same
+ * ~110 m cell is already asking for is awaited instead of asked again. Batches of 24 run at
+ * most MAPBOX_MATRIX_MAX_CONCURRENCY at a time.
  */
 export async function getMatrixDistancesDetailed(
   args: MatrixDistancesDetailedArgs
@@ -581,40 +605,88 @@ export async function getMatrixDistancesDetailed(
   const originDecimals = args.cacheOriginDecimals;
   const useCache = typeof originDecimals === "number" && originDecimals >= 0;
 
-  const missing: number[] = [];
-  let cacheHits = 0;
+  // Distinct destinations, in first-seen order, with every position each one answers.
+  const keyOf = (d: LatLng) =>
+    useCache ? matrixPairKey(mapboxProfile, origin, d, originDecimals) : `${d.lat},${d.lng}`;
+  const positions = new Map<string, number[]>();
+  const firstIndex = new Map<string, number>();
   for (let i = 0; i < destinations.length; i++) {
+    const k = keyOf(destinations[i]);
+    const list = positions.get(k);
+    if (list) list.push(i);
+    else {
+      positions.set(k, [i]);
+      firstIndex.set(k, i);
+    }
+  }
+  matrixCounters.deduped += destinations.length - positions.size;
+  const assign = (k: string, v: MatrixDistance) => {
+    for (const i of positions.get(k) ?? []) out[i] = v;
+  };
+
+  let cacheHits = 0;
+  const joined: Promise<void>[] = [];
+  const missing: string[] = [];
+  for (const k of positions.keys()) {
     if (useCache) {
-      const hit = matrixPairCacheGet(
-        matrixPairKey(mapboxProfile, origin, destinations[i], originDecimals)
-      );
+      const hit = matrixPairCacheGet(k);
       if (hit) {
-        out[i] = hit;
-        cacheHits++;
+        assign(k, hit);
+        cacheHits += positions.get(k)!.length;
+        continue;
+      }
+      const flight = matrixPairFlights.get(k);
+      if (flight) {
+        matrixCounters.joinedInFlight += 1;
+        joined.push(
+          flight.then((v) => {
+            if (v) assign(k, v);
+          })
+        );
         continue;
       }
     }
-    missing.push(i);
+    missing.push(k);
   }
-  if (missing.length === 0) return { results: out, timedOut: false, cacheHits };
+  matrixCounters.cacheHits += cacheHits;
+  if (missing.length === 0 && joined.length === 0) return { results: out, timedOut: false, cacheHits };
 
-  const batches: number[][] = [];
+  // Register this call's pairs as in flight (cache users only): every one is settled below.
+  const settle = new Map<string, (v: MatrixDistance | null) => void>();
+  if (useCache) {
+    for (const k of missing) {
+      let resolve!: (v: MatrixDistance | null) => void;
+      const p = new Promise<MatrixDistance | null>((r) => {
+        resolve = r;
+      });
+      matrixPairFlights.set(k, p);
+      settle.set(k, (v) => {
+        if (matrixPairFlights.get(k) === p) matrixPairFlights.delete(k);
+        resolve(v);
+      });
+    }
+  }
+
+  const batches: string[][] = [];
   for (let offset = 0; offset < missing.length; offset += MATRIX_MAX_DESTS_PER_REQUEST) {
     batches.push(missing.slice(offset, offset + MATRIX_MAX_DESTS_PER_REQUEST));
   }
 
-  const runBatch = async (indices: number[]): Promise<void> => {
-    const slice = indices.map((i) => destinations[i]);
-    const coords = [origin, ...slice].map((p) => `${p.lng},${p.lat}`).join(";");
-    const destinationIndices = Array.from({ length: slice.length }, (_, i) => i + 1).join(";");
-    const url = new URL(
-      `https://api.mapbox.com/directions-matrix/v1/mapbox/${mapboxProfile}/${coords}`
-    );
-    url.searchParams.set("access_token", mapboxToken);
-    url.searchParams.set("annotations", "distance,duration");
-    url.searchParams.set("sources", "0");
-    url.searchParams.set("destinations", destinationIndices);
+  const runBatch = async (keys: string[]): Promise<void> => {
+    const answered = new Map<string, MatrixDistance>();
     try {
+      const slice = keys.map((k) => destinations[firstIndex.get(k)!]);
+      const coords = [origin, ...slice].map((p) => `${p.lng},${p.lat}`).join(";");
+      const destinationIndices = Array.from({ length: slice.length }, (_, i) => i + 1).join(";");
+      const url = new URL(
+        `https://api.mapbox.com/directions-matrix/v1/mapbox/${mapboxProfile}/${coords}`
+      );
+      url.searchParams.set("access_token", mapboxToken);
+      url.searchParams.set("annotations", "distance,duration");
+      url.searchParams.set("sources", "0");
+      url.searchParams.set("destinations", destinationIndices);
+      matrixCounters.requests += 1;
+      matrixCounters.elements += keys.length;
       const res = await fetch(url.toString(), { signal: AbortSignal.timeout(timeoutMs) });
       if (!res.ok) return;
       const data = (await res.json()) as {
@@ -623,28 +695,34 @@ export async function getMatrixDistancesDetailed(
       };
       const distRow = data.distances?.[0] ?? [];
       const durRow = data.durations?.[0] ?? [];
-      for (let k = 0; k < indices.length; k++) {
-        const meters = distRow[k];
-        const seconds = durRow[k];
+      for (let j = 0; j < keys.length; j++) {
+        const meters = distRow[j];
+        const seconds = durRow[j];
         if (typeof meters !== "number" || !Number.isFinite(meters)) continue;
         const value: MatrixDistance = {
           distanceMeters: meters,
           durationSeconds: typeof seconds === "number" && Number.isFinite(seconds) ? seconds : null,
         };
-        out[indices[k]] = value;
-        if (useCache) {
-          matrixPairCacheSet(
-            matrixPairKey(mapboxProfile, origin, destinations[indices[k]], originDecimals),
-            value
-          );
-        }
+        answered.set(keys[j], value);
+        assign(keys[j], value);
+        if (useCache) matrixPairCacheSet(keys[j], value);
       }
     } catch {
       // best-effort: leave nulls for this batch
+    } finally {
+      for (const k of keys) settle.get(k)?.(answered.get(k) ?? null);
     }
   };
 
-  const all = Promise.all(batches.map(runBatch)).then(() => "done" as const);
+  let nextBatch = 0;
+  const worker = async (): Promise<void> => {
+    while (nextBatch < batches.length) {
+      const b = batches[nextBatch++];
+      await runBatch(b);
+    }
+  };
+  const workers = Array.from({ length: Math.min(matrixMaxConcurrency(), batches.length) }, () => worker());
+  const all = Promise.all([...workers, ...joined]).then(() => "done" as const);
   void profile;
   if (args.budgetMs == null || !(args.budgetMs > 0)) {
     await all;
