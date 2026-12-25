@@ -22,6 +22,7 @@ on:
     paths:
       - "apps/**"
       - "backend/**"
+      - "!backend/test-support/e2e/**"
       - "packages/**"
       - "services/**"
       - "dashboard/**"
