@@ -1,0 +1,128 @@
+name: e2e-isolated
+
+# MOCK-BASED end-to-end customer journeys over HTTP, on an isolated stack:
+#   PostgreSQL 17.6 + Redis 8 service containers, the frozen schema baseline +
+#   migrations (backend/test-support/pg-ci) + a synthetic dataset
+#   (backend/test-support/e2e/seed.sql), the production build of the backend
+#   (node dist/index.js, NODE_ENV=production, background jobs off), and local
+#   mocks for every provider (backend/test-support/e2e/mock-external.mjs):
+#   OTP/SMS (MSG91), Razorpay (orders, payments, refunds; webhooks signed with a
+#   test-only secret generated in this job), Mapbox (fixed routes) and push.
+# Provider host names resolve to 127.0.0.1 on the runner and the backend trusts a
+# CA generated in the job, so the backend code runs unchanged. Real Razorpay test
+# mode is out of scope (it needs keys). Journeys: backend/test-support/e2e/journeys.mjs.
+#
+# Safety: no repository secrets; the test-only secrets are random per job, masked,
+# and never leave the runner. Synthetic data only. The repo is PUBLIC: this
+# workflow never prints environment variables.
+on:
+  push:
+    branches: [ci/wave3-test-infra]
+    paths:
+      - "backend/**"
+      - "packages/**"
+      - ".github/workflows/e2e-isolated.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-isolated-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  journeys:
+    name: customer journeys (mock-based)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:17.6-alpine
+        env:
+          POSTGRES_USER: gatimitra
+          POSTGRES_PASSWORD: dev # disposable container on the runner only
+          POSTGRES_DB: gatimitra
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U gatimitra -d gatimitra"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+      redis:
+        image: redis@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2 # redis:8-alpine, 8.12.2
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      E2E_DB_URL: postgres://gatimitra:dev@127.0.0.1:5432/gatimitra
+      E2E_REDIS_URL: redis://127.0.0.1:6379/0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Build the backend (Dockerfile order)
+        run: |
+          set -euo pipefail
+          npm run build \
+            --workspace=@gatimitra/contracts --workspace=@gatimitra/merchant-payout \
+            --workspace=@gatimitra/redis --workspace=@gatimitra/rider-availability \
+            --workspace=@gatimitra/event-contracts --workspace=@gatimitra/financial-rules \
+            --workspace=@gatimitra/slab-pricing --workspace=@gatimitra/store-status \
+            --workspace=@gatimitra/bill-print --workspace=@gatimitra/logger --workspace=@gatimitra/queue \
+            --workspace=@gatimitra/backend
+          node_modules/.bin/esbuild packages/bill-print/src/index.ts --bundle --format=esm --platform=node \
+            --outfile=packages/bill-print/dist/index.js --log-level=warning
+      - name: Schema (frozen baseline + migrations) and synthetic dataset
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          bash backend/test-support/e2e/stack.sh schema
+          bash backend/test-support/e2e/stack.sh seed
+      - name: Mock providers and test-only secrets
+        run: |
+          set -euo pipefail
+          bash backend/test-support/e2e/stack.sh secrets
+          bash backend/test-support/e2e/stack.sh mocks
+      - name: Boot the backend (production build, mock-based env)
+        run: |
+          mkdir -p e2e-results
+          bash backend/test-support/e2e/stack.sh start backend 3000 "$PWD/e2e-results/backend.log"
+      - name: Journeys
+        run: |
+          node backend/test-support/e2e/journeys.mjs --out e2e-results \
+            --known-gaps backend/test-support/e2e/known-gaps.json
+      - name: Summary
+        if: ${{ !cancelled() }}
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          {
+            cat e2e-results/results.md 2>/dev/null || echo "no journey results"
+            echo
+            echo "Backend log: errors naming missing schema objects (count, message):"
+            echo '```'
+            grep -oE '(relation|function|column|type) \\?"[^"\\]+\\?" (of relation \\?"[^"\\]+\\?" )?does not exist' e2e-results/backend.log \
+              | tr -d '\\' | sort | uniq -c | sort -rn | head -40 || true
+            echo '```'
+            echo "PostgreSQL: statements (commits + rollbacks) during the whole job:"
+            docker exec "$PG_CONTAINER" psql -U gatimitra -d gatimitra -Atc \
+              "select xact_commit + xact_rollback from pg_stat_database where datname = current_database()"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Stop the stack
+        if: always()
+        run: |
+          bash backend/test-support/e2e/stack.sh stop 3000 || true
+          cp "${RUNNER_TEMP}/e2e/mock-calls.jsonl" "${RUNNER_TEMP}/e2e/mock.log" e2e-results/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-isolated-results
+          path: e2e-results/
+          if-no-files-found: ignore
+          retention-days: 14
