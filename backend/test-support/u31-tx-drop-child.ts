@@ -102,7 +102,9 @@ await new Promise((r) => setTimeout(r, 800));
 try {
   const r = await Promise.race([
     db.execute(dsql`select 2 as two`),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 10_000).unref()),
+    // Not unref'd: with the pool's only slot lost nothing else holds the event loop,
+    // and the process would exit before saying why.
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 10_000)),
   ]);
   console.log("AFTER ok", (r as unknown as Array<{ two: number }>)[0]?.two);
 } catch (e) {

@@ -98,8 +98,10 @@ describe("outbox relay batch on real PostgreSQL", { skip }, () => {
   test("connection lost mid-batch: nothing is marked, the error is returned (no crash), every row is relayed again", { timeout: 120_000 }, async () => {
     const own = postgres(URL_, { max: 1, prepare: false, fetch_types: false, onnotice: () => undefined, connection: { application_name: RUN } });
     try {
-      const x = await add("x");
-      const y = await add("y");
+      // Own sub-prefix: the previous test leaves its failed row unpublished on purpose.
+      const only = { onlyPrefix: `${PREFIX}lost.` };
+      const x = await add("lost.x");
+      const y = await add("lost.y");
       const sent: unknown[] = [];
       let n = 0;
       await assert.rejects(
@@ -113,13 +115,13 @@ describe("outbox relay batch on real PostgreSQL", { skip }, () => {
               await new Promise((r) => setTimeout(r, 200));
             }
           }),
-          opts(),
+          opts(only),
         ),
         (e: unknown) => ["57P01", "CONNECTION_CLOSED", "ECONNRESET"].includes(String((e as { code?: string }).code)),
       );
       const [m] = await sql`SELECT count(*)::int AS n FROM event_outbox WHERE id IN ${sql([x, y])} AND published_at IS NOT NULL`;
       assert.equal(m!.n, 0, "the batch rolled back: nothing marked");
-      const again = await relayBatch(own, bus(async (_t, payload) => void sent.push(payload)), opts());
+      const again = await relayBatch(own, bus(async (_t, payload) => void sent.push(payload)), opts(only));
       assert.equal(again.published, 2, "the same pool recovers and relays both rows");
       assert.equal(sent.length, 3, "the first row went out twice: delivery is at-least-once");
     } finally {
