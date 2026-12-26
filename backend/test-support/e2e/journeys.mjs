@@ -277,17 +277,19 @@ await step("checkout", "pending order", ["token", "itemPk", "addressId"], async 
     ctx.pendingAmount = r.json?.amount;
   }
   // Same cart, same address: the order is charged what the bill quoted (when it quoted).
-  const amount = Number(r.json?.amount);
-  const matchesQuote = ctx.billTotal == null || Math.abs(amount - ctx.billTotal) < 0.005;
+  // The pending order's amount is in paise (order.placement.service.ts), the bill in rupees.
+  const amountPaise = Number(r.json?.amount);
+  const matchesQuote = ctx.billTotal == null || amountPaise === Math.round(ctx.billTotal * 100);
   return {
-    ok: is2xx(r) && Boolean(r.json?.pendingId) && matchesQuote, status: r.status, method: "POST", path: "/v1/orders/pending", ms: r.ms,
-    note: is2xx(r) ? `amount=${r.json?.amount} (bill quote ${ctx.billTotal ?? "n/a"}${matchesQuote ? "" : ", MISMATCH"})` : brief(r),
+    ok: is2xx(r) && Boolean(r.json?.pendingId) && Number.isInteger(amountPaise) && matchesQuote, status: r.status, method: "POST", path: "/v1/orders/pending", ms: r.ms,
+    note: is2xx(r) ? `amount=${r.json?.amount} paise (bill quote ₹${ctx.billTotal ?? "n/a"}${matchesQuote ? "" : ", MISMATCH"})` : brief(r),
   };
 });
 await step("checkout", "payment order at the (mock) gateway", ["token", "pendingId"], async () => {
   const r = await call("POST", "/v1/payment/create-order", {
     token: ctx.token,
-    body: { amount: Math.round(Number(ctx.pendingAmount) * 100), currency: "INR", pendingId: ctx.pendingId },
+    // As the app: the pending order's amount (paise) is passed through unchanged.
+    body: { amount: Number(ctx.pendingAmount), currency: "INR", pendingId: ctx.pendingId },
   });
   if (is2xx(r)) ctx.rzpOrderId = r.json?.orderId;
   return { ok: is2xx(r) && String(r.json?.orderId ?? "").startsWith("order_"), status: r.status, method: "POST", path: "/v1/payment/create-order", ms: r.ms, note: brief(r) };
