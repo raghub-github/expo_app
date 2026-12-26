@@ -1,11 +1,13 @@
 # Wave 3, workstream D: active orders, realtime, ride and parcel
 
-Branch `wave3/d-orders-realtime`, base `c720af45`. Local Docker PostgreSQL 17 (schema only, migrations
-to 0665) and local Redis only. No production access, no deploys, no app builds. All rows are synthetic
-and removed after each run.
+Branch `wave3/d-orders-realtime`, rebased onto `feat/redis-wave2` at `6428ac47` (originally based on
+`c720af45`). Sections 1-5: local Docker PostgreSQL 17 (schema only, migrations to 0665) and local Redis.
+Section 6: GitHub Actions `pg-integration` (PostgreSQL 17.6), because local Docker was down. No
+production access, no deploys, no app builds. All rows are synthetic and removed after each run.
 
 Tasks: D-01 (server cost of an open order screen), W10-01 (order-state push with polling as the
-fallback), W11-01 (ride and parcel operational state: supply freshness and assignment concurrency).
+fallback), W11-01 (ride and parcel operational state: supply freshness and assignment concurrency), and
+the follow-up W14-01 finding 2.1 (store schedule writes, section 6).
 
 ---
 
@@ -353,3 +355,124 @@ cost.
 | F-D01-1 | The my-orders list is now the largest remaining cost of an open screen (about 41 statements and 29 KB per request for a customer with 30 orders, 2 per minute with push healthy). A lighter "active orders only" variant for the dock would cut most of it. | unchanged |
 | U-30 | The finished ride whose fare is still open keeps its 3 s poll regardless of push (money path; owner decision pending). | unchanged |
 
+---
+
+## 6. Store schedule writes (W14-01 finding 2.1, follow-up)
+
+Production read-only data (60 days, `POSTGRES_QUERY_PLANS.md` section 2.1): Supabase Realtime change
+decoding is the largest database cost (2.18 M calls, about 6.3 h), and more than 98 % of the published row
+changes are store schedule writes: `merchant_store_availability` 126,706 updates and `merchant_stores`
+126,411 (467 HOT). The harness below shows why: every evaluation of a due store rewrote the same values.
+
+### 6.1 Where the per-tick writes came from
+
+Per evaluation of a due store, before this change (the harness counts them, table in 6.4):
+
+| writer | table | what it rewrote |
+|---|---|---|
+| `updateStoreScheduleCursor` (every evaluation, in `finally`) | `merchant_store_availability` | reason code, `last_schedule_evaluated_at = NOW()`, next transition, `updated_at` |
+| outside-hours cleanup (`schedule_closed_cleanup`) | `merchant_store_availability` | six columns to NULL that were already NULL, `updated_at` |
+| vacation close (every evaluation while a closure is active) | `merchant_store_availability` | the same closed values, `last_toggled_at = now`, `updated_at` |
+| `syncLiveScheduleColumnsForStore` (every evaluation) | `merchant_stores` | five live columns, `live_status_updated_at = NOW()`; the trigger also moves `updated_at` |
+
+`live_status_updated_at` has its own index (`merchant_stores_live_status_updated_at_idx`), so every one of
+those `merchant_stores` updates is non-HOT, which matches the 467 HOT out of 126,411.
+
+Which stores are evaluated every 30 s tick (due query in `runStoreScheduleTickOnce`): a cursor that is NULL
+or within 45 s, a manual close or prompt about to expire, `live_status_updated_at IS NULL`, or "schedule
+closed while any of `is_active`, `is_accepting_orders`, `is_available`, OPEN". Two kinds of store are
+therefore evaluated on every tick indefinitely:
+- 24-hour stores: their cursor is always NULL (the harness asserts it);
+- the stuck case: phase closed and `merchant_stores.is_active` still TRUE with the other flags off. The
+  engine deliberately does not treat `is_active` alone as online (`merchantStoresRowHasStaleOnlineFlags`,
+  `storeRowShowsStaleOnlineSignals`), so nothing ever clears it, and the due query keeps selecting it.
+Each such store cost 2 availability updates and 1 `merchant_stores` update per 30 s (8,640 a day).
+
+### 6.2 Change
+
+`store-schedule-engine.ts`: each of those four writes now has `IS DISTINCT FROM` on the values it writes
+and is skipped when nothing differs. Open/close decisions, the due query and every transition write
+(`applySchedule*`, `syncMerchantStoresOnlineTriple`, reconcile) are unchanged.
+- Cursor: written when the reason code or the next transition changes. The "re-check in 6 h" fallback
+  (`now + 6 h` for manual close without an end time, forced lock, no hours, auto-open off) moves on every
+  evaluation, so a stored fallback is kept while it is still more than 45 s ahead and not later than the
+  new one: the store is then re-evaluated no later than before, and that evaluation writes a fresh value.
+- Outside-hours cleanup: only when one of the cleared columns still holds a value.
+- Vacation close: only when one of the written columns differs. Re-applying an identical vacation close
+  no longer moves `last_toggled_at`.
+- Live columns: only when phase, next open, next close or the override flag changes, or to backfill
+  `live_status_updated_at IS NULL` (kept, the due query relies on it).
+Kill switch `STORE_SCHEDULE_CONDITIONAL_WRITES=off` (default on) restores the unconditional writes.
+
+### 6.3 Readers checked (git grep over backend, apps, dashboard, partnersite, cxsite, Coredash, packages)
+
+| column | readers | effect of writing it only on change |
+|---|---|---|
+| `merchant_store_availability.status_reason_code` | none outside the engine's own write | none |
+| `merchant_store_availability.last_schedule_evaluated_at` | none | now "last evaluation that changed the cursor" |
+| `merchant_store_availability.next_schedule_transition_at` | engine due query only; dashboard and Partner Site compute their own value (`computeNextScheduleTransitionIso`) | none (same value, or an earlier re-check for the 6 h fallback) |
+| `merchant_store_availability.updated_at` | none found (no SELECT of it; writers only) | moves only on real changes |
+| `merchant_store_availability.last_toggled_at` | merchant app header "since" time (`MerchantHeader.tsx`, via `services/storeStatusApi.ts`), dashboard and Partner Site store operations | vacation: keeps the moment the vacation close was applied instead of the last re-evaluation (all other writers already set it only on transitions) |
+| `merchant_stores.live_status_updated_at` | engine `IS NULL` backfill check; passed through by `merchant-store-sql.ts` and Partner Site `store-operations`; no UI or app reads it | now "last time a live column changed" |
+| `merchant_stores.updated_at` (set by trigger on every UPDATE) | customer menu version and ETag (`getMenuVersion`, `store_version`); dashboard store APIs pass it through and the area-manager store page shows it as "Updated At"; the subscription job's `ms.updated_at` is `merchant_subscriptions`, not this table | the menu version/ETag moves only when the store row really changes (fewer full menu refetches, same content); "Updated At" shows the last real change instead of the last evaluation for stores evaluated every tick |
+| Realtime UPDATE events on both tables | Partner Site dashboard and food-orders pages refetch store status (1.5 s debounce); customer app ignores no-op events (U-30) | fewer refetches; transitions still emit events |
+
+### 6.4 Evidence: real-PostgreSQL harness
+
+`backend/src/modules/merchant-partner/store-schedule-writes.pg.test.ts` runs `runStoreScheduleTickForStore`
+on synthetic stores: two settling ticks, then 5 steady ticks per case, asserting no new row version (xmin)
+on either table, zero rows written on the wire, and the same visible state; transitions must write and
+reach the outcome the engine produced before. Rows written per tick are counted from PostgreSQL's
+CommandComplete replies (`test-support/pg-wire-counter.ts` now also parses the server side). The CI
+baseline lacks the schedule tables, so `test-support/store-schedule-tables.ts` creates them for the run and
+drops only what it created.
+
+Results on GitHub Actions `pg-integration` (PostgreSQL 17.6, CI baseline schema), same harness on both
+commits. Before: run 51979979494 on 6040756b (harness added, engine unchanged). After: run 51980399429 on
+93a1e9fd (conditional writes). Rows written per steady tick (5 steady ticks per case, after 2 settling ticks):
+
+| case | before: rows per steady tick | before: ticks with a new row version | after: rows per steady tick | after: ticks with a new row version |
+|---|---|---|---|---|
+| within slot, open | availability 1, stores 1 | 5/5 | none | 0/5 |
+| outside hours, closed | availability 2, stores 1 | 5/5 | none | 0/5 |
+| off day, closed | availability 2, stores 1 | 5/5 | none | 0/5 |
+| stuck: closed, `is_active` TRUE | availability 2, stores 1 | 5/5 | none | 0/5 |
+| manual close until a time | availability 1, stores 1 | 5/5 | none | 0/5 |
+| manual close, no end time | availability 1, stores 1 | 5/5 | none | 0/5 |
+| scheduled closure (vacation) | availability 2, stores 1 | 5/5 | none | 0/5 |
+| 24-hour store, open | availability 1, stores 1 | 5/5 | none | 0/5 |
+| after the schedule opened a store | availability 1, stores 1 | 5/5 | none | 0/5 |
+| after the schedule closed a store | availability 2, stores 1 | 5/5 | none | 0/5 |
+| kill switch off (within slot, open) | availability 1, stores 1 | 5/5 | availability 1, stores 1 | 5/5 |
+
+Writes that must stay are unchanged in both runs: the opening tick writes status log 1, availability 2,
+stores 2; the closing tick the same; a schedule edit that moves the slot away from now closes the store on
+the next tick with the same writes. On the old engine every case failed only at the "no new row version"
+assertion (`merchant_stores` xmin), after the visible-state and outcome assertions had passed, which shows
+the open/closed outcome, reasons and live columns are the same with and without the change.
+
+Test counts in the "Tests on the current production schema" step: before 32 pass / 13 fail (10 of them the
+store schedule steady-state assertions, 3 pre-existing `financial-rules/process-event.pg.test.ts`
+failures); after 42 pass / 3 fail (the same 3 pre-existing failures, also failing on the base commit
+6428ac47 in run 51975600641), 2 skipped. Because that step fails on the pre-existing tests, the "after
+pending migrations" step did not run in either run.
+
+Sabotage protocol for the whole change: the new engine was backed up, the commit under test carried the
+original engine (identical to 6428ac47), CI ran (before run above, 10 of 11 cases fail as expected, the
+kill-switch case passes), the new engine was restored from the backup and compared byte-identical (`cmp`)
+before it was committed. In-run check that the harness detects rewrites: the kill-switch case asserts 5/5
+rewrites with `STORE_SCHEDULE_CONDITIONAL_WRITES=off` and passes in both runs.
+
+What a production day loses: every evaluation of an unchanged store used to cost 1 `merchant_stores` and 1-2
+`merchant_store_availability` row versions (each decoded by Realtime, the `merchant_stores` one never HOT);
+it now costs none. A store that is evaluated on every tick (24-hour stores, stuck stores) went from 8,640
+row versions a day to the ones its real transitions need. The exact production reduction needs the
+counters after deploy (`pg_stat_user_tables.n_tup_upd` on the two tables, and the Realtime decode calls).
+
+### 6.5 Questions (current behaviour kept)
+
+| id | question | kept |
+|---|---|---|
+| Q-SS-1 | Stuck stores (schedule closed, `is_active` TRUE, other flags off) are selected by the due query on every tick, but neither the evaluation nor the reconcile ever changes them (`is_active` alone is deliberately not "online"). After this change they cost a few reads and zero-row statements per tick each, no writes. Either drop `is_active` from the due query's "flags say open" clause or let the reconcile clear it; both are open/close-logic decisions for the engine owner. | unchanged |
+| Q-SS-2 | Vacation: `last_toggled_at` (merchant app "Offline since") now stays at the moment the vacation close was applied; before, any re-evaluation during the vacation (hours edit, `runStoreScheduleTickForStore`) moved it to that moment. Confirm this is the intended "since". | conditional (set `STORE_SCHEDULE_CONDITIONAL_WRITES=off` to restore) |
+| Q-SS-3 | `ensureAvailabilityRow` runs `INSERT … ON CONFLICT DO NOTHING` on every evaluation; it writes no row version but consumes a sequence value each time. Harmless; an `INSERT … SELECT … WHERE NOT EXISTS` would avoid it. | unchanged |
