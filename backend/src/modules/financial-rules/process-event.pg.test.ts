@@ -2,6 +2,15 @@
  * financial_rule.* event handling is exactly-once per outbox row (U-28), on
  * REAL PostgreSQL (local database only; synthetic rows; pushes go to a fake).
  *
+ * Auto-tickets (financial_rule.ticket_required) write the enterprise ticket schema
+ * (tickets.ticket_number, ticket_participants, ticket_messages). Production's
+ * `tickets` is a different, older table without those columns (U-34), so:
+ *   - on a database with the enterprise schema, the ticket tests prove one ticket per row;
+ *   - on the production schema (CI), a ticket event fails before any side effect and
+ *     leaves its row unmarked, and the exactly-once ticket tests are skipped.
+ * The exactly-once mechanism itself (row lock + mark in one transaction) is proven
+ * on both through the approval-notice (push) path.
+ *
  *   DB_INTEGRATION_URL=postgres://…@127.0.0.1:5433/… \
  *     node --import tsx/esm --test src/modules/financial-rules/process-event.pg.test.ts
  */
@@ -29,6 +38,9 @@ describe("financial_rule event handling on real PostgreSQL", { skip }, () => {
   // handler gets its own client (as getDb() has in production) and setup keeps a raw one.
   let dbClient: postgres.Sql;
   let deps: ProcessEventDeps;
+  /** true when `tickets` is the enterprise ticket table the handler writes (not production's, U-34). */
+  let enterpriseTickets = false;
+  const NO_ENTERPRISE_TICKETS = "U-34: this database's tickets table is production's, not the enterprise ticket schema";
   const sends: unknown[] = [];
   const ids: number[] = [];
 
@@ -53,6 +65,12 @@ describe("financial_rule event handling on real PostgreSQL", { skip }, () => {
     sql = postgres(URL_, { max: 8, prepare: false, onnotice: () => undefined });
     const [m] = await sql`SELECT to_regclass('public.gm_local_dev_marker') AS m`;
     assert.ok(m?.m, "refusing: not the local development database (marker table missing)");
+    const [e] = await sql`SELECT
+        EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'tickets' AND column_name = 'ticket_number')
+        AND to_regclass('public.ticket_participants') IS NOT NULL
+        AND to_regclass('public.ticket_messages') IS NOT NULL AS ok`;
+    enterpriseTickets = Boolean(e?.ok);
     dbClient = postgres(URL_, { max: 8, prepare: false, onnotice: () => undefined });
     deps = {
       db: drizzle(dbClient),
@@ -84,7 +102,8 @@ describe("financial_rule event handling on real PostgreSQL", { skip }, () => {
     await sql.end({ timeout: 2 });
   });
 
-  test("a repeated delivery creates one ticket; repeats are answered 'duplicate'", async () => {
+  test("a repeated delivery creates one ticket; repeats are answered 'duplicate'", async (t) => {
+    if (!enterpriseTickets) return t.skip(NO_ENTERPRISE_TICKETS);
     const before = await tickets();
     const payload = ticketPayload();
     const id = await add(TICKET, payload);
@@ -99,7 +118,8 @@ describe("financial_rule event handling on real PostgreSQL", { skip }, () => {
     assert.ok(await publishedAt(id), "marked in the same transaction");
   });
 
-  test("concurrent deliveries of one row: one ticket, the others wait and see the first one's commit", async () => {
+  test("concurrent deliveries of one row: one ticket, the others wait and see the first one's commit", async (t) => {
+    if (!enterpriseTickets) return t.skip(NO_ENTERPRISE_TICKETS);
     const before = await tickets();
     const payload = ticketPayload();
     const id = await add(TICKET, payload);
@@ -136,7 +156,27 @@ describe("financial_rule event handling on real PostgreSQL", { skip }, () => {
     assert.equal(await tickets(), before);
   });
 
-  test("a ticket whose insert fails leaves the row unmarked (one transaction)", async () => {
+  test("on production's ticket schema (U-34) a ticket event fails before any side effect and stays unmarked", async (t) => {
+    if (enterpriseTickets) return t.skip("enterprise ticket schema present: the ticket tests above cover this database");
+    const [log] = await sql`SELECT to_regclass('public.gm_rule_execution_log') IS NOT NULL AS ok`;
+    assert.ok(log?.ok, "gm_rule_execution_log must exist (CI applies migration 0246 as a baseline migration)");
+    const before = await tickets();
+    const payload = ticketPayload();
+    const id = await add(TICKET, payload);
+    await assert.rejects(
+      processFinancialRuleEvent(deps, { topic: TICKET, payload, outboxId: id }),
+      (err: unknown) => {
+        const cause = (err as { cause?: { code?: string } }).cause;
+        // 42703 undefined_column: tickets has no ticket_number / service_type / … in production.
+        assert.equal(cause?.code ?? (err as { code?: string }).code, "42703");
+        return true;
+      },
+    );
+    assert.equal(await publishedAt(id), null, "not marked: nothing was done, the worker would retry");
+    assert.equal(await tickets(), before, "no ticket");
+  });
+
+  test("a ticket event without an execution id is refused (400) and leaves the row unmarked", async () => {
     const before = await tickets();
     const payload = { rule_id: RULE_ID, execution_log_id: 0 };
     const id = await add(TICKET, payload);
@@ -170,10 +210,10 @@ describe("financial_rule event handling on real PostgreSQL", { skip }, () => {
   });
 
   test("worker + backend: a lost response makes the worker deliver again; the backend acts once", async () => {
-    const before = await tickets();
-    const prefix = TICKET; // processOutboxBatch filters by prefix; this run's rows are told apart by id
-    const payload = ticketPayload();
-    const id = await add(TICKET, payload);
+    sends.length = 0;
+    const prefix = EXECUTED; // processOutboxBatch filters by prefix; this run's row is told apart by id
+    const payload = approvalPayload();
+    const id = await add(EXECUTED, payload);
     let calls = 0;
     // The backend handles the event, but the worker never hears back (response lost):
     // it records a failure and retries on its next batch.
@@ -183,16 +223,17 @@ describe("financial_rule event handling on real PostgreSQL", { skip }, () => {
       await processFinancialRuleEvent(deps, { topic: row.topic, payload: row.payload, outboxId: Number(row.id) });
       return calls > 1;
     };
-    const opts = { batchSize: 500, maxAgeMs: 3_600_000, maxAttempts: 1_000, topicPrefix: prefix, budgetMs: 30_000, statementTimeoutMs: 10_000, lockTimeoutMs: 5_000 };
+    // maxAgeMs keeps the batch to rows this run just inserted (other rows would get a failed attempt).
+    const opts = { batchSize: 500, maxAgeMs: 120_000, maxAttempts: 1_000, topicPrefix: prefix, budgetMs: 30_000, statementTimeoutMs: 10_000, lockTimeoutMs: 5_000 };
     await processOutboxBatch(sql, lostResponse, opts);
     // The backend already marked the row; the worker's next batch no longer sees it.
     await processOutboxBatch(sql, lostResponse, opts);
     assert.equal(calls, 1, "a row the backend marked is not picked again");
-    assert.equal((await tickets()) - before, 1);
+    assert.equal(sends.length, 1, "one push");
     // Same row delivered again directly (a second worker that read it before the mark): duplicate.
-    const again = await processFinancialRuleEvent(deps, { topic: TICKET, payload, outboxId: id });
+    const again = await processFinancialRuleEvent(deps, { topic: EXECUTED, payload, outboxId: id });
     assert.equal(again.body.handled, "duplicate");
-    assert.equal((await tickets()) - before, 1);
+    assert.equal(sends.length, 1, "still one push");
   });
 
   test("without outboxId (an older worker) the event is handled as before, with no duplicate protection", async () => {

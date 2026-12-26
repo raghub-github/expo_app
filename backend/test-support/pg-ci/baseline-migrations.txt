@@ -8,6 +8,12 @@
 #    production definition matches the migration's.
 # See README.md in this folder.
 #
+# Financial rule engine tables (gm_rule_master, gm_rule_execution_log, …), read by
+# the financial_rule.* event handler (process-event.pg.test.ts). Production's
+# gm_rule_master and gm_rule_execution_log match this migration column for column
+# (names, types, nullability, defaults; read-only catalog check 2026-12-26), and
+# no later migration alters them. The migration touches only gm_* objects.
+0246_gm_financial_rule_engine.sql
 # get_nearby_merchant_stores (customer store lists; items-under-price test).
 # Body identical to production's on 2026-12-21 (whitespace and comments ignored).
 0608_pure_veg_store_filter.sql
