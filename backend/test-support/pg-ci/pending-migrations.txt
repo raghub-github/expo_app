@@ -6,3 +6,5 @@
 0661_cache_versions_commission.sql
 0662_store_menu_versions.sql
 0663_rider_subscription_renewal_ref_unique.sql
+0666_store_menu_config_versions.sql
+0667_offer_config_versions.sql
