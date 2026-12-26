@@ -239,24 +239,6 @@ export async function readRiderWalletBalance(riderId: number): Promise<number> {
   return round2(Number((rows[0] as { bal?: unknown })?.bal ?? 0));
 }
 
-/** DB trigger may not handle subscription_fee on older deployments — sync wallet when needed. */
-async function ensureWalletBalanceAfterDebit(
-  riderId: number,
-  expectedAfter: number
-): Promise<number> {
-  const expected = round2(expectedAfter);
-  const actual = await readRiderWalletBalance(riderId);
-  if (Math.abs(actual - expected) <= 0.009) return actual;
-
-  const sql = getSql();
-  await sql`
-    UPDATE rider_wallet
-    SET total_balance = ${expected.toFixed(2)}, last_updated_at = NOW()
-    WHERE rider_id = ${riderId}
-  `;
-  return expected;
-}
-
 async function readRiderDuesMeta(riderId: number): Promise<{
   duesOutstanding: number;
   dispatchBlocked: boolean;
@@ -443,25 +425,165 @@ export async function isRiderSubscriptionDispatchBlockedReadOnly(
   return meta.dispatchBlocked;
 }
 
-/** Ledger stores positive amounts; entry_type determines credit vs debit. */
-async function insertWalletEntry(input: {
+/** One observed step of a subscription wallet posting (test diagnostics). */
+export type WalletPostingEvent = {
+  phase: "locked" | "duplicate" | "posted" | "corrected" | "retry" | "failed";
+  /** "debit" keeps the trigger's debit; "none" (ledger-only) restores the balance by design. */
+  effect: "debit" | "none";
   riderId: number;
-  entryType: "subscription_fee";
+  ref: string;
+  /** 1 for the first attempt; higher after a deadlock or serialization retry. */
+  attempt: number;
+  /** Postgres transaction id (txid_current) of the posting. */
+  txid?: string;
+  isolation?: string;
+  /** Time spent waiting for the wallet row lock. */
+  waitedMs?: number;
+  balanceBefore?: number;
+  expected?: number;
+  actual?: number;
+  code?: string;
+  message?: string;
+  at: number;
+};
+
+let walletPostingObserver: ((event: WalletPostingEvent) => void) | null = null;
+
+/**
+ * Test diagnostics only. While an observer is set, each posting runs one extra
+ * query (transaction id and isolation level) and reports its steps. Never set in
+ * application code; with no observer nothing extra runs.
+ */
+export function __setWalletPostingObserver(fn: ((event: WalletPostingEvent) => void) | null): void {
+  walletPostingObserver = fn;
+}
+
+type SubscriptionFeePosting = {
+  riderId: number;
   amount: number;
-  balanceAfter: number;
   ref: string;
   description: string;
   metadata?: Record<string, unknown>;
-}): Promise<void> {
+  walletEffect: "debit" | "none";
+};
+
+type SubscriptionFeePostingResult = { balanceBefore: number; balanceAfter: number; duplicate: boolean };
+
+/**
+ * Postgres ends one transaction of a deadlock (40P01) or a serialization
+ * conflict (40001) and rolls it back, so nothing of that attempt was saved.
+ * A posting can be chosen even when it only waits behind two other
+ * transactions that deadlock on the same wallet row.
+ */
+const RETRYABLE_POSTING_CODES = new Set(["40P01", "40001"]);
+/** Base delay before each retry; a random amount up to the same again is added. */
+const POSTING_RETRY_DELAYS_MS = [50, 200] as const;
+
+function postgresErrorCode(err: unknown): string {
+  const e = err as { code?: unknown; cause?: { code?: unknown } } | null;
+  return String(e?.code ?? e?.cause?.code ?? "");
+}
+
+/**
+ * Posts one subscription_fee wallet_ledger row with the rider's wallet row
+ * locked (F-32), the same pattern as the settlement engine: no other wallet
+ * change can land between reading the balance and checking it, and a reference
+ * that is already posted is not posted again.
+ *
+ * The wallet trigger applies the debit inside this transaction. `walletEffect`
+ * "debit" keeps it (and applies it if the trigger did not); "none" restores the
+ * locked balance, for rows that record a payment made outside the wallet.
+ * The ledger stores positive amounts; entry_type determines credit vs debit.
+ *
+ * A deadlock or serialization failure is retried up to twice. Each attempt is a
+ * new transaction that checks the reference again under the lock, so a retry
+ * can never post twice. Lock timeouts and other errors are not retried here.
+ */
+async function postSubscriptionFeeEntry(input: SubscriptionFeePosting): Promise<SubscriptionFeePostingResult> {
+  const observe = walletPostingObserver;
+  for (let attempt = 1; ; attempt++) {
+    const state: { txid?: string } = {};
+    try {
+      return await postSubscriptionFeeEntryOnce(input, observe, attempt, state);
+    } catch (err) {
+      const code = postgresErrorCode(err);
+      const baseDelay = POSTING_RETRY_DELAYS_MS[attempt - 1];
+      const retry = RETRYABLE_POSTING_CODES.has(code) && baseDelay !== undefined;
+      observe?.({
+        phase: retry ? "retry" : "failed",
+        effect: input.walletEffect,
+        riderId: input.riderId,
+        ref: input.ref,
+        attempt,
+        txid: state.txid,
+        code,
+        message: String((err as { message?: unknown })?.message ?? err),
+        at: Date.now(),
+      });
+      if (!retry) throw err;
+      await new Promise((resolve) => setTimeout(resolve, baseDelay + Math.floor(Math.random() * baseDelay)));
+    }
+  }
+}
+
+async function postSubscriptionFeeEntryOnce(
+  input: SubscriptionFeePosting,
+  observe: ((event: WalletPostingEvent) => void) | null,
+  attempt: number,
+  state: { txid?: string }
+): Promise<SubscriptionFeePostingResult> {
   const sql = getSql();
   const storedAmount = round2(Math.abs(input.amount));
-  if (storedAmount <= 0) return;
+  const base = { effect: input.walletEffect, riderId: input.riderId, ref: input.ref, attempt };
+  return sql.begin(async (tx) => {
+    const startedAt = Date.now();
+    await tx`
+      INSERT INTO rider_wallet (rider_id, total_balance, last_updated_at)
+      VALUES (${input.riderId}, 0, NOW())
+      ON CONFLICT (rider_id) DO NOTHING
+    `;
+    const locked = await tx`
+      SELECT COALESCE(total_balance, 0) AS bal
+      FROM rider_wallet
+      WHERE rider_id = ${input.riderId}
+      FOR UPDATE
+    `;
+    const balanceBefore = round2(Number((locked[0] as { bal?: unknown })?.bal ?? 0));
+    if (observe) {
+      const [d] = await tx`
+        SELECT txid_current()::text AS txid, current_setting('transaction_isolation') AS iso
+      `;
+      state.txid = String((d as { txid?: unknown })?.txid ?? "");
+      observe({
+        ...base,
+        phase: "locked",
+        txid: state.txid,
+        isolation: String((d as { iso?: unknown })?.iso ?? ""),
+        waitedMs: Date.now() - startedAt,
+        balanceBefore,
+        at: Date.now(),
+      });
+    }
 
-  const ledgerBalance =
-    input.balanceAfter >= 0 ? input.balanceAfter.toFixed(2) : null;
+    // A separate statement, after the lock: in READ COMMITTED it sees every
+    // posting committed while this one waited. Folded into the locking SELECT
+    // (as a sub-select) it would read the snapshot taken before the wait and
+    // could miss a duplicate committed in between.
+    const dup = await tx`
+      SELECT 1 FROM wallet_ledger
+      WHERE rider_id = ${input.riderId} AND ref = ${input.ref}
+      LIMIT 1
+    `;
+    if (dup.length > 0 || storedAmount <= 0) {
+      if (dup.length > 0) observe?.({ ...base, phase: "duplicate", txid: state.txid, at: Date.now() });
+      return { balanceBefore, balanceAfter: balanceBefore, duplicate: dup.length > 0 };
+    }
 
-  try {
-    await sql`
+    const expected =
+      input.walletEffect === "debit" ? round2(balanceBefore - storedAmount) : balanceBefore;
+    const ledgerBalance = expected >= 0 ? expected.toFixed(2) : null;
+
+    await tx`
       INSERT INTO wallet_ledger (
         rider_id,
         entry_type,
@@ -475,7 +597,7 @@ async function insertWalletEntry(input: {
         performed_by_type
       ) VALUES (
         ${input.riderId},
-        ${input.entryType},
+        'subscription_fee',
         ${storedAmount.toFixed(2)},
         ${ledgerBalance},
         NULL,
@@ -486,30 +608,23 @@ async function insertWalletEntry(input: {
         'system'
       )
     `;
-  } catch (err: unknown) {
-    if ((err as { code?: string })?.code !== "42703") throw err;
-    await sql`
-      INSERT INTO wallet_ledger (
-        rider_id,
-        entry_type,
-        amount,
-        balance,
-        ref,
-        ref_type,
-        description,
-        metadata
-      ) VALUES (
-        ${input.riderId},
-        ${input.entryType},
-        ${storedAmount.toFixed(2)},
-        ${ledgerBalance},
-        ${input.ref},
-        'subscription',
-        ${input.description},
-        ${JSON.stringify(input.metadata ?? {})}::text::jsonb
-      )
+
+    const after = await tx`
+      SELECT COALESCE(total_balance, 0) AS bal FROM rider_wallet WHERE rider_id = ${input.riderId}
     `;
-  }
+    const actual = round2(Number((after[0] as { bal?: unknown })?.bal ?? 0));
+    if (Math.abs(actual - expected) > 0.009) {
+      // Safe only because the row is locked: nothing else changed it since the read.
+      await tx`
+        UPDATE rider_wallet
+        SET total_balance = ${expected.toFixed(2)}, last_updated_at = NOW()
+        WHERE rider_id = ${input.riderId}
+      `;
+      observe?.({ ...base, phase: "corrected", txid: state.txid, balanceBefore, expected, actual, at: Date.now() });
+    }
+    observe?.({ ...base, phase: "posted", txid: state.txid, balanceBefore, expected, actual, at: Date.now() });
+    return { balanceBefore, balanceAfter: expected, duplicate: false };
+  });
 }
 
 /** Visible ledger row without changing wallet (trigger debit is reverted). */
@@ -522,17 +637,14 @@ export async function recordSubscriptionFeeLedgerOnly(args: {
 }): Promise<void> {
   const amount = round2(args.amount);
   if (amount <= 0) return;
-  const balanceBefore = await readRiderWalletBalance(args.riderId);
-  await insertWalletEntry({
+  await postSubscriptionFeeEntry({
     riderId: args.riderId,
-    entryType: "subscription_fee",
     amount,
-    balanceAfter: balanceBefore,
     ref: args.ref,
     description: args.description,
     metadata: { ...args.metadata, ledgerOnly: true },
+    walletEffect: "none",
   });
-  await ensureWalletBalanceAfterDebit(args.riderId, balanceBefore);
 }
 
 /** Debit subscription fee from wallet, allowing balance down to -₹35; excess accrues as outstanding. */
@@ -542,39 +654,41 @@ export async function debitRiderSubscriptionFee(args: {
   ref: string;
   description: string;
   metadata?: Record<string, unknown>;
-}): Promise<{ debited: number; addedToOutstanding: number; balanceAfter: number }> {
+}): Promise<{
+  debited: number;
+  addedToOutstanding: number;
+  balanceAfter: number;
+  /** the reference was already posted (earlier or concurrent call); nothing charged now */
+  duplicate: boolean;
+}> {
   const amount = round2(args.amount);
   if (amount <= 0) {
     const balanceAfter = await readRiderWalletBalance(args.riderId);
-    return { debited: 0, addedToOutstanding: 0, balanceAfter };
+    return { debited: 0, addedToOutstanding: 0, balanceAfter, duplicate: false };
   }
 
   const sql = getSql();
-  const balance = await readRiderWalletBalance(args.riderId);
 
   // Single source of truth: the subscription fee FULLY debits the main wallet
   // (no −₹35 cap). The wallet balance alone reflects everything owed, so
   // `subscription_dues_outstanding` is never accrued — riders clear the whole
   // amount by bringing the wallet back to ₹0. (Legacy split kept below only to
   // drain any pre-fold outstanding value; new debits never add to it.)
-  const targetBalance = round2(balance - amount);
+  const posted = await postSubscriptionFeeEntry({
+    riderId: args.riderId,
+    amount,
+    ref: args.ref,
+    description: args.description,
+    metadata: args.metadata,
+    walletEffect: "debit",
+  });
+  if (posted.duplicate) {
+    return { debited: 0, addedToOutstanding: 0, balanceAfter: posted.balanceAfter, duplicate: true };
+  }
 
   const debited = amount;
   const addedToOutstanding = 0;
-  let balanceAfter = targetBalance;
-
-  if (debited > 0) {
-    await insertWalletEntry({
-      riderId: args.riderId,
-      entryType: "subscription_fee",
-      amount: debited,
-      balanceAfter,
-      ref: args.ref,
-      description: args.description,
-      metadata: args.metadata,
-    });
-    balanceAfter = await ensureWalletBalanceAfterDebit(args.riderId, balanceAfter);
-  }
+  const balanceAfter = posted.balanceAfter;
 
   if (addedToOutstanding > 0) {
     await recordSubscriptionFeeLedgerOnly({
@@ -601,12 +715,37 @@ export async function debitRiderSubscriptionFee(args: {
     }
   }
 
-  if (debited > 0 || addedToOutstanding > 0 || balanceAfter < 0) {
-    await bumpSubscriptionPenaltyStreak(args.riderId);
-  }
+  // The charge is committed. The steps below only keep the penalty streak and the
+  // dispatch block up to date; a failure in them (a lock or statement timeout, a busy
+  // pool) must not report the charge as failed: the caller would not activate what was
+  // paid for, and a purchase retried with a new reference would be charged again. The
+  // dispatch block is derived again by the periodic restriction check.
+  await afterChargeStep(args, "penalty_streak", async () => {
+    if (debited > 0 || addedToOutstanding > 0 || balanceAfter < 0) {
+      await bumpSubscriptionPenaltyStreak(args.riderId);
+    }
+  });
+  await afterChargeStep(args, "dispatch_block", () => refreshRiderSubscriptionDispatchBlock(args.riderId));
+  return { debited, addedToOutstanding, balanceAfter, duplicate: false };
+}
 
-  await refreshRiderSubscriptionDispatchBlock(args.riderId);
-  return { debited, addedToOutstanding, balanceAfter };
+/** Runs a step that follows a committed charge; a failure is logged, never thrown. */
+async function afterChargeStep(
+  charge: { riderId: number; ref: string },
+  step: "penalty_streak" | "dispatch_block",
+  run: () => Promise<void>
+): Promise<void> {
+  try {
+    await run();
+  } catch (err) {
+    console.warn("[subscription_fee] charge saved; a follow-up step failed", {
+      riderId: charge.riderId,
+      ref: charge.ref,
+      step,
+      code: postgresErrorCode(err) || undefined,
+      message: String((err as { message?: unknown })?.message ?? err).slice(0, 200),
+    });
+  }
 }
 
 export async function touchRiderIncomeTimestamp(riderId: number): Promise<void> {
@@ -716,18 +855,15 @@ export async function payRiderSubscriptionDues(riderId: number): Promise<{
 
   const sql = getSql();
   const payAmount = round2(Math.min(balance, totalDueBefore));
-  const balanceAfter = round2(balance - payAmount);
 
-  await insertWalletEntry({
+  await postSubscriptionFeeEntry({
     riderId,
-    entryType: "subscription_fee",
     amount: payAmount,
-    balanceAfter,
     ref: `subscription_dues_pay:${Date.now()}`,
     description: "Subscription dues payment",
     metadata: { totalDueBefore, settlement: true },
+    walletEffect: "debit",
   });
-  await ensureWalletBalanceAfterDebit(riderId, balanceAfter);
 
   const meta = await readRiderDuesMeta(riderId);
   if (meta.duesOutstanding > 0) {
