@@ -1,0 +1,307 @@
+# Wave 3, workstream C: billing configuration, offer periods, OTP limiter
+
+Branch `wave3/c-billing-otp`, based on `feat/redis-wave2`.
+
+All evidence is local: Docker PostgreSQL 17 on 127.0.0.1:5433 and Redis 8 on 127.0.0.1:6380/9. Docker Desktop went down during the last step, so the last step ran without them (see §3). Statement counts are exact. Latencies come from a 12 GB host with 0.4–3.5 GB free, so treat them as rough indications only.
+
+| Task | What changed | State |
+|---|---|---|
+| C-01 ext | Extended golden bills: 114 recorded totals covering every implemented rule type | committed, tested |
+| W7-01 | Version-checked billing configuration snapshot (migration 0670): 1 statement per bill in steady state | committed, tested on real PostgreSQL |
+| U-25 | Overnight merchant offer windows open across midnight and belong to the weekday on which they start | committed, tested |
+| U-26 | Daily coupon and platform-offer caps reset at 00:00 Asia/Kolkata. Weekly, monthly and campaign caps are unchanged | committed, tested on real PostgreSQL |
+| U-11 | One OTP send budget per phone across all apps (backend internal endpoint). HMAC keys with a 24 h cut-over. Database ledger when Redis fails, and fail closed when that fails too (migration 0671) | committed. Ledger SQL is untested here (Docker down); CI must run it |
+
+## 1. W7-01: billing configuration snapshot
+
+### Before
+
+The following paths read the billing configuration on every bill:
+
+- `computeBillForOrder` (quote, checkout bill and order placement);
+- `listCheckoutBillOffers`;
+- ride fares and parcel fares.
+
+Each bill read `billing_ruleset_version` and used a per-process dataset copy, valid for up to 60 s, keyed by ruleset version, store, coupon code and service type. The order placement path used that copy as well. On a miss the whole configuration was reloaded. The pricing rules were also read twice more, for the delivery-charge gate and for the inactive-fee strike-through.
+
+Only an explicit ruleset-version bump invalidated the copy. So a merchant offer edit, an override change or the coupon `used_count` could each be up to 60 s stale in a bill. The coupon was part of the cached copy.
+
+### After
+
+The new entry point is `loadBillingQuoteConfig` in `backend/src/modules/billing/billingQuoteConfig.ts`.
+
+**Counters.** Migration 0670 adds two counters to `cache_versions`, reusing the 0661 table and function:
+
+- `billing`: ruleset, rules and conditions, slabs, rate cards, tax configs and platform offers;
+- `billing_store`: merchant offers, applicability, overrides and `merchant_menu_items.item_id`.
+
+Triggers on every table the snapshot reads move these counters, whichever app does the writing.
+
+**Reads per bill.** Each bill reads both counters in one indexed statement. That statement replaces the ruleset-version read. It also re-reads `budget_used` for the platform offers that have a budget. A snapshot is used only when it was built for exactly those counter values. Otherwise it is rebuilt, and only one rebuild runs at a time in each process.
+
+**Hot counters.** Three columns never move the version: `billing_platform_offers.budget_used`, `merchant_offers.current_uses` (billing does not use it) and `updated_at`. Row-level triggers with a `WHEN` clause compare the rest of the row and ignore those columns. A redemption therefore takes no lock on the counter row.
+
+**Read on every request, never cached:**
+
+- the typed coupon, so `used_count` is always fresh;
+- merchant offer windows, checked against the request clock;
+- per-customer usage;
+- the bill itself.
+
+**Kill switch and fallbacks.** `BILLING_CONFIG_SNAPSHOT=off` restores the previous behaviour, as does a missing 0670 (re-checked every 60 s). `useCache:false` callers still read uncached. Redis is not used, because the snapshot is L1 only.
+
+**Refactor.** `billing.repository.ts` now shares its row mappers and loaders between the previous loader and the snapshot. The previous loader sends the same statements in the same order as before.
+
+### Measurements
+
+Method: `backend/test-support/billing-config-bench.ts`, 40 iterations, food quote configuration block and ride fare.
+
+- Statements are counted in-process through the postgres.js `debug` hook, so the counts are exact.
+- The "previous" rows replay the old code call for call. They ran in the same process and run as the new rows (MemFree 3.2 GB), so the comparison is like for like.
+- An earlier run on the original HEAD files gave the same statement counts: 14 / 3 / 15 / 3 / 14 / 10 / 1.
+
+| Path | Statements, previous code | Statements, snapshot | p50 previous | p50 snapshot |
+|---|---|---|---|---|
+| Food bill, steady state (previous: 60 s cache hit) | 3 | **1** | 4.86 ms | 1.83 ms |
+| Food bill with a typed coupon, steady state | 3 (coupon from the cache, up to 60 s stale) | **2** (fresh coupon) | 4.81 ms | 9.82 ms |
+| Food bill after a configuration change (previous: cache miss) | 14 | 12 | 54.62 ms | 21.96 ms |
+| Food bill, a rule written before every request | 14 | 9 | n/a | 15.73 ms |
+| Food bill, `useCache:false` | 14 | 14 (unchanged) | 49.13 ms | 49.57 ms |
+| Ride fare, steady state (previous: cache hit) | 1 | 1 | 3.32 ms | 2.34 ms |
+| Ride fare after a change (previous: cache miss) | 10 | 9 | 38.14 ms | 12.91 ms |
+
+The previous 3-statement "hit" path could serve configuration up to 60 s old. The new 1-statement path is always current.
+
+### Tests
+
+- `billingQuoteConfig.pg.test.ts` on real PostgreSQL: **10/10 pass**. It covers:
+  - field-for-field parity with the previous loader for FOOD, GROCERY, a synthetic service, RIDE and PARCEL, cold and warm;
+  - the coupon read per request;
+  - statement counts (1 in steady state, 2 with a coupon);
+  - triggers: 12 kinds of configuration write move the counters, and hot counters do not;
+  - a rule written between two quotes is seen; uncommitted writes are not;
+  - fresh `budget_used`;
+  - offer windows following the clock;
+  - Redis down;
+  - missing migration and the kill switch;
+  - two backend processes.
+- Golden bills `billing.golden.test.ts` and `billing.golden.extended.test.ts`: **5/5 pass** under each of UTC, Asia/Kolkata and America/Los_Angeles. The fixtures are byte-identical (`git diff` empty).
+- `migration-data-api-guard.test.ts`: **4/4 pass**.
+- 0670 was applied locally, rolled back (0 triggers left, only the commission counter row), re-applied, and re-run (idempotent).
+- Backend `tsc --noEmit`: pass.
+
+## 2. U-25 and U-26: offer periods (owner decisions of 2026-12-23)
+
+### U-25: overnight windows (`merchantOfferSchedule.ts`)
+
+A window whose start is later than its end, such as 22:00–02:00, is now open from 22:00 until 02:00:59 the next morning. Before this change such a window never opened.
+
+The window belongs to the weekday on which it starts. Take a Monday-only 22:00–02:00 offer:
+
+- it applies on Monday at 23:00 and on Tuesday at 01:00;
+- it does not apply on Monday at 01:00 (that is Sunday's window) or on Tuesday at 23:00.
+
+Same-day windows are unchanged.
+
+### U-26: daily caps
+
+Daily caps now reset at local midnight in `BUSINESS_TIME_ZONE` (default Asia/Kolkata). This covers:
+
+- the coupon "day" (`couponUsagePeriodStarts`);
+- the platform offer `max_uses_per_day`, both in the SQL count and in the placement re-check (`countPlatformOfferPeerUsages`).
+
+Before this change the day started at 00:00 UTC, which is 05:30 IST. Weekly caps (Sunday, UTC), monthly and yearly caps (UTC), lifetime caps and campaign caps are unchanged.
+
+### Conflict check
+
+I found no conflicting documented commercial rule in `docs/` or in the dashboard help texts ("Once Per Day", "Daily / user"). Display code that this workstream does not own disagrees with U-25 (question 2 in section 5).
+
+### Tests
+
+- `merchantOfferSchedule.test.ts` + `usageCapPeriods.test.ts`: **22/22 pass** under each of the three server time zones.
+- `usageCapPeriods.pg.test.ts` on real PostgreSQL: **2/2 pass**. It covers:
+  - uses at 05:00 and 06:00 IST counting as the same day;
+  - a new day at 00:10 IST;
+  - weekly, monthly and yearly counts and the SQL month unchanged.
+- Golden bills byte-identical (see §1).
+
+## 3. U-11: one OTP send budget per phone across every app
+
+### Before
+
+Each web app had its own non-atomic Redis counters on the legacy keys `otp:send:*:<10 digits>`: unprefixed, with the phone in clear text, and an in-process fallback. The affected paths were:
+
+- cxsite public OTP;
+- partnersite Supabase Send-SMS hook and staff OTP;
+- dashboard merchant-action OTP.
+
+The backend used one atomic limiter, and fell back to an in-process limiter when Redis failed. That fallback is per replica, so the budget multiplied with the number of replicas. Once `REDIS_KEY_HMAC_SECRET` was set, the backend would no longer have seen the web apps' keys.
+
+### After
+
+**Backend endpoint** `POST /v1/auth/internal/otp-send-guard` (`otpGuardInternal.routes.ts`):
+
+- The `x-gm-otp-guard-secret` header is compared in constant time with `OTP_GUARD_INTERNAL_SECRET`, which must be at least 32 characters.
+  - If the backend has no secret configured, the endpoint answers 503.
+  - A missing or wrong secret gets 401 and consumes no budget.
+- The endpoint runs the same `checkAndRecordOtpSend` as the backend's own OTP paths.
+- The phone is never logged or echoed, and responses carry `cache-control: no-store`.
+
+**HMAC identifiers.** With `REDIS_KEY_HMAC_SECRET` set (server only), the phone never appears in a Redis key: keys look like `rl:otp:{hmac}:…`.
+
+**Cut-over reads.** For 24 h after the HMAC switch, the guard also reads the legacy keys: both the backend's prefixed names and the web apps' unprefixed names.
+
+- A live legacy cooldown blocks the send.
+- Legacy window and day counts reduce the caps.
+- `OTP_GUARD_LEGACY_KEYS=off` ends the cut-over.
+
+**When Redis fails** (outage or open circuit), the limit is never silently dropped:
+
+- The same caps are served from the PostgreSQL ledger `otp_send_ledger`: `otpSendDbLimiter.ts`, migration 0671.
+  - The phone is stored as an HMAC only.
+  - Windows are rolling.
+  - Each check is one short transaction, serialised per phone by an advisory lock.
+  - Old rows are purged.
+- If the ledger is unavailable too (no HMAC secret, migration missing, database error), the send is **refused**. This fails closed with "cooldown" and a 60 s retry, and is logged once per streak.
+- The in-process limiter is used only when no Redis is configured at all, which means development and tests.
+
+**Web apps.** `cxsite/lib/server/otpGuardBackend.ts`, `partnersite/src/lib/auth/otp-guard-backend.ts` and `dashboard/src/lib/otp-guard-backend.ts` are byte-identical:
+
+- Server code only. Nothing in them is `NEXT_PUBLIC_`/`EXPO_PUBLIC_`, so neither secret nor any Redis credential reaches a browser or mobile bundle.
+- The secret is only sent over https, or over plain http to localhost, 127.0.0.1, [::1] or a single-label Docker service name.
+- Timeout is 2 s by default.
+- Outcomes:
+  - `decided`: the backend's answer is used;
+  - `unreachable` (network error, timeout, 5xx, 401, 503 or a malformed reply): the send is **refused** (`otpGuardFailClosed`). No per-app count is kept that could multiply the budget;
+  - `unconfigured`: the previous behaviour, unchanged until the variables are set.
+- The cxsite per-IP cap still applies first.
+
+**Not changed.** Dashboard login, Coredash and rider-web send OTPs through Supabase `signInWithOtp`. Those SMS go through the Send-SMS hooks, which are already guarded: backend `/v1/auth/supabase-send-sms` and partnersite `/api/auth/send-sms`.
+
+### Environment variables (names only)
+
+| Where | Name | Notes |
+|---|---|---|
+| backend | `OTP_GUARD_INTERNAL_SECRET` | 32 or more random characters; same value in the web apps |
+| backend | `REDIS_KEY_HMAC_SECRET` | existing (R1-03); HMAC keys in Redis and the ledger. Without it the Redis-failure path fails closed |
+| backend | `OTP_GUARD_LEGACY_KEYS` | optional; `off` 24 h after `REDIS_KEY_HMAC_SECRET` is set |
+| backend | `OTP_SEND_MIN_INTERVAL_SEC`, `OTP_SEND_15M_CAP`, `OTP_SEND_1H_CAP`, `OTP_SEND_DAILY_CAP` | existing (60 s, 3, 5, 15) |
+| cxsite, partnersite, dashboard | `OTP_GUARD_BACKEND_URL` | backend base URL (https, or http to a Docker service name) |
+| cxsite, partnersite, dashboard | `OTP_GUARD_INTERNAL_SECRET` | server env only |
+| cxsite, partnersite, dashboard | `OTP_GUARD_TIMEOUT_MS` | optional, default 2000 |
+| backend | `BILLING_CONFIG_SNAPSHOT` | W7-01 kill switch, default on |
+
+### Release order
+
+1. Apply 0671.
+2. Deploy the backend with `OTP_GUARD_INTERNAL_SECRET`.
+3. Check the endpoint from each web app's host (a 200 with `allowed`).
+4. Set `OTP_GUARD_BACKEND_URL` and `OTP_GUARD_INTERNAL_SECRET` on cxsite, partnersite and dashboard.
+5. Set `REDIS_KEY_HMAC_SECRET` on the backend.
+6. After 24 h, set `OTP_GUARD_LEGACY_KEYS=off`.
+
+To roll back a web app, unset `OTP_GUARD_BACKEND_URL` and it uses its previous limiter again.
+
+Note on step 4: once a web app is configured, an unreachable backend stops that app's OTP sends. This is fail closed by design. Do step 3 first.
+
+### Tests
+
+**Without Docker, after the final change:**
+
+| Test | Result |
+|---|---|
+| backend `otpSendGuard.test.ts` + `otpSendGuard.concurrent.test.ts` + `otpRequestAutomatedClient.route.test.ts` + `otpSendDbLimiter.test.ts` | **28/28 pass** |
+| backend `otpGuardInternal.routes.test.ts` (Fastify inject plus real HTTP through all three web clients) | **11/11 pass** |
+| partnersite `sms-send-guard.test.ts` + `otp-guard-backend.test.ts` | **12/12 pass** |
+| cxsite `otpSendGuard.central.test.ts` + `review-sms-bypass.test.ts` | **7/7 pass** |
+| `migration-data-api-guard.test.ts` (includes 0671) | **4/4 pass** |
+| backend `tsc --noEmit` | pass |
+| cxsite, partnersite, dashboard: changed files typechecked with each app's own tsconfig | pass |
+
+The route tests cover:
+
+- unauthenticated callers: no header, empty, wrong or padded secret, all 401, with no budget used;
+- a backend without a secret: 503;
+- one budget across cxsite, partnersite and dashboard;
+- a concurrent burst: exactly 1 send allowed;
+- Redis unreachable with no ledger: fail closed;
+- a silent backend: client timeout;
+- the https-only rule for the secret.
+
+**On real Redis, before Docker went down (code identical apart from the Redis-failure path):**
+
+- `otpSendGuard.cutover.redis.test.ts`: **8/8 pass**. It covers:
+  - legacy keys with a TTL;
+  - HMAC keys with no digits;
+  - legacy cooldown across the switch;
+  - legacy counts reducing the caps;
+  - 1 s expiry;
+  - the web apps' unprefixed keys;
+  - `OTP_GUARD_LEGACY_KEYS=off`;
+  - concurrent bursts.
+
+**Not run here (Docker down):**
+
+- `otpSendDbLimiter.pg.test.ts`: the ledger SQL, rolling windows, HMAC-only storage, and 10 concurrent connections giving exactly 1 allowed. It skips without `DB_INTEGRATION_URL`.
+- Applying 0671, rolling it back, and re-applying it.
+
+CI must run both before merge. If the ledger SQL were wrong, the Redis-failure path would fail closed, which is still an accepted outcome.
+
+## 4. Sabotage runs
+
+For each safeguard: break it, see the test fail, restore the file, and compare it with `cmp` (all identical).
+
+| # | Safeguard broken | Test run | Result |
+|---|---|---|---|
+| S1 | Snapshot key ignores the version counter | billingQuoteConfig.pg | 3 fail: rule written between quotes, offer windows, two processes |
+| S2 | Budget counter moves the version (extra statement trigger on `billing_platform_offers`) | billingQuoteConfig.pg "triggers" | fails; trigger dropped afterwards (0 left) |
+| S3 | Overnight window judged on the calendar day | merchantOfferSchedule | 2 fail (weekday of start, three server zones) |
+| S4 | Coupon day back to 00:00 UTC | usageCapPeriods | 3 fail |
+| S5 | Platform offer day back to 00:00 UTC | usageCapPeriods | 2 fail |
+| S6 | Legacy counts no longer reduce the caps | otpSendGuard unit | 1 fail |
+| S7 | Legacy cooldown ignored | otpSendGuard.cutover.redis (real Redis) | 3 fail |
+| S8 | Internal route accepts any secret of the right length | otpGuardInternal.routes | 1 fail (unauthenticated caller) |
+| S9 | Web client sends the secret over plain http to any host | otpGuardInternal.routes (partnersite copy) | 1 fail |
+| S10 | Redis failure goes back to the per-process limiter | otpSendGuard unit + routes | 3 fail |
+| S11 | Ledger failure allows the send (fail open) | otpSendGuard unit + routes | 2 fail |
+| S12 | partnersite: unreachable backend falls through to its own limiter | partnersite otp-guard-backend | 1 fail |
+| S13 | cxsite: unreachable backend falls through to its own limiter | cxsite otpSendGuard.central | 1 fail |
+| S14 | Ledger decision ignores the cooldown | otpSendDbLimiter unit | 2 fail |
+
+## 5. Open questions (current behaviour kept)
+
+1. Weekly, monthly and yearly coupon caps, and monthly platform-offer caps, still use UTC periods. A week starts on Sunday at 05:30 IST and a month on the 1st at 05:30 IST. Should they move to IST as the daily caps did?
+2. The merchant offer UIs show overnight windows against the browser's calendar day: partnersite `offer-lifecycle.ts`, the merchant app and the dashboard. The backend now uses the IST weekday on which the window starts. The UIs should be aligned, but that code is outside this workstream.
+3. Coupon weekday and slot rules that cross midnight are unchanged; no decision was given.
+4. OTP verify-attempt limits are still per app. Only sends were centralised.
+5. The cxsite `/api/share-app-link` route sends plain SMS (an app link, not an OTP) with only an in-process per-IP limit. It is an SMS-spend path outside U-11. Should it get a per-phone limit, and should that be separate from the OTP budget?
+6. Findings from the golden-bill work, not changed:
+   - discount line amounts are unrounded (for example 43.599999999999994);
+   - `computeBillForParcel` does not pass `completedParcelCount`, so parcel FREE_FIRST_N never applies through it;
+   - platform-offer eligibility helpers use the wall clock instead of `ctx.now`;
+   - MANUAL dynamic rules are always active inside their window.
+7. `billing_store` is one global counter. A merchant offer edit in any store makes every store snapshot reload on that store's next bill (3 statements per store and instance). Per-store counters would need one row per store.
+8. `TaxConfigRow.id` is a string at runtime (raw query) while the type says number. This was already so before; it is noted here only.
+
+## 6. CI and release lists (for the coordinator; this workstream does not edit them)
+
+- `pending-migrations.txt`: add `0670_billing_config_cache_versions.sql` and `0671_otp_send_ledger.sql`, in that order.
+- `pg-integration.yml`, the "Tests after the pending migrations" step: add these 3 files:
+  - `src/modules/billing/billingQuoteConfig.pg.test.ts`;
+  - `src/modules/billing/usageCapPeriods.pg.test.ts`;
+  - `src/modules/auth/otpSendDbLimiter.pg.test.ts`.
+- `pg-integration.yml`, the three-zone unit step: add these 2 files:
+  - `src/modules/billing/billing.golden.extended.test.ts`;
+  - `src/modules/billing/usageCapPeriods.test.ts`.
+
+  `merchantOfferSchedule.test.ts` is already in that step.
+- Backend unit tests: add these 4 files:
+  - `src/modules/auth/otpSendGuard.test.ts`;
+  - `src/modules/auth/otpSendGuard.concurrent.test.ts`;
+  - `src/modules/auth/otpSendDbLimiter.test.ts`;
+  - `src/modules/auth/otpGuardInternal.routes.test.ts`.
+- Redis integration job (`REDIS_INTEGRATION_URL`): add `src/modules/auth/otpSendGuard.cutover.redis.test.ts`. It skips without that variable.
+- Web apps: run these 2 tests with `node --import tsx --test`:
+  - `partnersite/src/lib/auth/otp-guard-backend.test.ts`;
+  - `cxsite/lib/server/otpSendGuard.central.test.ts`.
+- Builds CI must run, because the full dashboard/cxsite/partnersite `tsc` and `next build` were not run locally: cxsite, partnersite and dashboard typecheck and build. Only the changed files were typechecked locally, with each app's own tsconfig.
