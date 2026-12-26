@@ -16,7 +16,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
-import { processOutboxBatch } from "../../../../services/financial-rule-worker/src/outbox.js";
+import { processOutboxBatch, type OutboxOptions } from "../../../../services/financial-rule-worker/src/outbox.js";
 
 const URL_ = (process.env.DB_INTEGRATION_URL ?? "").trim();
 const LOCAL = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
@@ -137,7 +137,15 @@ describe("outbox disposition and suppression on real PostgreSQL", { skip }, () =
 
   test("the financial-rule worker never delivers a suppressed event", async () => {
     const delivered: number[] = [];
-    const opts = { batchSize: 50, maxAgeMs: 400 * DAY, maxAttempts: 10, topicPrefix: PREFIX };
+    const opts = {
+      batchSize: 50,
+      maxAgeMs: 400 * DAY,
+      maxAttempts: 10,
+      topicPrefix: PREFIX,
+      budgetMs: 30_000,
+      statementTimeoutMs: 10_000,
+      lockTimeoutMs: 5_000,
+    } satisfies OutboxOptions;
     for (let i = 0; i < 3; i++) {
       await processOutboxBatch(sql, async (row) => {
         delivered.push(Number(row.id));
