@@ -49,6 +49,44 @@ const fakeLimiter = {
   },
 };
 
+
+/** Minimal model of runCommand + pipeline (TTL / GET) over the same store, for the legacy-key reads. */
+const fakeRunCommand = {
+  fail: false,
+  reads: 0,
+  async run(_op: string, _family: string, fn: (r: unknown) => Promise<unknown>) {
+    if (fakeRunCommand.fail) throw new Error("redis down");
+    fakeRunCommand.reads++;
+    const ops: Array<() => unknown> = [];
+    const p = {
+      ttl(k: string) { ops.push(() => ttlOf(k)); return p; },
+      get(k: string) { ops.push(() => { const e = store.get(k); return e && e.exp > now() ? e.v : null; }); return p; },
+      async exec() { return ops.map((o) => [null, o()]); },
+    };
+    return fn({ pipeline: () => p });
+  },
+};
+
+/**
+ * Stand-in for the database ledger (otpSendDbLimiter.ts; its SQL is tested on
+ * real PostgreSQL in otpSendDbLimiter.pg.test.ts): cooldown only, per phone key.
+ */
+const fakeLedger = {
+  fail: false,
+  calls: 0,
+  last: new Map<string, number>(),
+  async check(key: string, limits: { minIntervalSec: number }) {
+    fakeLedger.calls++;
+    if (fakeLedger.fail) throw new Error("database down");
+    const at = fakeLedger.last.get(key);
+    if (at != null && now() - at < limits.minIntervalSec * 1000) {
+      return { allowed: false as const, reason: "cooldown" as const, retryAfterSec: limits.minIntervalSec };
+    }
+    fakeLedger.last.set(key, now());
+    return { allowed: true as const };
+  },
+};
+
 let hmacSecretSet = false;
 
 let checkAndRecordOtpSend: typeof import("./otpSendGuard.js").checkAndRecordOtpSend;
@@ -60,6 +98,12 @@ before(async () => {
       fullKey: (k: string) => k,
       hashIdentifier: (_d: string, v: string) => (hmacSecretSet ? `h${v.length}x` : null),
       isRedisConfigured: () => true,
+      runCommand: (op: string, family: string, fn: (r: unknown) => Promise<unknown>) => fakeRunCommand.run(op, family, fn),
+    },
+  });
+  mock.module("./otpSendDbLimiter.js", {
+    namedExports: {
+      checkAndRecordOtpSendDb: (key: string, limits: { minIntervalSec: number }) => fakeLedger.check(key, limits),
     },
   });
   ({ checkAndRecordOtpSend } = await import("./otpSendGuard.js"));
@@ -186,10 +230,12 @@ test("+91 / bare variants of the same number share one limit", async () => {
   assert.equal(b.allowed, false); // same last-10 digits → same cooldown key
 });
 
-test("Redis error falls back to the in-memory limiter (never unlimited)", async () => {
+test("Redis error falls back to the database ledger (never unlimited, shared across replicas)", async () => {
   store.clear();
   const { __resetOtpSendGuardMemoryForTests } = await import("./otpSendGuard.js");
   __resetOtpSendGuardMemoryForTests();
+  fakeLedger.last.clear();
+  const callsBefore = fakeLedger.calls;
   const opts = { minIntervalSec: 60, window15mCap: 100, window1hCap: 100, dailyCap: 100 };
   fakeLimiter.failNext = true;
   const a = await checkAndRecordOtpSend("+917000000001", opts);
@@ -198,6 +244,27 @@ test("Redis error falls back to the in-memory limiter (never unlimited)", async 
   const b = await checkAndRecordOtpSend("+917000000001", opts);
   assert.equal(b.allowed, false);
   assert.equal(b.allowed === false && b.reason, "cooldown");
+  assert.equal(fakeLedger.calls - callsBefore, 2, "both decisions came from the ledger");
+});
+
+test("Redis AND the database ledger failing: fail closed, no SMS (never the per-process limiter)", async () => {
+  store.clear();
+  const { __resetOtpSendGuardMemoryForTests } = await import("./otpSendGuard.js");
+  __resetOtpSendGuardMemoryForTests();
+  const opts = { minIntervalSec: 60, window15mCap: 100, window1hCap: 100, dailyCap: 100 };
+  fakeLedger.fail = true;
+  try {
+    for (const phone of ["+917000000002", "+917000000003"]) {
+      fakeLimiter.failNext = true;
+      const r = await checkAndRecordOtpSend(phone, opts);
+      assert.equal(r.allowed, false, "a first send for a fresh number is refused too");
+      assert.equal(r.allowed === false && r.retryAfterSec, 60);
+    }
+  } finally {
+    fakeLedger.fail = false;
+  }
+  // Redis back: normal limiting again.
+  assert.equal((await checkAndRecordOtpSend("+917000000004", opts)).allowed, true);
 });
 
 test("legacy key names are unchanged while no HMAC secret is configured", async () => {
@@ -243,4 +310,72 @@ test("a counter stuck without TTL heals instead of blocking forever", async () =
   // The counter now has the window TTL, so it expires on its own.
   const e = store.get("otp:send:w15:9555555555")!;
   assert.ok(Number.isFinite(e.exp) && e.exp - Date.now() <= 15 * 60 * 1000);
+});
+
+// ── U-11 cut-over: with the HMAC secret set, sends recorded under the legacy names still count ──
+
+test("cut-over: a legacy cooldown blocks the first hashed send and records nothing", async () => {
+  store.clear();
+  hmacSecretSet = true;
+  try {
+    store.set("otp:send:cd:9333333333", { v: "1", exp: now() + 40_000 });
+    const r = await checkAndRecordOtpSend("+919333333333", { minIntervalSec: 60, window15mCap: 100, window1hCap: 100, dailyCap: 100 });
+    assert.equal(r.allowed, false);
+    assert.equal(r.allowed === false && r.reason, "cooldown");
+    assert.ok(r.allowed === false && r.retryAfterSec > 0 && r.retryAfterSec <= 40);
+    assert.equal([...store.keys()].some((k) => k.startsWith("rl:otp:")), false, "blocked send not recorded under the new keys");
+  } finally {
+    hmacSecretSet = false;
+  }
+});
+
+test("cut-over: legacy window and daily counts reduce the caps of the hashed counters", async () => {
+  store.clear();
+  hmacSecretSet = true;
+  try {
+    const opts = { minIntervalSec: 1, window15mCap: 3, window1hCap: 100, dailyCap: 100 };
+    store.set("otp:send:w15:9444444444", { v: "2", exp: now() + 600_000 });
+    assert.equal((await checkAndRecordOtpSend("+919444444444", opts)).allowed, true, "2 legacy + 1 = cap");
+    for (const k of [...store.keys()]) if (k.endsWith(":cd")) store.delete(k);
+    const over = await checkAndRecordOtpSend("+919444444444", opts);
+    assert.equal(over.allowed === false && over.reason, "window_15m");
+
+    store.clear();
+    const date = new Date().toISOString().slice(0, 10);
+    store.set(`otp:send:day:9444444444:${date}`, { v: "3", exp: now() + 3_600_000 });
+    const day = await checkAndRecordOtpSend("+919444444444", { minIntervalSec: 1, window15mCap: 100, window1hCap: 100, dailyCap: 3 });
+    assert.equal(day.allowed === false && day.reason, "daily_cap");
+  } finally {
+    hmacSecretSet = false;
+  }
+});
+
+test("cut-over: OTP_GUARD_LEGACY_KEYS=off stops the legacy reads; a legacy read error never unblocks", async () => {
+  store.clear();
+  hmacSecretSet = true;
+  try {
+    store.set("otp:send:cd:9666666666", { v: "1", exp: now() + 40_000 });
+    process.env.OTP_GUARD_LEGACY_KEYS = "off";
+    const before = fakeRunCommand.reads;
+    const r = await checkAndRecordOtpSend("+919666666666", { minIntervalSec: 60, window15mCap: 100, window1hCap: 100, dailyCap: 100 });
+    assert.equal(r.allowed, true);
+    assert.equal(fakeRunCommand.reads, before, "no legacy read once switched off");
+    delete process.env.OTP_GUARD_LEGACY_KEYS;
+
+    fakeRunCommand.fail = true;
+    const again = await checkAndRecordOtpSend("+919666666666", { minIntervalSec: 60, window15mCap: 100, window1hCap: 100, dailyCap: 100 });
+    assert.equal(again.allowed === false && again.reason, "cooldown", "the hashed limit still applies");
+  } finally {
+    fakeRunCommand.fail = false;
+    delete process.env.OTP_GUARD_LEGACY_KEYS;
+    hmacSecretSet = false;
+  }
+});
+
+test("without the HMAC secret there is no second read (legacy keys are the keys)", async () => {
+  store.clear();
+  hmacSecretSet = false;
+  const before = fakeRunCommand.reads;
+  assert.equal((await checkAndRecordOtpSend("+919777777001", { minIntervalSec: 60, window15mCap: 100, window1hCap: 100, dailyCap: 100 })).allowed, true);
+  assert.equal(fakeRunCommand.reads, before);
 });

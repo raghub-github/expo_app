@@ -2,6 +2,7 @@
 
 import { randomInt, randomUUID } from "crypto";
 import { getRedisClient } from "@/lib/redis";
+import { checkOtpSendWithBackend, otpGuardFailClosed } from "@/lib/otp-guard-backend";
 
 export type MerchantActionOtpPurpose =
   | "invite"
@@ -67,11 +68,27 @@ function checkMemory(phone: string): { ok: true } | { ok: false; reason: string 
   return { ok: true };
 }
 
-async function checkAndRecordDashboardOtpSend(
+/**
+ * Per-phone send budget. With OTP_GUARD_BACKEND_URL + OTP_GUARD_INTERNAL_SECRET:
+ * the backend's central limiter (U-11); if the backend cannot be reached the
+ * send is refused (fail closed). Without them (previous behaviour): Redis
+ * (legacy keys, which the backend also reads during its cut-over), else memory.
+ * Never unlimited.
+ */
+export async function checkAndRecordDashboardOtpSend(
   phone: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const key = phoneKey(phone);
   if (!key) return { ok: true };
+
+  const central = await checkOtpSendWithBackend(phone, "dashboard");
+  if (central.kind === "decided") {
+    return central.decision.allowed ? { ok: true } : { ok: false, reason: central.decision.reason };
+  }
+  if (central.kind === "unreachable") {
+    const closed = otpGuardFailClosed();
+    return { ok: false, reason: closed.allowed ? "cooldown" : closed.reason };
+  }
 
   const redis = getRedisClient();
   if (!redis) return checkMemory(phone);

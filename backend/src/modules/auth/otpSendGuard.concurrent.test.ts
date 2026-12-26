@@ -58,6 +58,9 @@ before(async () => {
       fullKey: (k: string) => k,
       hashIdentifier: (_d: string, v: string) => (hmacSecretSet ? `h${v.length}x` : null),
       isRedisConfigured: () => true,
+      runCommand: async () => {
+        throw new Error("not used: no HMAC secret in this test");
+      },
     },
   });
   ({ checkAndRecordOtpSend } = await import("./otpSendGuard.js"));

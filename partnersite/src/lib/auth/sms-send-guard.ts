@@ -10,6 +10,7 @@
  */
 
 import { redisTlsOptions } from "../redis-tls";
+import { checkOtpSendWithBackend, otpGuardFailClosed } from "./otp-guard-backend";
 
 /** Last 10 digits — "+91 91131 94305", "919113194305" and "9113194305" share a key. */
 export function phoneKey(phone: string | null | undefined): string {
@@ -171,7 +172,11 @@ async function getRedisClient(env: Env): Promise<RedisLike | null> {
 }
 
 /**
- * Production entry: Redis-first (shared with backend `otp:send:` keys), memory fallback.
+ * Production entry. With OTP_GUARD_BACKEND_URL + OTP_GUARD_INTERNAL_SECRET: the
+ * backend's central limiter (one budget per phone across all apps, U-11); if
+ * the backend cannot be reached the send is refused (fail closed). Without
+ * them (previous behaviour): Redis-first (legacy `otp:send:` keys, which the
+ * backend also reads during its cut-over), memory fallback. Never unlimited.
  */
 export async function checkAndRecordSmsSendAsync(
   phone: string,
@@ -179,6 +184,10 @@ export async function checkAndRecordSmsSendAsync(
 ): Promise<SendDecision> {
   const key = phoneKey(phone);
   if (!key) return { allowed: true };
+  const central = await checkOtpSendWithBackend(phone, "partnersite", env);
+  if (central.kind === "decided") return central.decision;
+  if (central.kind === "unreachable") return otpGuardFailClosed();
+
   const { minIntervalSec, window15mCap, window1hCap, dailyCap } = limitsFromEnv(env);
 
   const redis = await getRedisClient(env);

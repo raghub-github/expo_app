@@ -56,6 +56,7 @@ import {
 import { performRiderDeviceTakeover } from "../../lib/rider-session-takeover.js";
 import { MERCHANT_SESSION_TTL_SEC, RIDER_SESSION_TTL_SEC } from "./session-ttl.js";
 import { markDeviceSessionActive } from "../../lib/device-session-cache.js";
+import { otpGuardInternalRoutes } from "./otpGuardInternal.routes.js";
 import { resolveRiderLoginGeoForSession, type RiderLoginGeo } from "../../lib/login-geo.js";
 import {
   phonesMatch,
@@ -509,6 +510,8 @@ async function persistMerchantDeviceSessionForMerchant(
  */
 export async function authRoutes(app: FastifyInstance) {
   const env = getEnv();
+  // Web apps' servers check their OTP sends here (one budget per phone, U-11).
+  await app.register(otpGuardInternalRoutes);
   // Resolve bypasses from live env on each OTP call so a process.env refresh
   // (or late-loaded RIDER_REVIEW_* / REVIEW_LOGIN_*) cannot leave a stale closure
   // that silently skips the review path and falls through to useSupabase / SMS.
