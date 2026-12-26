@@ -42,3 +42,10 @@
 0237_menu_addon_image_size.sql
 0238_variant_size_value_text.sql
 0603_menu_size_preset.sql
+# customer_service_blocks (orders/pending refuses a blocked service; raw SQL, not in schema.ts)
+0510_customer_service_blocks.sql
+0511_customer_service_blocks_extend_services.sql
+# customer_subscriptions (membership benefits in the bill and at order placement; raw SQL)
+0304_customer_subscription_system.sql
+0586_customer_subscription_refund_revocation_enums.sql
+0586_customer_subscription_refund_revocation.sql

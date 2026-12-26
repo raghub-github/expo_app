@@ -6,7 +6,8 @@
 #   bash backend/test-support/e2e/stack.sh <command> [args]
 #
 #   schema               load bootstrap + frozen baseline + local marker + baseline
-#                        migrations + pending migrations + e2e fixture schema
+#                        migrations + pending migrations + e2e fixture schema and
+#                        migrations + schema.ts gap fill (schema-ts-gap-fill.mjs)
 #   seed                 load the synthetic dataset (seed.sql)
 #   mocks                CA + certificate, /etc/hosts entries, start the mock server
 #   secrets              generate the test-only secrets for this job (never printed)
@@ -47,6 +48,15 @@ case "$cmd" in
     { grep -vE '^\s*(#|$)' "$HERE/fixture-migrations.txt" || true; } | tr -d '\r' | while read -r m; do
       echo "fixture migration $m"; psql_run < "$REPO/backend/drizzle/$m"
     done
+    # Tables backend/src/db/schema.ts declares that are still missing: created
+    # from the backend's own Drizzle model (drizzle-kit export), never edited by
+    # hand. Existing tables and enums are left as they are (schema-ts-gap-fill.mjs).
+    pgq() { docker exec "$PG_CONTAINER" psql -U gatimitra -d "$PG_DB" -v ON_ERROR_STOP=1 -Atc "$1"; }
+    ( cd "$REPO/backend" && "$REPO/node_modules/.bin/drizzle-kit" export --dialect postgresql --schema ./src/db/schema.ts ) > "$E2E_DIR/schema-ts-export.sql"
+    pgq "select tablename from pg_tables where schemaname = 'public'" > "$E2E_DIR/have-tables.txt"
+    pgq "select t.typname from pg_type t join pg_namespace n on n.oid = t.typnamespace where n.nspname = 'public' and t.typtype in ('e', 'd', 'c')" > "$E2E_DIR/have-types.txt"
+    node "$HERE/schema-ts-gap-fill.mjs" "$E2E_DIR/schema-ts-export.sql" "$E2E_DIR/have-tables.txt" "$E2E_DIR/have-types.txt" > "$E2E_DIR/schema-ts-gap-fill.sql"
+    echo "schema.ts gap fill"; psql_run < "$E2E_DIR/schema-ts-gap-fill.sql"
     docker exec "$PG_CONTAINER" psql -U gatimitra -d "$PG_DB" -Atc \
       "select 'server ' || current_setting('server_version') || ', public tables ' || count(*) from pg_tables where schemaname = 'public'"
     ;;
