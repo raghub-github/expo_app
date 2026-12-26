@@ -1,0 +1,355 @@
+# Wave 3, workstream D: active orders, realtime, ride and parcel
+
+Branch `wave3/d-orders-realtime`, base `c720af45`. Local Docker PostgreSQL 17 (schema only, migrations
+to 0665) and local Redis only. No production access, no deploys, no app builds. All rows are synthetic
+and removed after each run.
+
+Tasks: D-01 (server cost of an open order screen), W10-01 (order-state push with polling as the
+fallback), W11-01 (ride and parcel operational state: supply freshness and assignment concurrency).
+
+---
+
+## 1. Synthetic order fixtures (`backend/test-support/order-fixtures.ts`)
+
+`createOrderFixtures(sql, { kinds?, states? })` creates, under one run id (`GMFX<run>`), in one
+transaction:
+
+- two customers (the owner and a second customer for authorisation tests);
+- a merchant parent with a restaurant store and a grocery store, a category and two menu items each;
+- a rider (`riders.id` is GENERATED ALWAYS with a >= 1000 trigger, so the row uses
+  `OVERRIDING SYSTEM VALUE` with an id >= 900000000), a vehicle and a live location;
+- one order per (kind, state): kinds food, grocery (a food order from a GROCERY store; the schema has no
+  separate grocery type), ride (person_ride) and parcel; states placed, accepted, preparing, assigned,
+  picked_up, delivered, cancelled, refunded (ride and parcel skip accepted/preparing, they have no
+  merchant). Each order has the rows the detail, tracking and ETA handlers read: orders_core with the
+  service row, item lines, a rider trail point, an ETA snapshot and a completed refund row for
+  `refunded`. Ride/parcel orders are stored as paid where the detail handler would otherwise start a
+  gateway reconciliation, so no run reaches an external service.
+
+`createFixtureRiders(sql, runId, n)` adds up to 16 dispatch-ready riders (onboarding complete, a verified
+bike for food, parcel and person_ride, duty ON, a fresh location). `cleanupOrderFixtures(sql, runOrSet)`
+removes one run exactly (every text-keyed order table and every restricting foreign key is found from
+the catalog), `cleanupAllOrderFixtures` removes every run. Both refuse a database without
+`gm_local_dev_marker`.
+
+Test: `backend/test-support/order-fixtures.pg.test.ts`, 2/2 pass (create all kinds and states, assert
+rows, clean up twice, zero rows left).
+
+---
+
+## 2. D-01: server cost of one open live-order screen
+
+### Method
+
+`backend/test-support/order-poll-bench.ts` mounts the real customer routes (orders, ETA, rides) in one
+process against the local database with the fixtures, and counts statements exactly with
+`backend/test-support/pg-wire-counter.ts`: a TCP proxy in front of PostgreSQL that counts the
+frontend Execute and simple Query messages and the bytes of this process only, so other workstreams
+using the same database cannot distort the numbers (pg_stat_database could not separate them). Work a
+request starts in the background is attributed to it by waiting until the connection is quiet. Two
+warm-up requests, then five measured requests per endpoint per order. Latency is local and indicative
+only (shared 12 GB host under memory pressure).
+
+The per-minute part is a virtual-time simulation of the app's loops for one open order screen (app in
+front, screen focused) over ten minutes, averaged over 40 phase offsets between the app-wide loop and
+the screen's loop. "Before" encodes the loops of `c720af45`:
+
+| loop | file | cadence |
+|---|---|---|
+| order detail (screen) | `app/orders/[id].tsx` | 4 s food, 5 s ride/parcel |
+| extra detail tick (food screen) | `components/orders/FoodLiveTrackingScreen.tsx` | 8 s |
+| app-wide status poll (detail, plus ETA while the socket is down) | `hooks/useOrderRealtime.ts` | 4 s |
+| tracking (while the location socket is down) | `app/orders/[id].tsx`, root fallback | 5 s, 20 s |
+| ETA (screen) | `app/orders/[id].tsx` | 30 s |
+| my-orders list (dock hydration) | `hooks/useActiveOrdersHydration.ts` | 8 s |
+| ride / parcel status | `RideAcceptedTrackingScreen.tsx`, `ParcelLiveTrackingScreen.tsx` | 15 s |
+| partner chat unread | `hooks/usePartnerChatUnread.ts` | 30 s |
+
+"After" uses the shipped policy in `apps/customer_app/lib/orderLiveCadence.ts` (section 3).
+
+### Per request (exact statements for this process)
+
+Selected rows (full table in the bench output; every endpoint answered 200):
+
+| order | endpoint | statements | response bytes | DB wire bytes |
+|---|---|---|---|---|
+| food placed / preparing | detail | 17 | 2,076–2,146 | 12.2 KB |
+| food assigned / picked up | detail | 22–23 | 2,315–2,414 | 14.8 KB |
+| food delivered | detail | 22–25 | 2,480 | 35.6 KB |
+| ride assigned / in progress | detail | 22 | 1,963–2,061 | 14.5 KB |
+| parcel assigned / picked up | detail | 21 | 1,911–2,009 | 14.4 KB |
+| any, no rider | tracking | 3 | 44 | 1.5 KB |
+| any, with rider | tracking | 4 | 171 | 2.1 KB |
+| live order | ETA | 5 | ~1,270 | 4.5 KB |
+| finished order | ETA | 10 | ~1,130 | 10.9 KB |
+| ride searching / assigned | ride status | 4 / 8 | 595 / 786 | 2.6 / 4.7 KB |
+| any | partner chat unread | 3–4 | 36 | 1.5–1.9 KB |
+| customer with 30 orders | my-orders list | 40.8 | 28,998 | 58.4 KB |
+
+Finding D-01-a (fixed in this branch): every food order detail and every my-orders list request also
+made one HTTPS request to the Supabase Data API (`getStoresByIdsForOrder` reads `merchant_stores`
+through PostgREST). The wire counter does not see it (it is not on the backend pool), and locally the
+unreachable Data API costs about 7 s per request in client retries (four attempts), which is why the
+local food detail and list latency was ~7.1 s while ride and parcel detail were 35–130 ms. In
+production it is one extra HTTPS round trip and a PostgREST transaction on every poll of an open food
+order screen. `backend/src/modules/orders/order-store-lookup.ts` now reads the same columns by primary
+key with one indexed statement on the backend pool and maps them exactly as the merchants module does;
+if that read fails, the Data API read runs as before. Kill switch `ORDER_STORE_LOOKUP_PG=off` (default
+on). Only the two polled endpoints (detail, list) use it; invoices, receipts and placement are
+unchanged. Effect on the numbers above: +1 counted statement per food detail and per list request,
+minus one HTTPS round trip and the PostgREST statements; local latency in section 2.1.
+
+### Per minute, one open screen
+
+| order | scenario | requests/min | statements/min | response KB/min | WS hints/min |
+|---|---|---|---|---|---|
+| food preparing | before, socket down | 79.0 | 1,087 | 312.7 | 0 |
+| food preparing | before, socket up | 49.0 | 967 | 293.5 | 0 |
+| food preparing | after, push down | 69.6 | 926 | 293.1 | 0 |
+| food preparing | after, push healthy | 8.5 | 153 | 65.4 | 0.8 |
+| food assigned / picked up | before, socket up | 49.0 | 1,157 | 299.8–303.3 | 0 |
+| food assigned / picked up | after, push healthy | 8.5 | 173 | 66.0–66.3 | 0.8 |
+| ride assigned / in progress | before, socket up | 40.5 | 942 | 269.7–272.4 | 0 |
+| ride assigned / in progress | after, push healthy | 10.3 | 190 | 67.2–67.6 | 0.5 |
+| parcel assigned / picked up | before, socket up | 42.5 | 975 | 272.8–275.7 | 0 |
+| parcel assigned / picked up | after, push healthy | 12.3 | 249 | 71.7–72.4 | 0.6 |
+
+With push healthy, one open food screen drops from 49 to 8.5 requests per minute (−83 %) and from 967 to
+153 statements per minute (−84 %); ride −75 % requests / −80 % statements; parcel −71 % / −74 %. With
+push down the app keeps today's cadence; the small reduction there comes only from the app-wide loop
+skipping an order whose detail the screen fetched within 2.5 s (the two loops used to fetch the same
+detail twice). The biggest single remaining cost is the my-orders list (40.8 statements and 29 KB per
+request for a customer with 30 orders, 2 per minute with push healthy). WebSocket hint traffic is one
+frame of about 200 bytes per state change (8 transitions over a food order's life, 5 for a ride, 6 for a
+parcel), on top of the gateway's existing heartbeat.
+
+### 2.1 Rerun after the store lookup fix (same harness, same fixtures)
+
+| endpoint | statements, before -> after | local p50, before -> after |
+|---|---|---|
+| food detail, placed / accepted / preparing | 17 -> 18 | ~7,100 ms -> 66-87 ms |
+| food detail, assigned / picked up / delivered | 22-23 -> 23 | ~7,100 ms -> 79-122 ms |
+| food detail, cancelled / refunded | 16 / 15 -> 17 / 16 | ~7,076 ms -> 59-99 ms |
+| my-orders list, 30 orders | 40.8 -> 41 | 7,168 ms -> 109 ms |
+| ride and parcel detail (no store) | unchanged | unchanged (63-154 ms) |
+
+Per minute for one open screen with the extra statement included: food preparing 999 statements/min
+before (socket up) and 157 after (push healthy, -84 %); food assigned 1,188 -> 176 (-85 %); ride
+assigned 944 -> 191 (-80 %); parcel assigned 977 -> 249 (-75 %). The local latency is indicative only
+(local Docker database, no network); in production the change removes one PostgREST HTTPS round trip
+from every food detail and list poll. Raw output: the bench prints both tables
+(`node --import tsx/esm test-support/order-poll-bench.ts 5`).
+
+---
+
+## 3. W10-01: order-state push, polling as the fallback
+
+### Server
+
+- Event `order.state.changed.v1` on the owner's channel `customer:{customers.id}`:
+  `{ type, v: 1, orderId, formattedOrderId, version, status, source, at }`. No personal data. Status and
+  source are sanitised word tokens (never free text). `version` is a per-process hybrid logical clock
+  (max(now ms, previous + 1)).
+- Published (never throws, never blocks the request) from: `publishOrderEvent` for status_changed,
+  rider_assigned, force_assignment_completed, tracking.autocancel.v1 and ride_fare_paid (merchant status
+  changes publish once per id alias; those are deduplicated within 1.5 s); the rider routes after each
+  successful step (accept, reached pickup, pickup OTP / acknowledge / barcode / without verification,
+  start ride, complete ride, reached customer, parcel cash collected, delivery OTP, rider cancel); every
+  cancellation (`recordOrderCancellation`: customer, merchant, dispatch exhausted, acceptance timeout,
+  ride/parcel placement) and refund completion (`syncOrderRefundCompletionMarkers`). Where those two are
+  called inside a transaction the hint is sent 1 s later so it normally lands after the commit; the app
+  also re-checks when the snapshot still lags the announced status (1.5 s and 4 s).
+- The order owner (order id and aliases → customers.id) is cached in process (immutable mapping, 5,000
+  entries, 12 h). Redis Pub/Sub carries the hint only; it is never a source of truth.
+- `backend/src/modules/realtime/customer-order-state.ts`, wired in `publish.ts`, `rider.routes.ts`,
+  `record-order-cancellation.ts`, `order-refund-completion-sync.ts`.
+
+### Authorisation (security fix)
+
+Before: a customer ws ticket listed `order:{id}` for any order id in the request body, unchecked. Order
+ids are sequential (`GM10000042`) and order channels carry the rider's live location, so a customer
+could follow another customer's rider. Now a customer ticket names only order channels of orders that
+customer owns (one indexed query; on a database error no order channels), plus `customer:{own id}` from
+the verified session (never from the body). Rider, merchant and dashboard tickets are unchanged. The
+response adds `features: ["order-state-v1"]`.
+
+### ws-gateway
+
+`services/ws-gateway/src/app.ts` (testable core) and a thin `index.ts`. Adds `customer:*` to the Redis
+pattern subscription and advertises `features` in the ready frame. Existing patterns, ticket checks,
+close codes (4001 invalid ticket, 4002 replay) and heartbeat are unchanged.
+
+### Customer app
+
+- `lib/orderStatePush.ts`: event parsing; per-order version gate across id aliases (drops duplicate and
+  delayed events, bounded to 200 orders); a coalesced single-flight refetch runner (a burst costs one
+  fetch plus one follow-up); confirm refetch while the snapshot lags; push health = socket open AND the
+  ticket advertises the feature AND the gateway's ready frame advertises it AND the customer channel is
+  subscribed (so an old gateway or a backend with the kill switch off never slows polling).
+- `hooks/useOrderRealtime.ts`: applies hints (refetch the order snapshot; an unknown order refreshes the
+  my-orders list), reconciles every order on socket (re)open, re-plans its poll immediately when push
+  health changes (and fetches at once when push is lost in the foreground).
+- `lib/orderLiveCadence.ts`: one place for every cadence. Push healthy: detail, app-wide status and
+  my-orders list every 30 s, screen ETA every 60 s, the food screen's extra 8 s tick off. Push not
+  healthy: exactly the previous cadence. App in background or screen not focused: no polling. The
+  finished ride whose fare is still open keeps its 3 s poll regardless (money path, U-30 owner decision
+  pending).
+- Wired in `app/orders/[id].tsx`, `components/orders/FoodLiveTrackingScreen.tsx`,
+  `hooks/useActiveOrdersHydration.ts`. Old app builds ignore the new event type
+  (`isCustomerOrderStatusEventType` does not match it) and keep polling as today.
+
+### Kill switches (all default on)
+
+| switch | off means |
+|---|---|
+| `CUSTOMER_ORDER_STATE_PUSH` | no hints, no customer channel in tickets; apps keep the fast cadence |
+| `WS_TICKET_ORDER_OWNERSHIP` | customer tickets accept any order id again (previous behaviour) |
+| `CUSTOMER_ORDER_OWNER_CACHE` | owner read from PostgreSQL on every hint |
+| `ORDER_STORE_LOOKUP_PG` | order detail and list read store fields through the Data API again |
+| `REDIS_REALTIME_ENABLED=false` (existing) | every realtime publish is a no-op |
+
+### Deploy order
+
+Backend and ws-gateway first (either order), then the app. Any mix is safe: the app slows polling only
+when both the ticket and the gateway advertise `order-state-v1` and the customer channel is subscribed.
+
+### Tests
+
+| test | result |
+|---|---|
+| `backend/src/modules/realtime/customer-order-state.test.ts` | 8/8 |
+| `backend/src/modules/realtime/customer-order-push.pg.test.ts` (local PostgreSQL + Redis) | 4/4 |
+| `services/ws-gateway` `npm test` (with `REDIS_INTEGRATION_URL`) | 6/6 (5/5 without Redis) |
+| `apps/customer_app/lib/orderStatePush.test.ts` + `orderLiveCadence.test.ts` | 15/15 at `1d79d17c`; 16/16 with the list cadence (`3db52175`); full `npm test` 469/469; `tsc` clean |
+
+Covered: another customer cannot get a customer's channel or order channels; kill switches restore the
+old ticket; rider tickets unchanged; a status change reaches the owner once (alias double-publish
+deduplicated), rider location does not, the other customer hears nothing; duplicate, delayed and missing
+events; reconnect reconciliation; socket down → previous cadence; background → paused.
+
+Sabotage runs (backup, break, run, restore, `cmp` byte-identical each time):
+
+| safeguard broken | test that failed |
+|---|---|
+| ticket ownership filter accepts any id (`ws-ticket.routes.ts`) | push.pg: "a customer's ticket names their own channel and only their own orders" |
+| gateway no longer subscribes `customer:*` (`app.ts`) | gateway: pattern unit test and the real-Redis delivery test |
+| hint gate accepts an equal version (`orderStatePush.ts`) | "gate: duplicate and delayed events are dropped" |
+| app-wide poll keeps running in the background (`orderLiveCadence.ts`) | "background or hidden screen: nothing polls" |
+| alias dedupe window 0 (`customer-order-state.ts`) | "dedupe applies only when asked (alias double-publish)" |
+
+Typechecks: backend `tsc` clean; customer app `tsc` clean; ws-gateway `tsc` clean (after the named `ioredis` import fix).
+
+---
+
+## 4. W11-01: ride and parcel operational state
+
+### 4.1 Stale or offline riders counted as available (fixed)
+
+`GET /v1/rides/availability` (`getNearbyRideSupply`, used by the customer ride and parcel booking
+screens to list vehicle options, nearby rider markers and `nearbyRiderCount`) counted every duty-ON
+rider in the pickup box with a GPS fix of ANY age, plus riders known only from a duty-log point of the
+last 24 h or from their HOME address. `RIDER_LOCATION_MAX_AGE_MINUTES = 15` was declared and never
+used. Dispatch never offers a new order to such riders: `loadRiderGps` requires a
+`rider_current_locations` fix no older than `RIDER_DISPATCH_LOCATION_STALE_MAX_AGE_SECONDS` (default
+3600 s), measured from `COALESCE(gps_captured_at, updated_at)`. So a customer could be shown a vehicle
+option and riders that dispatch would never offer the booking to, and the booking would end in "no
+rider found".
+
+Fix (`backend/src/modules/rides/ride.availability.service.ts`): a rider counts as available only with
+duty ON and a `rider_current_locations` fix inside the dispatch offer window, measured exactly like
+dispatch (`rideSupplyLocationMaxAgeSeconds()` returns `riderDispatchLocationStaleMaxAgeSeconds()`, so
+the two can never drift). The duty-log and home-address fallbacks no longer count. Same single
+statement; dispatch, pricing, cancellation and payout rules are untouched. Kill switch
+`RIDE_SUPPLY_LOCATION_FRESHNESS=off` restores the earlier listing. Product question Q-W11-1 below.
+
+Test `backend/src/modules/rides/ride-supply-freshness.pg.test.ts` (local PostgreSQL, seven synthetic
+riders: fresh, inside the window, stale fix, old fix delivered late, duty-log only, home only, duty OFF):
+4/4 pass with the fix; with the previous query (sabotage: HEAD version swapped in) 3/4 fail (stale,
+duty-log-only and home-only riders were listed); restored byte-identical (`cmp`).
+
+### 4.2 Assignment concurrency on PostgreSQL
+
+The accept path (`acceptOrderForRider`) claims an order with a conditional UPDATE
+(`... WHERE id = $1 AND rider_id IS NULL ...`) inside a transaction that first takes
+`pg_advisory_xact_lock(riderId)` (§43 per-rider capacity). The test
+`backend/src/modules/rider/rider-accept-race.pg.test.ts` drives the real accept path on the local
+database with deterministic interleavings: it holds the riders' advisory keys from its own session,
+waits until `pg_locks` shows every accept parked at its claim (so every accept has already passed its
+pre-check), changes the world, then releases.
+
+- Several riders accepting the same order at once: exactly one owner, every other accept gets 409, and
+  the service rows agree. The existing guard holds for food, parcel and ride (no double assignment).
+- Found (fixed): a cancellation that commits between an accept's pre-check and its claim was
+  overwritten for food and parcel. The food and parcel claim UPDATEs checked only `rider_id IS NULL`, so
+  the late claim set `status = 'accepted'` on the cancelled order and attached the rider (the test saw a
+  cancelled parcel come back as `accepted`). Ride was already safe (its claim also requires
+  `status = 'assigned'`). Fix (`backend/src/modules/rider/rider.orders.service.ts`): the claim UPDATE now
+  re-evaluates the pre-check's own availability rule atomically: food requires the orders_food row to
+  be uncancelled and in the configured dispatchable statuses, parcel requires the same
+  `current_status` list as its pre-check (one shared constant). No new rule; the late accept gets the
+  existing 409 "Order already assigned".
+
+Results: 6/6 pass with the fix. With the previous claim code swapped in (sabotage), the two
+cancellation cases fail (food and parcel; the parcel case returns `status = 'accepted'` for a
+cancelled order) and the four others pass; restored byte-identical. The first run on the unmodified
+code showed the same parcel failure (the food cases could not run then because the local database
+had no food rider-accept-flow row; the test now inserts it when missing and removes it).
+
+### 4.3 Redis GEO / hashes / sorted sets for rider presence
+
+Not implemented: not justified by the evidence. Production has 24 riders in total; the supply query
+reads `rider_current_locations` (one row per rider) through a bounding box in one statement
+(two statements per request (catalog + supply), 22–91 ms locally with 16 fresh riders in the box), and dispatch reads the same table. A Redis GEO index would add a second presence
+store that must be kept consistent with PostgreSQL (the freshness rule above would have to be
+duplicated), a network hop, and a failure mode, to save sub-millisecond work on a few dozen rows. Revisit
+when the rider count is in the thousands or the supply query shows up in slow-query logs; the natural
+shape then is a GEO set per city keyed by rider id with the fix time in a sorted set for expiry, written
+by the location ping and read by availability only, with PostgreSQL staying authoritative for dispatch.
+
+### 4.4 Per-step cost of the ride and parcel flow
+
+`backend/test-support/ride-flow-bench.ts` (exact statements via the wire counter; every outbound
+HTTP attempt counted per host and refused, so nothing leaves the machine):
+
+| step | endpoint / function | result locally | statements | local ms | provider attempts |
+|---|---|---|---|---|---|
+| supply (person_ride) | GET `/v1/rides/availability` | 200, 16 riders | 2 | 40–91 | none |
+| supply (parcel) | GET `/v1/rides/availability?serviceType=parcel` | 200, 16 riders | 2 | 22–38 | none |
+| supply with trip length | GET `/v1/rides/availability?tripKm=` | 200, 16 riders | 2 | 23–25 | none |
+| fare quote | POST `/v1/rides/quote` | 503 ROUTE_UNAVAILABLE | 0 | 3 | none |
+| fare quote batch | POST `/v1/rides/quote-batch` | 503 ROUTE_UNAVAILABLE | 0 | 3 | none |
+| rider accept (ride) | `acceptOrderForRider` | assigned | 79 | 540–738 | none |
+| rider accept (parcel) | `acceptOrderForRider` | assigned | 69 | 429–476 | none |
+| tracking, status, ETA, history per state | see section 2 | 200 | 3–22 | 10–160 | none |
+
+The quote refuses before any statement because no routing engine is configured locally and the
+bench sent no app distance (`modules/distance/authoritative-trip-distance.ts`: the server routes the
+trip itself through the shared route cache; with no route a quote shows the app's distance as
+unverified if one was sent, otherwise 503; a booking always needs the server route). Not measured
+locally: booking (server route + fare engine), waiting, OTP, completion and payment (Razorpay) - they
+need routing credentials, fare configuration or the payment gateway, which this workstream must not
+use. Statements per step for those are a staging measurement (follow-up F-W11-2).
+
+The accept path is the most statement-heavy single step (69–79 statements including its
+post-accept side effects); it runs once per order, so it is a follow-up candidate, not a polling
+cost.
+
+---
+
+## 5. Open questions and follow-ups
+
+| id | question / follow-up | current behaviour kept |
+|---|---|---|
+| Q-W11-1 | Product: customer-visible ride/parcel supply now equals the dispatch offer window (duty ON and a fix no older than `RIDER_DISPATCH_LOCATION_STALE_MAX_AGE_SECONDS`, default 1 h). With 24 riders, fewer vehicle options may show at quiet times; that is the honest picture (dispatch would not offer to the hidden riders). Confirm, or set `RIDE_SUPPLY_LOCATION_FRESHNESS=off`. | dispatch rule unchanged |
+| Q-W11-2 | A rider whose accept loses to a cancellation gets the existing 409 "Order already assigned" (the message used for every lost claim). A clearer "Order was cancelled" would need a rider app copy decision. | existing message |
+| Q-W10-1 | `GET /v1/eta/orders/:id` has no authentication (no auth plugin in `eta.routes.ts`, no global hook in `index.ts`): anyone can read the ETA view (promise, stage, live and prep context) of any sequential order id, and each such call can trigger a live ETA recomputation for that order every 45 s. It needs the customer ownership rule (and rider/merchant equivalents) - the customer app already sends its session token. Not changed here because rider and merchant apps may call it too; needs their owners. | unchanged |
+| Q-W10-2 | Rider, merchant and dashboard ws tickets still accept any order id (only customer tickets are now ownership-checked). Rider: should be limited to assigned/offered orders; merchant: own stores' orders. Needs those apps' owners. | unchanged |
+| Q-W10-3 | `rider.orders.service.ts` publishes some `status_changed` events inside the transaction (about lines 7457 and 7604), i.e. before commit. The customer hint inherits that; the app's confirm refetch (1.5 s, 4 s) and the 30 s fallback cover it. Moving those publishes after commit is a rider-module change. | unchanged |
+| Q-W10-4 | Payment finalisation hint for food checkout (webhook / verify) belongs to the checkout code (workstream C); `ride_fare_paid` is covered. Suggested: call `hintOrderStateChanged(orderId, null, "payment")` after the finalisation commits. | not added |
+| Q-W10-5 | Hint versions are a per-process clock. With several backend replicas, clock skew could make a newer hint look stale on the app (it is dropped and the 30 s fallback poll catches up). If production runs more than one backend replica, a per-order sequence (e.g. `orders_core.updated_at` in ms) is the stronger version. | per-process clock |
+| F-OUTBOX | No outbox change is required. Optional later: publish the customer hint from `services/outbox-relay` (after-commit by construction) once the relay's 2 s poll is acceptable for this path; the event shape stays the same. | not changed (not this workstream) |
+| F-W11-1 | The accept path costs 69–79 statements per accept (once per order). Candidate for a later pass (batching the post-claim reads), no rule change. | unchanged |
+| F-W11-2 | Statements per step for quote, booking, waiting, OTP, completion and payment need staging (routing credentials, fare configuration, payment gateway). | not measured |
+| F-D01-1 | The my-orders list is now the largest remaining cost of an open screen (about 41 statements and 29 KB per request for a customer with 30 orders, 2 per minute with push healthy). A lighter "active orders only" variant for the dock would cut most of it. | unchanged |
+| U-30 | The finished ride whose fare is still open keeps its 3 s poll regardless of push (money path; owner decision pending). | unchanged |
+

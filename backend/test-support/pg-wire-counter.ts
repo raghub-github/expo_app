@@ -56,7 +56,7 @@ export async function startPgWireCounter(upstreamHost: string, upstreamPort: num
     const upstream = net.connect(upstreamPort, upstreamHost);
     sockets.add(client);
     sockets.add(upstream);
-    let buf = Buffer.alloc(0);
+    let buf: Buffer<ArrayBufferLike> = Buffer.alloc(0);
     let startupDone = false;
 
     const parse = () => {
