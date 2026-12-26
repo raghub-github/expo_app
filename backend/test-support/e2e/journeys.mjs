@@ -256,9 +256,12 @@ await step("bill", "bill quote", ["token", "itemPk", "addressId"], async () => {
     token: ctx.token,
     body: { merchantId: merchantKey, items: cartItems, addressId: ctx.addressId, serviceType: "FOOD", deliveryType: "delivery" },
   });
-  const total = r.json?.grandTotal ?? r.json?.grand_total ?? r.json?.total ?? r.json?.bill?.grandTotal;
-  if (is2xx(r)) ctx.billTotal = total ?? null;
-  return { ok: is2xx(r), status: r.status, method: "POST", path: "/v1/billing/calculate", ms: r.ms, note: is2xx(r) ? `serviceable=${r.json?.serviceable} total=${total ?? "?"}` : brief(r) };
+  // billing.routes.ts answers finalAmount (payable) and itemTotal (the cart lines).
+  const total = Number(r.json?.finalAmount);
+  const items = Number(r.json?.itemTotal);
+  const priced = is2xx(r) && r.json?.serviceable === true && total > 0 && items > 0;
+  if (priced) ctx.billTotal = total;
+  return { ok: priced, status: r.status, method: "POST", path: "/v1/billing/calculate", ms: r.ms, note: is2xx(r) ? `serviceable=${r.json?.serviceable} itemTotal=${r.json?.itemTotal} deliveryFee=${r.json?.deliveryFee} finalAmount=${r.json?.finalAmount}` : brief(r) };
 });
 
 // ---------------------------------------------------------------------------
@@ -273,7 +276,13 @@ await step("checkout", "pending order", ["token", "itemPk", "addressId"], async 
     ctx.pendingId = r.json?.pendingId;
     ctx.pendingAmount = r.json?.amount;
   }
-  return { ok: is2xx(r) && Boolean(r.json?.pendingId), status: r.status, method: "POST", path: "/v1/orders/pending", ms: r.ms, note: is2xx(r) ? `amount=${r.json?.amount}` : brief(r) };
+  // Same cart, same address: the order is charged what the bill quoted (when it quoted).
+  const amount = Number(r.json?.amount);
+  const matchesQuote = ctx.billTotal == null || Math.abs(amount - ctx.billTotal) < 0.005;
+  return {
+    ok: is2xx(r) && Boolean(r.json?.pendingId) && matchesQuote, status: r.status, method: "POST", path: "/v1/orders/pending", ms: r.ms,
+    note: is2xx(r) ? `amount=${r.json?.amount} (bill quote ${ctx.billTotal ?? "n/a"}${matchesQuote ? "" : ", MISMATCH"})` : brief(r),
+  };
 });
 await step("checkout", "payment order at the (mock) gateway", ["token", "pendingId"], async () => {
   const r = await call("POST", "/v1/payment/create-order", {

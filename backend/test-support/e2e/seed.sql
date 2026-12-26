@@ -38,6 +38,17 @@ VALUES
    ARRAY['Cafe'], ARRAY['coffee'], 'OPEN')
 ON CONFLICT (id) DO NOTHING;
 
+-- Operating hours: every e2e store is open all day, every day. Without a row the
+-- store schedule engine closes the store ("no_operating_hours") on its first
+-- status tick, and checkout is then refused ("not accepting orders"), as it would
+-- be for a real store with no hours set.
+INSERT INTO merchant_store_operating_hours (store_id,
+  monday_open, tuesday_open, wednesday_open, thursday_open, friday_open, saturday_open, sunday_open,
+  is_24_hours, same_for_all_days)
+SELECT id, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE
+FROM merchant_stores WHERE id IN (990101, 990102, 990103, 990104)
+ON CONFLICT (store_id) DO NOTHING;
+
 INSERT INTO merchant_menu_categories (id, store_id, category_name, display_order, is_active, is_deleted, approval_status)
 OVERRIDING SYSTEM VALUE
 SELECT 990000 + (s.k * 10) + c.k, s.id, s.name_prefix || ' ' || c.name, c.k, TRUE, FALSE, 'approved'
