@@ -4,17 +4,9 @@
  */
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { eq, inArray } from "drizzle-orm";
 import { getEnv } from "../../config/env.js";
 import { getDb, getSql } from "../../db/client.js";
-import {
-  customers,
-  enterpriseTickets,
-  expoPushTokens,
-  ordersCore,
-  ticketMessages,
-  ticketParticipants,
-} from "../../db/schema.js";
+import { processFinancialRuleEvent, tokensForRoles } from "./process-event.js";
 import { send as sendNotification } from "../notifications/notificationService.js";
 
 const processEventBody = z.object({
@@ -26,41 +18,6 @@ const processEventBody = z.object({
 const approvalNotifyBody = z.object({
   limit: z.number().int().positive().max(100).optional().default(25),
 });
-
-function generateTicketNumber(): string {
-  return `TKT-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-}
-
-async function tokensForRoles(roles: string[]): Promise<string[]> {
-  if (roles.length === 0) return [];
-  const db = getDb();
-  const rows = await db
-    .select({ token: expoPushTokens.expoPushToken })
-    .from(expoPushTokens)
-    .where(inArray(expoPushTokens.role, roles));
-  return rows.map((r) => r.token);
-}
-
-async function customerTokensForOrder(orderId: number): Promise<string[]> {
-  const db = getDb();
-  const [order] = await db
-    .select({ customerId: ordersCore.customerId })
-    .from(ordersCore)
-    .where(eq(ordersCore.id, orderId))
-    .limit(1);
-  if (!order?.customerId) return [];
-  const [cust] = await db
-    .select({ customerId: customers.customerId })
-    .from(customers)
-    .where(eq(customers.id, order.customerId))
-    .limit(1);
-  if (!cust?.customerId) return [];
-  const rows = await db
-    .select({ token: expoPushTokens.expoPushToken })
-    .from(expoPushTokens)
-    .where(eq(expoPushTokens.userId, cust.customerId));
-  return rows.map((r) => r.token);
-}
 
 export async function financialRulesInternalRoutes(app: FastifyInstance) {
   app.addHook("preHandler", async (req, reply) => {
@@ -80,142 +37,9 @@ export async function financialRulesInternalRoutes(app: FastifyInstance) {
     if (!parsed.success) {
       return reply.code(400).send({ ok: false, error: "validation_failed" });
     }
-    const { topic, payload } = parsed.data;
-    const sql = getSql();
-
-    if (topic === "financial_rule.executed") {
-      const result = (payload.result ?? payload) as Record<string, unknown>;
-      const orderIdRaw = payload.order_id ?? result.order_id;
-      const orderId = orderIdRaw != null ? Number(orderIdRaw) : null;
-      const execStatus = String(result.execution_status ?? "");
-      const amounts = result.amounts as Record<string, unknown> | undefined;
-      const refund = Number(amounts?.refund ?? 0);
-
-      if (execStatus === "APPROVAL_REQUIRED") {
-        const adminTokens = await tokensForRoles(["admin", "dashboard", "super_admin"]);
-        if (adminTokens.length > 0) {
-          await sendNotification({
-            templateCode: "FINANCIAL_RULE_APPROVAL_PENDING",
-            variables: {
-              ruleName: `Order ${orderId ?? "unknown"} (₹${refund.toFixed(2)} refund)`,
-              ruleId: String(payload.execution_log_id ?? ""),
-            },
-            target: { device_tokens: adminTokens },
-            metadata: {
-              screen: "/dashboard/super-admin/rule-engine",
-              tab: "approvals",
-              execution_log_id: payload.execution_log_id,
-            },
-          });
-        }
-      } else if (refund > 0 && orderId != null && Number.isFinite(orderId)) {
-        const customerTokens = await customerTokensForOrder(orderId);
-        if (customerTokens.length > 0) {
-          await sendNotification({
-            templateCode: "FINANCIAL_RULE_CUSTOMER_NOTIFY",
-            variables: {
-              orderId: String(orderId ?? ""),
-              title: "Refund update",
-              body: `₹${refund.toFixed(2)} refund has been initiated for your order.`,
-            },
-            target: { device_tokens: customerTokens },
-            metadata: { order_id: orderId, execution_log_id: payload.execution_log_id },
-          });
-        }
-      }
-
-      return reply.send({ ok: true, handled: "executed" });
-    }
-
-    if (topic === "financial_rule.ticket_required") {
-      const executionLogId = Number(payload.execution_log_id ?? 0);
-      const ruleId = Number(payload.rule_id ?? 0);
-      if (!executionLogId) {
-        return reply.code(400).send({ ok: false, error: "missing_execution_log_id" });
-      }
-
-      const rows = await sql`
-        SELECT e.order_id, e.core_order_id, e.scenario_type, e.applied_refund, m.rule_code
-        FROM gm_rule_execution_log e
-        LEFT JOIN gm_rule_master m ON m.id = e.rule_id
-        WHERE e.id = ${executionLogId}
-        LIMIT 1
-      `;
-      const exec = rows[0] as {
-        order_id?: number;
-        core_order_id?: string;
-        scenario_type?: string;
-        applied_refund?: unknown;
-        rule_code?: string;
-      } | undefined;
-
-      const db = getDb();
-      const ticketNumber = generateTicketNumber();
-      const subject = `Financial rule review: ${exec?.rule_code ?? ruleId}`;
-      const description =
-        `Auto-ticket from Financial Rule Engine.\n` +
-        `Execution #${executionLogId}\n` +
-        `Scenario: ${exec?.scenario_type ?? "unknown"}\n` +
-        `Order: ${exec?.core_order_id ?? exec?.order_id ?? "unknown"}\n` +
-        `Refund amount: ₹${Number(exec?.applied_refund ?? 0).toFixed(2)}`;
-
-      const [ticket] = await db
-        .insert(enterpriseTickets)
-        .values({
-          ticketNumber,
-          serviceType: "food",
-          ticketCategory: "order_related",
-          ticketSection: "system",
-          sourceRole: "system",
-          subject,
-          description,
-          status: "open",
-          priority: "high",
-          orderId: exec?.order_id ?? null,
-        })
-        .returning({ id: enterpriseTickets.id });
-
-      if (ticket?.id) {
-        await db.insert(ticketParticipants).values({
-          ticketId: ticket.id,
-          participantRole: "creator",
-          entityType: "system",
-        });
-        await db.insert(ticketMessages).values({
-          ticketId: ticket.id,
-          senderType: "system",
-          senderId: 0,
-          messageType: "system",
-          message: description,
-        });
-      }
-
-      return reply.send({ ok: true, handled: "ticket_created", ticketId: ticket?.id });
-    }
-
-    if (topic === "financial_rule.approved") {
-      const orderIdRaw = payload.order_id;
-      const orderId = orderIdRaw != null ? Number(orderIdRaw) : null;
-      const amount = Number(payload.amount ?? 0);
-      if (orderId != null && Number.isFinite(orderId)) {
-        const customerTokens = await customerTokensForOrder(orderId);
-        if (customerTokens.length > 0) {
-          await sendNotification({
-            templateCode: "FINANCIAL_RULE_CUSTOMER_NOTIFY",
-            variables: {
-              orderId: String(orderId ?? ""),
-              title: "Refund approved",
-              body: `Your refund of ₹${amount.toFixed(2)} has been approved.`,
-            },
-            target: { device_tokens: customerTokens },
-            metadata: { order_id: orderId, execution_log_id: payload.execution_log_id },
-          });
-        }
-      }
-      return reply.send({ ok: true, handled: "approved" });
-    }
-
-    return reply.send({ ok: true, handled: "ignored", topic });
+    // Idempotent per outboxId: see process-event.ts.
+    const r = await processFinancialRuleEvent({ db: getDb(), send: sendNotification }, parsed.data);
+    return reply.code(r.status).send(r.body);
   });
 
   app.post("/financial-rules/notify-pending-approvals", async (req, reply) => {
@@ -232,7 +56,7 @@ export async function financialRulesInternalRoutes(app: FastifyInstance) {
       LIMIT ${limit}
     `;
 
-    const adminTokens = await tokensForRoles(["admin", "dashboard", "super_admin"]);
+    const adminTokens = await tokensForRoles(getDb(), ["admin", "dashboard", "super_admin"]);
     let notified = 0;
     if (adminTokens.length > 0) {
       for (const row of pending as Array<Record<string, unknown>>) {
