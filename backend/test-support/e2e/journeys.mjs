@@ -237,11 +237,16 @@ await step("offers", "store offers", ["storeKey"], http("GET", `/v1/offers/store
 const cartItems = [{ menuItemId: ctx.itemPk == null ? undefined : String(ctx.itemPk), itemName: "E2E item 1-1-1", quantity: 2, basePrice: ctx.itemPrice, addons: [] }];
 const merchantKey = String(ctx.storeKey ?? "GME2E-S1");
 // A delivery order needs a saved address (orders/fulfillment-address.ts); the app
-// saves one (POST /v1/me/addresses) and checks out with its id. Synthetic address.
+// saves one (POST /v1/me/addresses) and checks out with its id. Synthetic address,
+// saved without a pincode (the app's shape when reverse geocoding finds none): the
+// geo hierarchy a pincode resolves through (states … pincodes) has no CREATE TABLE
+// anywhere in the repository, so it is not in this database, and the delivery fee
+// comes from the platform fallback slabs (0366/0392). Geo-slab pricing is therefore
+// not covered here (WAVE3_TEST_INFRA.md, known limitations).
 await step("address", "save a delivery address", ["token"], async () => {
   const r = await call("POST", "/v1/me/addresses", {
     token: ctx.token,
-    body: { label: "E2E", fullAddress: "9 Synthetic Road, E2E Block", city: "Kolkata", state: "West Bengal", pincode: "700001", country: "IN", latitude: DROP.lat, longitude: DROP.lng, isDefault: true },
+    body: { label: "E2E", fullAddress: "9 Synthetic Road, E2E Block", city: "Kolkata", state: "West Bengal", country: "IN", latitude: DROP.lat, longitude: DROP.lng, isDefault: true },
   });
   if (is2xx(r) && Number.isInteger(r.json?.id)) ctx.addressId = r.json.id;
   return { ok: is2xx(r) && ctx.addressId != null, status: r.status, method: "POST", path: "/v1/me/addresses", ms: r.ms, note: is2xx(r) ? `addressId=${ctx.addressId ?? "missing"}` : brief(r) };
