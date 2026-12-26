@@ -66,6 +66,7 @@ import {
 } from "./campaignTarget.js";
 import { validateAnnouncementTarget } from "./announcementTarget.js";
 import type { NotificationRole, TargetFilter, TemplateVariables } from "./types.js";
+import { inboxTwinWindow } from "./inbox-twin-window.js";
 import {
   campaignValidity,
   parseCustomerAnnouncementFields,
@@ -1560,7 +1561,7 @@ export const notificationRoutes: FastifyPluginAsync = async (app) => {
                   AND i.channel = 'in_app'
                   AND i.title IS NOT DISTINCT FROM d.title
                   AND i.body IS NOT DISTINCT FROM d.body
-                  AND abs(extract(epoch from (i.queued_at - d.queued_at))) < 30
+                  AND ${inboxTwinWindow(sql)}
               )
             )
           )
@@ -1590,7 +1591,7 @@ export const notificationRoutes: FastifyPluginAsync = async (app) => {
                   AND i.channel = 'in_app'
                   AND i.title IS NOT DISTINCT FROM d.title
                   AND i.body IS NOT DISTINCT FROM d.body
-                  AND abs(extract(epoch from (i.queued_at - d.queued_at))) < 30
+                  AND ${inboxTwinWindow(sql)}
               )
             )
           )
