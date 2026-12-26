@@ -22,6 +22,8 @@ on:
       - "!backend/test-support/e2e/**"
       - "packages/**"
       - "services/financial-rule-worker/**"
+      - "services/outbox-relay/**"
+      - "scripts/patches/**"
       - "scripts/ci/junit-summary.mjs"
       - "scripts/ci/node-test-ndjson-reporter.mjs"
       - "scripts/ci/run-pg-files.sh"
@@ -33,6 +35,8 @@ on:
       - "!backend/test-support/e2e/**"
       - "packages/**"
       - "services/financial-rule-worker/**"
+      - "services/outbox-relay/**"
+      - "scripts/patches/**"
       - "scripts/ci/junit-summary.mjs"
       - "scripts/ci/node-test-ndjson-reporter.mjs"
       - "scripts/ci/run-pg-files.sh"
@@ -84,6 +88,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "${{ matrix.node }}", cache: npm }
       - run: npm ci --no-audit --no-fund --ignore-scripts
+      # U-31/U-33: postgres.js is patched after install (no postinstall: --ignore-scripts).
+      - run: node scripts/patches/apply-postgres-js-patch.mjs
       - name: Build the shared packages the backend imports (Dockerfile order)
         run: |
           set -euo pipefail
@@ -164,6 +170,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund --ignore-scripts
+      # U-31/U-33: postgres.js is patched after install (no postinstall: --ignore-scripts).
+      - run: node scripts/patches/apply-postgres-js-patch.mjs
       - name: Build the shared packages the backend imports (Dockerfile order)
         run: |
           set -euo pipefail
@@ -208,7 +216,13 @@ jobs:
           backend/src/lib/public-config-cache.pg.test.ts
           backend/src/modules/merchants/searchSuggest.geo.pg.test.ts
           backend/src/modules/merchants/merchant-list-enrichment-cache.pg.test.ts
+          backend/src/modules/financial-rules/process-event.pg.test.ts
+          backend/src/db/postgres-js-closed-connection.pg.test.ts
+          backend/src/modules/notifications/inbox-twin-window.pg.test.ts
           services/financial-rule-worker/src/outbox.pg.test.ts
+          services/financial-rule-worker/src/process-safety.test.ts
+          services/financial-rule-worker/src/process-safety.pg.test.ts
+          services/outbox-relay/src/relay.pg.test.ts
           LIST
           cat > test-results/pg-files-after.txt <<'LIST'
           backend/src/lib/rider-subscription-wallet.pg.test.ts
@@ -229,7 +243,7 @@ jobs:
             | LC_ALL=C sort > test-results/pg-files-found.txt
           LC_ALL=C sort -u test-results/pg-files-before.txt test-results/pg-files-after.txt > test-results/pg-files-listed.txt
           unlisted="$(LC_ALL=C comm -23 test-results/pg-files-found.txt test-results/pg-files-listed.txt)"
-          gone="$(LC_ALL=C comm -13 test-results/pg-files-found.txt test-results/pg-files-listed.txt)"
+          gone="$(while read -r f; do [ -f "$f" ] || echo "$f"; done < test-results/pg-files-listed.txt)"
           if [ -n "$unlisted" ] || [ -n "$gone" ]; then
             [ -n "$unlisted" ] && echo "::error::*.pg.test.ts in no phase list (add it here and to pg-integration.yml): $unlisted"
             [ -n "$gone" ] && echo "::error::listed but not found: $gone"

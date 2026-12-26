@@ -33,6 +33,7 @@ on:
       - "package-lock.json"
       - "scripts/ci/regression-target.sh"
       - "scripts/ci/lint-ratchet.mjs"
+      - "scripts/patches/**"
       - "scripts/ci/lint-baseline/**"
       - ".github/workflows/regression-matrix.yml"
   workflow_dispatch:
@@ -74,6 +75,10 @@ jobs:
       - name: Install (root workspaces)
         if: matrix.install == 'root'
         run: npm ci --no-audit --no-fund --ignore-scripts
+      # U-31/U-33: postgres.js is patched after install (no postinstall: --ignore-scripts).
+      - name: Patch postgres.js (root install)
+        if: matrix.install == 'root'
+        run: node scripts/patches/apply-postgres-js-patch.mjs
       - name: Typecheck, lint, tests, build
         run: bash scripts/ci/regression-target.sh "${{ matrix.target }}"
       - uses: actions/upload-artifact@v4

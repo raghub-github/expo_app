@@ -192,6 +192,7 @@ case "$target" in
     # node_modules. The run with the root install is the gate; the gap is a note.
     note "unit tests (Coredash install only)" "not run: tsx is not a Coredash devDependency (resolves from the root install); gap reported"
     step "root install (provides tsx, as on developer machines)" . npm ci --no-audit --no-fund --ignore-scripts
+    step "patch postgres.js (U-31/U-33, after every root install)" . node scripts/patches/apply-postgres-js-patch.mjs
     step "unit tests (with the root install)" Coredash npm test
     step "next build (its only typecheck gate)" Coredash npm run build
     ;;
