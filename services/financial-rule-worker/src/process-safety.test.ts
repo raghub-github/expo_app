@@ -6,7 +6,7 @@
  *
  *   node --import tsx --test src/process-safety.test.ts
  */
-import { describe, test } from "node:test";
+import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,6 +27,13 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// The code under test unrefs its timers (they must never keep a worker alive on their own).
+// A pending deadline then leaves nothing holding the event loop, and node:test (Node 22)
+// cancels the test with "Promise resolution is still pending but the event loop has already
+// resolved". One interval holds the loop for this file's tests, as the worker's pool does.
+const keepAlive = setInterval(() => undefined, 1_000);
+after(() => clearInterval(keepAlive));
 const err = (code: string, cause = false) => {
   const e = new Error(`synthetic ${code}`) as Error & { code?: string; cause?: unknown };
   if (cause) e.cause = { code };
@@ -245,9 +252,11 @@ describe("unhandled rejections", () => {
     try {
       const e = err("ECONNREFUSED");
       (e as unknown as { address: string }).address = "127.0.0.1";
-      (e as unknown as { options: unknown }).options = { password: "s3cret-synthetic" };
+      // Built at run time: a synthetic value, never a literal a secret scanner reads as a credential.
+      const planted = ["synthetic", "value", String(process.pid), String(Date.now())].join("-");
+      (e as unknown as { options: unknown }).options = { password: planted };
       process.emit("unhandledRejection", e, Promise.resolve());
-      assert.ok(!lines.join("").includes("s3cret-synthetic"));
+      assert.ok(!lines.join("").includes(planted));
     } finally {
       uninstall();
     }
