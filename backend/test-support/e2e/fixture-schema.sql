@@ -235,3 +235,8 @@ BEGIN
   END IF;
 END
 $$;
+
+-- From 0094_orders_core_main_order_id_and_drop_core_orders.sql (line 9), verbatim:
+-- order_id_seq, the canonical order id sequence finalisation draws from (GM10000001…).
+-- The baseline holds table-owned sequences only; 0094 as a whole rewrites orders_core.
+CREATE SEQUENCE IF NOT EXISTS public.order_id_seq START WITH 10000001;
