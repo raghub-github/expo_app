@@ -16,6 +16,7 @@ on:
     branches: [main]
     paths:
       - "backend/**"
+      - "scripts/patches/**" # U-31 postgres.js patch, applied in backend/Dockerfile
       - "packages/redis/**"
       - "packages/queue/**"
       - "packages/logger/**"
