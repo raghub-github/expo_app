@@ -1777,8 +1777,14 @@ try {
   app.log.info({ intervalMs: orderDispatchWaveIntervalMs }, "order dispatch wave tick started");
 
   {
-    // Payment reconciler — driven by services/payment-worker via BullMQ
-    // when RECONCILER_LEGACY_TICK_ENABLED=false (recommended in production).
+    // Payment reconciler — this tick is the one scheduler (U-03, 2026-12-25).
+    // payment-worker schedules only with PAYMENT_RECONCILE_SCHEDULE_ENABLED=true,
+    // to be set together with RECONCILER_LEGACY_TICK_ENABLED=false.
+    if (!env.RECONCILER_LEGACY_TICK_ENABLED) {
+      app.log.warn(
+        "payment reconcile tick disabled in this process: payment-worker must run with PAYMENT_RECONCILE_SCHEDULE_ENABLED=true, or nothing reconciles pending payments",
+      );
+    }
     if (env.RECONCILER_LEGACY_TICK_ENABLED) {
       const paymentReconcilerIntervalMs = env.PAYMENT_RECONCILER_INTERVAL_SEC * 1000;
       // Same lock as POST /v1/internal/payments/reconcile (payment-worker), so the
