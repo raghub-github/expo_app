@@ -64,6 +64,11 @@ on:
       - "backend/src/lib/public-config*.ts"
       - "backend/src/lib/cache-version*.ts"
       - "services/financial-rule-worker/src/**"
+      - "services/outbox-relay/src/**"
+      - "backend/test-support/u31-*.ts"
+      - "backend/src/modules/notifications/inbox-twin-window*.ts"
+      - "scripts/patches/**"
+      - "backend/src/modules/financial-rules/**"
       - "backend/src/db/**"
       - "backend/src/lib/db/**"
       - "backend/drizzle/**"
@@ -119,6 +124,11 @@ on:
       - "backend/src/lib/public-config*.ts"
       - "backend/src/lib/cache-version*.ts"
       - "services/financial-rule-worker/src/**"
+      - "services/outbox-relay/src/**"
+      - "backend/test-support/u31-*.ts"
+      - "backend/src/modules/notifications/inbox-twin-window*.ts"
+      - "scripts/patches/**"
+      - "backend/src/modules/financial-rules/**"
       - "backend/src/db/**"
       - "backend/src/lib/db/**"
       - "backend/drizzle/**"
@@ -167,6 +177,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund --ignore-scripts
+      # U-31: the same postgres.js patch the backend and worker images apply.
+      - run: node scripts/patches/apply-postgres-js-patch.mjs
 
       # schema.sql is a frozen, reviewed baseline: it is never regenerated. New
       # schema reaches CI only as migrations (baseline-migrations.txt, then
@@ -206,6 +218,9 @@ jobs:
           src/lib/public-config-cache.pg.test.ts
           src/modules/merchants/searchSuggest.geo.pg.test.ts
           src/modules/merchants/merchant-list-enrichment-cache.pg.test.ts
+          src/modules/financial-rules/process-event.pg.test.ts
+          src/db/postgres-js-closed-connection.pg.test.ts
+          src/modules/notifications/inbox-twin-window.pg.test.ts
 
       - name: Financial-rule worker outbox on the current production schema
         working-directory: services/financial-rule-worker
@@ -214,6 +229,16 @@ jobs:
           --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=junit --test-reporter-destination=../../test-results/pg-outbox.xml
           src/outbox.pg.test.ts
+          src/process-safety.test.ts
+          src/process-safety.pg.test.ts
+
+      - name: Outbox relay on the current production schema
+        working-directory: services/outbox-relay
+        run: >-
+          node --import tsx --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../../test-results/pg-relay.xml
+          src/relay.pg.test.ts
 
       - name: Apply pending migrations, roll each back, re-apply
         env:
