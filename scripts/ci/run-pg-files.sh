@@ -9,9 +9,10 @@
 # objects the log names) and status.tsv. Exit code 1 if any file failed or timed
 # out. Each file gets PG_FILE_TIMEOUT_S seconds (default 90; the slowest file
 # takes about 17 s on a runner) and is killed, and recorded as failed, past that.
-# A file whose tests have all reported but whose process stays alive (an open
-# pool or socket left by a failed before/after hook) is therefore recorded within
-# the timeout as TIMEOUT with its real first failure, not as a silent hang.
+# A file with a test that never finishes, or whose tests have all reported but
+# whose process stays alive (an open pool or socket left by a failed before/after
+# hook), is therefore recorded within the timeout as TIMEOUT with the tests that
+# did report and the first failure, not as a silent hang.
 # Never prints environment variables.
 set -uo pipefail
 
@@ -77,7 +78,9 @@ while read -r path; do
   ' "$out/$name.ndjson")"
   rcounts="${counts%%$'\t'*}"; firstfail="${counts#*$'\t'}"
   if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
-    [ "$rcounts" != "0/0/0" ] && firstfail="process still alive ${timeout_s}s after start although its tests reported ($rcounts); ${firstfail}"
+    # The reporter only sees finished tests: either a test was still running when the
+    # file was killed (a hang) or every test finished and an open handle kept it alive.
+    [ "$rcounts" != "0/0/0" ] && firstfail="killed at ${timeout_s}s with ${rcounts} (pass/fail/skip) reported: a test still running, or an open handle after the last one; ${firstfail}"
   fi
   printf '| `%s` | %s | %s | %s | %s | %s |\n' "$path" "$result" "$secs" "$rcounts" "${firstfail:-}" "${missing:-}" >> "$out/files.md"
   printf '%s\t%s\t%s\t%s\n' "$path" "$code" "$secs" "${missing:-}" >> "$out/status.tsv"
