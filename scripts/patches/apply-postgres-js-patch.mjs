@@ -29,7 +29,15 @@
  *      where a late ROLLBACK would reach the new socket ahead of its startup
  *      message.
  *   connection.js (defence for any other query on a closed connection):
- *   2. execute(): no socket -> the query fails at once with CONNECTION_CLOSED.
+ *   2. execute(): no socket -> the query fails at once with CONNECTION_CLOSED,
+ *      and execute() answers true. Its callers in a reserve() or a begin()
+ *      scope do `c.execute(q) || move(c, full)`: a falsy answer moved the
+ *      closed connection out of the pool's `closed` queue into `full`, where
+ *      nothing ever reconnects it (a slot lost for good; with max 1 the next
+ *      query waited forever). Seen 2026-12-26 when a reserved connection was
+ *      terminated between two statements (outbox-relay test). Revision 2 of
+ *      this edit (marker "gatimitra U-31r2"); a tree with revision 1 is
+ *      upgraded in place.
  *   3. nextWrite(): no socket -> drop the buffer instead of throwing.
  *   4. closed(): clear the buffer and the write timer, so a reconnect starts clean.
  *   5. (U-33) ReadyForQuery: a connection opened for a reserve is handed to the
@@ -47,21 +55,36 @@ import path from "node:path";
 
 const SUPPORTED = new Set(["3.4.9"]);
 const MARK = "gatimitra U-31";
+const MARK_R2 = "gatimitra U-31r2";
+const EXECUTE_HEAD =
+  "  function execute(q) {\n" +
+  "    if (terminated)\n" +
+  "      return queryError(q, Errors.connection('CONNECTION_DESTROYED', options))\n";
 
 const CONNECTION_EDITS = [
   {
-    name: "execute() refuses a closed connection",
+    // A tree patched with revision 1 of the execute() guard: upgrade it in place.
+    name: "execute() guard, revision 1 -> 2",
+    optional: true,
     from:
-      "  function execute(q) {\n" +
-      "    if (terminated)\n" +
-      "      return queryError(q, Errors.connection('CONNECTION_DESTROYED', options))\n",
-    to:
-      "  function execute(q) {\n" +
-      "    if (terminated)\n" +
-      "      return queryError(q, Errors.connection('CONNECTION_DESTROYED', options))\n" +
+      EXECUTE_HEAD +
       "\n" +
       `    if (!socket) // ${MARK}: never write to a closed connection\n` +
       "      return queryError(q, Errors.connection('CONNECTION_CLOSED', options))\n",
+    to:
+      EXECUTE_HEAD +
+      "\n" +
+      `    if (!socket) // ${MARK_R2}: never write to a closed connection; true keeps it in \`closed\`\n` +
+      "      return (queryError(q, Errors.connection('CONNECTION_CLOSED', options)), true)\n",
+  },
+  {
+    name: "execute() refuses a closed connection",
+    from: EXECUTE_HEAD,
+    to:
+      EXECUTE_HEAD +
+      "\n" +
+      `    if (!socket) // ${MARK_R2}: never write to a closed connection; true keeps it in \`closed\`\n` +
+      "      return (queryError(q, Errors.connection('CONNECTION_CLOSED', options)), true)\n",
   },
   {
     name: "nextWrite() without a socket drops the buffer",
@@ -139,6 +162,7 @@ function patchFile(file, edits, check) {
   for (const e of edits) {
     if (s.includes(e.to)) continue;
     const n = s.split(e.from).length - 1;
+    if (n === 0 && e.optional) continue;
     if (n !== 1) throw new Error(`${file}: "${e.name}": expected the original text once, found ${n}`);
     if (check) throw new Error(`${file}: not patched ("${e.name}")`);
     s = s.replace(e.from, e.to);

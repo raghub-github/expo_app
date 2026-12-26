@@ -78,7 +78,7 @@ class DropProxy {
   }
 }
 
-function runScenario(proxy: DropProxy, scenario: "drizzle" | "queued") {
+function runScenario(proxy: DropProxy, scenario: "drizzle" | "queued" | "between") {
   return new Promise<{ status: number | null; out: string; err: string }>((resolve) => {
     const p = spawn(process.execPath, ["--import", "tsx/esm", child, proxy.urlFor(URL_), scenario], {
       cwd: backendDir,
@@ -137,6 +137,18 @@ describe("U-31: connection dropped inside a drizzle transaction (real PostgreSQL
     assert.ok(!r.out.includes("UNCAUGHT"), all);
     assert.match(r.out, /TX failed (CONNECTION_CLOSED|ECONNRESET)/, all);
     assert.match(r.out, /QUEUED ok 3/, all);
+    assert.match(r.out, /AFTER ok 2/, all);
+    assert.equal(r.status, 0, all);
+  });
+
+  test("dropped between two statements: the next one gets CONNECTION_CLOSED and the slot is not lost", async () => {
+    const r = await runScenario(proxy, "between");
+    const all = `${r.out}\n${r.err}`;
+    assert.match(r.out, /IN-TX/, all);
+    assert.ok(!r.out.includes("UNCAUGHT"), all);
+    assert.match(r.out, /TX failed (CONNECTION_CLOSED|ECONNRESET)/, all);
+    assert.match(r.out, /LATE failed CONNECTION_CLOSED/, all);
+    assert.ok(!r.out.includes("AFTER timeout"), `the pool lost its only slot (execute() guard revision 1?):\n${all}`);
     assert.match(r.out, /AFTER ok 2/, all);
     assert.equal(r.status, 0, all);
   });

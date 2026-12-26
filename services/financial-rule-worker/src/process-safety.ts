@@ -375,7 +375,9 @@ export function timeoutSetting(ms: number): string {
  * scripts/patches/apply-postgres-js-patch.mjs (the images run it after npm ci).
  * Unpatched, a batch that starts on a cold connection hangs in sql.reserve()
  * (U-33) and a connection lost inside a transaction can throw out of band
- * (U-31); a worker refuses to start rather than stall. `fromUrl` is the
+ * (U-31). Revision 1 of the patch's execute() guard (no "U-31r2" marker) lost a
+ * pool slot when a connection closed between two statements of a transaction, so
+ * it counts as unpatched. A worker refuses to start rather than stall. `fromUrl` is the
  * calling module's import.meta.url (resolution starts there).
  */
 export function postgresJsPatchApplied(fromUrl: string): boolean {
@@ -386,9 +388,10 @@ export function postgresJsPatchApplied(fromUrl: string): boolean {
     const has = (file: string, mark: string) => readFileSync(join(pkg, file), "utf8").includes(mark);
     return (
       has("src/connection.js", "gatimitra U-33") &&
-      has("src/connection.js", "gatimitra U-31") &&
+      has("src/connection.js", "gatimitra U-31r2") &&
       has("src/index.js", "gatimitra U-31") &&
       has("cjs/src/connection.js", "gatimitra U-33") &&
+      has("cjs/src/connection.js", "gatimitra U-31r2") &&
       has("cjs/src/index.js", "gatimitra U-31")
     );
   } catch {

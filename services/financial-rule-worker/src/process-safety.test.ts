@@ -282,10 +282,12 @@ describe("postgres.js patch check (U-31 / U-33)", () => {
 
   test("patched files pass; unpatched, half-patched or missing fail", () => {
     const cases: Array<[string, { conn: string; index: string } | null, boolean]> = [
-      ["fully patched", { conn: "gatimitra U-31 gatimitra U-33", index: "gatimitra U-31" }, true],
+      ["fully patched", { conn: "gatimitra U-31r2 gatimitra U-33", index: "gatimitra U-31" }, true],
       ["unpatched", { conn: "", index: "" }, false],
-      ["U-31 only (no reserve fix)", { conn: "gatimitra U-31", index: "gatimitra U-31" }, false],
-      ["connection.js only", { conn: "gatimitra U-31 gatimitra U-33", index: "" }, false],
+      ["U-31 only (no reserve fix)", { conn: "gatimitra U-31r2", index: "gatimitra U-31" }, false],
+      ["connection.js only", { conn: "gatimitra U-31r2 gatimitra U-33", index: "" }, false],
+      // Revision 1 of the execute() guard moved a closed connection out of the pool.
+      ["execute() guard revision 1", { conn: "gatimitra U-31: gatimitra U-33", index: "gatimitra U-31" }, false],
       ["no postgres.js installed", null, false],
     ];
     for (const [name, marks, expected] of cases) {
