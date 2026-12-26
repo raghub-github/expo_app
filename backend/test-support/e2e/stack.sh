@@ -36,6 +36,11 @@ cmd="${1:-}"; shift || true
 case "$cmd" in
   schema)
     cat "$REPO/scripts/dev-db/bootstrap.sql" "$REPO/backend/test-support/pg-ci/schema.sql" "$REPO/scripts/dev-db/post-load.sql" | psql_run
+    # Supabase resolves unqualified extension functions through the `extensions`
+    # schema on the search path (bootstrap.sql installs pgcrypto there). Without it
+    # gm_generate_pickup_token() -> gen_random_bytes() fails and no order can be
+    # finalised (42883). New sessions (the backend, PostgREST) pick this up.
+    psql_run -c "ALTER DATABASE \"$PG_DB\" SET search_path TO \"\$user\", public, extensions"
     for list in baseline-migrations.txt pending-migrations.txt; do
       { grep -vE '^\s*(#|$)' "$REPO/backend/test-support/pg-ci/$list" || true; } | tr -d '\r' | while read -r m; do
         echo "migration $m"; psql_run < "$REPO/backend/drizzle/$m"
