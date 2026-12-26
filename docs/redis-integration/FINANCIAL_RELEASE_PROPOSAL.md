@@ -18,6 +18,24 @@ Status: **proposal only.** Nothing here is merged or deployed. Merging into `mai
 
 The wallet files on #377 are byte-identical to those on #376, so landing the Redis chain later does not conflict.
 
+### Branch ancestry and patch equivalence (verified 2026-12-25, `git merge-base` / `git cherry`)
+
+All six branches start at `main` = `1d2e14f7` (none is behind `main`).
+
+| PR | Branch head | Contained in #376 (`feat/redis-wave2`)? |
+|---|---|---|
+| #373 | `73f1abf0` | yes, ancestor |
+| #375 | `815a9678` | yes, ancestor (it is #376's base branch) |
+| #374 | `233f35ea` | yes, ancestor |
+| #378 | `35cc4aff` | yes, ancestor |
+| #377 | `5471a352` | not an ancestor. 3 of its 6 commits are patch-identical in #376 (`6eb802db`, `a9b631b1`, `5471a352`). The other 3 (`f2984ca9`, `02135d6d`, `59c816e0`: CI workflow, fixture builder, 0663 apply script) differ only because #376 extended the same files later. Production code is byte-identical: `rider-subscription-wallet.ts`, `rider-subscription.service.ts`, 0663 and its rollback, `apply-sql-file.mjs` |
+
+Consequences: merging #374 or #378 into `main` first adds nothing #376 does not already carry (same commits). Merging
+#377 first and #376 later conflicts only in CI and test-support files (`pg-integration.yml`, `build-pg-fixture.mjs`,
+`rider-wallet-concurrency.pg.test.ts`, `pending-migrations.txt`, `tables.txt`, the frozen `schema.sql`); #376's
+version is the newer one in every one of them (it only adds, apart from reworded comments and the pg_dump
+`\restrict` line it dropped from `schema.sql`): take it when resolving. No production code conflicts.
+
 ## 2. Release order
 
 1. **#377** (backend only). Merge → the backend deploy workflow (`backend.yml`) runs on the push to `main`.

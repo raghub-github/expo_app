@@ -1,6 +1,6 @@
 # Outbox remediation: suppress the 52 old cancellation notices
 
-Status: **prepared, not executed.** Running it in production needs the owner's
+Status: **prepared, not executed; on hold since the 2026-12-25 revalidation (one related refund failed, see below).** Running it in production needs the owner's
 approval (production migration plus a production data change).
 
 ## What and why
@@ -27,6 +27,31 @@ never be sent later.
   creation time, attempt count or last error. After that it can never be
   updated (so it cannot be re-queued) or deleted.
 - The rollback of 0664 refuses to run while suppressed rows exist.
+
+## Revalidation, 2026-12-25 (read-only, production)
+
+Same set: 52 rows, ids md5 `37cc3aaf4f903b335fa8aea49fc3ade9`, created
+2026-08-01 05:08 … 2026-12-12 11:14 UTC; nothing else in `event_outbox` is
+undelivered; no row has a disposition yet (0664 applied, suppression not run).
+
+| question | finding |
+|---|---|
+| identity | all `financial_rule.executed`, rule 3 `LEGACY_CANCEL_BEFORE_ACCEPT`, payload keys `rule_id`, `execution_log_id`, `result`; result status COMPLETED for all 52 |
+| intended consumer | financial-rule-worker → backend `process-event` → a push only (no money movement in that handler). None of the 52 payloads carries an `order_id` (not at the top level, not in `result`), so the handler would send **no** push for any of them: delivering and suppressing have the same customer-visible effect (none). Suppression records the decision and blocks any later replay |
+| rule executions | 49 have an execution-log row (all CANCELLATION / ORDER_CREATED, COMPLETED); 3 (2026-08-01, 08-04, 08-05) have none, all with refund 0. Refund amounts in the payload equal the log's `applied_refund` for all 52 (sum ₹2,120.82; 15 events carry a refund) |
+| orders | 15 orders exist, all cancelled; 34 orders no longer exist in `orders_core`, `orders_food` or `orders` (8 of them carried refunds); 3 have no log |
+| refunds behind the 7 existing orders that carry a refund | 6 `order_refunds` rows completed; **1 failed and was never retried**: outbox event 16, order 26 (2026-08-26, auto-cancelled MERCHANT_ACCEPT_TIMEOUT), ₹314.34 to Razorpay, failure "BAD_REQUEST_ERROR · The id provided does not exist" (400). That order has no `order_payments` row although `orders_core.payment_status` is `completed` |
+
+**Discrepancy, so the suppression is on hold** (brief §22: stop the affected
+operation and report). The events themselves match the recorded
+classification, and suppressing them changes no money. But one event's order
+has a refund that failed four months ago and was never retried; whether that
+customer is owed ₹314.34 (or whether order 26 was a test order whose payment id
+never existed at Razorpay) is an owner decision, separate from the notice. The
+exact-set procedure suppresses all 52 or none, so it is not run until the owner
+has looked at order 26. Scripts (read-only, scratchpad, not in the repo):
+`prod-readonly-verify.mjs`, `prod-outbox-detail.mjs`, `prod-outbox-orders2.mjs`,
+`prod-outbox-refund.mjs`, `prod-order26-payment.mjs`.
 
 ## Procedure
 
