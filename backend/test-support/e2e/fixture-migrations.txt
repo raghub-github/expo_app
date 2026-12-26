@@ -49,3 +49,9 @@
 0304_customer_subscription_system.sql
 0586_customer_subscription_refund_revocation_enums.sql
 0586_customer_subscription_refund_revocation.sql
+# Delivery fee when no geo slab applies (bill quote, order placement): fallback
+# config keys (0305), the slab table (0366, needs system_config and the two enums in
+# fixture-schema.sql) and its production seed (0392)
+0305_delivery_fallback_system_config.sql
+0366_geo_fallback_pricing_slabs.sql
+0392_geo_fallback_pricing_seed_v1.sql

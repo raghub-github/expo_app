@@ -9,6 +9,10 @@
 -- needs rider_location_events; 0010 creates most of the merchant domain, which
 -- the baseline already holds). The columns added since then come
 -- from the real migrations in fixture-migrations.txt, applied after this file.
+-- At the end: system_config and two enum types the delivery fee fallback needs,
+-- each copied verbatim with its source named. Tables that backend/src/db/schema.ts
+-- declares are not written here: stack.sh creates the missing ones from the
+-- Drizzle model (schema-ts-gap-fill.mjs).
 
 
 -- Store Real-Time Availability
@@ -187,3 +191,47 @@ CREATE TABLE IF NOT EXISTS merchant_menu_item_variants (
 CREATE INDEX IF NOT EXISTS merchant_menu_item_variants_menu_item_id_idx ON merchant_menu_item_variants(menu_item_id);
 CREATE INDEX IF NOT EXISTS merchant_menu_item_variants_variant_id_idx ON merchant_menu_item_variants(variant_id);
 CREATE INDEX IF NOT EXISTS merchant_menu_item_variants_is_default_idx ON merchant_menu_item_variants(is_default) WHERE is_default = TRUE;
+
+
+-- From 0004_production_enhancements.sql (lines 113-126), verbatim: system_config
+-- (0004 as a whole creates and alters many tables the baseline holds). Its default
+-- rows are not copied; the delivery fallback keys come from 0305 (fixture-migrations.txt).
+CREATE TABLE IF NOT EXISTS system_config (
+  id BIGSERIAL PRIMARY KEY,
+  config_key TEXT NOT NULL UNIQUE, -- e.g., 'min_withdrawal_amount', 'max_order_distance_km'
+  config_value JSONB NOT NULL, -- Can be string, number, boolean, or complex object
+  value_type TEXT NOT NULL, -- 'string', 'number', 'boolean', 'json'
+  description TEXT,
+  category TEXT, -- 'payment', 'order', 'rider', 'system', etc.
+  updated_by INTEGER, -- Admin user ID
+  updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS system_config_category_idx ON system_config(category);
+CREATE INDEX IF NOT EXISTS system_config_updated_at_idx ON system_config(updated_at);
+
+-- From dashboard/drizzle/0198_delivery_rate_slabs.sql (lines 4-10), verbatim:
+-- delivery_actor_type (0198 as a whole needs the geo pricing hierarchy).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'delivery_actor_type') THEN
+    CREATE TYPE delivery_actor_type AS ENUM ('customer', 'rider');
+  END IF;
+END
+$$;
+
+-- From 0332_rider_payout_slab_engine.sql (lines 4-15), verbatim: ride_vehicle_pricing_type
+-- (0332 as a whole creates the rider payout slab engine).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'ride_vehicle_pricing_type') THEN
+    CREATE TYPE ride_vehicle_pricing_type AS ENUM (
+      '2_wheeler',
+      '3_wheeler',
+      '4_wheeler_non_ac',
+      '4_wheeler_ac'
+    );
+  END IF;
+END
+$$;

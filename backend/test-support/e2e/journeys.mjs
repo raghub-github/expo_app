@@ -236,10 +236,20 @@ await step("offers", "store offers", ["storeKey"], http("GET", `/v1/offers/store
 // schema types it z.string(); orderNormalizer then requires a positive integer).
 const cartItems = [{ menuItemId: ctx.itemPk == null ? undefined : String(ctx.itemPk), itemName: "E2E item 1-1-1", quantity: 2, basePrice: ctx.itemPrice, addons: [] }];
 const merchantKey = String(ctx.storeKey ?? "GME2E-S1");
-await step("bill", "bill quote", ["token", "itemPk"], async () => {
+// A delivery order needs a saved address (orders/fulfillment-address.ts); the app
+// saves one (POST /v1/me/addresses) and checks out with its id. Synthetic address.
+await step("address", "save a delivery address", ["token"], async () => {
+  const r = await call("POST", "/v1/me/addresses", {
+    token: ctx.token,
+    body: { label: "E2E", fullAddress: "9 Synthetic Road, E2E Block", city: "Kolkata", state: "West Bengal", pincode: "700001", country: "IN", latitude: DROP.lat, longitude: DROP.lng, isDefault: true },
+  });
+  if (is2xx(r) && Number.isInteger(r.json?.id)) ctx.addressId = r.json.id;
+  return { ok: is2xx(r) && ctx.addressId != null, status: r.status, method: "POST", path: "/v1/me/addresses", ms: r.ms, note: is2xx(r) ? `addressId=${ctx.addressId ?? "missing"}` : brief(r) };
+});
+await step("bill", "bill quote", ["token", "itemPk", "addressId"], async () => {
   const r = await call("POST", "/v1/billing/calculate", {
     token: ctx.token,
-    body: { merchantId: merchantKey, items: cartItems, dropLat: DROP.lat, dropLon: DROP.lng, serviceType: "FOOD", deliveryType: "delivery" },
+    body: { merchantId: merchantKey, items: cartItems, addressId: ctx.addressId, serviceType: "FOOD", deliveryType: "delivery" },
   });
   const total = r.json?.grandTotal ?? r.json?.grand_total ?? r.json?.total ?? r.json?.bill?.grandTotal;
   if (is2xx(r)) ctx.billTotal = total ?? null;
@@ -249,10 +259,10 @@ await step("bill", "bill quote", ["token", "itemPk"], async () => {
 // ---------------------------------------------------------------------------
 // J6 Checkout with mocked payment + webhook finalisation
 // ---------------------------------------------------------------------------
-await step("checkout", "pending order", ["token", "itemPk"], async () => {
+await step("checkout", "pending order", ["token", "itemPk", "addressId"], async () => {
   const r = await call("POST", "/v1/orders/pending", {
     token: ctx.token,
-    body: { merchantId: merchantKey, items: cartItems, paymentMethod: "online", deliveryType: "delivery", idempotencyKey: `e2e-${RUN}-1`, checkoutMetadata: { dropLat: DROP.lat, dropLon: DROP.lng } },
+    body: { merchantId: merchantKey, items: cartItems, addressId: String(ctx.addressId), paymentMethod: "online", deliveryType: "delivery", idempotencyKey: `e2e-${RUN}-1` },
   });
   if (is2xx(r)) {
     ctx.pendingId = r.json?.pendingId;
