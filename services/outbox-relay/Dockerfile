@@ -10,6 +10,11 @@ COPY packages/logger/package.json ./packages/logger/
 COPY packages/event-contracts/package.json ./packages/event-contracts/
 COPY services/outbox-relay/package.json ./services/outbox-relay/
 RUN npm ci --workspaces --include-workspace-root --no-audit --no-fund
+# U-31: patch postgres.js so a connection dropped inside a transaction returns
+# CONNECTION_CLOSED instead of throwing an uncaught TypeError. Its own step (no
+# install scripts run); it fails the build on a postgres.js version it does not know.
+COPY scripts/patches/apply-postgres-js-patch.mjs ./scripts/patches/apply-postgres-js-patch.mjs
+RUN node scripts/patches/apply-postgres-js-patch.mjs
 
 FROM node:20-alpine AS runtime
 WORKDIR /repo
@@ -36,6 +41,9 @@ RUN addgroup -S app && adduser -S app -G app \
 USER app
 
 WORKDIR /repo/services/outbox-relay
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "process.exit(0)" || exit 1
+# Healthy while the relay loop keeps iterating: it rewrites LOOP_HEALTH_FILE after
+# every batch, success or failure (a database outage alone is not a reason to
+# restart). Worst-case iteration: 45 s deadline + 15 s grace + 30 s backoff.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD node -e "const s=require('fs').statSync(process.env.LOOP_HEALTH_FILE||'/tmp/loop-health.json');process.exit(Date.now()-s.mtimeMs<120000?0:1)" || exit 1
 CMD ["npx", "tsx", "src/index.ts"]
