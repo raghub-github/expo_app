@@ -99,6 +99,20 @@ const SCHEDULE_END_PROMPT_GRACE_MS = 5 * 60 * 1000; // X minutes fallback → AU
 const SCHEDULE_TICK_INTERVAL_MS = 30_000;
 const SCHEDULE_DUE_LOOKAHEAD_MS = 45_000;
 
+/**
+ * Conditional schedule writes (W14-01 finding 2.1). The tick re-evaluates due stores every 30 s
+ * and used to rewrite the same values (plus NOW() timestamps) on every evaluation: one new row
+ * version on merchant_store_availability and one on merchant_stores each time, which Supabase
+ * Realtime decodes and Partner Site refetches on. With this ON (default) the cursor, the
+ * outside-hours cleanup, the vacation close and the live-status columns are written only when a
+ * written value changes; open/close decisions are unchanged. Kill switch:
+ * STORE_SCHEDULE_CONDITIONAL_WRITES=off restores the unconditional writes.
+ */
+export function storeScheduleConditionalWritesEnabled(): boolean {
+  const v = String(process.env.STORE_SCHEDULE_CONDITIONAL_WRITES ?? "").trim().toLowerCase();
+  return !(v === "off" || v === "false" || v === "0");
+}
+
 const UPDATED_BY_SYSTEM = "system";
 const UPDATED_BY_ID_SYSTEM: number | null = null;
 
@@ -986,8 +1000,21 @@ async function updateStoreScheduleCursor(
   input: {
     statusReasonCode: string;
     nextScheduleTransitionAt: string | null;
+    /**
+     * True when nextScheduleTransitionAt is the "re-check in 6 h" fallback (now + 6 h), not a
+     * schedule boundary. That value moves on every evaluation, so an equal-value check alone
+     * would still write each time a store is re-selected.
+     */
+    nextIsHeuristic?: boolean;
   }
 ): Promise<void> {
+  const conditional = storeScheduleConditionalWritesEnabled();
+  const heuristic = input.nextIsHeuristic === true;
+  // Conditional (default): write only when the reason code or the cursor changes. A heuristic
+  // cursor already stored is kept while it is still beyond the due lookahead and not later than
+  // the new value: the store is then re-evaluated no later than the unconditional write would
+  // schedule it, and that evaluation writes the fresh value. last_schedule_evaluated_at is read
+  // nowhere, so it now records the last evaluation that changed the cursor.
   await sql`
     UPDATE merchant_store_availability
     SET
@@ -996,6 +1023,19 @@ async function updateStoreScheduleCursor(
       next_schedule_transition_at = ${input.nextScheduleTransitionAt}::timestamptz,
       updated_at = NOW()
     WHERE store_id = ${storeId}
+      AND (
+        NOT ${conditional}::boolean
+        OR status_reason_code IS DISTINCT FROM ${input.statusReasonCode}::text
+        OR (
+          next_schedule_transition_at IS DISTINCT FROM ${input.nextScheduleTransitionAt}::timestamptz
+          AND NOT COALESCE(
+            ${heuristic}::boolean
+              AND next_schedule_transition_at > NOW() + make_interval(secs => ${SCHEDULE_DUE_LOOKAHEAD_MS / 1000}::int)
+              AND next_schedule_transition_at <= ${input.nextScheduleTransitionAt}::timestamptz,
+            FALSE
+          )
+        )
+      )
   `;
 }
 
@@ -1197,6 +1237,7 @@ async function evaluateAndPersistStoreScheduleState(
   }
   let statusReasonCode = "schedule_evaluated";
   let nextScheduleTransitionAt: string | null = null;
+  let nextIsHeuristic = false;
 
   let withinHours = false;
   let isTodayScheduledClosed = false;
@@ -1239,6 +1280,24 @@ async function evaluateAndPersistStoreScheduleState(
           last_toggled_at = ${new Date().toISOString()},
           updated_at = NOW()
         WHERE store_id = ${storeId}
+          -- Conditional (default): re-applying an identical vacation close is not a toggle, so
+          -- last_toggled_at keeps the moment the vacation close was applied.
+          AND (
+            NOT ${storeScheduleConditionalWritesEnabled()}::boolean
+            OR is_available IS DISTINCT FROM FALSE
+            OR is_accepting_orders IS DISTINCT FROM FALSE
+            OR unavailable_reason IS DISTINCT FROM 'vacation'
+            OR close_reason IS DISTINCT FROM 'Vacation mode active'
+            OR manual_close_until IS DISTINCT FROM ${ctx.activeClosureEndAtIso}::timestamptz
+            OR restriction_type IS DISTINCT FROM 'VACATION'
+            OR is_manual_override IS DISTINCT FROM FALSE
+            OR manual_override_at IS NOT NULL
+            OR schedule_end_prompted_at IS NOT NULL
+            OR schedule_end_prompt_expires_at IS NOT NULL
+            OR updated_by IS DISTINCT FROM ${UPDATED_BY_SYSTEM}::text
+            OR updated_by_id IS DISTINCT FROM ${UPDATED_BY_ID_SYSTEM}::int
+            OR last_toggle_type IS DISTINCT FROM 'AUTO_CLOSE'
+          )
       `;
       return;
     }
@@ -1246,6 +1305,7 @@ async function evaluateAndPersistStoreScheduleState(
     if (!hoursRow) {
       statusReasonCode = "no_operating_hours";
       nextScheduleTransitionAt = toIsoOrNull(new Date(now.getTime() + 6 * 60 * 60 * 1000));
+      nextIsHeuristic = true;
       if (shouldForceScheduleClose(currentlyOpen, store) && autoOpen) {
         await syncMerchantStoresOnlineTriple(sql, storeId, false);
         await applyScheduleExpired(sql, storeId, log);
@@ -1258,6 +1318,7 @@ async function evaluateAndPersistStoreScheduleState(
     if (blockAutoOpen) {
       statusReasonCode = "block_auto_open";
       nextScheduleTransitionAt = toIsoOrNull(new Date(now.getTime() + 6 * 60 * 60 * 1000));
+      nextIsHeuristic = true;
       if (shouldForceScheduleClose(currentlyOpen, store)) {
         await syncMerchantStoresOnlineTriple(sql, storeId, false);
         await applyForcedLock(sql, storeId, log);
@@ -1270,6 +1331,7 @@ async function evaluateAndPersistStoreScheduleState(
       nextScheduleTransitionAt = isManualCloseActive
         ? toIsoOrNull(store.manual_close_until)
         : toIsoOrNull(new Date(now.getTime() + 6 * 60 * 60 * 1000));
+      nextIsHeuristic = !isManualCloseActive;
       if (shouldForceScheduleClose(currentlyOpen, store)) {
         await syncMerchantStoresOnlineTriple(sql, storeId, false);
       }
@@ -1286,6 +1348,7 @@ async function evaluateAndPersistStoreScheduleState(
     if (!autoOpen) {
       statusReasonCode = "auto_open_disabled";
       nextScheduleTransitionAt = toIsoOrNull(new Date(now.getTime() + 6 * 60 * 60 * 1000));
+      nextIsHeuristic = true;
       if (withinHours && !currentlyOpen) {
         try {
           const { notifyMerchantGoOnlinePrompt } = await import("../../lib/merchant-push-notify.js");
@@ -1374,6 +1437,16 @@ async function evaluateAndPersistStoreScheduleState(
           updated_at = NOW()
       WHERE store_id = ${storeId}
         AND (manual_close_until IS NULL OR manual_close_until < NOW())
+        -- Conditional (default): only when one of the cleared columns still holds a value.
+        AND (
+          NOT ${storeScheduleConditionalWritesEnabled()}::boolean
+          OR manual_close_until IS NOT NULL
+          OR close_reason IS NOT NULL
+          OR unavailable_reason IS NOT NULL
+          OR last_toggle_type IS NOT NULL
+          OR schedule_end_prompted_at IS NOT NULL
+          OR schedule_end_prompt_expires_at IS NOT NULL
+        )
     `;
     statusReasonCode = "schedule_closed_cleanup";
   } catch (e) {
@@ -1390,14 +1463,17 @@ async function evaluateAndPersistStoreScheduleState(
     if (ctx.upcomingClosureStartAtIso) {
       if (!nextScheduleTransitionAt || new Date(ctx.upcomingClosureStartAtIso).getTime() < new Date(nextScheduleTransitionAt).getTime()) {
         nextScheduleTransitionAt = ctx.upcomingClosureStartAtIso;
+        nextIsHeuristic = false;
       }
     }
     if (!nextScheduleTransitionAt && autoOpen !== true) {
       nextScheduleTransitionAt = toIsoOrNull(new Date(now.getTime() + 6 * 60 * 60 * 1000));
+      nextIsHeuristic = true;
     }
     await updateStoreScheduleCursor(sql, storeId, {
       statusReasonCode,
       nextScheduleTransitionAt,
+      nextIsHeuristic,
     });
   }
 }
@@ -1825,6 +1901,9 @@ async function syncLiveScheduleColumnsForStore(
     nextCloseAtIso = null;
   }
 
+  // Conditional (default): write only when one of the four values changes, or to backfill a
+  // row never written (live_status_updated_at IS NULL, which the due query also selects). Every
+  // merchant_stores UPDATE also moves updated_at (trigger) and with it the menu version/ETag.
   await sql`
     UPDATE merchant_stores
     SET
@@ -1834,5 +1913,13 @@ async function syncLiveScheduleColumnsForStore(
       manual_override_active = ${manualOverrideActive},
       live_status_updated_at = NOW()
     WHERE id = ${storeId}
+      AND (
+        NOT ${storeScheduleConditionalWritesEnabled()}::boolean
+        OR live_status_updated_at IS NULL
+        OR live_schedule_phase IS DISTINCT FROM ${phase}::text
+        OR next_open_at IS DISTINCT FROM ${nextOpenAtIso}::timestamptz
+        OR next_close_at IS DISTINCT FROM ${nextCloseAtIso}::timestamptz
+        OR manual_override_active IS DISTINCT FROM ${manualOverrideActive}::boolean
+      )
   `;
 }
