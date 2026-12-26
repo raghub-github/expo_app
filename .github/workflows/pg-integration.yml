@@ -93,6 +93,17 @@ on:
       - "backend/src/modules/eta/eta-access*.ts"
       - "backend/src/modules/eta/eta.routes.ts"
       - "backend/src/modules/eta/eta.order-ref*.ts"
+      - "backend/src/modules/merchant-partner/store-schedule-*.ts"
+      - "backend/src/modules/orders/order-store-lookup*.ts"
+      - "backend/src/modules/realtime/**"
+      - "backend/src/modules/rides/ride.availability.service.ts"
+      - "backend/src/modules/rides/ride-supply-freshness*.ts"
+      - "backend/src/modules/rider/rider.orders.service.ts"
+      - "backend/src/modules/rider/rider-accept-race*.ts"
+      - "backend/test-support/order-fixtures*.ts"
+      - "backend/test-support/pg-wire-counter.ts"
+      - "backend/test-support/pg-required-tables.ts"
+      - "backend/test-support/store-schedule-tables.ts"
       - "scripts/patches/**"
       - "backend/src/modules/financial-rules/**"
       - "backend/src/db/**"
@@ -180,6 +191,17 @@ on:
       - "backend/src/modules/eta/eta-access*.ts"
       - "backend/src/modules/eta/eta.routes.ts"
       - "backend/src/modules/eta/eta.order-ref*.ts"
+      - "backend/src/modules/merchant-partner/store-schedule-*.ts"
+      - "backend/src/modules/orders/order-store-lookup*.ts"
+      - "backend/src/modules/realtime/**"
+      - "backend/src/modules/rides/ride.availability.service.ts"
+      - "backend/src/modules/rides/ride-supply-freshness*.ts"
+      - "backend/src/modules/rider/rider.orders.service.ts"
+      - "backend/src/modules/rider/rider-accept-race*.ts"
+      - "backend/test-support/order-fixtures*.ts"
+      - "backend/test-support/pg-wire-counter.ts"
+      - "backend/test-support/pg-required-tables.ts"
+      - "backend/test-support/store-schedule-tables.ts"
       - "scripts/patches/**"
       - "backend/src/modules/financial-rules/**"
       - "backend/src/db/**"
@@ -282,6 +304,12 @@ jobs:
           src/modules/eta/eta.order-ref.pg.test.ts
           src/modules/auth/otpSendGuard.redisDown.pg.test.ts
           src/modules/billing/billingLegacyEquivalence.pg.test.ts
+          src/modules/merchant-partner/store-schedule-writes.pg.test.ts
+          src/modules/orders/order-store-lookup.pg.test.ts
+          src/modules/realtime/customer-order-push.pg.test.ts
+          src/modules/rides/ride-supply-freshness.pg.test.ts
+          src/modules/rider/rider-accept-race.pg.test.ts
+          test-support/order-fixtures.pg.test.ts
 
       - name: Financial-rule worker outbox on the current production schema
         working-directory: services/financial-rule-worker
@@ -354,6 +382,12 @@ jobs:
           src/modules/billing/usageCapPeriods.pg.test.ts
           src/modules/auth/otpSendDbLimiter.pg.test.ts
           src/modules/auth/otpSendGuard.redisDown.pg.test.ts
+          src/modules/merchant-partner/store-schedule-writes.pg.test.ts
+          src/modules/orders/order-store-lookup.pg.test.ts
+          src/modules/realtime/customer-order-push.pg.test.ts
+          src/modules/rides/ride-supply-freshness.pg.test.ts
+          src/modules/rider/rider-accept-race.pg.test.ts
+          test-support/order-fixtures.pg.test.ts
 
       - name: Financial-rule worker outbox after the pending migrations
         working-directory: services/financial-rule-worker

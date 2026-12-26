@@ -13,11 +13,12 @@ import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import postgres from "postgres";
+import { pgTestSkip } from "../../../test-support/pg-required-tables.js";
 
 const URL_ = (process.env.DB_INTEGRATION_URL ?? "").trim();
 const LOCAL = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
 if (URL_ && !LOCAL.test(URL_)) throw new Error("DB_INTEGRATION_URL must point at a local database");
-const skip = URL_ ? false : "DB_INTEGRATION_URL not set";
+const skip = await pgTestSkip(URL_, ["riders", "rider_vehicles", "duty_logs", "rider_current_locations"]);
 
 /** Pickup far from any other local data (synthetic). */
 const PICKUP = { lat: -45.0312, lng: 168.6626 };

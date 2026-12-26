@@ -26,6 +26,27 @@
 import type { Sql } from "postgres";
 
 export const FIXTURE_KINDS = ["food", "grocery", "ride", "parcel"] as const;
+
+/** Every table the generator writes or cleans up (for skipping where the schema lacks some). */
+export const ORDER_FIXTURE_TABLES = [
+  "customers",
+  "merchant_parents",
+  "merchant_stores",
+  "merchant_menu_categories",
+  "merchant_menu_items",
+  "orders_core",
+  "orders_core_items",
+  "orders_food",
+  "orders_ride",
+  "orders_parcel",
+  "order_eta_snapshots",
+  "order_refunds",
+  "order_rider_tracking",
+  "riders",
+  "rider_vehicles",
+  "duty_logs",
+  "rider_current_locations",
+] as const;
 export type FixtureKind = (typeof FIXTURE_KINDS)[number];
 
 export const FIXTURE_STATES = [

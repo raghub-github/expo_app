@@ -5,12 +5,18 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import postgres from "postgres";
-import { cleanupOrderFixtures, createOrderFixtures, type OrderFixtureSet } from "../../../test-support/order-fixtures.js";
+import {
+  cleanupOrderFixtures,
+  createOrderFixtures,
+  ORDER_FIXTURE_TABLES,
+  type OrderFixtureSet,
+} from "../../../test-support/order-fixtures.js";
+import { pgTestSkip } from "../../../test-support/pg-required-tables.js";
 
 const URL_ = (process.env.DB_INTEGRATION_URL ?? "").trim();
 const LOCAL = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
 if (URL_ && !LOCAL.test(URL_)) throw new Error("DB_INTEGRATION_URL must point at a local database");
-const skip = URL_ ? false : "DB_INTEGRATION_URL not set";
+const skip = await pgTestSkip(URL_, ORDER_FIXTURE_TABLES);
 
 let sql: postgres.Sql;
 let lockConn: postgres.ReservedSql | null = null;

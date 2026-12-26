@@ -21,10 +21,12 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import postgres from "postgres";
+import { pgTestSkip } from "../../../test-support/pg-required-tables.js";
 import {
   cleanupOrderFixtures,
   createFixtureRiders,
   createOrderFixtures,
+  ORDER_FIXTURE_TABLES,
   type OrderFixture,
   type OrderFixtureSet,
 } from "../../../test-support/order-fixtures.js";
@@ -32,7 +34,12 @@ import {
 const URL_ = (process.env.DB_INTEGRATION_URL ?? "").trim();
 const LOCAL = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
 if (URL_ && !LOCAL.test(URL_)) throw new Error("DB_INTEGRATION_URL must point at a local database");
-const skip = URL_ ? false : "DB_INTEGRATION_URL not set";
+const skip = await pgTestSkip(URL_, [
+  ...ORDER_FIXTURE_TABLES,
+  "platform_dispatch_assignment_settings",
+  "platform_service_assignment_limits",
+  "platform_service_rider_accept_flow",
+]);
 
 const RACERS = 3;
 type Kind = "food" | "parcel" | "ride";

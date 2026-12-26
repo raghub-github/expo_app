@@ -17,7 +17,13 @@ import postgres from "postgres";
 import Fastify, { type FastifyInstance } from "fastify";
 import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
 import { SignJWT } from "jose";
-import { createOrderFixtures, cleanupOrderFixtures, type OrderFixtureSet } from "../../../test-support/order-fixtures.js";
+import {
+  createOrderFixtures,
+  cleanupOrderFixtures,
+  ORDER_FIXTURE_TABLES,
+  type OrderFixtureSet,
+} from "../../../test-support/order-fixtures.js";
+import { pgTestSkip } from "../../../test-support/pg-required-tables.js";
 
 const URL_ = (process.env.DB_INTEGRATION_URL ?? "").trim();
 const REDIS_URL = (process.env.REDIS_INTEGRATION_URL ?? "").trim();
@@ -25,7 +31,7 @@ const LOCAL = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
 const LOCAL_REDIS = /^redis:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/\d+)?$/;
 if (URL_ && !LOCAL.test(URL_)) throw new Error("DB_INTEGRATION_URL must point at a local database");
 if (REDIS_URL && !LOCAL_REDIS.test(REDIS_URL)) throw new Error("REDIS_INTEGRATION_URL must be a local Redis");
-const skip = URL_ ? false : "DB_INTEGRATION_URL not set";
+const skip = await pgTestSkip(URL_, ORDER_FIXTURE_TABLES);
 const JWT_SECRET = "dev-jwt-secret-for-local-tests-only-0123456789";
 
 async function token(sub: string, role: string): Promise<string> {
