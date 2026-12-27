@@ -367,13 +367,25 @@ await step("cancel", "customer cancels the paid order", ["token", "orderId"], as
   if (is2xx(r)) ctx.cancelled = true;
   return { ok: is2xx(r), status: r.status, method: "POST", path: "/v1/orders/:id/cancel", ms: r.ms, note: is2xx(r) ? `status=${r.json?.status}` : brief(r) };
 });
-await step("cancel", "refund reached the (mock) gateway", ["cancelled"], async () => {
+// A customer cancel before the merchant accepts promises a full refund of what was paid:
+// one gateway refund of exactly the captured amount (paise), nothing more or less.
+await step("cancel", "refund reached the (mock) gateway", ["cancelled", "payment"], async () => {
   let refunds = 0;
   for (let i = 0; i < 20 && refunds === 0; i++) {
     refunds = (await control("/calls")).json?.razorpay?.refunds ?? 0;
     if (!refunds) await new Promise((res) => setTimeout(res, 500));
   }
-  return { ok: refunds > 0, status: 200, method: "GET", path: "mock:/calls", note: `refunds=${refunds}` };
+  const pay = refunds ? (await control(`/razorpay/payment?id=${encodeURIComponent(ctx.payment.id)}`)).json : null;
+  const items = Array.isArray(pay?.refunds) ? pay.refunds : [];
+  const refunded = items.reduce((n, r) => n + Number(r.amount ?? 0), 0);
+  const ok = refunds === 1 && items.length === 1 && refunded === Number(pay?.amount) && Number(pay?.amount) > 0;
+  return {
+    ok,
+    status: 200,
+    method: "GET",
+    path: "mock:/razorpay/payment",
+    note: `refunds=${refunds} refunded=${refunded} of ${pay?.amount ?? "?"} paise`,
+  };
 });
 
 // ---------------------------------------------------------------------------

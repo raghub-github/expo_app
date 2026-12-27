@@ -21,6 +21,7 @@
  * Control API (plain HTTP, 127.0.0.1:E2E_MOCK_CONTROL_PORT, default 4011):
  *   GET  /otp?mobile=<digits>       last OTP sent to that number
  *   POST /razorpay/pay {order_id, method?}  capture a payment for a mock order
+ *   GET  /razorpay/payment?id=<pay_…>  a mock payment (amount, amount_refunded) and its refunds
  *   GET  /calls                     counts per host + path pattern, unmocked hosts
  *   GET  /health
  *
@@ -399,6 +400,10 @@ http
     if (url.pathname === "/razorpay/order") {
       const o = orders.get(String(url.searchParams.get("id") ?? ""));
       return o ? send(res, 200, o) : send(res, 404, { error: "unknown mock order" });
+    }
+    if (url.pathname === "/razorpay/payment") {
+      const x = payments.get(String(url.searchParams.get("id") ?? ""));
+      return x ? send(res, 200, { ...x, refunds: refunds.get(x.id) ?? [] }) : send(res, 404, { error: "unknown mock payment" });
     }
     if (url.pathname === "/calls") {
       return send(res, 200, {
