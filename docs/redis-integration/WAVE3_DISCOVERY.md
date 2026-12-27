@@ -1,9 +1,10 @@
 # Wave 3, Workstream B: home, discovery, catalogue and query plans
 
-Branch `wave3/b-discovery`, rebased onto `origin/feat/redis-wave2` at `6428ac47` (it was first built on
-`c720af45`). Nothing here is merged or deployed.
+Branch `wave3/b-discovery`, rebased onto `origin/main` at `a1f25777` (#376, Redis waves 0-8, merged). It was first
+built on `c720af45`. Nothing here is merged or deployed. Migrations **0666** and **0667** keep their numbers: `main`
+ends at 0665. CI results are in §7 and §8, kill switches in §10.
 
-All numbers are **local** measurements. The database is PostgreSQL 17 in Docker on a shared 12 GB Windows host
+Performance numbers are **local** measurements, except where §4 and §7 say CI. The database is PostgreSQL 17 in Docker on a shared 12 GB Windows host
 (see the host-starvation notes in REDIS_PERFORMANCE_RESULTS.md).
 - Statement counts are exact. They are counted on the backend's own postgres.js client with its `debug` hook, so
   other database users do not affect them.
@@ -14,12 +15,13 @@ menu items.
 
 | Task | Status | Commit |
 |---|---|---|
-| W4-03 item options snapshot | done | `9a2c5db9`; the category amendment to 0666 is in `c5bf08f3` |
-| W5-02 featured offers | done | `77649713` |
-| W5-03 grocery categories | done | `c5bf08f3` |
-| B-04 Mapbox Matrix only for gated rows (discovery rank 7) | done | `2f1c6bbf` |
-| Discovery ranks 13 and 14 (backend batch routes) | done | `ed64369e` |
-| CI wiring for these tests, with 0666 and 0667 as pending migrations | done | `32d1476b` |
+| W4-03 item options snapshot | done | `1a93204b`; the category amendment to 0666 is in `aa47c5ae` |
+| W5-02 featured offers | done | `6fee4f0e` |
+| W5-03 grocery categories | done | `aa47c5ae` |
+| B-04 Mapbox Matrix only for gated rows (discovery rank 7) | done | `5eb3efcc` |
+| Discovery ranks 13 and 14 (backend batch routes) | done | `7cf99b37`; database-free input tests in `27743249` |
+| CI wiring for these tests, with 0666 and 0667 as pending migrations | done | `6236503f`; CI fixes in `3b52b6a9` |
+| Kill switches defaulting to the previous behaviour (commission source, 0667 switch, grocery candidate read) | done | `b6b4246f`; §10 |
 | Discovery ranks 11 and 12 | already done in the customer app before this wave (`85e2c8f2`, `074ac5d6`) | — |
 | Discovery rank 5 (full list result cache) | not done; evidence in §5 | — |
 | W14-01 query plans | done locally; no index justified (§6) | — |
@@ -54,17 +56,23 @@ item. Opening a store fires it for every customisable row at once, so the cost w
     had.
 - **Prices are never in the snapshot.** The menu's own price inputs (authoritative commission, item offers, flash
   sales) and this customer's flash-sale use are applied per request.
-- **Behaviour change (intended):** the commission is now the authoritative value the menu uses, where it used to be
-  the display resolver. Item prices and menu prices now always agree. This is question Q2 in §9.
+- **Commission source, behind a switch:** by default the options sheet keeps the previous commission source, the
+  display resolver (`resolveStoreCommission(store)`). `MENU_FULL_CONFIG_COMMISSION=menu` uses the authoritative
+  percent the menu itself uses, so item prices and menu prices always agree. The display resolver is poll-based, so
+  just after a commission change the sheet can price with the old percent while the menu shows the new one. The
+  default stays until the owner answers Q2 (§9). Offers and flash sales come from the menu's own inputs, as before
+  (same loaders, memoised for at most 2 s and never across a schedule boundary).
 
 **Kill switches and configuration.**
+- `MENU_FULL_CONFIG_COMMISSION` is `display` by default (the previous behaviour); `menu` is the menu's percent.
 - `MENU_FULL_CONFIG_CACHE=off` loads only the requested item, in one statement.
 - Without 0666, each request loads its own item (also one statement).
 - `MENU_FULL_CONFIG_REDIS=true` enables Redis L2, and only together with `REDIS_CACHE_ENABLED`.
 
 **Tests.**
-- Unit 2/2.
-- Real PostgreSQL with local Redis 5/5, plus the rank 13 batch test since `ed64369e` (6/6):
+- Unit 2/2, plus 7/7 for the commission switch (`menu-full-config-commission.test.ts`: the default and any other
+  value use the display resolver, `menu` uses the menu's percent and asks the resolver nothing).
+- Real PostgreSQL with local Redis 5/5, plus the rank 13 batch test since `7cf99b37` (6/6):
   - answers are byte-identical to the direct load, signed out and signed in;
   - flash-sale use stays per customer;
   - a burst of 32 requests costs 1 load;
@@ -109,6 +117,12 @@ banners for the nearby stores. That was 12.33 statements per call, and Home make
   - on any write to `merchant_offer_applicability`, `geo_platform_offer_bindings` and
     `geo_billing_discount_bindings`.
   - RLS is on, with revokes and `SECURITY DEFINER`, as in 0666.
+  - **Switch, off by default:** `offer_config_versions.enabled`. While it is false the triggers write nothing and
+    take no lock: the trigger's `UPDATE ... WHERE scope = 'featured' AND enabled` skips the row without locking it.
+    The backend reads `enabled` with the version and shares nothing. Applying 0667 therefore changes no writer and
+    no answer until the owner turns it on (Q3, §9). Each flip moves the version (a `BEFORE UPDATE OF enabled`
+    trigger), so nothing cached before a flip is used after it. A write in flight at the moment it is turned on can
+    be missed for at most the 60 s TTL. Re-running the migration keeps the current value.
 - **Shared parts.** Each is keyed by `(location refs or exact nearby store set, version)` in hashed key parts, with
   no whitespace, no raw text and no coordinates:
   - platform candidates per (service type, refs);
@@ -123,17 +137,23 @@ banners for the nearby stores. That was 12.33 statements per call, and Home make
   - the customer's first-order free-delivery eligibility;
   - the coupon usage-limit recheck, one statement and only when the list contains a limited coupon;
   - merging, deduping and the limit.
-- The version read is memoised for `FEATURED_OFFERS_VERSION_MEMO_MS` (2 s) and is single-flight. If the table is
-  missing, nothing is shared and the table is checked again after 60 s.
+- The version read is memoised for `FEATURED_OFFERS_VERSION_MEMO_MS` (2 s) and is single-flight. If the table (or
+  its `enabled` column) is missing, nothing is shared and the table is checked again after 60 s. A missing scope
+  row, or the switch off, also shares nothing.
 
 **Kill switches and configuration.**
-- `FEATURED_OFFERS_CACHE=off` turns sharing off.
+- `offer_config_versions.enabled` (database, default `false`): turn on with
+  `UPDATE public.offer_config_versions SET enabled = true WHERE scope = 'featured';`, and off with `false`.
+- `FEATURED_OFFERS_CACHE=off` turns sharing off in the backend (the triggers still record while the switch is on).
 - `FEATURED_OFFERS_REDIS=true` enables Redis L2 (requires `REDIS_CACHE_ENABLED`).
 
 **Tests.**
-- Unit 2/2: version memo, single flight, kill switch, missing table (plain and drizzle-wrapped), errors; the
-  boundary, TTL, past-value, copy and single-flight behaviour of shared parts.
-- Real PostgreSQL with local Redis 7/7 (8/8 with the rank 14 batch test):
+- Unit 2/2: version memo, single flight, kill switch, missing table (plain and drizzle-wrapped) or missing
+  `enabled` column, the switch off or no scope row (no version, memoised), errors; the boundary, TTL, past-value,
+  copy and single-flight behaviour of shared parts.
+- Real PostgreSQL with local Redis 7/7 (8/8 with the rank 14 batch test), run before the switch was added. The
+  suite now turns the switch on for these tests and has a ninth test for the switch itself, which has **not run**
+  yet (Docker is down locally, and CI skips the suite; §7):
   - byte-identical to the direct build for 4 service types × 3 customers (signed out, eligible for first-order free
     delivery, returning) × 2 limits, cold and warm;
   - no free-delivery leak between customers in either order;
@@ -156,8 +176,10 @@ banners for the nearby stores. That was 12.33 statements per call, and Home make
 - If one binding lookup fails, the shared part can stay up to the TTL without that binding (fails closed: fewer
   banners, never wrong ones).
 - If an admin lowers `used_count` to reopen a coupon, the coupon reappears only on the TTL or the next version.
-- The single `featured` scope row serialises offer, coupon and binding writers until each commits. Order placement
-  and payment write none of the tracked columns.
+- While the switch is on, the single `featured` scope row serialises offer, coupon and binding writers until each
+  commits. A writer with a short `lock_timeout` can then fail. Two multi-statement writers that touch the tracked
+  tables in different orders can deadlock, and PostgreSQL then aborts one of them. Order placement and payment
+  write none of the tracked columns. While the switch is off (the default), none of this happens.
 - A zero-row write statement on the three `UPDATE OF` tables still moves the version. This is harmless: one reload.
 
 ## 3. W5-03: grocery categories (`GET /v1/merchants/grocery-home-categories`)
@@ -183,11 +205,18 @@ banners for the nearby stores. That was 12.33 statements per call, and Home make
 
 **Kill switches and configuration.**
 - `GROCERY_CATEGORIES_CACHE=off` turns sharing off.
+- `GROCERY_CATEGORIES_NEAREST_FIRST` (default off) chooses the candidate read:
+  - off: the previous read, any 80 active grocery stores in no particular order;
+  - `true`: the 80 nearest inside a box around the 15 km cap. The box is a strict superset of every store's air
+    gate, so it never drops a store the gate would accept.
+  - The two are identical while at most 80 grocery stores match. Past that, the previous read can leave out nearby
+    stores. The default stays until the owner answers Q6 (§9).
 - `GROCERY_CATEGORIES_CACHE_TTL_MS` sets the TTL (default 5 min).
 - `GROCERY_CATEGORIES_REDIS=true` enables Redis L2.
 - Without 0666, nothing is shared, and the table is checked again after 60 s.
 
-**Tests.** Real PostgreSQL with local Redis, 7/7:
+**Tests.** Real PostgreSQL: 7/7 locally with Redis before the switch was added. The suite now has 8 tests (the
+candidate-read test is new); CI runs the 7 that need no Redis (§7):
 - the shared answer equals the direct build for a location (veg and not) and for curated ids, cold and warm, and
   keeps the chip rules (dedupe, lowest display order wins, item photo before category photo, category-only chips,
   every gate);
@@ -195,7 +224,10 @@ banners for the nearby stores. That was 12.33 statements per call, and Home make
 - every chip-changing write shows on the next request (rename, reorder, delete, new item in a new category, photo
   approved or rejected, item hidden), and a write to another store does not reload;
 - an inactive store leaves at once;
-- a crowd of 85 far stores keeps the near store;
+- with `GROCERY_CATEGORIES_NEAREST_FIRST=true`, a crowd of 85 far stores keeps the near store (the crowd is removed
+  after the test);
+- the default candidate read has no distance order, and with the switch on it is nearest first (new test, from the
+  statements the backend sends);
 - Redis L2 works, and a refusing Redis changes nothing.
 
 **Measurements:**
@@ -244,19 +276,32 @@ banners for the nearby stores. That was 12.33 statements per call, and Home make
 **Matrix elements.** Counted with `matrixStats()` against a fake provider on real PostgreSQL. The 7 synthetic
 stores are within 6 km of the customer.
 
-| Request | Before (base code) | After |
+| Request | Before (old code path) | After |
 |---|---|---|
-| Food list | every row the RPC returns: 7 (code inspection, see note) | **3** (the 3 visible food stores) |
-| Grocery list | 7 (code inspection) | **2** |
-| 6 concurrent food lists from one ~110 m cell | up to 6 × 7; the pair cache only helps after the first answer | **3** in total (in-flight join) |
-| "Meals under X" (flat) | 7 (code inspection: `distanceMode: "road"` on the 80-row list) | **0** |
+| Food list | **7**, measured in CI (every row the RPC returns) | **3** (the 3 visible food stores) |
+| Grocery list | 7 (code inspection; the CI run stopped at the food assertion) | **2** |
+| 6 concurrent food lists from one ~110 m cell | **7** in total, measured in CI | **3** in total (in-flight join) |
+| "Meals under X" (flat) | **7**, measured in CI (`distanceMode: "road"`) | **0** |
 | Grouped rails, `maxStores=2` | 7 (code inspection) | **≤ 2** |
 | Provider hang, partial answer or 429 | — | list answers with air km for every row, within the budget |
 
-Note: the "before" column was **not measured**. Docker Desktop on the host went down before the old-code run (the
-`B04-gate` and `B04-flat` sabotage runs, which restore the old code paths) could be made. The before numbers come
-from reading the base code: it passed every air row (`airItems`) to `enrichStoresWithRoadDistance` before the type
-and radius gates, and the rails passed all 80 nearby rows. The after column is measured (route test, 7/7).
+Note: the measured "before" numbers come from the `B04-gate` and `B04-flat` sabotage branches in CI (§7, cases 8
+and 9), which restore the old code paths:
+- the list passed every air row to `enrichStoresWithRoadDistance` before the type and radius gates. Run
+  52058308586 shows `actual: 7, expected: 3` for one food list and for six concurrent lists;
+- the flat endpoint asked for road distance. Run 52058339071 shows `actual: 7, expected: 0`.
+
+The grocery and rails "before" values still come from reading the base code. The after column is measured
+(route test, 7/7 locally and in CI).
+
+**Business behaviour: unchanged, so no switch.** This was checked against `main`:
+- Visibility still uses air distance, and the same rows pass the same gates.
+- Among the shown rows, the road sort is the same sort over the same rows.
+- The flat list orders by item fields, and the rails order by store id. Both read the same 80 air-nearest stores,
+  because road enrichment never filtered rows.
+- The one visible difference is the distance figure. The "road for every row or air for every row" rule now
+  covers only the shown rows, so road km is shown in some cases where a failed hidden row used to force air km.
+- The latency trade-off is Q4.
 
 Unit-level, measured (`matrixBatching.test.ts`):
 - 130 destinations make 6 requests with at most 4 in flight (1 with `MAPBOX_MATRIX_MAX_CONCURRENCY=1`).
@@ -271,8 +316,8 @@ Unit-level, measured (`matrixBatching.test.ts`):
 | 7: Matrix only for gated rows | done (B-04) | §4 |
 | 11: category tabs refetch the list | already done in the app (`85e2c8f2`): the category is not part of the query key | `app/home/category/[slug].tsx:345-357` |
 | 12: "similar merchants" makes its own list call | already done in the app (`074ac5d6`): it reuses the cached list when that list is the whole pool | `app/home/merchant/[id].tsx:1174-1206` |
-| 13: one options request per customisable row | app half done (`d6b8f174`: 8 eager rows, a queue of 24). Backend batch route added (`ed64369e`) | §5.1 |
-| 14: Home fires 4 featured calls | backend batch route added (`ed64369e`); W5-02 shares the parts | §5.2 |
+| 13: one options request per customisable row | app half done (`d6b8f174`: 8 eager rows, a queue of 24). Backend batch route added (`7cf99b37`) | §5.1 |
+| 14: Home fires 4 featured calls | backend batch route added (`7cf99b37`); W5-02 shares the parts | §5.2 |
 | 5: full `/v1/merchants` result cache | **not done** | §5.3 |
 
 ### 5.1 Rank 13: `GET /v1/merchants/:id/menu/full-configs?ids=a,b,c`
@@ -396,54 +441,73 @@ Every query on `merchant_menu_items`, variants, add-ons, photos, offers and rati
 
 ## 7. Sabotage runs and final verification
 
-**Final verification**, after rebasing onto `origin/feat/redis-wave2` (`6428ac47`), run under the shared heavy lock
-with no database configured:
-- full backend `tsc --noEmit -p tsconfig.json`: exit 0 (2 min 15 s);
-- touched unit files: **36/36 pass**. These are `featured-offers.cache`, `matrixDistances`, `matrixBatching`,
-  `merchant.listRoad`, `menu-full-config`, `distance.service`, `distance.route-cache` and the migration data API
-  guard (4);
-- the four real-PostgreSQL files load and skip cleanly without `DB_INTEGRATION_URL`.
+**How the sabotage runs were made.**
+- *Local* (database-free guards): back up the file, break the safeguard, run its guarding test, restore, and
+  compare SHA-256 with the backup. Every restore was byte-identical.
+- *CI* (real-PostgreSQL guards; Docker Desktop is down on this host): for each case a throwaway branch
+  `sabotage/b-<n>` was built with git plumbing from the branch head of the time. The working tree was never
+  modified. The case was pushed, `pg-integration` was dispatched on it, and the branch was deleted after the run.
+  Each branch commit changes only the guarded line(s) (`git diff --stat`: 1 file, 1-2 lines).
+  - Runs 1-9 and the first runs of 10-11 were built on `4f48d6c5`. The reruns of 10-11 were built on `39c621d9`.
+    Both heads were before the rebase onto `main`, which added only one unrelated test file. Runs 12-14 were built
+    on `b6b4246f`, after the rebase.
+  - All `sabotage/*` branches are deleted. The runner is `sabotage_branches.py`, kept in the session scratchpad.
 
-**Real-PostgreSQL results** (before Docker went down, on this branch's code before the rebase; the rebase touched
-none of these files):
+| # | Safeguard | Sabotage | Run | Result and failing test |
+|---|---|---|---|---|
+| L1 | W4-03: snapshot used only at the store's current version | version comparison removed | local | **caught**: `menu-full-config.test.ts` "item options snapshot: single flight, version memo, reload on change, copies, kill switch, no migration" |
+| L2 | W5-02: a shared part expires at its next start/end | `nextBoundary` always null | local | **caught**: `featured-offers.cache.test.ts` "featured offers shared part: expires at its boundary, ..." |
+| L3 | B-04: concurrent calls join an in-flight pair | flight lookup disabled | local | **caught**: `matrixBatching.test.ts` "concurrent lists from one cell share pairs already in flight", "budget: returns at the budget; ..." |
+| L4 | B-04: at most `MAPBOX_MATRIX_MAX_CONCURRENCY` batches in flight | default raised to 64 | local | **caught**: `matrixBatching.test.ts` "runs at most MAPBOX_MATRIX_MAX_CONCURRENCY batches at once (default 4)" |
+| 1 | W4-03: flash-sale use is per customer | customer id → `null` | 52057902320 | **not caught**: green (76 pass, 1 skip); the guard `menu-full-config.pg.test.ts` skips in CI |
+| 2 | W5-02: first-order free delivery is per customer | eligibility check removed | 52057943399 | **not caught**: green; the guard `featured-offers.pg.test.ts` skips in CI |
+| 3 | W5-02: coupon usage limit re-checked per request | recheck skipped | 52057979565 | **not caught**: green; same reason |
+| 4 | W5-02: keys carry the version | version → `0` in the merchant banner key | 52058020143 | **not caught**: green; same reason |
+| 5 | W5-03: key carries each store's menu version | `@version` dropped | 52058068011 | **caught**: "menu writes move the version and show on the next request; other stores do not reload" (a renamed category kept its old name) |
+| 6 | W5-03: candidates read nearest first | `ORDER BY s.id` | 52058253417 | **caught**: "more than 80 grocery stores in range: the nearest are read" |
+| 7 | W5-03: air gate per request, outside the shared entry | gate → `1e9` km | 52058280000 | **caught** (3): "shared answers equal the direct build and keep the chip rules", "locations with the same qualifying stores share one entry", "menu writes move the version ..." |
+| 8 | B-04: Matrix only for gated rows | old order (road for every row, then gate) | 52058308586 | **caught** (6): "Matrix is asked only for rows that pass the type and air-radius gates" (`actual: 7, expected: 3`), "concurrent lists from one cell ask each pair once" (7 vs 3), "provider error / hang / partial: the list answers with air km for every row", "Redis configured but refusing connections changes nothing" |
+| 9 | B-04: the flat endpoint asks Matrix nothing | `distanceMode: "road"` | 52058339071 | **caught**: "food rails: meals-under asks nothing; grouped rails ask only for the stores they show" (`actual: 7, expected: 0`) |
+| 10 | Rank 13: at most 24 ids | cap → 10,000 | 52058375708, then 52059675359 | first **not caught** (only the skipped real-PostgreSQL suite guarded it). After the database-free `discovery-batch-input.test.ts` (`27743249`): **caught**, "rank 13 route: more than MENU_FULL_CONFIG_BATCH_MAX distinct ids, or none, is a 400" (`actual: 200, expected: 400`) |
+| 11 | Rank 14: a repeated type is a 400 | check removed | 52058414779, then 52059722224 | first **not caught**; after `27743249`: **caught** (2), "rank 14 types: a repeated, unknown or malformed entry, a bad limit or an empty list is refused", "rank 14 route: every refused input is a 400 with the reason" |
+| 12 | Switch: item options commission defaults to the display resolver | default → `menu` | 52076468741 | **caught** (4): `menu-full-config-commission.test.ts` "MENU_FULL_CONFIG_COMMISSION=undefined / \"\" / \"authoritative\" / \"MENU-ish\": the display resolver, as before" |
+| 13 | Switch: no sharing while `offer_config_versions.enabled` is false | reader ignores `enabled` | 52076519091 | **caught**: `featured-offers.cache.test.ts` "featured offers version: single flight, memo window, kill switch, missing table, errors" ("switched off: nothing shared") |
+| 14 | Switch: grocery candidates use the previous read by default | default → nearest first | 52076557662 | **caught**: `groceryHomeMenuCategories.pg.test.ts` "candidate read: the previous unordered read by default, nearest first only with GROCERY_CATEGORIES_NEAREST_FIRST=true" ("default: no distance order") |
 
-| File | Result |
-|---|---|
-| `menu-full-config.pg.test.ts` | 6/6 (with local Redis) |
-| `featured-offers.pg.test.ts` | 8/8 (with local Redis) |
-| `groceryHomeMenuCategories.pg.test.ts` | 7/7 (with local Redis) |
-| `merchant-list-matrix.pg.test.ts` | 7/7 |
+**Not caught in CI (cases 1-4).** The W4-03 and W5-02 real-PostgreSQL suites skip in CI. The frozen CI baseline
+lacks the item options tables (`merchant_menu_item_variants`, `_customizations`, `_addons`) and the geography and
+coupon tables (`states`, `regions`, `divisions`, `districts`, `post_offices`, `pincodes`, `pincode_post_offices`,
+`geo_platform_offer_bindings`, `billing_discounts`, `geo_billing_discount_bindings`). Both suites passed locally
+before Docker went down (6/6 and 8/8). Adding those tables to the CI baseline means changing shared CI files after a
+read-only production catalog check. That is the coordinator's area, so it is proposed as task **CI-B1** (§8).
+Until it is done, these four safeguards have local evidence only. The same applies to the `AND v.enabled` condition
+in the 0667 trigger: its guard is the new switch test in `featured-offers.pg.test.ts`, which has not run anywhere
+yet (§9).
 
-The 0666 cycle was also run: 18 triggers, then rollback (0 triggers, table gone), then apply (18), then re-apply
-(18, idempotent). The data API guard passed 4/4.
-
-**Sabotage runs.** Each safeguard was backed up, broken, its guarding test run, and the file restored. Every
-restore was verified byte-identical with SHA-256.
-
-| Safeguard | Sabotage | Result |
-|---|---|---|
-| W4-03: an in-process snapshot is used only at the store's current version | version comparison removed | **caught** by `menu-full-config.test.ts` (reload on change) |
-| W5-02: a shared part expires at its next start/end instant | `nextBoundary` always null | **caught** by `featured-offers.cache.test.ts` |
-| B-04: concurrent calls join an in-flight pair | flight lookup disabled | **caught** by `matrixBatching.test.ts` (2 tests) |
-| B-04: at most `MAPBOX_MATRIX_MAX_CONCURRENCY` batches in flight | default raised to 64 | **caught** by `matrixBatching.test.ts` |
-| W4-03: flash-sale use is per customer | customer id dropped | not run: guarded only by a real-PostgreSQL test |
-| W5-02: first-order free delivery is per customer | eligibility forced on | not run (real-PostgreSQL only) |
-| W5-02: coupon usage limit is re-checked | recheck skipped | not run (real-PostgreSQL only) |
-| W5-02: keys carry the version | version dropped from the merchant banner key | not run (real-PostgreSQL only) |
-| W5-03: key carries each store's version | `@version` dropped | not run (real-PostgreSQL only) |
-| W5-03: nearest first | `ORDER BY s.id` | not run (real-PostgreSQL only) |
-| W5-03: air gate per request | gate removed | not run (real-PostgreSQL only) |
-| B-04: gate before Matrix | old route restored | not run (real-PostgreSQL only); this would also have measured the "before" element count |
-| B-04: flat endpoint asks nothing | `distanceMode: "road"` | not run (real-PostgreSQL only) |
-| Rank 13: 24-id cap | cap removed | not run (real-PostgreSQL only) |
-| Rank 14: a repeated type is a 400 | check removed | not run (real-PostgreSQL only) |
-
-The 11 runs not made are blocked only by Docker Desktop being down on this host. The runner script is ready and
-needs nothing else.
+**Final verification.** The branch head after the rebase onto `main` (`a1f25777`) and the kill-switch commit
+(`b6b4246f`):
+- `pg-integration` runs both phases (tests on the current production schema, then the pending migrations applied,
+  rolled back and re-applied, then the tests again). `integration` and the PR checks (`ci`, `backend`) also run.
+  - On `b6b4246f`, `pg-integration` 52076412620 was green in every step:
+    - current production schema: 34 pass, 3 skipped (of 37); worker outbox 25/25; outbox relay 3/3;
+    - pending migrations (0661, 0662, 0663, 0666, 0667) applied, each rolled back, re-applied;
+    - after the pending migrations: 89 pass, 1 skipped (of 90). The skip is the grocery Redis case, because CI has
+      no `REDIS_INTEGRATION_URL`. The item options and featured offers real-PostgreSQL suites skip at suite level
+      and name their missing tables;
+    - worker outbox after the migrations 6/6; price and business-time units 200/200 in each of three server
+      zones; backend cache units 51/51.
+  - `integration` 52076424812 was green on the same commit.
+  - Runs on the pull request head are listed in the pull request description.
+- Locally, under the shared heavy lock and with no database: full backend `tsc --noEmit` exit 0; 11/11 unit tests
+  pass (commission switch 7, featured-offers cache 2, item options snapshot 2). The changed test files also typecheck,
+  with a temporary config, because `tsconfig.json` excludes tests.
 
 Tests also failed on code that was wrong during development, before it was fixed:
 - the W5-02 unit test caught a double load of a value past its boundary;
-- `tsc` caught a nullable `name` on platform banners.
+- `tsc` caught a nullable `name` on platform banners;
+- the first CI run (51981141702) caught a fake Matrix provider whose "hang" held no event-loop handle, which
+  Node 22 ends early. The two real-PostgreSQL suites whose tables the CI baseline lacks now skip and name every
+  missing table, instead of failing in `before()` (`3b52b6a9`).
 
 
 ## 8. CI and register
@@ -456,9 +520,10 @@ leave workflows to the coordinator.
   `merchants/merchant-list-matrix.pg.test.ts` and `offers/featured-offers.pg.test.ts`.
 - Also added to that step, because no other CI step runs backend unit tests: the database-free unit files
   `merchants/menu-full-config.test.ts`, `offers/featured-offers.cache.test.ts` and
-  `distance/matrixBatching.test.ts`.
+  `distance/matrixBatching.test.ts`, then `merchants/discovery-batch-input.test.ts` (`27743249`) and
+  `merchants/menu-full-config-commission.test.ts` (`b6b4246f`).
 - Path filters: grocery categories, the list Matrix test, `offers/featured-offers*`, `offers/offers.routes.ts`,
-  `distance/distance.service.ts` and `distance/matrixBatching*`.
+  `distance/distance.service.ts`, `distance/matrixBatching*` and `merchants/discovery-batch-input*`.
 - `pending-migrations.txt`: `0666_store_menu_config_versions.sql` and `0667_offer_config_versions.sql`. CI applies
   each one, rolls it back, re-applies it, and applies it again to check that it is idempotent.
 - Redis-backed cases skip in CI because there is no `REDIS_INTEGRATION_URL`. Locally they passed against Redis on
@@ -466,17 +531,18 @@ leave workflows to the coordinator.
 - The workflow runs on pull requests (with path filters), on pushes to `main`, and on `workflow_dispatch`. A pushed
   branch alone does not start it.
 
-**Production migrations:** 0666 and 0667 are not applied in production. The code works without them: with no
-version table, nothing is shared.
+**Production migrations:** 0666 and 0667 are not applied in production. 0661-0663 (from #376) are not applied
+either; 0664 and 0665 are. The code works without 0666 and 0667: with no version table, nothing is shared. 0667
+also changes nothing after it is applied until its switch is turned on. Both are independent of 0661-0663.
 
 **Proposed task-register rows:**
 
 | Id | Task | Status | Evidence / next step |
 |---|---|---|---|
-| W4-03 | Item options snapshot (0666) | implemented and tested locally; CI pending | §1; production needs 0666 (approval) |
-| W5-02 | Featured offers shared parts (0667) | implemented and tested locally; CI pending | §2; production needs 0667 (approval) |
-| W5-03 | Grocery chips per store set and version | implemented and tested locally; CI pending | §3; needs the amended 0666 |
-| B-04 | Matrix only for gated rows (rank 7) | implemented and tested locally; CI pending | §4; "before" element count not measured (Docker down) |
+| W4-03 | Item options snapshot (0666) | implemented; tested locally; in CI the migration cycle and unit tests pass, but the real-PostgreSQL suite skips (the baseline lacks 3 tables) | §1, §7; production needs 0666 (approval); CI evidence needs CI-B1 |
+| W5-02 | Featured offers shared parts (0667) | implemented; tested locally before the switch; in CI the migration cycle and unit tests pass, but the real-PostgreSQL suite skips (the baseline lacks 10 tables) | §2, §7; production needs 0667 (approval), then the switch (owner); CI evidence needs CI-B1 |
+| W5-03 | Grocery chips per store set and version | implemented; tested locally and in CI (without Redis); 3 sabotages caught in CI | §3, §7; needs the amended 0666 |
+| B-04 | Matrix only for gated rows (rank 7) | implemented; tested locally and in CI (route 7/7, unit 9/9); before/after elements measured in CI | §4, §7 |
 | R-13 | Batch item options route | backend done | customer app adoption: new row FE-R13 |
 | R-14 | Batch featured route | backend done | customer app adoption: new row FE-R14 |
 | FE-R13 (new) | Customer app: use `/menu/full-configs` for the eager rows and queue flushes | not started | §5.1 |
@@ -485,6 +551,7 @@ version table, nothing is shared.
 | R-5a (new) | Store-status version table (as 0666, for `merchant_stores` visibility and status columns) | not started | prerequisite for R-5 |
 | W14-01 | Query plans, synthetic catalogue | done locally (no index justified) | §6 |
 | W14-02 (new) | `search_dishes_nearby`: trigram prefilter before `similarity()` (function rewrite and parity tests) | not started | §6: 204 ms at 18,000 items in the box; about 4 ms at production size |
+| CI-B1 (new) | CI baseline: add the item options, geography and coupon tables (§7) through migrations listed in `baseline-migrations.txt`, after a read-only production catalog check | not started (coordinator: shared CI files, production access) | §7; until then W4-03 and W5-02 have no real-PostgreSQL CI evidence and sabotages 1-4 are not caught in CI |
 | W14-03 (new) | Cold commission resolution: 3 statements per store on items-under-price | not started (billing/commission owners) | §6 |
 
 
@@ -493,22 +560,60 @@ version table, nothing is shared.
 **Questions** (current behaviour is kept until each is answered):
 1. **Rails radius.** "Meals under X" and its rails do not apply the per-store `delivery_radius_km` air gate that
    the lists use. This predates this work and is kept as it is. Is it intended?
-2. **Full-config commission.** Item options now use the authoritative commission, the same one the menu uses.
-   They used the display resolver before. Item and menu prices now agree. Confirm that this is wanted.
-3. **0667 writer serialisation.** The single `featured` scope row serialises offer, coupon and binding writers
-   until each commits (admin, partner site, offer lifecycle job). Order and payment paths write none of the tracked
-   columns. Is this acceptable, or should the scope be split per table?
+2. **Item options commission.** Should the item options sheet price with the same commission the menu uses? Today
+   it uses the display resolver, which can lag a commission change for a short time, so the sheet and the menu can
+   briefly show different prices for the same item. If yes, set `MENU_FULL_CONFIG_COMMISSION=menu`. Until then the
+   default keeps today's behaviour.
+3. **0667 writer queueing.** Turning the 0667 switch on makes offer, coupon and binding writers (admin, partner
+   site, offer lifecycle job) wait for each other until each commits. A writer with a short lock timeout can then
+   fail, and two writers can rarely deadlock (PostgreSQL aborts one). Order and payment paths are not affected. Is
+   that acceptable, so the switch can be turned on after 0667 is applied? Or should the version be split per table
+   first? Until then the switch stays off and nothing changes.
 4. **B-04 latency.** The media statement now runs before Matrix (one pool round trip in series), in exchange for
    fewer paid Matrix elements. Is this acceptable?
 5. **Featured batch failures.** In `/featured/batch`, a type that fails is listed in `failed` and the other types
    still answer; the single route would have returned a 5xx. Is that the wanted contract?
+6. **Grocery chips with more than 80 grocery stores.** Today the chips read any 80 grocery stores, so with more
+   than 80 on the platform, nearby stores can be left out of the chips. Should they read the 80 nearest instead?
+   If yes, set `GROCERY_CATEGORIES_NEAREST_FIRST=true`. Up to 80 stores the answer is the same either way.
 
 **Limitations:**
-- **Local measurements only.** No production numbers exist.
+- **Performance numbers are local.** No production numbers exist. The B-04 element counts were measured in CI.
 - **Docker Desktop went down** after the W14-01 "before" run. Because of that:
-  - the sabotage runs whose guarding test is a real-PostgreSQL test were not run (§7);
-  - the B-04 "before" element counts come from code inspection;
+  - the sabotage runs whose guard is a real-PostgreSQL test were run in CI instead (§7). Four of them (W4-03, W5-02)
+    are guarded by suites that CI cannot run yet (CI-B1);
+  - the new 0667 switch test in `featured-offers.pg.test.ts` has not run anywhere. The migration itself is applied,
+    rolled back and re-applied in CI;
+  - the B-04 "before" counts for the food list, the concurrent lists and the flat endpoint were measured in CI.
+    The grocery and rails counts still come from code inspection;
   - no "after" query-plan run was made (no index was proposed, so none was needed).
 - In an earlier session, a narrow `tsc` was started while the host had about 0.8 GB free, against the memory
   throttle. All later type checks ran under the shared lock.
 
+## 10. Kill switches and defaults
+
+Every switch below defaults to the behaviour on `main` (or to "nothing shared"), so this branch can be deployed
+before its migrations, and 0667 can be applied before anyone decides on Q3.
+
+| Switch | Where | Default | Effect when changed |
+|---|---|---|---|
+| `MENU_FULL_CONFIG_COMMISSION` | backend env | `display` (previous behaviour) | `menu`: item options use the menu's own commission (Q2) |
+| `offer_config_versions.enabled` | database row, scope `featured` (0667) | `false`: triggers record nothing, take no lock, nothing shared | `true`: offer writes move the version (writers queue, Q3) and the carousel shares its location parts |
+| `GROCERY_CATEGORIES_NEAREST_FIRST` | backend env | off (previous candidate read) | `true`: the nearest 80 grocery stores are read (Q6) |
+| `MENU_FULL_CONFIG_CACHE` | backend env | on (shared only with 0666) | `off`: each request loads its own item |
+| `MENU_FULL_CONFIG_REDIS` | backend env | off | `true` with `REDIS_CACHE_ENABLED`: Redis L2 |
+| `FEATURED_OFFERS_CACHE` | backend env | on (shared only with 0667 and its switch on) | `off`: every request builds the carousel from the database |
+| `FEATURED_OFFERS_REDIS` | backend env | off | `true` with `REDIS_CACHE_ENABLED`: Redis L2 |
+| `GROCERY_CATEGORIES_CACHE` | backend env | on (shared only with 0666) | `off`: nothing shared |
+| `GROCERY_CATEGORIES_REDIS` | backend env | off | `true` with `REDIS_CACHE_ENABLED`: Redis L2 |
+| `MAPBOX_MATRIX_MAX_CONCURRENCY` | backend env | 4 (range 1-16) | Matrix batches in flight at a time |
+
+Migrations: `0666_store_menu_config_versions.sql` and `0667_offer_config_versions.sql`, each with a `_rollback.sql`.
+Both are listed in `backend/test-support/pg-ci/pending-migrations.txt` and are idempotent. Each one:
+- resets `lock_timeout` and `statement_timeout` at the end;
+- enables RLS on its new table, and revokes table access from anon and authenticated;
+- revokes EXECUTE on its new functions from PUBLIC, anon and authenticated.
+
+The 0666 per-store version row makes menu writes to the same store queue behind each other while a writer's
+transaction is open. That is the same pattern as 0662 (on `main`), so 0666 has no separate database switch. Its
+backend switches are `MENU_FULL_CONFIG_CACHE` and `GROCERY_CATEGORIES_CACHE`.
