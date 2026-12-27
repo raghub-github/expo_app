@@ -1,6 +1,6 @@
 # Wave 3, workstream C: billing configuration, offer periods, OTP limiter
 
-Branch `wave3/c-billing-otp`, based on `feat/redis-wave2`.
+Branch `wave3/c-billing-otp`, rebased onto `main` a1f25777 (#376, `feat/redis-wave2`, merged and deployed).
 
 Local evidence: Docker PostgreSQL 17 on 127.0.0.1:5433 and Redis 8 on 127.0.0.1:6380/9. Docker Desktop went down during the last step, so the last step ran without them (see §3). CI evidence on 922f39e4 (rebased onto `feat/redis-wave2` 58e66326): see §6. Statement counts are exact. Latencies come from a 12 GB host with 0.4–3.5 GB free, so treat them as rough indications only.
 
@@ -10,7 +10,7 @@ Local evidence: Docker PostgreSQL 17 on 127.0.0.1:5433 and Redis 8 on 127.0.0.1:
 | W7-01 | Version-checked billing configuration snapshot (migration 0670): 1 statement per bill in steady state | committed, tested on real PostgreSQL |
 | U-25 | Overnight merchant offer windows open across midnight and belong to the weekday on which they start | committed, tested |
 | U-26 | Daily coupon and platform-offer caps reset at 00:00 Asia/Kolkata. Weekly, monthly and campaign caps are unchanged | committed, tested on real PostgreSQL |
-| U-11 | One OTP send budget per phone across all apps (backend internal endpoint). HMAC keys with a 24 h cut-over. Database ledger when Redis fails, and fail closed when that fails too (migration 0671) | committed. Ledger SQL and 0671 apply/rollback/re-apply tested in CI (§6). Must not deploy before 0671 is applied |
+| U-11 | One OTP send budget per phone across all apps (backend internal endpoint). HMAC keys with a 24 h cut-over. When Redis fails: the in-process limiter as in production today, or with `OTP_GUARD_DB_LEDGER=on` the database ledger (migration 0671), falling back to the in-process limiter if the ledger fails. Never unlimited, never a refusal of every send | committed. Ledger SQL, the Redis-down rule on real PostgreSQL with and without 0671, and 0671 apply/rollback/re-apply tested in CI (§6). Can deploy before 0671 (flag default off) |
 
 ## 1. W7-01: billing configuration snapshot
 
@@ -155,15 +155,18 @@ The backend used one atomic limiter, and fell back to an in-process limiter when
 - Legacy window and day counts reduce the caps.
 - `OTP_GUARD_LEGACY_KEYS=off` ends the cut-over.
 
-**When Redis fails** (outage or open circuit), the limit is never silently dropped:
+**When Redis fails** (outage or open circuit), the limit is never dropped and sends are never all refused (owner rule):
 
-- The same caps are served from the PostgreSQL ledger `otp_send_ledger`: `otpSendDbLimiter.ts`, migration 0671.
+- `OTP_GUARD_DB_LEDGER` unset or `off` (default): the in-process limiter enforces the same caps, per replica. This is the production behaviour before U-11, so the backend can deploy before 0671.
+- `OTP_GUARD_DB_LEDGER=on` (after 0671 is applied and `REDIS_KEY_HMAC_SECRET` is set): the same caps are served from the PostgreSQL ledger `otp_send_ledger` (`otpSendDbLimiter.ts`, migration 0671), shared by every replica.
   - The phone is stored as an HMAC only.
   - Windows are rolling.
   - Each check is one short transaction, serialised per phone by an advisory lock.
   - Old rows are purged.
-- If the ledger is unavailable too (no HMAC secret, migration missing, database error), the send is **refused**. This fails closed with "cooldown" and a 60 s retry, and is logged once per streak.
-- The in-process limiter is used only when no Redis is configured at all, which means development and tests.
+- If the ledger cannot decide (table missing, database error, no HMAC secret), the in-process limiter decides.
+- Each fallback is logged once per failure streak, without the phone. It is never silent.
+
+An earlier version refused every send when the ledger could not decide. With Redis down and 0671 not applied, that would have stopped all OTP logins. It was replaced by the rule above (`otpSendGuard.redisDown.pg.test.ts` proves it on real PostgreSQL, §6).
 
 **Web apps.** `cxsite/lib/server/otpGuardBackend.ts`, `partnersite/src/lib/auth/otp-guard-backend.ts` and `dashboard/src/lib/otp-guard-backend.ts` are byte-identical:
 
@@ -183,8 +186,9 @@ The backend used one atomic limiter, and fell back to an in-process limiter when
 | Where | Name | Notes |
 |---|---|---|
 | backend | `OTP_GUARD_INTERNAL_SECRET` | 32 or more random characters; same value in the web apps |
-| backend | `REDIS_KEY_HMAC_SECRET` | existing (R1-03); HMAC keys in Redis and the ledger. Without it the Redis-failure path fails closed |
-| backend | `OTP_GUARD_LEGACY_KEYS` | optional; `off` 24 h after `REDIS_KEY_HMAC_SECRET` is set |
+| backend | `REDIS_KEY_HMAC_SECRET` | existing (R1-03); HMAC keys in Redis and the ledger. Without it the ledger cannot decide and the in-process limiter is used |
+| backend | `OTP_GUARD_DB_LEDGER` | **new**, default off (in-process limiter while Redis fails, as today). `on` only after 0671 and `REDIS_KEY_HMAC_SECRET` |
+| backend | `OTP_GUARD_LEGACY_KEYS` | optional, default on; `off` 24 h after `REDIS_KEY_HMAC_SECRET` is set |
 | backend | `OTP_SEND_MIN_INTERVAL_SEC`, `OTP_SEND_15M_CAP`, `OTP_SEND_1H_CAP`, `OTP_SEND_DAILY_CAP` | existing (60 s, 3, 5, 15) |
 | cxsite, partnersite, dashboard | `OTP_GUARD_BACKEND_URL` | backend base URL (https, or http to a Docker service name) |
 | cxsite, partnersite, dashboard | `OTP_GUARD_INTERNAL_SECRET` | server env only |
@@ -193,27 +197,31 @@ The backend used one atomic limiter, and fell back to an in-process limiter when
 
 ### Release order
 
-**U-11 must not deploy before 0671 is applied.** Without the ledger table, a Redis failure would refuse every OTP send (the guard fails closed when the ledger cannot decide).
+Every new behaviour is off until its variable is set, so the code can deploy in any order. Recommended order:
 
-1. Apply 0671.
-2. Deploy the backend with `OTP_GUARD_INTERNAL_SECRET`.
-3. Check the endpoint from each web app's host (a 200 with `allowed`).
-4. Set `OTP_GUARD_BACKEND_URL` and `OTP_GUARD_INTERNAL_SECRET` on cxsite, partnersite and dashboard.
+1. Apply 0671 (and 0670 for W7-01).
+2. Deploy the backend with `OTP_GUARD_INTERNAL_SECRET` (32 or more random characters).
+3. Check the endpoint from each web app's host: a 200 with `allowed`.
+4. Set `OTP_GUARD_BACKEND_URL` and `OTP_GUARD_INTERNAL_SECRET` on cxsite, partnersite and dashboard, then redeploy them.
 5. Set `REDIS_KEY_HMAC_SECRET` on the backend.
-6. After 24 h, set `OTP_GUARD_LEGACY_KEYS=off`.
+6. Optional, once 0671 is applied and step 5 is done: set `OTP_GUARD_DB_LEDGER=on` on the backend.
+7. 24 h after step 5, set `OTP_GUARD_LEGACY_KEYS=off`.
 
-To roll back a web app, unset `OTP_GUARD_BACKEND_URL` and it uses its previous limiter again.
+Rollback:
+
+- web app: unset `OTP_GUARD_BACKEND_URL` and it uses its previous limiter again;
+- ledger: unset `OTP_GUARD_DB_LEDGER`.
 
 Note on step 4: once a web app is configured, an unreachable backend stops that app's OTP sends. This is fail closed by design. Do step 3 first.
 
 ### Tests
 
-**Without Docker, after the final change:**
+**Without Docker, after the final change (Redis-down rule, `OTP_GUARD_DB_LEDGER`):**
 
 | Test | Result |
 |---|---|
-| backend `otpSendGuard.test.ts` + `otpSendGuard.concurrent.test.ts` + `otpRequestAutomatedClient.route.test.ts` + `otpSendDbLimiter.test.ts` | **28/28 pass** |
-| backend `otpGuardInternal.routes.test.ts` (Fastify inject plus real HTTP through all three web clients) | **11/11 pass** |
+| backend `otpSendGuard.test.ts` + `otpSendGuard.concurrent.test.ts` + `otpRequestAutomatedClient.route.test.ts` + `otpSendDbLimiter.test.ts` | **31/31 pass** |
+| backend `otpGuardInternal.routes.test.ts` (Fastify inject plus real HTTP through all three web clients) | **12/12 pass** |
 | partnersite `sms-send-guard.test.ts` + `otp-guard-backend.test.ts` | **12/12 pass** |
 | cxsite `otpSendGuard.central.test.ts` + `review-sms-bypass.test.ts` | **7/7 pass** |
 | `migration-data-api-guard.test.ts` (includes 0671) | **4/4 pass** |
@@ -226,7 +234,7 @@ The route tests cover:
 - a backend without a secret: 503;
 - one budget across cxsite, partnersite and dashboard;
 - a concurrent burst: exactly 1 send allowed;
-- Redis unreachable with no ledger: fail closed;
+- real Redis unreachable (closed port) with no ledger, flag unset and on: the first send is allowed, the same phone is then limited, another phone is allowed;
 - a silent backend: client timeout;
 - the https-only rule for the secret.
 
@@ -252,6 +260,8 @@ The route tests cover:
 
 For each safeguard: break it, see the test fail, restore the file, and compare it with `cmp` (all identical).
 
+**Local runs, on the code before the Redis-down rule** (S10 and S11 guarded the earlier refuse-all design; see the CI runs below for the current rule):
+
 | # | Safeguard broken | Test run | Result |
 |---|---|---|---|
 | S1 | Snapshot key ignores the version counter | billingQuoteConfig.pg | 3 fail: rule written between quotes, offer windows, two processes |
@@ -263,26 +273,32 @@ For each safeguard: break it, see the test fail, restore the file, and compare i
 | S7 | Legacy cooldown ignored | otpSendGuard.cutover.redis (real Redis) | 3 fail |
 | S8 | Internal route accepts any secret of the right length | otpGuardInternal.routes | 1 fail (unauthenticated caller) |
 | S9 | Web client sends the secret over plain http to any host | otpGuardInternal.routes (partnersite copy) | 1 fail |
-| S10 | Redis failure goes back to the per-process limiter | otpSendGuard unit + routes | 3 fail |
+| S10 | Redis failure goes back to the per-process limiter (superseded: this is now the flag-off behaviour) | otpSendGuard unit + routes | 3 fail |
 | S11 | Ledger failure allows the send (fail open) | otpSendGuard unit + routes | 2 fail |
 | S12 | partnersite: unreachable backend falls through to its own limiter | partnersite otp-guard-backend | 1 fail |
 | S13 | cxsite: unreachable backend falls through to its own limiter | cxsite otpSendGuard.central | 1 fail |
 | S14 | Ledger decision ignores the cooldown | otpSendDbLimiter unit | 2 fail |
 
+<!-- CI-SABOTAGE -->
+
 ## 5. Open questions (current behaviour kept)
 
-1. Weekly, monthly and yearly coupon caps, and monthly platform-offer caps, still use UTC periods. A week starts on Sunday at 05:30 IST and a month on the 1st at 05:30 IST. Should they move to IST as the daily caps did?
-2. The merchant offer UIs show overnight windows against the browser's calendar day: partnersite `offer-lifecycle.ts`, the merchant app and the dashboard. The backend now uses the IST weekday on which the window starts. The UIs should be aligned, but that code is outside this workstream.
-3. Coupon weekday and slot rules that cross midnight are unchanged; no decision was given.
-4. OTP verify-attempt limits are still per app. Only sends were centralised.
-5. The cxsite `/api/share-app-link` route sends plain SMS (an app link, not an OTP) with only an in-process per-IP limit. It is an SMS-spend path outside U-11. Should it get a per-phone limit, and should that be separate from the OTP budget?
-6. Findings from the golden-bill work, not changed:
+Nothing below was changed. Each stays as it is in production until the owner decides.
+
+1. **Longer caps in IST.** Weekly, monthly and yearly coupon caps, and monthly platform-offer caps, still use UTC periods. So a week starts on Sunday at 05:30 IST and a month on the 1st at 05:30 IST. Should they start at midnight IST, as the daily caps now do?
+2. **Merchant offer screens and overnight windows.** The backend now treats a 22:00–02:00 window as one window that belongs to the day it starts (owner decision U-25). The offer screens still show it against the calendar day: partnersite `offer-lifecycle.ts`, the merchant app and the dashboard. Should the screens follow the backend rule? Until they do, a Sunday-only 22:00–02:00 offer may look inactive on the screen at 01:00 on Monday while the backend still applies it (not checked in the screen code).
+3. **SMS from `/api/share-app-link` (cxsite).** It sends a plain SMS with an app link, not an OTP, and has only a per-IP limit kept in memory. Should it get a per-phone limit, and should that limit be separate from the OTP budget?
+4. **Web app cannot reach the backend.** Once a web app is pointed at the central limiter (`OTP_GUARD_BACKEND_URL` set), it refuses OTP sends while the backend is unreachable, so one phone cannot get a separate budget per app. The other choice is to fall back to that app's own limiter, which keeps logins working but lets a phone get up to one budget per app during the outage. Which do you want? This only applies after step 4 of the release order.
+5. **Turning on the database ledger.** With `OTP_GUARD_DB_LEDGER` off, a Redis outage limits each backend replica separately (as today). With it on, one limit holds across replicas. Turn it on after 0671 and the HMAC secret?
+6. **Coupon weekday and time-slot rules across midnight.** These are unchanged; no decision was given.
+7. **OTP verify attempts.** Verify-attempt limits are still per app. Only sends were centralised.
+8. Findings from the golden-bill work, not changed:
    - discount line amounts are unrounded (for example 43.599999999999994);
    - `computeBillForParcel` does not pass `completedParcelCount`, so parcel FREE_FIRST_N never applies through it;
    - platform-offer eligibility helpers use the wall clock instead of `ctx.now`;
    - MANUAL dynamic rules are always active inside their window.
-7. `billing_store` is one global counter. A merchant offer edit in any store makes every store snapshot reload on that store's next bill (3 statements per store and instance). Per-store counters would need one row per store.
-8. `TaxConfigRow.id` is a string at runtime (raw query) while the type says number. This was already so before; it is noted here only.
+9. `billing_store` is one global counter. A merchant offer edit in any store makes every store snapshot reload on that store's next bill (3 statements per store and instance). Per-store counters would need one row per store.
+10. `TaxConfigRow.id` is a string at runtime (raw query) while the type says number. This was already so before; it is noted here only.
 
 ## 6. CI wiring and CI evidence
 
