@@ -6,7 +6,8 @@
  *   - exp: now + 60s              (single-use, time-boxed)
  *   - jti: random ulid            (gateway burns on first use)
  *   - sub: <userId>               (server-authoritative, NOT from client)
- *   - channels: ["order:GM…", …]  (whitelist; gateway uses verbatim)
+ *   - channels: ["order:GM…", …]  (whitelist; gateway uses verbatim; order channels are
+ *                                  decided by ws-ticket-order-access.ts)
  *
  * Auth:
  *   1. Bearer JWT (customer/rider apps) — auth plugin required:false + sub check
@@ -22,6 +23,7 @@ import { auth } from "../../plugins/auth.js";
 import { getEnv } from "../../config/env.js";
 import { handleZonePresenceJoin } from "../weather/weather.presence.js";
 import { getCachedZoneWeatherContext } from "../weather/weather.service.js";
+import { normalizeTicketOrderIds, ticketOrderAccess } from "./ws-ticket-order-access.js";
 
 const body = z.object({
   orderIds: z.array(z.string().min(1).max(64)).max(20).optional(),
@@ -33,6 +35,9 @@ const body = z.object({
 const ZONE_KEY_RE = /^grid:-?\d+(\.\d+)?_-?\d+(\.\d+)?$/;
 
 const TICKET_TTL_SEC = 60;
+
+/** Requests authorised by the internal secret (Control Dashboard proxy), not by a session token. */
+const internalCallers = new WeakSet<FastifyRequest>();
 
 function internalSecretGrantsAccess(req: FastifyRequest): boolean {
   const env = getEnv();
@@ -65,6 +70,7 @@ export async function wsTicketRoutes(app: FastifyInstance) {
       if (!internalSecretGrantsAccess(req)) {
         return reply.code(401).send({ ok: false, error: "unauthorized" });
       }
+      internalCallers.add(req);
       const actorSubRaw = String(req.headers["x-actor-sub"] ?? "").trim();
       const actorRoleRaw = String(req.headers["x-actor-role"] ?? "").trim();
       req.auth = {
@@ -96,16 +102,19 @@ export async function wsTicketRoutes(app: FastifyInstance) {
           // Channel whitelist. The gateway accepts these verbatim, so any
           // server-side check we do here is the ENTIRE access-control story.
           const channels: string[] = [];
-          if (Array.isArray(input.orderIds)) {
-            for (const id of input.orderIds) {
-              const normalized = String(id ?? "").trim().toUpperCase();
-              if (/^[A-Z0-9-]{4,32}$/.test(normalized)) channels.push(`order:${normalized}`);
-            }
-          }
           const riderIdText = input.riderId != null ? String(input.riderId).trim() : "";
-          if (role === "rider" && riderIdText && /^[0-9]+$/.test(riderIdText)) {
-            channels.push(`rider:${riderIdText}`);
-          }
+          const { getSql } = await import("../../db/client.js");
+          const access = await ticketOrderAccess(
+            {
+              auth: { ...req.auth!, role },
+              internal: internalCallers.has(req),
+              orderIds: normalizeTicketOrderIds(input.orderIds),
+              riderIdText,
+            },
+            { sql: getSql(), log: req.log },
+          );
+          for (const id of access.orderIds) channels.push(`order:${id}`);
+          if (access.riderChannel) channels.push(`rider:${riderIdText}`);
           if (Array.isArray(input.zoneKeys)) {
             for (const zk of input.zoneKeys) {
               const trimmed = zk.trim();
@@ -121,9 +130,6 @@ export async function wsTicketRoutes(app: FastifyInstance) {
           }
           // Live referral/rewards config broadcasts (Super Admin CRUD → apps).
           channels.push("config:referral");
-          // We could later: query orders_core to verify the caller actually
-          // owns those order ids. Skipping for now because order ids are
-          // already opaque ULIDs — a non-owner can't guess them.
 
           const jti = ulid();
           const ticket = await new SignJWT({ channels, role })

@@ -50,16 +50,21 @@ export function denyUnlessMerchantPermission(
   return true;
 }
 
+/** Store staff may only touch their JWT-scoped store (numeric merchant_stores.id); owners any of theirs. */
+export function storeInMerchantScope(auth: AuthContext | undefined, storeId: number): boolean {
+  const role = effectiveMerchantAccessRole(auth);
+  if (role === "OWNER") return true;
+  const scoped = auth?.merchant_store_id;
+  return scoped != null && Number(scoped) === Number(storeId);
+}
+
 /** Store staff may only touch their JWT-scoped store (numeric merchant_stores.id). */
 export function denyUnlessStoreInScope(
   reply: FastifyReply,
   auth: AuthContext | undefined,
   storeId: number
 ): boolean {
-  const role = effectiveMerchantAccessRole(auth);
-  if (role === "OWNER") return false;
-  const scoped = auth?.merchant_store_id;
-  if (scoped != null && Number(scoped) === Number(storeId)) return false;
+  if (storeInMerchantScope(auth, storeId)) return false;
   reply.code(403).send({
     error: "store_forbidden",
     message: "This store is outside your access.",
