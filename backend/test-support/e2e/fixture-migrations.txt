@@ -59,3 +59,12 @@
 # also adds the addon id columns, which the production-cloned baseline already has)
 0227_order_item_commission_snapshots.sql
 0236_order_addon_commission_snapshots.sql
+# order_refunds (created by fixture-schema.sql): the customer cancel queues the refund
+# there before the gateway call. Execution audit (0422), customer capture fields (0483),
+# unique refund reference (0485), the (order_id, created_at) lookup index (0523). 0484
+# also indexes orders_core_payments, a schema.ts table, so it is in
+# fixture-migrations-after-gap-fill.txt.
+0422_order_refunds_execution_audit.sql
+0483_order_refunds_customer_capture.sql
+0485_unique_refund_rrn.sql
+0523_order_refunds_orderid_created_idx.sql

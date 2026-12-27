@@ -7,7 +7,8 @@
 #
 #   schema               load bootstrap + frozen baseline + local marker + baseline
 #                        migrations + pending migrations + e2e fixture schema and
-#                        migrations + schema.ts gap fill (schema-ts-gap-fill.mjs)
+#                        migrations + schema.ts gap fill (schema-ts-gap-fill.mjs) +
+#                        fixture-migrations-after-gap-fill.txt
 #   seed                 load the synthetic dataset (seed.sql)
 #   mocks                CA + certificate, /etc/hosts entries, start the mock server
 #   secrets              generate the test-only secrets for this job (never printed)
@@ -62,6 +63,10 @@ case "$cmd" in
     pgq "select t.typname from pg_type t join pg_namespace n on n.oid = t.typnamespace where n.nspname = 'public' and t.typtype in ('e', 'd', 'c')" > "$E2E_DIR/have-types.txt"
     node "$HERE/schema-ts-gap-fill.mjs" "$E2E_DIR/schema-ts-export.sql" "$E2E_DIR/have-tables.txt" "$E2E_DIR/have-types.txt" > "$E2E_DIR/schema-ts-gap-fill.sql"
     echo "schema.ts gap fill"; psql_run < "$E2E_DIR/schema-ts-gap-fill.sql"
+    # Real migrations that also touch a table the gap fill just created (header of the list).
+    { grep -vE '^\s*(#|$)' "$HERE/fixture-migrations-after-gap-fill.txt" || true; } | tr -d '\r' | while read -r m; do
+      echo "fixture migration (after gap fill) $m"; psql_run < "$REPO/backend/drizzle/$m"
+    done
     docker exec "$PG_CONTAINER" psql -U gatimitra -d "$PG_DB" -Atc \
       "select 'server ' || current_setting('server_version') || ', public tables ' || count(*) from pg_tables where schemaname = 'public'"
     ;;

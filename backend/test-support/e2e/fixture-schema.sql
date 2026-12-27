@@ -10,7 +10,8 @@
 -- the baseline already holds). The columns added since then come
 -- from the real migrations in fixture-migrations.txt, applied after this file.
 -- At the end: system_config and two enum types the delivery fee fallback needs,
--- each copied verbatim with its source named. Tables that backend/src/db/schema.ts
+-- order_id_seq, and order_refunds (customer cancel, then refund), each copied
+-- verbatim with its source named. Tables that backend/src/db/schema.ts
 -- declares are not written here: stack.sh creates the missing ones from the
 -- Drizzle model (schema-ts-gap-fill.mjs).
 
@@ -240,3 +241,114 @@ $$;
 -- order_id_seq, the canonical order id sequence finalisation draws from (GM10000001…).
 -- The baseline holds table-owned sequences only; 0094 as a whole rewrites orders_core.
 CREATE SEQUENCE IF NOT EXISTS public.order_id_seq START WITH 10000001;
+
+-- From 0008_unified_order_schema.sql (lines 87-98 and 515-570), verbatim: the refund_type
+-- enum and the order_refunds table with its indexes. The customer cancel (order-cancel
+-- routes) queues the refund through lib/auto-refund-on-cancellation.ts, which writes this
+-- table before it calls the gateway. 0008 as a whole creates the legacy order domain the
+-- baseline already holds. The columns added since come from 0422, 0483, 0485, 0523 (in
+-- fixture-migrations.txt) and 0484 (fixture-migrations-after-gap-fill.txt: it also
+-- indexes orders_core_payments, which the schema.ts gap fill creates).
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'refund_type') THEN
+    CREATE TYPE refund_type AS ENUM (
+      'full',
+      'partial',
+      'item',
+      'delivery_fee',
+      'tip',
+      'penalty'
+    );
+  END IF;
+END $$;
+
+-- ============================================================================
+-- ORDER REFUNDS (Partial & Full)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS order_refunds (
+  id BIGSERIAL PRIMARY KEY,
+  order_id BIGINT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  order_payment_id BIGINT REFERENCES order_payments(id),
+  
+  refund_type refund_type NOT NULL,
+  refund_reason TEXT NOT NULL,
+  refund_description TEXT,
+  
+  -- Refund IDs
+  redemption_id TEXT,
+  refund_id TEXT UNIQUE,
+  pg_transaction_id TEXT,
+  pg_refund_id TEXT,
+  
+  -- Refund Details
+  product_type TEXT, -- 'order', 'item', 'delivery_fee', 'tip', 'penalty'
+  refund_amount NUMERIC(12, 2) NOT NULL,
+  refund_fee NUMERIC(10, 2) DEFAULT 0,
+  net_refund_amount NUMERIC(12, 2),
+  
+  -- Coupon Issuance
+  issued_coupon_code TEXT,
+  issued_coupon_value NUMERIC(10, 2),
+  issued_coupon_expiry TIMESTAMP WITH TIME ZONE,
+  
+  -- Merchant Debit
+  mx_debit_amount NUMERIC(12, 2) DEFAULT 0, -- Amount debited from merchant
+  mx_debit_reason TEXT,
+  
+  -- Refund Status
+  refund_status TEXT DEFAULT 'pending', -- 'pending', 'processing', 'completed', 'failed'
+  refund_initiated_by TEXT, -- 'customer', 'merchant', 'rider', 'agent', 'system'
+  refund_initiated_by_id BIGINT,
+  refund_processed_by TEXT,
+  refund_processed_by_id BIGINT,
+  
+  -- Refund Response
+  pg_refund_response JSONB DEFAULT '{}',
+  refund_metadata JSONB DEFAULT '{}',
+  
+  created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  processed_at TIMESTAMP WITH TIME ZONE,
+  completed_at TIMESTAMP WITH TIME ZONE
+);
+
+CREATE INDEX IF NOT EXISTS order_refunds_order_id_idx ON order_refunds(order_id);
+CREATE INDEX IF NOT EXISTS order_refunds_order_payment_id_idx ON order_refunds(order_payment_id) WHERE order_payment_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS order_refunds_refund_id_idx ON order_refunds(refund_id) WHERE refund_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS order_refunds_refund_status_idx ON order_refunds(refund_status);
+CREATE INDEX IF NOT EXISTS order_refunds_refund_type_idx ON order_refunds(refund_type);
+CREATE INDEX IF NOT EXISTS order_refunds_created_at_idx ON order_refunds(created_at);
+
+-- From 0029_constraints_and_validations.sql (lines 213-226), verbatim: the refund amount
+-- CHECK (0029 as a whole adds constraints to tables across the order domain).
+-- Order refunds constraints
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'order_refunds') THEN
+    -- Refund amount positive
+    IF NOT EXISTS (
+      SELECT 1 FROM information_schema.table_constraints 
+      WHERE constraint_name = 'order_refunds_amount_positive'
+    ) THEN
+      ALTER TABLE order_refunds
+        ADD CONSTRAINT order_refunds_amount_positive CHECK (refund_amount > 0);
+    END IF;
+  END IF;
+END $$;
+
+-- From dashboard/drizzle/0113_order_refunds_fk_orders_core.sql (lines 8-21), verbatim:
+-- order_refunds.order_id references orders_core(id), the id every refund writer uses
+-- (dashboard/drizzle is its own sequence; stack.sh applies backend/drizzle files only).
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'order_refunds')
+     AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'orders_core') THEN
+
+    ALTER TABLE public.order_refunds
+      DROP CONSTRAINT IF EXISTS order_refunds_order_id_fkey;
+
+    ALTER TABLE public.order_refunds
+      ADD CONSTRAINT order_refunds_order_id_fkey
+      FOREIGN KEY (order_id) REFERENCES public.orders_core(id) ON DELETE CASCADE;
+  END IF;
+END $$;
