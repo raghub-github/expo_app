@@ -62,6 +62,19 @@ on:
       - "backend/src/modules/billing/money.ts"
       - "backend/src/modules/billing/rateCard*.ts"
       - "backend/src/modules/billing/rideParcelPromoApply*.ts"
+      - "backend/src/modules/billing/billingQuoteConfig*.ts"
+      - "backend/src/modules/billing/billingConfigVersions*.ts"
+      - "backend/src/modules/billing/billing.repository.ts"
+      - "backend/src/modules/billing/billingLegacyEquivalence*.ts"
+      - "backend/src/modules/billing/billingRuleSelection.ts"
+      - "backend/test-support/billing-main-loader/**"
+      - "backend/src/modules/billing/ruleCache.ts"
+      - "backend/src/modules/billing/usageCapPeriods*.ts"
+      - "backend/src/modules/billing/platformOfferUsage*.ts"
+      - "backend/test-support/billing-config-*.ts"
+      - "backend/src/modules/auth/otpSendDbLimiter*.ts"
+      - "backend/src/modules/auth/otpSendGuard.ts"
+      - "backend/src/modules/auth/otpSendGuard.redisDown.pg.test.ts"
       - "backend/src/modules/delivery-rate-card/**"
       - "backend/src/modules/rider-surge/**"
       - "backend/src/modules/ride-state-config/stateSurge*.ts"
@@ -86,6 +99,7 @@ on:
       - "backend/src/lib/db/**"
       - "backend/drizzle/**"
       - "backend/test-support/pg-ci/**"
+      - "dashboard/drizzle/016*_billing_*.sql"
       - "backend/scripts/ci-db/**"
       - "scripts/dev-db/**"
       - ".github/workflows/pg-integration.yml"
@@ -135,6 +149,19 @@ on:
       - "backend/src/modules/billing/money.ts"
       - "backend/src/modules/billing/rateCard*.ts"
       - "backend/src/modules/billing/rideParcelPromoApply*.ts"
+      - "backend/src/modules/billing/billingQuoteConfig*.ts"
+      - "backend/src/modules/billing/billingConfigVersions*.ts"
+      - "backend/src/modules/billing/billing.repository.ts"
+      - "backend/src/modules/billing/billingLegacyEquivalence*.ts"
+      - "backend/src/modules/billing/billingRuleSelection.ts"
+      - "backend/test-support/billing-main-loader/**"
+      - "backend/src/modules/billing/ruleCache.ts"
+      - "backend/src/modules/billing/usageCapPeriods*.ts"
+      - "backend/src/modules/billing/platformOfferUsage*.ts"
+      - "backend/test-support/billing-config-*.ts"
+      - "backend/src/modules/auth/otpSendDbLimiter*.ts"
+      - "backend/src/modules/auth/otpSendGuard.ts"
+      - "backend/src/modules/auth/otpSendGuard.redisDown.pg.test.ts"
       - "backend/src/modules/delivery-rate-card/**"
       - "backend/src/modules/rider-surge/**"
       - "backend/src/modules/ride-state-config/stateSurge*.ts"
@@ -159,6 +186,7 @@ on:
       - "backend/src/lib/db/**"
       - "backend/drizzle/**"
       - "backend/test-support/pg-ci/**"
+      - "dashboard/drizzle/016*_billing_*.sql"
       - "scripts/dev-db/**"
       - ".github/workflows/pg-integration.yml"
   workflow_dispatch:
@@ -216,6 +244,9 @@ jobs:
             exit 1
           }
 
+      - name: Migration list loader (bare names, dashboard paths, missing files fail)
+        run: node --test backend/test-support/pg-ci/migration-list.test.mjs
+
       - name: Load schema (bootstrap, frozen baseline, migrations since, local marker)
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -224,11 +255,9 @@ jobs:
           mkdir -p test-results
           cat scripts/dev-db/bootstrap.sql backend/test-support/pg-ci/schema.sql scripts/dev-db/post-load.sql \
             | docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null
-          # (grep finds no lines while the list is empty: not an error)
-          { grep -vE '^\s*(#|$)' backend/test-support/pg-ci/baseline-migrations.txt || true; } | tr -d '\r' | while read -r m; do
-            echo "baseline migration $m"
-            docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null < "backend/drizzle/$m"
-          done
+          # baseline-migrations.txt (bare names = backend/drizzle, dashboard/drizzle/... written
+          # out; a missing entry stops here), then the tables left out on purpose (README.md).
+          bash backend/test-support/pg-ci/apply-baseline.sh
           docker exec "$PG_CONTAINER" psql -U gatimitra -d gatimitra -Atc \
             "select 'server ' || current_setting('server_version') || ', public tables ' || count(*) from pg_tables where schemaname = 'public'"
 
@@ -251,6 +280,8 @@ jobs:
           src/modules/eta/eta-access.pg.test.ts
           src/lib/pg-soft-write.pg.test.ts
           src/modules/eta/eta.order-ref.pg.test.ts
+          src/modules/auth/otpSendGuard.redisDown.pg.test.ts
+          src/modules/billing/billingLegacyEquivalence.pg.test.ts
 
       - name: Financial-rule worker outbox on the current production schema
         working-directory: services/financial-rule-worker
@@ -317,6 +348,12 @@ jobs:
           src/modules/offers/featured-offers.cache.test.ts
           src/modules/distance/matrixBatching.test.ts
           src/modules/merchants/discovery-batch-input.test.ts
+          src/modules/billing/billingConfigVersions.pg.test.ts
+          src/modules/billing/billingLegacyEquivalence.pg.test.ts
+          src/modules/billing/billingQuoteConfig.pg.test.ts
+          src/modules/billing/usageCapPeriods.pg.test.ts
+          src/modules/auth/otpSendDbLimiter.pg.test.ts
+          src/modules/auth/otpSendGuard.redisDown.pg.test.ts
 
       - name: Financial-rule worker outbox after the pending migrations
         working-directory: services/financial-rule-worker
@@ -353,6 +390,8 @@ jobs:
               src/modules/rides/pricing/rideWaitingNight.test.ts \
               src/lib/dynamic-pricing.test.ts \
               src/modules/billing/billing.golden.test.ts \
+              src/modules/billing/billing.golden.extended.test.ts \
+              src/modules/billing/usageCapPeriods.test.ts \
               src/modules/billing/executeBillingPipeline.test.ts
             echo "::endgroup::"
           done

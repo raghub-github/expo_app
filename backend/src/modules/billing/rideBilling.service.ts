@@ -1,12 +1,7 @@
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { getEnv } from "../../config/env.js";
-import {
-  billingDatasetCacheKey,
-  getCachedBillingDataset,
-  setCachedBillingDataset,
-} from "./ruleCache.js";
 import { executeBillingPipeline } from "./executeBillingPipeline.js";
-import { getRulesetVersion, loadBillingDatasetUncached } from "./billing.repository.js";
+import { loadBillingQuoteConfig } from "./billingQuoteConfig.js";
 import { resolveGeoLocation, type ResolveGeoLocationResult } from "./geoLocationResolver.js";
 import type { BillContext, BillingResult } from "./types.js";
 import type { ComputeBillResult } from "./billing.service.js";
@@ -229,20 +224,15 @@ export async function computeBillForRide(
   const userSegment: "NEW" | "EXISTING" | "ALL" =
     userSegRaw === "NEW" || userSegRaw === "EXISTING" ? userSegRaw : "ALL";
 
-  const version = await getRulesetVersion(db);
   const merchantStoreId = 0;
-  const cacheKey = billingDatasetCacheKey(version, merchantStoreId, couponCode, serviceType);
-  const useCache = input.useCache !== false;
-  let dataset = useCache ? getCachedBillingDataset(cacheKey) : null;
-  if (!dataset) {
-    dataset = await loadBillingDatasetUncached(db, {
-      merchantStoreId,
-      couponCode,
-      serviceType,
-      ...(input.customerId > 0 ? { userId: input.customerId } : {}),
-    } as Parameters<typeof loadBillingDatasetUncached>[1] & { userId?: number });
-    if (useCache) setCachedBillingDataset(cacheKey, dataset);
-  }
+  // Version-checked configuration snapshot (W7-01); previous cache/read as fallback.
+  const { dataset } = await loadBillingQuoteConfig(db, {
+    merchantStoreId,
+    couponCode,
+    serviceType,
+    useCache: input.useCache !== false,
+    ...(input.customerId > 0 ? { userId: input.customerId } : {}),
+  });
 
   // First Ride Only: server-authoritative completed person_ride count (never Food/Parcel).
   // Fail-closed when customer is unknown — first-ride offers will not apply.

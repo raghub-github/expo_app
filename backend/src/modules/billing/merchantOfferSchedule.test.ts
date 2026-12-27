@@ -64,10 +64,42 @@ describe("merchant offer schedule — store local time (Asia/Kolkata)", () => {
     assert.equal(merchantOfferScheduleOpen(o, ist(MON, "16:00:00")), false);
   });
 
-  it("a window past midnight never opens (unchanged rule, pending decision U-23)", () => {
+  it("a window past midnight stays open across midnight (U-25)", () => {
     const o = sched({ applicableTimeStart: "22:00", applicableTimeEnd: "02:00" });
-    for (const t of ["21:59:00", "22:00:00", "23:30:00"]) assert.equal(merchantOfferScheduleOpen(o, ist(MON, t)), false, t);
-    for (const t of ["00:00:00", "01:30:00", "02:00:00", "03:00:00"]) assert.equal(merchantOfferScheduleOpen(o, ist(TUE, t)), false, t);
+    assert.equal(merchantOfferScheduleOpen(o, ist(MON, "21:59:59")), false);
+    for (const t of ["22:00:00", "23:30:00", "23:59:59"]) assert.equal(merchantOfferScheduleOpen(o, ist(MON, t)), true, t);
+    for (const t of ["00:00:00", "01:30:00", "02:00:59"]) assert.equal(merchantOfferScheduleOpen(o, ist(TUE, t)), true, t);
+    for (const t of ["02:01:00", "03:00:00", "12:00:00", "21:59:00"]) assert.equal(merchantOfferScheduleOpen(o, ist(TUE, t)), false, t);
+  });
+
+  it("an overnight window belongs to the weekday on which it starts (U-25)", () => {
+    const monOnly = sched({ applicableOnDays: ["MONDAY"], applicableTimeStart: "22:00", applicableTimeEnd: "02:00" });
+    assert.equal(merchantOfferScheduleOpen(monOnly, ist(MON, "23:00:00")), true, "Monday 23:00");
+    assert.equal(merchantOfferScheduleOpen(monOnly, ist(TUE, "01:00:00")), true, "Tuesday 01:00 is Monday's window");
+    assert.equal(merchantOfferScheduleOpen(monOnly, ist(TUE, "23:00:00")), false, "Tuesday 23:00 is Tuesday's window");
+    assert.equal(merchantOfferScheduleOpen(monOnly, ist(MON, "01:00:00")), false, "Monday 01:00 is Sunday's window");
+    assert.equal(merchantOfferScheduleOpen(monOnly, ist(TUE, "02:01:00")), false, "after the window");
+    // Sunday-only window spills into Monday morning (week wrap).
+    const sunOnly = sched({ applicableOnDays: ["sun"], applicableTimeStart: "23:00", applicableTimeEnd: "01:00" });
+    assert.equal(merchantOfferScheduleOpen(sunOnly, ist(MON, "00:30:00")), true);
+    assert.equal(merchantOfferScheduleOpen(sunOnly, ist("2026-12-20", "00:30:00")), false, "Sunday 00:30 is Saturday's window");
+  });
+
+  it("the overnight rule is the same on UTC, IST and Los Angeles servers", () => {
+    const prev = process.env.TZ;
+    const monOnly = sched({ applicableOnDays: ["MONDAY"], applicableTimeStart: "22:00", applicableTimeEnd: "02:00" });
+    try {
+      for (const tz of ["UTC", "Asia/Kolkata", "America/Los_Angeles"]) {
+        process.env.TZ = tz;
+        __resetBusinessTimeForTests();
+        assert.equal(merchantOfferScheduleOpen(monOnly, ist(MON, "23:00:00")), true, tz);
+        assert.equal(merchantOfferScheduleOpen(monOnly, ist(TUE, "01:00:00")), true, tz);
+        assert.equal(merchantOfferScheduleOpen(monOnly, ist(TUE, "23:00:00")), false, tz);
+      }
+    } finally {
+      if (prev === undefined) delete process.env.TZ;
+      else process.env.TZ = prev;
+    }
   });
 
   it("only one end set: no window restriction (unchanged)", () => {
@@ -95,6 +127,12 @@ describe("next schedule change", () => {
     const d = [sched({ applicableOnDays: ["mon"] })];
     assert.equal(msUntilMerchantOfferScheduleChange(d, ist(MON, "23:59:00")), 60_000);
     assert.equal(msUntilMerchantOfferScheduleChange([sched({})], ist(MON, "12:00:00")), null);
+  });
+
+  it("an overnight window changes at its start and the next morning", () => {
+    const w = [sched({ applicableTimeStart: "22:00", applicableTimeEnd: "02:00" })];
+    assert.equal(msUntilMerchantOfferScheduleChange(w, ist(MON, "21:59:00")), 60_000);
+    assert.equal(msUntilMerchantOfferScheduleChange(w, ist(MON, "23:00:00")), 3 * 60 * 60_000 + 60_000, "closes 02:01");
   });
 });
 

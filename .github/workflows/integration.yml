@@ -17,6 +17,13 @@ on:
       - "backend/src/lib/payment/**"
       - "backend/src/modules/commission/**"
       - "backend/src/modules/merchants/menu-snapshot*.ts"
+      - "backend/src/modules/auth/otp*.ts"
+      - "cxsite/lib/server/otpGuardBackend.ts"
+      - "cxsite/lib/server/otpSendGuard*.ts"
+      - "partnersite/src/lib/auth/otp-guard-backend*.ts"
+      - "partnersite/src/lib/auth/sms-send-guard*.ts"
+      - "dashboard/src/lib/otp-guard-backend.ts"
+      - "dashboard/src/lib/merchant-action-otp.ts"
       - "backend/src/modules/eta/**"
       - "backend/src/modules/prevent-services/**"
       - "backend/src/lib/env-isolation*.ts"
@@ -30,6 +37,13 @@ on:
       - "backend/src/lib/payment/**"
       - "backend/src/modules/commission/**"
       - "backend/src/modules/merchants/menu-snapshot*.ts"
+      - "backend/src/modules/auth/otp*.ts"
+      - "cxsite/lib/server/otpGuardBackend.ts"
+      - "cxsite/lib/server/otpSendGuard*.ts"
+      - "partnersite/src/lib/auth/otp-guard-backend*.ts"
+      - "partnersite/src/lib/auth/sms-send-guard*.ts"
+      - "dashboard/src/lib/otp-guard-backend.ts"
+      - "dashboard/src/lib/merchant-action-otp.ts"
       - ".github/workflows/integration.yml"
   workflow_dispatch:
 
@@ -96,6 +110,30 @@ jobs:
           --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=junit --test-reporter-destination=../test-results/backend-redis.xml
           src/lib/payment/reconcile-all.test.ts
+      # U-11: one OTP send budget per phone across the backend and the web apps.
+      # Unit and internal-route tests mock Redis; the cut-over test uses this
+      # job's Redis (db 9, per-run key prefix and synthetic numbers).
+      - name: Backend — OTP send guard (unit, internal route, real-Redis cut-over)
+        working-directory: backend
+        run: >-
+          node --import tsx/esm --experimental-test-module-mocks --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../test-results/backend-otp.xml
+          src/modules/auth/otpSendGuard.test.ts
+          src/modules/auth/otpSendGuard.concurrent.test.ts
+          src/modules/auth/otpRequestAutomatedClient.route.test.ts
+          src/modules/auth/otpSendDbLimiter.test.ts
+          src/modules/auth/otpGuardInternal.routes.test.ts
+          src/modules/auth/otpSendGuard.cutover.redis.test.ts
+      - name: Web apps — OTP send guard clients (partnersite, cxsite)
+        run: >-
+          node --import tsx --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=test-results/web-otp.xml
+          partnersite/src/lib/auth/sms-send-guard.test.ts
+          partnersite/src/lib/auth/otp-guard-backend.test.ts
+          cxsite/lib/server/otpSendGuard.central.test.ts
+          cxsite/lib/server/review-sms-bypass.test.ts
       - name: Diagnostics on failure (container states only)
         if: failure()
         run: docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}'

@@ -42,10 +42,11 @@ case "$cmd" in
     # gm_generate_pickup_token() -> gen_random_bytes() fails and no order can be
     # finalised (42883). New sessions (the backend, PostgREST) pick this up.
     psql_run -c "ALTER DATABASE \"$PG_DB\" SET search_path TO \"\$user\", public, extensions"
-    for list in baseline-migrations.txt pending-migrations.txt; do
-      { grep -vE '^\s*(#|$)' "$REPO/backend/test-support/pg-ci/$list" || true; } | tr -d '\r' | while read -r m; do
-        echo "migration $m"; psql_run < "$REPO/backend/drizzle/$m"
-      done
+    # The pg-ci baseline list (bare names and dashboard/drizzle/... entries, and the
+    # tables it leaves out on purpose), then the pending migrations.
+    PG_DB="$PG_DB" bash "$REPO/backend/test-support/pg-ci/apply-baseline.sh"
+    { grep -vE '^\s*(#|$)' "$REPO/backend/test-support/pg-ci/pending-migrations.txt" || true; } | tr -d '\r' | while read -r m; do
+      echo "migration $m"; psql_run < "$REPO/backend/drizzle/$m"
     done
     # Tables the frozen baseline lacks but the journeys read: verbatim CREATE
     # TABLE blocks (fixture-schema.sql) plus the real migrations since

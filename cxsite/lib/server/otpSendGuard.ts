@@ -1,10 +1,15 @@
 /**
  * OTP SMS guard for cxsite public `/api/auth/otp`.
- * Redis-backed when REDIS_URL is set (shared `otp:send:` namespace with backend/partnersite).
- * Falls back to in-process memory — never unlimited.
+ * Per phone: the backend's central limiter when OTP_GUARD_BACKEND_URL +
+ * OTP_GUARD_INTERNAL_SECRET are set (one budget per phone across all apps, U-11);
+ * if the backend cannot be reached the send is refused (fail closed). Without
+ * that config (previous behaviour): Redis when REDIS_URL is set (legacy
+ * `otp:send:` keys, which the backend also reads during its cut-over), else
+ * in-process memory. Never unlimited. The per-IP cap is always local.
  */
 
 import { redisTlsOptions } from './redis-tls'
+import { checkOtpSendWithBackend, otpGuardFailClosed } from './otpGuardBackend'
 
 type SendRecord = { lastSentAtMs: number; stamps: number[] }
 
@@ -202,6 +207,10 @@ export async function checkAndRecordCxOtpSend(
     reasonPrefix: 'ip_cap',
   })
   if (!ipDecision.allowed) return ipDecision
+
+  const central = await checkOtpSendWithBackend(phone, 'cxsite')
+  if (central.kind === 'decided') return central.decision
+  if (central.kind === 'unreachable') return otpGuardFailClosed()
 
   const redisDecision = await checkPhoneRedis(key, nowMs)
   if (redisDecision) return redisDecision

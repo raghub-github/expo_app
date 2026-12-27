@@ -224,10 +224,39 @@ export async function isDeliveryFeeChargeEnabled(
         inArray(sql`upper(${billingPricingRules.serviceType})`, [st, "ALL"])
       )
     );
+  return deliveryChargeEnabledFromDeliveryRows(rows, st);
+}
+
+/** The decision of isDeliveryFeeChargeEnabled, given its DELIVERY rows (st already mapped). */
+function deliveryChargeEnabledFromDeliveryRows(
+  rows: ReadonlyArray<{ isActive: boolean; serviceType: string | null }>,
+  st: string
+): boolean {
   const specific = rows.filter((r) => String(r.serviceType ?? "").trim().toUpperCase() === st);
   const pool = specific.length > 0 ? specific : rows;
   if (pool.length === 0) return true;
   return pool.some((r) => r.isActive === true);
+}
+
+/** SQL `upper(service_type) IN (st, 'ALL')`, in memory (no trim, like upper()). */
+function serviceTypeUpperIn(serviceType: string | null, st: string): boolean {
+  const u = (serviceType ?? "").toUpperCase();
+  return serviceType != null && (u === st || u === "ALL");
+}
+
+type PricingRuleDbRow = typeof billingPricingRules.$inferSelect;
+
+/**
+ * isDeliveryFeeChargeEnabled computed from every pricing rule row (snapshot),
+ * instead of its own query. Same filter and decision.
+ */
+export function deliveryChargeEnabledFromRuleRows(
+  allRuleRows: ReadonlyArray<PricingRuleDbRow>,
+  serviceType: string
+): boolean {
+  const st = mapBillingServiceTypeForChargesAndTaxes(serviceType);
+  const rows = allRuleRows.filter((r) => r.type === "DELIVERY" && serviceTypeUpperIn(r.serviceType, st));
+  return deliveryChargeEnabledFromDeliveryRows(rows, st);
 }
 
 const INACTIVE_FEE_RULE_TYPES = [
@@ -270,41 +299,85 @@ export async function loadInactiveFeeRules(
         inArray(sql`upper(${billingPricingRules.serviceType})`, [st, "ALL"])
       )
     );
-  return rows.map((r) => ({
+  return rows.map(mapInactiveFeeRule);
+}
+
+export type InactiveFeeRule = Awaited<ReturnType<typeof loadInactiveFeeRules>>[number];
+
+function mapInactiveFeeRule(r: {
+  type: string;
+  serviceType: string | null;
+  calculationType: string;
+  valueNumeric: string | null;
+  valueJson: unknown;
+}) {
+  return {
     type: String(r.type),
     serviceType: String(r.serviceType ?? "FOOD"),
     calculationType: String(r.calculationType),
     valueNumeric: n(r.valueNumeric),
     valueJson: r.valueJson,
-  }));
+  };
 }
 
-export async function loadBillingDatasetUncached(
-  db: PostgresJsDatabase<Record<string, unknown>>,
-  opts: { merchantStoreId: number; couponCode: string | null; serviceType?: string }
-): Promise<BillingDataset> {
-  const serviceType = (opts.serviceType ?? "FOOD").trim().toUpperCase();
-  const chargeTaxServiceType = mapBillingServiceTypeForChargesAndTaxes(serviceType);
-  const rulesetVersion = await getRulesetVersion(db);
+/** loadInactiveFeeRules computed from every pricing rule row (snapshot). Same filter and shape. */
+export function inactiveFeeRulesFromRuleRows(
+  allRuleRows: ReadonlyArray<PricingRuleDbRow>,
+  serviceType: string
+): InactiveFeeRule[] {
+  const st = mapBillingServiceTypeForChargesAndTaxes(serviceType);
+  const types = new Set<string>(INACTIVE_FEE_RULE_TYPES);
+  return allRuleRows
+    .filter((r) => r.isActive === false && types.has(String(r.type)) && serviceTypeUpperIn(r.serviceType, st))
+    .map(mapInactiveFeeRule);
+}
 
-  const ruleRows = await db
+/* ─── Shared row mappers (legacy loader and configuration snapshot) ─────────── */
+
+type ConditionDbRow = typeof billingPricingRuleConditions.$inferSelect;
+type DeliverySlabDbRow = typeof billingDeliverySlabs.$inferSelect;
+type PackagingSlabDbRow = typeof billingPackagingSlabs.$inferSelect;
+type RateCardDbRow = typeof billingDeliveryRateCards.$inferSelect;
+type PlatformOfferDbRow = typeof billingPlatformOffers.$inferSelect;
+type DiscountDbRow = typeof billingDiscounts.$inferSelect;
+
+export type TaxJoinRow = {
+  id: number;
+  name: string;
+  rate: string;
+  applicable_base: string;
+  tax_group: string | null;
+  priority: number;
+  charge_order_key: string;
+  is_hidden: boolean;
+  service_type: string;
+};
+
+/** Active pricing rules, in engine order. */
+export function loadActivePricingRuleRows(db: PostgresJsDatabase<Record<string, unknown>>) {
+  return db
     .select()
     .from(billingPricingRules)
     .where(eq(billingPricingRules.isActive, true))
     .orderBy(asc(billingPricingRules.chargeOrderKey), asc(billingPricingRules.id));
+}
 
-  /** TAX rows are slabs linked to billing_tax_configs; applied in tax phase, not as generic rules. */
-  const engineRuleRows = ruleRows.filter((r) => r.type !== "TAX");
+export async function loadRuleConditionRows(
+  db: PostgresJsDatabase<Record<string, unknown>>,
+  ruleIds: number[]
+): Promise<ConditionDbRow[]> {
+  if (ruleIds.length === 0) return [];
+  return db
+    .select()
+    .from(billingPricingRuleConditions)
+    .where(inArray(billingPricingRuleConditions.ruleId, ruleIds));
+}
 
-  const ruleIds = engineRuleRows.map((r) => r.id);
-  const condRows =
-    ruleIds.length === 0
-      ? []
-      : await db
-          .select()
-          .from(billingPricingRuleConditions)
-          .where(inArray(billingPricingRuleConditions.ruleId, ruleIds));
-
+export function buildEngineRules(
+  engineRuleRows: ReadonlyArray<PricingRuleDbRow>,
+  condRows: ReadonlyArray<ConditionDbRow>,
+  serviceType: string
+): RuleRow[] {
   const byRule = new Map<number, ConditionRow[]>();
   for (const c of condRows) {
     const list = byRule.get(c.ruleId) ?? [];
@@ -319,7 +392,7 @@ export async function loadBillingDatasetUncached(
     byRule.set(c.ruleId, list);
   }
 
-  const rules: RuleRow[] = narrowBillingRulesForService(
+  return narrowBillingRulesForService(
     engineRuleRows.map((r) => ({
       id: r.id,
       name: r.name,
@@ -341,14 +414,18 @@ export async function loadBillingDatasetUncached(
     })),
     serviceType
   );
+}
 
-  const slabDb = await db
+export function loadActiveDeliverySlabRows(db: PostgresJsDatabase<Record<string, unknown>>) {
+  return db
     .select()
     .from(billingDeliverySlabs)
     .where(eq(billingDeliverySlabs.isActive, true))
     .orderBy(asc(billingDeliverySlabs.priority));
+}
 
-  const deliverySlabs: SlabRow[] = slabDb.map((s) => ({
+export function mapDeliverySlabRows(slabDb: ReadonlyArray<DeliverySlabDbRow>): SlabRow[] {
+  return slabDb.map((s) => ({
     id: s.id,
     name: s.name,
     minKm: n(s.minKm),
@@ -359,14 +436,18 @@ export async function loadBillingDatasetUncached(
     scopeId: s.scopeId != null ? Number(s.scopeId) : null,
     priority: s.priority,
   }));
+}
 
-  const packDb = await db
+export function loadActivePackagingSlabRows(db: PostgresJsDatabase<Record<string, unknown>>) {
+  return db
     .select()
     .from(billingPackagingSlabs)
     .where(eq(billingPackagingSlabs.isActive, true))
     .orderBy(asc(billingPackagingSlabs.priority));
+}
 
-  const packagingSlabs: PackagingSlabRow[] = packDb.map((s) => ({
+export function mapPackagingSlabRows(packDb: ReadonlyArray<PackagingSlabDbRow>): PackagingSlabRow[] {
+  return packDb.map((s) => ({
     id: s.id,
     name: s.name,
     minCart: n(s.minCart),
@@ -377,14 +458,21 @@ export async function loadBillingDatasetUncached(
     scopeId: s.scopeId != null ? Number(s.scopeId) : null,
     priority: s.priority,
   }));
+}
 
-  const rateDb = await db
+export function loadActiveRateCardRows(db: PostgresJsDatabase<Record<string, unknown>>) {
+  return db
     .select()
     .from(billingDeliveryRateCards)
     .where(eq(billingDeliveryRateCards.isActive, true))
     .orderBy(asc(billingDeliveryRateCards.priority));
+}
 
-  const deliveryRateCards: DeliveryRateCardRow[] = rateDb
+export function mapRateCardRows(
+  rateDb: ReadonlyArray<RateCardDbRow>,
+  chargeTaxServiceType: string
+): DeliveryRateCardRow[] {
+  return rateDb
     .map(
       (c): DeliveryRateCardRow => ({
         id: c.id,
@@ -402,83 +490,82 @@ export async function loadBillingDatasetUncached(
       })
     )
     .filter((c) => c.serviceType === chargeTaxServiceType || c.serviceType === "ALL");
+}
 
-  const offerDb = await db
+export function loadActivePlatformOfferRows(db: PostgresJsDatabase<Record<string, unknown>>) {
+  return db
     .select()
     .from(billingPlatformOffers)
     .where(eq(billingPlatformOffers.isActive, true))
     .orderBy(asc(billingPlatformOffers.priority));
+}
 
-  const platformOffers: PlatformOfferRow[] = offerDb
-    .map(
-      (o): PlatformOfferRow => ({
-        id: o.id,
-        name: o.name,
-        couponCode: (o.couponCode ?? "").trim() || null,
-        promoConfig:
-          o.promoConfig != null && typeof o.promoConfig === "object" && !Array.isArray(o.promoConfig)
-            ? (o.promoConfig as Record<string, unknown>)
-            : {},
-        serviceType: (o.serviceType ?? "FOOD").trim().toUpperCase(),
-        discountType: o.discountType ?? "PERCENTAGE",
-        valueNumeric: n(o.valueNumeric),
-        deliveryDiscountType: o.deliveryDiscountType,
-        deliveryDiscountValue: n(o.deliveryDiscountValue),
-        offerKind: (o.offerKind ?? "DISCOUNT").toUpperCase(),
-        offerAudience: (o.offerAudience ?? "CUSTOMER").toUpperCase(),
-        fundingMode: (o.fundingMode ?? "PLATFORM_ONLY").toUpperCase(),
-        platformSharePct: n(o.platformSharePct) ?? 100,
-        merchantSharePct: n(o.merchantSharePct) ?? 0,
-        maxPlatformContribution: n(o.maxPlatformContribution),
-        maxMerchantContribution: n(o.maxMerchantContribution),
-        targetScope: (o.targetScope ?? "GLOBAL").toUpperCase(),
-        geoLevel: o.geoLevel,
-        geoIds: Array.isArray(o.geoIds)
-          ? o.geoIds.map((x) => String(x)).filter((x) => x.length > 0)
-          : [],
-        merchantIds: Array.isArray(o.merchantIds)
-          ? o.merchantIds
-              .map((x) => Number(x))
-              .filter((x) => Number.isInteger(x) && x > 0)
-          : [],
-        customerSegment: (o.customerSegment ?? "ALL").toUpperCase(),
-        minOrderAmount: n(o.minOrderAmount),
-        maxDiscountAmount: n(o.maxDiscountAmount),
-        buyQty: o.buyQty ?? null,
-        getQty: o.getQty ?? null,
-        isStackable: Boolean(o.isStackable),
-        exclusionGroup: o.exclusionGroup ?? null,
-        startsAt: o.startsAt ?? null,
-        endsAt: o.endsAt ?? null,
-        budgetTotal: n(o.budgetTotal),
-        budgetUsed: n(o.budgetUsed),
-        maxUsesTotal: o.maxUsesTotal ?? null,
-        maxUsesPerUser: o.maxUsesPerUser ?? null,
-        maxUsesPerDay: o.maxUsesPerDay ?? null,
-        maxUsesPerMonth: o.maxUsesPerMonth ?? null,
-        consumeMode: String(o.consumeMode ?? "ON_PLACED").toUpperCase(),
-        restoreOnCancel: o.restoreOnCancel !== false,
-        restoreOnRefund: o.restoreOnRefund !== false,
-        priority: o.priority,
-        isHidden: o.isHidden,
-        conditions: (o.conditions as Record<string, unknown>) ?? {},
-      })
-    )
-    .filter((o) => o.serviceType === serviceType || o.serviceType === "ALL");
-
-  const pg = getSql();
-  type TaxJoin = {
-    id: number;
-    name: string;
-    rate: string;
-    applicable_base: string;
-    tax_group: string | null;
-    priority: number;
-    charge_order_key: string;
-    is_hidden: boolean;
-    service_type: string;
+export function mapPlatformOfferRow(o: PlatformOfferDbRow): PlatformOfferRow {
+  return {
+    id: o.id,
+    name: o.name,
+    couponCode: (o.couponCode ?? "").trim() || null,
+    promoConfig:
+      o.promoConfig != null && typeof o.promoConfig === "object" && !Array.isArray(o.promoConfig)
+        ? (o.promoConfig as Record<string, unknown>)
+        : {},
+    serviceType: (o.serviceType ?? "FOOD").trim().toUpperCase(),
+    discountType: o.discountType ?? "PERCENTAGE",
+    valueNumeric: n(o.valueNumeric),
+    deliveryDiscountType: o.deliveryDiscountType,
+    deliveryDiscountValue: n(o.deliveryDiscountValue),
+    offerKind: (o.offerKind ?? "DISCOUNT").toUpperCase(),
+    offerAudience: (o.offerAudience ?? "CUSTOMER").toUpperCase(),
+    fundingMode: (o.fundingMode ?? "PLATFORM_ONLY").toUpperCase(),
+    platformSharePct: n(o.platformSharePct) ?? 100,
+    merchantSharePct: n(o.merchantSharePct) ?? 0,
+    maxPlatformContribution: n(o.maxPlatformContribution),
+    maxMerchantContribution: n(o.maxMerchantContribution),
+    targetScope: (o.targetScope ?? "GLOBAL").toUpperCase(),
+    geoLevel: o.geoLevel,
+    geoIds: Array.isArray(o.geoIds)
+      ? o.geoIds.map((x) => String(x)).filter((x) => x.length > 0)
+      : [],
+    merchantIds: Array.isArray(o.merchantIds)
+      ? o.merchantIds
+          .map((x) => Number(x))
+          .filter((x) => Number.isInteger(x) && x > 0)
+      : [],
+    customerSegment: (o.customerSegment ?? "ALL").toUpperCase(),
+    minOrderAmount: n(o.minOrderAmount),
+    maxDiscountAmount: n(o.maxDiscountAmount),
+    buyQty: o.buyQty ?? null,
+    getQty: o.getQty ?? null,
+    isStackable: Boolean(o.isStackable),
+    exclusionGroup: o.exclusionGroup ?? null,
+    startsAt: o.startsAt ?? null,
+    endsAt: o.endsAt ?? null,
+    budgetTotal: n(o.budgetTotal),
+    budgetUsed: n(o.budgetUsed),
+    maxUsesTotal: o.maxUsesTotal ?? null,
+    maxUsesPerUser: o.maxUsesPerUser ?? null,
+    maxUsesPerDay: o.maxUsesPerDay ?? null,
+    maxUsesPerMonth: o.maxUsesPerMonth ?? null,
+    consumeMode: String(o.consumeMode ?? "ON_PLACED").toUpperCase(),
+    restoreOnCancel: o.restoreOnCancel !== false,
+    restoreOnRefund: o.restoreOnRefund !== false,
+    priority: o.priority,
+    isHidden: o.isHidden,
+    conditions: (o.conditions as Record<string, unknown>) ?? {},
   };
-  const taxRows = await pg<TaxJoin[]>`
+}
+
+/** Platform offers of one service type (or ALL), in load order. */
+export function platformOffersForService(
+  offers: ReadonlyArray<PlatformOfferRow>,
+  serviceType: string
+): PlatformOfferRow[] {
+  return offers.filter((o) => o.serviceType === serviceType || o.serviceType === "ALL");
+}
+
+export function loadTaxJoinRows(): Promise<TaxJoinRow[]> {
+  const pg = getSql();
+  return pg<TaxJoinRow[]>`
     SELECT
       t.id,
       t.name,
@@ -494,9 +581,12 @@ export async function loadBillingDatasetUncached(
       ON r.tax_config_id = t.id AND r.type = 'TAX'::billing_rule_type
     WHERE r.is_active = true
     ORDER BY r.charge_order_key ASC, t.id ASC
-  `;
+  ` as unknown as Promise<TaxJoinRow[]>;
+}
 
-  let taxConfigs: TaxConfigRow[] = narrowTaxConfigsForService(
+/** Tax configs of one service type, plus the opt-in env GST lines. */
+export function buildTaxConfigs(taxRows: ReadonlyArray<TaxJoinRow>, serviceType: string): TaxConfigRow[] {
+  const taxConfigs: TaxConfigRow[] = narrowTaxConfigsForService(
     taxRows.map((t) => ({
       id: t.id,
       name: t.name,
@@ -558,147 +648,286 @@ export async function loadBillingDatasetUncached(
       });
     }
   }
+  return taxConfigs;
+}
+
+const merchantOfferColumns = {
+  id:                  merchantOffersTable.id,
+  offerId:             merchantOffersTable.offerId,
+  offerTitle:          merchantOffersTable.offerTitle,
+  offerType:           merchantOffersTable.offerType,
+  offerSubType:        merchantOffersTable.offerSubType,
+  discountValue:       merchantOffersTable.discountValue,
+  discountPercentage:  merchantOffersTable.discountPercentage,
+  maxDiscountAmount:   merchantOffersTable.maxDiscountAmount,
+  minOrderAmount:      merchantOffersTable.minOrderAmount,
+  maxOrderAmount:      merchantOffersTable.maxOrderAmount,
+  buyQuantity:         merchantOffersTable.buyQuantity,
+  getQuantity:         merchantOffersTable.getQuantity,
+  couponCode:          merchantOffersTable.couponCode,
+  autoApply:           merchantOffersTable.autoApply,
+  isStackable:         merchantOffersTable.isStackable,
+  perOrderLimit:       merchantOffersTable.perOrderLimit,
+  firstOrderOnly:      merchantOffersTable.firstOrderOnly,
+  newUserOnly:         merchantOffersTable.newUserOnly,
+  maxUsesTotal:        merchantOffersTable.maxUsesTotal,
+  maxUsesPerUser:      merchantOffersTable.maxUsesPerUser,
+  currentUses:         merchantOffersTable.currentUses,
+  applicableOnDays:    merchantOffersTable.applicableOnDays,
+  applicableTimeStart: merchantOffersTable.applicableTimeStart,
+  applicableTimeEnd:   merchantOffersTable.applicableTimeEnd,
+  maxDiscountPerOrder: merchantOffersTable.maxDiscountPerOrder,
+  offerMetadata:       merchantOffersTable.offerMetadata,
+  displayPriority:     merchantOffersTable.displayPriority,
+  priority:            merchantOffersTable.priority,
+  createdSourcePlatform: merchantOffersTable.createdSourcePlatform,
+  createdByRole:         merchantOffersTable.createdByRole,
+  approvalStatus:        merchantOffersTable.approvalStatus,
+};
+
+/**
+ * A store's live offers. `validAt` set: the window filter of the legacy loader
+ * (valid_from <= t <= valid_till). Unset: every offer not yet ended at
+ * `notEndedBefore`, with its window, for a snapshot that filters per request.
+ */
+export async function loadMerchantOfferDbRows(
+  db: PostgresJsDatabase<Record<string, unknown>>,
+  merchantStoreId: number,
+  window: { validAt: Date } | { notEndedBefore: Date }
+) {
+  const timeFilter =
+    "validAt" in window
+      ? [lte(merchantOffersTable.validFrom, window.validAt), gte(merchantOffersTable.validTill, window.validAt)]
+      : [gte(merchantOffersTable.validTill, window.notEndedBefore)];
+  return db
+    .select({
+      ...merchantOfferColumns,
+      validFrom: merchantOffersTable.validFrom,
+      validTill: merchantOffersTable.validTill,
+    })
+    .from(merchantOffersTable)
+    .where(
+      and(
+        eq(merchantOffersTable.storeId, merchantStoreId),
+        eq(merchantOffersTable.isActive, true),
+        or(
+          eq(merchantOffersTable.lifecycleStatus, "ACTIVE"),
+          eq(merchantOffersTable.lifecycleStatus, "SCHEDULED"),
+          sql`${merchantOffersTable.lifecycleStatus} IS NULL`
+        ),
+        ...timeFilter
+      )
+    )
+    .orderBy(sql`${merchantOffersTable.displayPriority} DESC NULLS LAST`, asc(merchantOffersTable.id));
+}
+
+export type MerchantOfferDbRow = Awaited<ReturnType<typeof loadMerchantOfferDbRows>>[number];
+
+/**
+ * Applicability holds resolved menu PKs; metadata often has catalog item_id strings.
+ * Both are merged (same as customer offers listing) so Boost eligibility matches cart PKs.
+ * Older DBs may lack applicability: empty map (metadata-only fallback).
+ */
+export async function loadMerchantOfferApplicabilityIds(
+  offerPks: number[],
+  opts: { throwOnError?: boolean } = {}
+): Promise<Map<number, string[]>> {
+  const idsByOfferPk = new Map<number, string[]>();
+  if (offerPks.length === 0) return idsByOfferPk;
+  try {
+    const pg = getSql();
+    const appRows = await pg`
+      SELECT
+        a.offer_id,
+        a.menu_item_id,
+        m.item_id
+      FROM merchant_offer_applicability a
+      LEFT JOIN merchant_menu_items m ON m.id = a.menu_item_id
+      WHERE a.offer_id = ANY(${offerPks})
+        AND a.menu_item_id IS NOT NULL
+    `;
+    // postgres.js returns RowList<Row[]> whose generic Row type is too
+    // wide for a direct `as` narrowing (TS2352). Double-cast through
+    // `unknown` is the recommended pattern here (echoed in the TS error).
+    const typedAppRows = appRows as unknown as Array<{
+      offer_id: number | string;
+      menu_item_id: number | string | null;
+      item_id: string | null;
+    }>;
+    for (const row of typedAppRows) {
+      const oid = Number(row.offer_id);
+      if (!Number.isFinite(oid)) continue;
+      const list = idsByOfferPk.get(oid) ?? [];
+      if (row.menu_item_id != null) list.push(String(row.menu_item_id));
+      if (row.item_id) list.push(String(row.item_id).trim());
+      idsByOfferPk.set(oid, list);
+    }
+  } catch (err) {
+    // Older DBs may lack applicability — metadata-only fallback.
+    // A snapshot must not keep a transient failure: it asks for the error instead.
+    const e = err as { code?: string; cause?: { code?: string } } | null;
+    const missingTable = e?.code === "42P01" || e?.cause?.code === "42P01";
+    if (opts.throwOnError && !missingTable) throw err;
+    if (opts.throwOnError) return new Map();
+  }
+  return idsByOfferPk;
+}
+
+export function mapMerchantOfferRow(r: MerchantOfferDbRow, idsByOfferPk: ReadonlyMap<number, string[]>): MerchantOfferRow {
+  const meta =
+    r.offerMetadata && typeof r.offerMetadata === "object"
+      ? { ...(r.offerMetadata as Record<string, unknown>) }
+      : {};
+  const fromMetaRaw = meta.menu_item_ids ?? meta.menuItemIds ?? meta.selected_item_ids;
+  const fromMeta = Array.isArray(fromMetaRaw)
+    ? fromMetaRaw.map((v) => String(v).trim()).filter(Boolean)
+    : [];
+  const fromApp = idsByOfferPk.get(Number(r.id)) ?? [];
+  const mergedIds = [...new Set([...fromMeta, ...fromApp])];
+  if (mergedIds.length > 0) {
+    meta.menu_item_ids = mergedIds;
+  }
+  return {
+    id:                  r.id,
+    offerId:             r.offerId,
+    title:               r.offerTitle,
+    offerType:           String(r.offerType ?? "PERCENTAGE"),
+    offerSubType:        r.offerSubType ?? null,
+    discountValue:       n(r.discountValue),
+    discountPercentage:  n(r.discountPercentage),
+    maxDiscountAmount:   n(r.maxDiscountAmount),
+    minOrderAmount:      n(r.minOrderAmount),
+    maxOrderAmount:      n(r.maxOrderAmount),
+    buyQuantity:         r.buyQuantity ?? null,
+    getQuantity:         r.getQuantity ?? null,
+    couponCode:          r.couponCode ?? null,
+    autoApply:           r.autoApply ?? true,
+    isStackable:         r.isStackable ?? false,
+    perOrderLimit:       r.perOrderLimit ?? 1,
+    firstOrderOnly:      r.firstOrderOnly ?? false,
+    newUserOnly:         r.newUserOnly ?? false,
+    maxUsesTotal:        r.maxUsesTotal ?? null,
+    maxUsesPerUser:      r.maxUsesPerUser ?? null,
+    currentUses:         r.currentUses ?? 0,
+    applicableOnDays:    Array.isArray(r.applicableOnDays) ? r.applicableOnDays as string[] : null,
+    applicableTimeStart: r.applicableTimeStart ?? null,
+    applicableTimeEnd:   r.applicableTimeEnd ?? null,
+    maxDiscountPerOrder: n(r.maxDiscountPerOrder),
+    metadata:            meta,
+    displayPriority:     r.displayPriority ?? 0,
+    priority:            r.priority ?? 0,
+    createdSourcePlatform: r.createdSourcePlatform ?? "MERCHANT_APP",
+    createdByRole:         r.createdByRole ?? "MERCHANT",
+    approvalStatus:        r.approvalStatus ?? "AUTO_APPROVED",
+  };
+}
+
+/** merchant_billing_overrides for a store. Soft-fail: missing table / pooler blip → no overrides. */
+export async function loadMerchantBillingOverrides(
+  db: PostgresJsDatabase<Record<string, unknown>>,
+  merchantStoreId: number
+): Promise<{ row: { overrides?: unknown } | undefined; failed: boolean }> {
+  try {
+    const rows = await db
+      .select()
+      .from(merchantBillingOverrides)
+      .where(eq(merchantBillingOverrides.merchantStoreId, merchantStoreId))
+      .limit(1);
+    return { row: rows[0], failed: false };
+  } catch (err) {
+    console.warn(
+      "[billing] merchant_billing_overrides load failed; continuing without overrides",
+      err instanceof Error ? err.message : err
+    );
+    return { row: undefined, failed: true };
+  }
+}
+
+/** The typed checkout coupon (case-insensitive code), if active and covering the service. */
+export async function loadCouponByCode(
+  db: PostgresJsDatabase<Record<string, unknown>>,
+  couponCode: string | null,
+  serviceType: string
+): Promise<DiscountRow | null> {
+  const code = couponCode?.trim();
+  if (!code) return null;
+  const [d] = await db
+    .select()
+    .from(billingDiscounts)
+    .where(
+      and(eq(billingDiscounts.isActive, true), sql`lower(${billingDiscounts.code}) = ${code.toLowerCase()}`)
+    )
+    .limit(1);
+  return d ? mapCouponRow(d, serviceType) : null;
+}
+
+async function mapCouponRow(d: DiscountDbRow, serviceType: string): Promise<DiscountRow | null> {
+  const { couponCoversService, sanitizeCheckoutCouponConfig } = await import(
+    "./checkoutCouponConfig.js"
+  );
+  const cfg = sanitizeCheckoutCouponConfig(
+    (d.couponConfig as Record<string, unknown> | null) ?? null
+  );
+  const rowSt = (d.serviceType ?? "FOOD").trim().toUpperCase();
+  if (!couponCoversService(rowSt, cfg, serviceType)) return null;
+  const audRaw = String(d.offerAudience ?? "CUSTOMER").toUpperCase();
+  const offerAudience =
+    audRaw === "MERCHANT" || audRaw === "RIDER" ? audRaw : "CUSTOMER";
+  return {
+    id: d.id,
+    code: d.code,
+    discountType: d.discountType,
+    valueNumeric: n(d.valueNumeric),
+    maxDiscountCap: n(d.maxDiscountCap),
+    usageLimit: d.usageLimit,
+    usedCount: d.usedCount,
+    validFrom: d.validFrom,
+    validUntil: d.validUntil,
+    isActive: d.isActive,
+    isHidden: d.isHidden,
+    serviceType: rowSt,
+    offerAudience,
+    perUserUsageLimit: d.perUserUsageLimit ?? null,
+    metadata: (d.metadata as Record<string, unknown> | null) ?? null,
+    couponConfig: (d.couponConfig as Record<string, unknown> | null) ?? null,
+  };
+}
+
+export async function loadBillingDatasetUncached(
+  db: PostgresJsDatabase<Record<string, unknown>>,
+  opts: { merchantStoreId: number; couponCode: string | null; serviceType?: string }
+): Promise<BillingDataset> {
+  const serviceType = (opts.serviceType ?? "FOOD").trim().toUpperCase();
+  const chargeTaxServiceType = mapBillingServiceTypeForChargesAndTaxes(serviceType);
+  const rulesetVersion = await getRulesetVersion(db);
+
+  const ruleRows = await loadActivePricingRuleRows(db);
+
+  /** TAX rows are slabs linked to billing_tax_configs; applied in tax phase, not as generic rules. */
+  const engineRuleRows = ruleRows.filter((r) => r.type !== "TAX");
+  const condRows = await loadRuleConditionRows(db, engineRuleRows.map((r) => r.id));
+  const rules: RuleRow[] = buildEngineRules(engineRuleRows, condRows, serviceType);
+
+  const deliverySlabs: SlabRow[] = mapDeliverySlabRows(await loadActiveDeliverySlabRows(db));
+  const packagingSlabs: PackagingSlabRow[] = mapPackagingSlabRows(await loadActivePackagingSlabRows(db));
+  const deliveryRateCards: DeliveryRateCardRow[] = mapRateCardRows(
+    await loadActiveRateCardRows(db),
+    chargeTaxServiceType
+  );
+  const platformOffers: PlatformOfferRow[] = platformOffersForService(
+    (await loadActivePlatformOfferRows(db)).map(mapPlatformOfferRow),
+    serviceType
+  );
+  const taxConfigs: TaxConfigRow[] = buildTaxConfigs(await loadTaxJoinRows(), serviceType);
 
   let merchantOffers: MerchantOfferRow[] = [];
   if (serviceType === "FOOD") {
     const now = new Date();
     try {
-      const mo = await db
-        .select({
-          id:                  merchantOffersTable.id,
-          offerId:             merchantOffersTable.offerId,
-          offerTitle:          merchantOffersTable.offerTitle,
-          offerType:           merchantOffersTable.offerType,
-          offerSubType:        merchantOffersTable.offerSubType,
-          discountValue:       merchantOffersTable.discountValue,
-          discountPercentage:  merchantOffersTable.discountPercentage,
-          maxDiscountAmount:   merchantOffersTable.maxDiscountAmount,
-          minOrderAmount:      merchantOffersTable.minOrderAmount,
-          maxOrderAmount:      merchantOffersTable.maxOrderAmount,
-          buyQuantity:         merchantOffersTable.buyQuantity,
-          getQuantity:         merchantOffersTable.getQuantity,
-          couponCode:          merchantOffersTable.couponCode,
-          autoApply:           merchantOffersTable.autoApply,
-          isStackable:         merchantOffersTable.isStackable,
-          perOrderLimit:       merchantOffersTable.perOrderLimit,
-          firstOrderOnly:      merchantOffersTable.firstOrderOnly,
-          newUserOnly:         merchantOffersTable.newUserOnly,
-          maxUsesTotal:        merchantOffersTable.maxUsesTotal,
-          maxUsesPerUser:      merchantOffersTable.maxUsesPerUser,
-          currentUses:         merchantOffersTable.currentUses,
-          applicableOnDays:    merchantOffersTable.applicableOnDays,
-          applicableTimeStart: merchantOffersTable.applicableTimeStart,
-          applicableTimeEnd:   merchantOffersTable.applicableTimeEnd,
-          maxDiscountPerOrder: merchantOffersTable.maxDiscountPerOrder,
-          offerMetadata:       merchantOffersTable.offerMetadata,
-          displayPriority:     merchantOffersTable.displayPriority,
-          priority:            merchantOffersTable.priority,
-          createdSourcePlatform: merchantOffersTable.createdSourcePlatform,
-          createdByRole:         merchantOffersTable.createdByRole,
-          approvalStatus:        merchantOffersTable.approvalStatus,
-        })
-        .from(merchantOffersTable)
-        .where(
-          and(
-            eq(merchantOffersTable.storeId, opts.merchantStoreId),
-            eq(merchantOffersTable.isActive, true),
-            or(
-              eq(merchantOffersTable.lifecycleStatus, "ACTIVE"),
-              eq(merchantOffersTable.lifecycleStatus, "SCHEDULED"),
-              sql`${merchantOffersTable.lifecycleStatus} IS NULL`
-            ),
-            lte(merchantOffersTable.validFrom, now),
-            gte(merchantOffersTable.validTill, now),
-          )
-        )
-        .orderBy(sql`${merchantOffersTable.displayPriority} DESC NULLS LAST`, asc(merchantOffersTable.id));
-
-      // Applicability holds resolved menu PKs; metadata often has catalog item_id strings.
-      // Merge both (same as customer offers listing) so Boost eligibility matches cart PKs.
+      const mo = await loadMerchantOfferDbRows(db, opts.merchantStoreId, { validAt: now });
       const offerPks = mo.map((r) => Number(r.id)).filter((id) => Number.isFinite(id) && id > 0);
-      const idsByOfferPk = new Map<number, string[]>();
-      if (offerPks.length > 0) {
-        try {
-          const pg = getSql();
-          const appRows = await pg`
-            SELECT
-              a.offer_id,
-              a.menu_item_id,
-              m.item_id
-            FROM merchant_offer_applicability a
-            LEFT JOIN merchant_menu_items m ON m.id = a.menu_item_id
-            WHERE a.offer_id = ANY(${offerPks})
-              AND a.menu_item_id IS NOT NULL
-          `;
-          // postgres.js returns RowList<Row[]> whose generic Row type is too
-          // wide for a direct `as` narrowing (TS2352). Double-cast through
-          // `unknown` is the recommended pattern here (echoed in the TS error).
-          const typedAppRows = appRows as unknown as Array<{
-            offer_id: number | string;
-            menu_item_id: number | string | null;
-            item_id: string | null;
-          }>;
-          for (const row of typedAppRows) {
-            const oid = Number(row.offer_id);
-            if (!Number.isFinite(oid)) continue;
-            const list = idsByOfferPk.get(oid) ?? [];
-            if (row.menu_item_id != null) list.push(String(row.menu_item_id));
-            if (row.item_id) list.push(String(row.item_id).trim());
-            idsByOfferPk.set(oid, list);
-          }
-        } catch {
-          // Older DBs may lack applicability — metadata-only fallback.
-        }
-      }
-
-      merchantOffers = mo.map((r) => {
-        const meta =
-          r.offerMetadata && typeof r.offerMetadata === "object"
-            ? { ...(r.offerMetadata as Record<string, unknown>) }
-            : {};
-        const fromMetaRaw = meta.menu_item_ids ?? meta.menuItemIds ?? meta.selected_item_ids;
-        const fromMeta = Array.isArray(fromMetaRaw)
-          ? fromMetaRaw.map((v) => String(v).trim()).filter(Boolean)
-          : [];
-        const fromApp = idsByOfferPk.get(Number(r.id)) ?? [];
-        const mergedIds = [...new Set([...fromMeta, ...fromApp])];
-        if (mergedIds.length > 0) {
-          meta.menu_item_ids = mergedIds;
-        }
-        return {
-          id:                  r.id,
-          offerId:             r.offerId,
-          title:               r.offerTitle,
-          offerType:           String(r.offerType ?? "PERCENTAGE"),
-          offerSubType:        r.offerSubType ?? null,
-          discountValue:       n(r.discountValue),
-          discountPercentage:  n(r.discountPercentage),
-          maxDiscountAmount:   n(r.maxDiscountAmount),
-          minOrderAmount:      n(r.minOrderAmount),
-          maxOrderAmount:      n(r.maxOrderAmount),
-          buyQuantity:         r.buyQuantity ?? null,
-          getQuantity:         r.getQuantity ?? null,
-          couponCode:          r.couponCode ?? null,
-          autoApply:           r.autoApply ?? true,
-          isStackable:         r.isStackable ?? false,
-          perOrderLimit:       r.perOrderLimit ?? 1,
-          firstOrderOnly:      r.firstOrderOnly ?? false,
-          newUserOnly:         r.newUserOnly ?? false,
-          maxUsesTotal:        r.maxUsesTotal ?? null,
-          maxUsesPerUser:      r.maxUsesPerUser ?? null,
-          currentUses:         r.currentUses ?? 0,
-          applicableOnDays:    Array.isArray(r.applicableOnDays) ? r.applicableOnDays as string[] : null,
-          applicableTimeStart: r.applicableTimeStart ?? null,
-          applicableTimeEnd:   r.applicableTimeEnd ?? null,
-          maxDiscountPerOrder: n(r.maxDiscountPerOrder),
-          metadata:            meta,
-          displayPriority:     r.displayPriority ?? 0,
-          priority:            r.priority ?? 0,
-          createdSourcePlatform: r.createdSourcePlatform ?? "MERCHANT_APP",
-          createdByRole:         r.createdByRole ?? "MERCHANT",
-          approvalStatus:        r.approvalStatus ?? "AUTO_APPROVED",
-        };
-      });
+      const idsByOfferPk = await loadMerchantOfferApplicabilityIds(offerPks);
+      merchantOffers = mo.map((r) => mapMerchantOfferRow(r, idsByOfferPk));
     } catch {
       merchantOffers = [];
     }
@@ -709,81 +938,17 @@ export async function loadBillingDatasetUncached(
   let merchantOfferUsagesByUser: Map<number, number> | undefined;
   const userId = (opts as { userId?: number }).userId;
   if (userId != null && merchantOffers.length > 0) {
-    const offerIds = merchantOffers.map((o) => o.id);
-    const usageRows = await db
-      .select({ offerId: merchantOfferUsages.offerId, cnt: sql<number>`count(*)::int` })
-      .from(merchantOfferUsages)
-      .where(
-        and(
-          eq(merchantOfferUsages.userId, userId),
-          eq(merchantOfferUsages.isReversed, false),
-          inArray(merchantOfferUsages.offerId, offerIds)
-        )
-      )
-      .groupBy(merchantOfferUsages.offerId);
-    merchantOfferUsagesByUser = new Map(usageRows.map((r) => [r.offerId, r.cnt]));
+    merchantOfferUsagesByUser = await loadMerchantOfferUsagesByUser(
+      db,
+      userId,
+      merchantOffers.map((o) => o.id)
+    );
   }
 
   // Soft-fail: missing table / transient pooler blips must not 500 checkout-offers.
-  let ovRow: { overrides?: unknown } | undefined;
-  try {
-    const rows = await db
-      .select()
-      .from(merchantBillingOverrides)
-      .where(eq(merchantBillingOverrides.merchantStoreId, opts.merchantStoreId))
-      .limit(1);
-    ovRow = rows[0];
-  } catch (err) {
-    console.warn(
-      "[billing] merchant_billing_overrides load failed; continuing without overrides",
-      err instanceof Error ? err.message : err
-    );
-    ovRow = undefined;
-  }
+  const ovRow = (await loadMerchantBillingOverrides(db, opts.merchantStoreId)).row;
 
-  let coupon: DiscountRow | null = null;
-  const code = opts.couponCode?.trim();
-  if (code) {
-    const [d] = await db
-      .select()
-      .from(billingDiscounts)
-      .where(
-        and(eq(billingDiscounts.isActive, true), sql`lower(${billingDiscounts.code}) = ${code.toLowerCase()}`)
-      )
-      .limit(1);
-    if (d) {
-      const { couponCoversService, sanitizeCheckoutCouponConfig } = await import(
-        "./checkoutCouponConfig.js"
-      );
-      const cfg = sanitizeCheckoutCouponConfig(
-        (d.couponConfig as Record<string, unknown> | null) ?? null
-      );
-      const rowSt = (d.serviceType ?? "FOOD").trim().toUpperCase();
-      if (couponCoversService(rowSt, cfg, serviceType)) {
-        const audRaw = String(d.offerAudience ?? "CUSTOMER").toUpperCase();
-        const offerAudience =
-          audRaw === "MERCHANT" || audRaw === "RIDER" ? audRaw : "CUSTOMER";
-        coupon = {
-          id: d.id,
-          code: d.code,
-          discountType: d.discountType,
-          valueNumeric: n(d.valueNumeric),
-          maxDiscountCap: n(d.maxDiscountCap),
-          usageLimit: d.usageLimit,
-          usedCount: d.usedCount,
-          validFrom: d.validFrom,
-          validUntil: d.validUntil,
-          isActive: d.isActive,
-          isHidden: d.isHidden,
-          serviceType: rowSt,
-          offerAudience,
-          perUserUsageLimit: d.perUserUsageLimit ?? null,
-          metadata: (d.metadata as Record<string, unknown> | null) ?? null,
-          couponConfig: (d.couponConfig as Record<string, unknown> | null) ?? null,
-        };
-      }
-    }
-  }
+  const coupon: DiscountRow | null = await loadCouponByCode(db, opts.couponCode, serviceType);
 
   return {
     rulesetVersion,

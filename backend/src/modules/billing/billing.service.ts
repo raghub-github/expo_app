@@ -13,13 +13,10 @@ import {
 } from "./discountEligibility.js";
 import { getSql } from "../../db/client.js";
 import {
-  loadBillingDatasetUncached,
-  isDeliveryFeeChargeEnabled,
-  loadInactiveFeeRules,
-  getRulesetVersion,
   listActiveCustomerCoupons,
   loadMerchantOfferUsagesByUser,
 } from "./billing.repository.js";
+import { loadBillingQuoteConfig } from "./billingQuoteConfig.js";
 import { quotesForInactiveFeeRules } from "./inactiveFeeQuotes.js";
 import {
   loadPlatformOfferLifetimeUseCounts,
@@ -89,11 +86,6 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 import { getDeliveryFallbackRates } from "../delivery/deliveryFallback.config.js";
-import {
-  billingDatasetCacheKey,
-  getCachedBillingDataset,
-  setCachedBillingDataset,
-} from "./ruleCache.js";
 import type { BillContext, BillingResult, DiscountRow, PlatformOfferRow } from "./types.js";
 import { platformOfferCouponCodesMatch } from "./platformOfferCouponCode.js";
 import { getSupabase } from "../../lib/supabase.js";
@@ -420,13 +412,11 @@ export async function computeBillForOrder(
     rates,
     packDb,
     customerCompletedOrderCount,
-    cachedDataset,
+    billingConfig,
     mrpIneligibleIds,
     menuIdAliases,
     calcGeo,
     deliveryFallbackRates,
-    deliveryFeeChargeEnabled,
-    inactiveFeeRules,
   ] = await Promise.all([
     resolveStoreDeliveryQuote({
       storeId: input.merchantId,
@@ -452,21 +442,14 @@ export async function computeBillForOrder(
       menuItemIds: menuItemIdsForPack,
     }),
     input.customerId > 0 ? countDeliveredOrdersForCustomer(db, input.customerId) : Promise.resolve(null),
-    (async () => {
-      const version = await getRulesetVersion(db);
-      const cacheKey = billingDatasetCacheKey(version, resolved.merchantStoreId, couponCode, serviceType);
-      const useCache = input.useCache !== false;
-      let cached = useCache ? getCachedBillingDataset(cacheKey) : null;
-      if (!cached) {
-        cached = await loadBillingDatasetUncached(db, {
-          merchantStoreId: resolved.merchantStoreId,
-          couponCode,
-          serviceType,
-        });
-        if (useCache) setCachedBillingDataset(cacheKey, cached);
-      }
-      return cached;
-    })(),
+    // Ruleset + fee gates: version-checked snapshot (W7-01), previous reads as fallback.
+    loadBillingQuoteConfig(db, {
+      merchantStoreId: resolved.merchantStoreId,
+      couponCode,
+      serviceType,
+      useCache: input.useCache !== false,
+      feeGates: true,
+    }),
     loadMrpIneligibleMenuItemIds(resolved.merchantStoreId, calcMenuNumericIds),
     loadMenuItemIdAliases(resolved.merchantStoreId, calcMenuNumericIds),
     resolveGeoLocation({
@@ -477,9 +460,10 @@ export async function computeBillForOrder(
       longitude: dropLon,
     }),
     getDeliveryFallbackRates(),
-    isDeliveryFeeChargeEnabled(db, serviceType),
-    loadInactiveFeeRules(db, serviceType),
   ]);
+  const cachedDataset = billingConfig.dataset;
+  const deliveryFeeChargeEnabled = billingConfig.deliveryChargeEnabled !== false;
+  const inactiveFeeRules = billingConfig.inactiveFeeRules ?? [];
   // Per-customer coupon and flash-sale filters clone this. The cached object stays shared.
   let dataset = cachedDataset;
   if (!quoteRes.ok) {
@@ -1541,10 +1525,12 @@ export async function listCheckoutBillOffers(
   );
   const menuIdAliases = await loadMenuItemIdAliases(resolved.merchantStoreId, numericIds);
 
-  const dataset = await loadBillingDatasetUncached(db, {
+  // Version-checked snapshot (as fresh as a direct read); direct read when unavailable.
+  const { dataset } = await loadBillingQuoteConfig(db, {
     merchantStoreId: resolved.merchantStoreId,
     couponCode: null,
     serviceType,
+    legacyCache: false,
   });
 
   const orderLines =

@@ -10,7 +10,9 @@ the tests again.
 
 `schema.sql` is frozen. It is never regenerated; CI fails if it changes
 (`schema.sql.sha256`). New tables, columns, functions and constraints reach CI
-only as migrations under `backend/drizzle/`.
+only as version-controlled migrations: `backend/drizzle/`, or an existing
+`dashboard/drizzle/` migration that already ran in production. No schema
+derived from production's catalog is written into the repository.
 
 Why a baseline at all: the repository's migrations cannot build a database from
 an empty one. Several core tables (orders, payments, merchant and wallet tables)
@@ -35,6 +37,23 @@ reviewed for credentials, keys, tokens, URLs, e-mail addresses and IP addresses
    a production function the baseline does not contain (it holds tables and
    their trigger functions only): add the migration that defines it, after
    checking that its definition matches production's.
+
+List entries: a bare name (`0246_x.sql`) is `backend/drizzle/0246_x.sql`; a
+dashboard migration is written out (`dashboard/drizzle/0160_x.sql`). No other
+folder is accepted. `migration-list.mjs` resolves a list and stops the job,
+naming the entry, when a file is missing, listed twice or in another folder
+(`migration-list.test.mjs` runs first in pg-integration). `apply-baseline.sh`
+applies `baseline-migrations.txt` for `pg-integration.yml`,
+`backend-full-suite.yml` and the e2e stack (`backend/test-support/e2e/stack.sh`),
+so all three build the same schema.
+
+A table whose production shape no version-controlled migration can build here
+is left out rather than built partially. Today that is `billing_discounts`
+(created by dashboard 0160, but the `coupon_config` column and
+`billing_discount_usages` that the code reads come from 0486/0496, which need
+dashboard 0170's `geo_pricing_level`): `apply-baseline.sh` drops it right
+after the baseline list. The e2e stack then gets it from its `schema.ts` gap
+fill, as before.
 
 `scripts/ci-db/build-pg-fixture.mjs` still exists for private comparison
 against a local copy; by default it writes to a temporary file, never to this

@@ -20,6 +20,7 @@ import {
   parseOfferOrderNumericPk,
   resolveOfferOrderKeys,
 } from "./offerOrderKeys.js";
+import { startOfLocalDay } from "../../lib/business-time.js";
 
 const ACTIVE_USAGE_STATUSES = ["reserved", "consumed"] as const;
 
@@ -29,15 +30,27 @@ export type PlatformOfferUsageCounts = {
   month: number;
 };
 
+/**
+ * Start of the "day" for max_uses_per_day: local midnight in the business time
+ * zone (Asia/Kolkata), owner decision U-26 (2026-12-23). Before: 00:00 UTC
+ * (05:30 IST), so uses at 05:00 and 06:00 IST fell on different days.
+ * Monthly caps and lifetime / campaign caps are unchanged (UTC month, no period).
+ */
+export function platformOfferUsageDayStart(now: Date = new Date()): Date {
+  return startOfLocalDay(now);
+}
+
 /** Count active (reserved|consumed) redemptions for a customer against one offer. */
 export async function loadPlatformOfferUsageCountsForUser(
   _db: PostgresJsDatabase<Record<string, unknown>>,
   customerId: number,
-  offerIds: number[]
+  offerIds: number[],
+  now: Date = new Date()
 ): Promise<Map<number, PlatformOfferUsageCounts>> {
   const out = new Map<number, PlatformOfferUsageCounts>();
   if (!customerId || offerIds.length === 0) return out;
 
+  const dayStartIso = platformOfferUsageDayStart(now).toISOString();
   const sqlClient = getSql();
   const rows = await sqlClient<
     Array<{ offer_id: number; lifetime: number; day_count: number; month_count: number }>
@@ -49,7 +62,7 @@ export async function loadPlatformOfferUsageCountsForUser(
       )::int AS lifetime,
       COUNT(*) FILTER (
         WHERE status IN ('reserved', 'consumed')
-          AND applied_at >= date_trunc('day', now() AT TIME ZONE 'UTC')
+          AND applied_at >= ${dayStartIso}::timestamptz
       )::int AS day_count,
       COUNT(*) FILTER (
         WHERE status IN ('reserved', 'consumed')
@@ -133,6 +146,36 @@ export function platformOfferBudgetAvailable(o: PlatformOfferRow, extraDiscount 
   const used = Math.max(0, o.budgetUsed ?? 0);
   if (budgetTotal - used <= 1e-6) return false;
   return used + Math.max(0, extraDiscount) <= budgetTotal + 1e-6;
+}
+
+/**
+ * Usage counts for the placement re-check (under the offer row lock), from the
+ * offer's active usage rows. Day = business-time-zone day (U-26); month = UTC
+ * month (unchanged); lifetime counts every other active row.
+ */
+export function countPlatformOfferPeerUsages(
+  peerRows: ReadonlyArray<{ id: number; customerId: number | null; appliedAt: Date | string | null }>,
+  opts: { customerId: number; excludeUsageId: number; now: Date }
+): { userLifetime: number; userDay: number; userMonth: number; lifeTotal: number } {
+  const dayStart = platformOfferUsageDayStart(opts.now);
+  const utcDay = new Date(opts.now.getTime());
+  utcDay.setUTCHours(0, 0, 0, 0);
+  const monthStart = new Date(Date.UTC(utcDay.getUTCFullYear(), utcDay.getUTCMonth(), 1));
+
+  let userLifetime = 0;
+  let userDay = 0;
+  let userMonth = 0;
+  let lifeTotal = 0;
+  for (const r of peerRows) {
+    if (r.id === opts.excludeUsageId) continue;
+    lifeTotal += 1;
+    if (r.customerId !== opts.customerId) continue;
+    userLifetime += 1;
+    const applied = r.appliedAt ? new Date(r.appliedAt) : null;
+    if (applied && applied >= dayStart) userDay += 1;
+    if (applied && applied >= monthStart) userMonth += 1;
+  }
+  return { userLifetime, userDay, userMonth, lifeTotal };
 }
 
 export type RecordPlatformOfferUsageInput = {
@@ -329,23 +372,11 @@ export async function recordPlatformOfferUsageAtPlacement(
       )
     );
 
-  const dayStart = new Date();
-  dayStart.setUTCHours(0, 0, 0, 0);
-  const monthStart = new Date(Date.UTC(dayStart.getUTCFullYear(), dayStart.getUTCMonth(), 1));
-
-  let userLifetime = 0;
-  let userDay = 0;
-  let userMonth = 0;
-  let lifeTotal = 0;
-  for (const r of peerRows) {
-    if (r.id === inserted[0]!.id) continue;
-    lifeTotal += 1;
-    if (r.customerId !== customerId) continue;
-    userLifetime += 1;
-    const applied = r.appliedAt ? new Date(r.appliedAt) : null;
-    if (applied && applied >= dayStart) userDay += 1;
-    if (applied && applied >= monthStart) userMonth += 1;
-  }
+  const { userLifetime, userDay, userMonth, lifeTotal } = countPlatformOfferPeerUsages(peerRows, {
+    customerId,
+    excludeUsageId: inserted[0]!.id,
+    now,
+  });
 
   const limitsOk = platformOfferUsageLimitsPass(
     {

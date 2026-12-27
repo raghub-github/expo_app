@@ -36,6 +36,21 @@ export function setCachedBillingDataset(key: string, dataset: BillingDataset, tt
   store.set(key, { dataset, expiresAt: Date.now() + ttlMs });
 }
 
+const clearHooks = new Set<() => void>();
+
+/** Run `fn` on every clearBillingRuleCache() (the version-checked snapshots register here). */
+export function onBillingRuleCacheClear(fn: () => void): () => void {
+  clearHooks.add(fn);
+  return () => clearHooks.delete(fn);
+}
+
 export function clearBillingRuleCache(): void {
   store.clear();
+  for (const fn of clearHooks) {
+    try {
+      fn();
+    } catch {
+      /* a hook must not break invalidation */
+    }
+  }
 }
