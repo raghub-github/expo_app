@@ -55,3 +55,7 @@
 0305_delivery_fallback_system_config.sql
 0366_geo_fallback_pricing_slabs.sql
 0392_geo_fallback_pricing_seed_v1.sql
+# Per-line commission snapshots written inside order finalisation (raw SQL; 0236
+# also adds the addon id columns, which the production-cloned baseline already has)
+0227_order_item_commission_snapshots.sql
+0236_order_addon_commission_snapshots.sql
