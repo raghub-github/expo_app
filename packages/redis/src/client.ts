@@ -21,6 +21,7 @@
 // default name unless we dereference explicitly. ESM-friendly + CJS-safe.
 import * as IORedisNs from "ioredis";
 import type { Redis as RedisInstance, RedisOptions } from "ioredis";
+import { redisTlsOptions } from "./tls.js";
 
 const RedisCtor = (IORedisNs as unknown as {
   default: new (url: string, options?: RedisOptions) => RedisInstance;
@@ -142,7 +143,7 @@ export function getRedis(): RedisInstance {
   if (_redisMarkedUnavailable && !shouldAttemptConnect()) {
     throw new Error("@gatimitra/redis: Redis unavailable (optional mode backoff).");
   }
-  const instance = new RedisCtor(url, buildOptions());
+  const instance = new RedisCtor(url, { ...buildOptions(), ...redisTlsOptions(url) });
   attachErrorHandler(instance, "client");
   _client = instance;
   return instance;
@@ -162,7 +163,7 @@ export function getRedisSubscriber(): RedisInstance {
   if (_redisMarkedUnavailable && !shouldAttemptConnect()) {
     throw new Error("@gatimitra/redis: Redis subscriber unavailable (optional mode backoff).");
   }
-  const instance = new RedisCtor(url, buildOptions());
+  const instance = new RedisCtor(url, { ...buildOptions(), ...redisTlsOptions(url) });
   attachErrorHandler(instance, "subscriber");
   _subscriber = instance;
   return instance;

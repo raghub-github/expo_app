@@ -1,5 +1,6 @@
 import type Redis from "ioredis";
 import IORedis from "ioredis";
+import { redisTlsOptions } from "./redis-tls";
 
 let redisClient: Redis | null = null;
 let redisInitTried = false;
@@ -31,8 +32,11 @@ export function getRedisClient(): Redis | null {
       maxRetriesPerRequest: 1,
       enableReadyCheck: false,
       lazyConnect: true,
+      ...redisTlsOptions(url),
     });
-  } catch {
+  } catch (err) {
+    // A TLS configuration error must be visible; its message never contains the URL.
+    console.error("[redis] client not created:", err instanceof Error && err.name === "RedisTlsConfigError" ? err.message : "constructor failed");
     redisClient = null;
   }
 
