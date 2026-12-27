@@ -233,6 +233,7 @@ jobs:
           backend/src/modules/realtime/customer-order-push.pg.test.ts
           backend/src/modules/rides/ride-supply-freshness.pg.test.ts
           backend/src/modules/rider/rider-accept-race.pg.test.ts
+          backend/src/modules/rider/rider-order-claim.pg.test.ts
           backend/test-support/order-fixtures.pg.test.ts
           LIST
           cat > test-results/pg-files-after.txt <<'LIST'
@@ -264,6 +265,7 @@ jobs:
           backend/src/modules/realtime/customer-order-push.pg.test.ts
           backend/src/modules/rides/ride-supply-freshness.pg.test.ts
           backend/src/modules/rider/rider-accept-race.pg.test.ts
+          backend/src/modules/rider/rider-order-claim.pg.test.ts
           backend/test-support/order-fixtures.pg.test.ts
           services/financial-rule-worker/src/outbox.pg.test.ts
           LIST
