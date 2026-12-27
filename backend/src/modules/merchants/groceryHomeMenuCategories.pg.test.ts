@@ -14,7 +14,9 @@
  *     the store's version and the next answer shows it; a write to a store
  *     outside the set does not reload;
  *   - store rows are read per request: a store going inactive leaves at once;
- *   - with more than 80 candidate grocery stores in range, the nearest are read
+ *   - with more than 80 candidate grocery stores in range and
+ *     GROCERY_CATEGORIES_NEAREST_FIRST=true, the nearest are read (the default keeps the
+ *     previous unordered read)
  *     (a far one can no longer push a nearby one out of the row limit);
  *   - statements per request, shared vs direct (counted on the backend's client);
  *   - Redis L2 (REDIS_INTEGRATION_URL): served from Redis after the in-process
@@ -47,6 +49,7 @@ describe("grocery home category chips on real PostgreSQL", { skip }, () => {
   let R: typeof import("@gatimitra/redis");
   let backendSql: { options: { debug?: unknown } };
   let statements = 0;
+  let queries: string[] = [];
   const ids = {
     parent: 0,
     stores: {} as Record<string, { pk: number; publicId: string }>,
@@ -81,8 +84,9 @@ describe("grocery home category chips on real PostgreSQL", { skip }, () => {
     R = await import("@gatimitra/redis");
     const { getSql } = await import("../../db/client.js");
     backendSql = getSql() as unknown as { options: { debug?: unknown } };
-    backendSql.options.debug = () => {
+    backendSql.options.debug = (_connection: unknown, query: unknown) => {
       statements += 1;
+      if (queries.length < 50) queries.push(String(query ?? ""));
     };
 
     const [p] = await sql`INSERT INTO merchant_parents (parent_merchant_id, parent_name, owner_name, registered_phone)
@@ -284,7 +288,39 @@ describe("grocery home category chips on real PostgreSQL", { skip }, () => {
     }
   });
 
-  test("more than 80 grocery stores in range: the nearest are read", async () => {
+  test("candidate read: the previous unordered read by default, nearest first only with GROCERY_CATEGORIES_NEAREST_FIRST=true", async (t) => {
+    t.after(() => {
+      delete process.env.GROCERY_CATEGORIES_NEAREST_FIRST;
+    });
+    const candidateReads = async (): Promise<string[]> => {
+      await fresh();
+      queries = [];
+      await chips(here, "off");
+      return queries.filter((q) => q.includes("FROM merchant_stores s") && q.includes("'GROCERY'"));
+    };
+    delete process.env.GROCERY_CATEGORIES_NEAREST_FIRST;
+    const byDefault = await candidateReads();
+    assert.equal(byDefault.length, 1, "one candidate read");
+    assert.ok(!/ORDER BY\s+power\(/.test(byDefault[0]!), "default: no distance order (the previous read)");
+    process.env.GROCERY_CATEGORIES_NEAREST_FIRST = "true";
+    const nearest = await candidateReads();
+    assert.equal(nearest.length, 1);
+    assert.match(nearest[0]!, /ORDER BY\s+power\(/, "switched on: nearest first");
+  });
+
+  test("more than 80 grocery stores in range: the nearest are read (GROCERY_CATEGORIES_NEAREST_FIRST=true)", async (t) => {
+    process.env.GROCERY_CATEGORIES_NEAREST_FIRST = "true";
+    t.after(async () => {
+      delete process.env.GROCERY_CATEGORIES_NEAREST_FIRST;
+      // Later tests use the default (unordered) read: take the crowd away again.
+      const crowd = ids.crowd.splice(0);
+      if (crowd.length === 0) return;
+      await sql`DELETE FROM merchant_menu_items WHERE store_id = ANY(${crowd}::bigint[])`;
+      await sql`DELETE FROM merchant_menu_categories WHERE store_id = ANY(${crowd}::bigint[])`;
+      await sql`DELETE FROM store_menu_config_versions WHERE store_id = ANY(${crowd}::bigint[])`;
+      await sql`DELETE FROM store_menu_versions WHERE store_id = ANY(${crowd}::bigint[])`.catch(() => undefined);
+      await sql`DELETE FROM merchant_stores WHERE id = ANY(${crowd}::bigint[])`;
+    });
     await fresh();
     // 85 grocery stores 8-14 km away whose own radius (1 km) excludes them, inserted
     // before the nearby store so an unordered LIMIT 80 would read them first.

@@ -300,6 +300,7 @@ jobs:
           src/modules/merchants/merchant-list-matrix.pg.test.ts
           src/modules/offers/featured-offers.pg.test.ts
           src/modules/merchants/menu-full-config.test.ts
+          src/modules/merchants/menu-full-config-commission.test.ts
           src/modules/offers/featured-offers.cache.test.ts
           src/modules/distance/matrixBatching.test.ts
           src/modules/merchants/discovery-batch-input.test.ts

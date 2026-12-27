@@ -21,6 +21,12 @@
  * (default 2 s). Without the migration there is no version and nothing is
  * shared: every request builds the carousel from the database, as before.
  *
+ * Switch: the scope row's `enabled` (default false). While it is false the
+ * triggers write nothing (so offer and coupon writers never queue on the row)
+ * and this reader returns no version, so nothing is shared either: the same as
+ * without the migration. Turning it on or off moves the version (owner question
+ * Q3 in docs/redis-integration/WAVE3_DISCOVERY.md §9).
+ *
  * Time: an entry never outlives the next start or end of any offer or coupon
  * it was built from or that could enter it (`nextChangeAt`, absolute instants:
  * every boundary here is a timestamptz), nor FEATURED_OFFERS_CACHE_TTL_MS
@@ -67,18 +73,20 @@ export function keyHash(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex").slice(0, 24);
 }
 
+/** No table (0667 not applied) or no `enabled` column (an earlier local copy of 0667). */
 function isMissingTable(err: unknown): boolean {
   const e = err as { code?: string; cause?: { code?: string } } | null;
-  return e?.code === "42P01" || e?.cause?.code === "42P01";
+  const code = e?.code ?? e?.cause?.code;
+  return code === "42P01" || code === "42703";
 }
 
 const VERSION_TABLE_RECHECK_MS = 60_000;
 let versionMissingUntil = 0;
-let versionMemo: { version: string; expiresAt: number } | null = null;
+let versionMemo: { version: string | null; expiresAt: number } | null = null;
 let versionFlight: Promise<string | null> | null = null;
 const stats = { versionReads: 0, loads: 0, bypass: 0 };
 
-/** The 'featured' offer configuration version, or null when unavailable (no sharing). */
+/** The 'featured' offer configuration version, or null when unavailable or switched off (no sharing). */
 export async function readFeaturedOffersVersion(): Promise<string | null> {
   if (!featuredOffersCacheEnabled()) return null;
   const now = Date.now();
@@ -91,12 +99,13 @@ export async function readFeaturedOffersVersion(): Promise<string | null> {
   const p = (async (): Promise<string | null> => {
     stats.versionReads += 1;
     try {
-      const [row] = await getSql()<{ ms: string | null }[]>`
-        SELECT (EXTRACT(EPOCH FROM changed_at) * 1000)::bigint::text AS ms
+      const [row] = await getSql()<{ ms: string | null; enabled: boolean | null }[]>`
+        SELECT (EXTRACT(EPOCH FROM changed_at) * 1000)::bigint::text AS ms, enabled
         FROM offer_config_versions
         WHERE scope = 'featured'
       `;
-      const version = String(row?.ms ?? "0");
+      // No row, or the switch off: the triggers are not recording changes, so share nothing.
+      const version = row && row.enabled === true && row.ms != null ? String(row.ms) : null;
       if (memoMs > 0) versionMemo = { version, expiresAt: Date.now() + memoMs };
       return version;
     } catch (err) {

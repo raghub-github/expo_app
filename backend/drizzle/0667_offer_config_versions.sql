@@ -19,16 +19,28 @@
 -- Those counters are never shown by the carousel; a coupon that reaches its
 -- usage limit is re-checked by the backend on every request instead.
 --
+-- Switch (default OFF): offer_config_versions.enabled. While it is false the
+-- triggers write nothing and take no lock (the UPDATE skips a row that fails its
+-- WHERE without locking it), so applying this migration changes no writer's
+-- behaviour, and the backend shares nothing (it reads `enabled` with the
+-- version), exactly as without the migration. The owner turns it on with
+--   UPDATE public.offer_config_versions SET enabled = true WHERE scope = 'featured';
+-- and off again with enabled = false. Every flip moves the version (BEFORE UPDATE
+-- OF enabled trigger), so nothing cached before a flip is used after it. A write
+-- that is in flight at the moment of turning on can be missed for at most the
+-- backend's FEATURED_OFFERS_CACHE_TTL_MS (60 s). Re-running this migration keeps
+-- the current value.
+--
 -- Safety:
 --   • New small table, no backfill, no rewrite of existing tables.
 --   • AFTER … FOR EACH STATEMENT triggers: one upsert per write statement,
 --     never per row.
 --   • changed_at is strictly increasing (GREATEST(clock, last + 1 ms)), so every
 --     committed write produces a new value even if the clock steps back.
---   • The upsert row-locks the scope row until the writer commits: offer and
---     coupon writes (admin, partner site, offer lifecycle job) queue behind each
---     other for the length of a writer's transaction. None of the tracked
---     columns is written by order placement or payment.
+--   • Only when switched on: the update row-locks the scope row until the writer
+--     commits, so offer and coupon writes (admin, partner site, offer lifecycle
+--     job) queue behind each other for the length of a writer's transaction. None
+--     of the tracked columns is written by order placement or payment.
 --   • Trigger function is SECURITY DEFINER with a fixed search_path so every
 --     writer role can record a change without rights on the new table.
 --   • RLS on, and no Data API access (anon/authenticated), per 0656.
@@ -42,8 +54,11 @@ SET statement_timeout = '60s';
 CREATE TABLE IF NOT EXISTS public.offer_config_versions (
   scope       text        PRIMARY KEY,
   changed_at  timestamptz NOT NULL DEFAULT clock_timestamp(),
+  enabled     boolean     NOT NULL DEFAULT false,
   CONSTRAINT offer_config_versions_scope_format CHECK (scope ~ '^[a-z0-9_:.-]{1,64}$')
 );
+-- A table created by an earlier local copy of this migration has no switch yet.
+ALTER TABLE public.offer_config_versions ADD COLUMN IF NOT EXISTS enabled boolean NOT NULL DEFAULT false;
 
 ALTER TABLE public.offer_config_versions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.offer_config_versions FROM PUBLIC;
@@ -66,22 +81,44 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
-  INSERT INTO public.offer_config_versions AS v (scope, changed_at)
-  VALUES (TG_ARGV[0], clock_timestamp())
-  ON CONFLICT (scope) DO UPDATE
-    SET changed_at = GREATEST(clock_timestamp(), v.changed_at + interval '1 millisecond');
+  -- Switched off, or no scope row: nothing written and no lock taken.
+  UPDATE public.offer_config_versions AS v
+     SET changed_at = GREATEST(clock_timestamp(), v.changed_at + interval '1 millisecond')
+   WHERE v.scope = TG_ARGV[0]
+     AND v.enabled;
   RETURN NULL;
 END;
 $$;
 
+-- Turning the switch on or off moves the version.
+CREATE OR REPLACE FUNCTION public.gm_offer_config_switch_moves_version()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF NEW.enabled IS DISTINCT FROM OLD.enabled THEN
+    NEW.changed_at := GREATEST(clock_timestamp(), OLD.changed_at + interval '1 millisecond');
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS gm_offer_config_switch ON public.offer_config_versions;
+CREATE TRIGGER gm_offer_config_switch BEFORE UPDATE OF enabled ON public.offer_config_versions
+  FOR EACH ROW EXECUTE FUNCTION public.gm_offer_config_switch_moves_version();
+
 REVOKE ALL ON FUNCTION public.gm_offer_config_changed() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.gm_offer_config_switch_moves_version() FROM PUBLIC;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
     EXECUTE 'REVOKE ALL ON FUNCTION public.gm_offer_config_changed() FROM anon';
+    EXECUTE 'REVOKE ALL ON FUNCTION public.gm_offer_config_switch_moves_version() FROM anon';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
     EXECUTE 'REVOKE ALL ON FUNCTION public.gm_offer_config_changed() FROM authenticated';
+    EXECUTE 'REVOKE ALL ON FUNCTION public.gm_offer_config_switch_moves_version() FROM authenticated';
   END IF;
 END $$;
 

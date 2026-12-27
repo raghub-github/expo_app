@@ -19,6 +19,10 @@
  *     boundary, not at the TTL);
  *   - statements: shared entries cost fewer statements than the direct build
  *     for the same requests (counted on the backend's own client);
+ *   - the switch (offer_config_versions.enabled, off by default; turned on for the
+ *     other tests): off, tracked writes record nothing and two writers do not queue on
+ *     the scope row, no version is read and the carousel is built from the database;
+ *     on, a second writer waits for the first; each flip moves the version;
  *   - the batch route (/featured/batch?types=FOOD:6,...) answers, per type, exactly
  *     what /featured answers for that type and limit; malformed input is a 400;
  *   - Redis L2 (REDIS_INTEGRATION_URL): a cleared in-process copy is served from
@@ -91,6 +95,7 @@ describe("featured offers shared parts on real PostgreSQL", { skip }, () => {
     coupons: {} as Record<string, number>,
     merchantOffers: {} as Record<string, number>,
   };
+  let switchBefore: boolean | null = null;
   const fresh = 2_100_000_000 + Math.floor(Math.random() * 1_000_000);
   const returning = fresh + 1;
 
@@ -102,6 +107,12 @@ describe("featured offers shared parts on real PostgreSQL", { skip }, () => {
     assert.ok(marker[0]?.m, "refusing: not the local development database (marker table missing)");
     const v = await sql`SELECT to_regclass('public.offer_config_versions') AS t`;
     assert.ok(v[0]?.t, "migration 0667 must be applied to the local database");
+    // The switch is off by default; these tests are about sharing, so turn it on and put
+    // it back afterwards.
+    const [sw] = await sql`SELECT enabled FROM offer_config_versions WHERE scope = 'featured'`;
+    assert.ok(sw, "the 'featured' scope row exists");
+    switchBefore = sw.enabled === true;
+    await sql`UPDATE offer_config_versions SET enabled = true WHERE scope = 'featured'`;
     for (const k of Object.keys(process.env)) if (k.startsWith("REDIS_")) delete process.env[k];
     // Never reach a routing or geocoding provider from this test.
     for (const k of ["MAPBOX_ACCESS_TOKEN", "OSRM_BASE_URL", "FEATURED_OFFERS_CACHE", "FEATURED_OFFERS_REDIS"]) delete process.env[k];
@@ -224,6 +235,9 @@ describe("featured offers shared parts on real PostgreSQL", { skip }, () => {
 
   after(async () => {
     if (!sql) return;
+    if (switchBefore !== null) {
+      await sql`UPDATE offer_config_versions SET enabled = ${switchBefore} WHERE scope = 'featured'`.catch(() => undefined);
+    }
     const offerIds = Object.values(ids.offers);
     const couponIds = Object.values(ids.coupons);
     if (offerIds.length) await sql`DELETE FROM billing_platform_offers WHERE id = ANY(${offerIds}::bigint[])`.catch(() => undefined);
@@ -446,6 +460,54 @@ describe("featured offers shared parts on real PostgreSQL", { skip }, () => {
     t.diagnostic(`shared ${JSON.stringify(shared)}`);
     assert.equal(shared.bytes, direct.bytes, "same response size");
     assert.ok(shared.statements < direct.statements, "fewer statements with shared entries");
+  });
+
+  test("switch off (the default): writes record nothing and do not queue, nothing is shared; each flip moves the version", async () => {
+    const offer = ids.offers.g!;
+    const coupon = ids.coupons.limited!;
+    const writersQueue = async (): Promise<boolean> => {
+      const a = await sql.reserve();
+      const b = await sql.reserve();
+      try {
+        await a`BEGIN`;
+        await a`UPDATE billing_platform_offers SET priority = priority WHERE id = ${offer}`;
+        await b`BEGIN`;
+        await b`SET LOCAL lock_timeout = '300ms'`;
+        try {
+          await b`UPDATE billing_discounts SET is_hidden = is_hidden WHERE id = ${coupon}`;
+          return false;
+        } catch (err) {
+          assert.equal((err as { code?: string }).code, "55P03", "only a lock timeout is expected");
+          return true;
+        }
+      } finally {
+        await b`ROLLBACK`.catch(() => undefined);
+        await a`ROLLBACK`.catch(() => undefined);
+        b.release();
+        a.release();
+      }
+    };
+    assert.equal(await writersQueue(), true, "on: a second offer/coupon writer waits for the first (documented)");
+
+    const vOn = await version();
+    await sql`UPDATE offer_config_versions SET enabled = false WHERE scope = 'featured'`;
+    const vOff = await version();
+    try {
+      assert.ok(vOff > vOn, "turning it off moves the version");
+      await sql`UPDATE billing_platform_offers SET priority = priority WHERE id = ${offer}`;
+      await sql`UPDATE billing_discounts SET is_hidden = is_hidden WHERE id = ${coupon}`;
+      assert.equal(await version(), vOff, "off: tracked writes record nothing");
+      assert.equal(await writersQueue(), false, "off: writers do not queue on the scope row");
+      await freshCaches();
+      assert.equal(await F.readFeaturedOffersVersion(), null, "off: no version");
+      const bypass = F.featuredOffersCacheStats().bypass;
+      await carousel("FOOD", null, "on");
+      assert.equal(F.featuredOffersCacheStats().bypass, bypass + 1, "off: built from the database, as without 0667");
+    } finally {
+      await sql`UPDATE offer_config_versions SET enabled = true WHERE scope = 'featured'`;
+    }
+    assert.ok((await version()) > vOff, "turning it on moves the version");
+    await freshCaches();
   });
 
   test("batch route (rank 14): each entry equals the single /featured answer; bad input is a 400", async () => {

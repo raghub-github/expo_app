@@ -27,6 +27,7 @@ END $$;
 
 DROP FUNCTION IF EXISTS public.gm_offer_config_changed();
 DROP TABLE IF EXISTS public.offer_config_versions;
+DROP FUNCTION IF EXISTS public.gm_offer_config_switch_moves_version();
 
 -- Session settings back to defaults (a pooled server connection must not keep them).
 RESET lock_timeout;

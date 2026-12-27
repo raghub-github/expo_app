@@ -61,6 +61,7 @@ import { prependBaseMenuItemVariant } from "../../lib/menu-item-base-variant.js"
 import { parseSizePreset } from "../../lib/menu-size-preset.js";
 import { getMenuSnapshotRows } from "./menu-snapshot.cache.js";
 import { getFullConfigSource } from "./menu-full-config.js";
+import { fullConfigCommissionPercent } from "./menu-full-config-commission.js";
 import {
   customerFlashChangedAtMs,
   flashOffersForCustomer,
@@ -2495,7 +2496,8 @@ function markMostOrderedAddons<T extends { numericId: number }>(
  * The rows come from the store's shared item-options snapshot (menu-full-config.ts:
  * one statement per store and config version, no per-customer data); prices are
  * applied here on every request from the same inputs the menu uses
- * (getMenuPriceInputs: authoritative commission, item offers, flash sales) plus this
+ * (getMenuPriceInputs: item offers, flash sales; the commission per
+ * MENU_FULL_CONFIG_COMMISSION, see menu-full-config-commission.ts) plus this
  * customer's own flash-sale use.
  */
 export async function getMenuItemFullConfig(
@@ -2518,9 +2520,11 @@ export async function getMenuItemFullConfig(
     has_variants?: boolean;
   };
 
-  // Shared with the menu (memoised per store, never across an offer/flash boundary).
+  // Offers and flash sales are shared with the menu (memoised per store, never across an
+  // offer/flash boundary). The commission source is MENU_FULL_CONFIG_COMMISSION: by default
+  // the display resolver, as before; "menu" uses the menu's own authoritative percent.
   const priceInputs = await getMenuPriceInputs(storePk);
-  const commission = { percent: priceInputs.commissionPercent };
+  const commission = { percent: await fullConfigCommissionPercent(storePk, priceInputs.commissionPercent) };
   const offers = priceInputs.offers;
   const variantRowsRaw = source.variants;
   const customizationsRes = { data: source.customizations };

@@ -4,8 +4,10 @@
  *
  * Pins: a burst costs one version read (single flight); the memo window; the kill
  * switch and a missing version table (migration 0667 not applied, also when the
- * error is wrapped as drizzle wraps it) give no version, and the table is not
- * re-probed for 60 s; other errors are thrown. A shared part is never served at or
+ * error is wrapped as drizzle wraps it, or an earlier copy without `enabled`) give
+ * no version, and the table is not re-probed for 60 s; the scope row switched off
+ * (the default) or absent gives no version, memoised like a version; other errors
+ * are thrown. A shared part is never served at or
  * after its next boundary, never after the TTL, is not cached when already past,
  * costs one load per burst, and callers get copies.
  */
@@ -14,7 +16,9 @@ import { test } from "node:test";
 
 const NOW = 1_766_300_000_000;
 
-function fakeSql(state: { reads: number; answer: string | "missing" | "wrapped-missing" | "boom" }) {
+type Answer = string | "missing" | "wrapped-missing" | "no-column" | "no-row" | "boom";
+
+function fakeSql(state: { reads: number; answer: Answer; enabled?: boolean }) {
   const fake: any = (strings: TemplateStringsArray) => {
     const text = strings.join("?");
     return {
@@ -27,8 +31,10 @@ function fakeSql(state: { reads: number; answer: string | "missing" | "wrapped-m
           if (state.answer === "wrapped-missing") {
             throw Object.assign(new Error("Failed query"), { cause: Object.assign(new Error("relation does not exist"), { code: "42P01" }) });
           }
+          if (state.answer === "no-column") throw Object.assign(new Error('column "enabled" does not exist'), { code: "42703" });
           if (state.answer === "boom") throw Object.assign(new Error("connection reset"), { code: "ECONNRESET" });
-          return [{ ms: state.answer }];
+          if (state.answer === "no-row") return [];
+          return [{ ms: state.answer, enabled: state.enabled ?? true }];
         })().then(res, rej);
       },
     };
@@ -37,7 +43,7 @@ function fakeSql(state: { reads: number; answer: string | "missing" | "wrapped-m
 }
 
 test("featured offers version: single flight, memo window, kill switch, missing table, errors", async (t) => {
-  const state = { reads: 0, answer: "1000" as string };
+  const state: { reads: number; answer: string; enabled?: boolean } = { reads: 0, answer: "1000" };
   t.mock.module("../../db/client.js", { namedExports: { getSql: () => fakeSql(state as any) } });
   for (const k of Object.keys(process.env)) if (k.startsWith("REDIS_")) delete process.env[k];
   delete process.env.FEATURED_OFFERS_CACHE;
@@ -63,7 +69,7 @@ test("featured offers version: single flight, memo window, kill switch, missing 
   assert.equal(state.reads, 2, "kill switch reads nothing");
   delete process.env.FEATURED_OFFERS_CACHE;
 
-  for (const missing of ["missing", "wrapped-missing"]) {
+  for (const missing of ["missing", "wrapped-missing", "no-column"]) {
     F.__resetFeaturedOffersCacheForTests();
     state.reads = 0;
     state.answer = missing;
@@ -76,6 +82,27 @@ test("featured offers version: single flight, memo window, kill switch, missing 
     assert.equal(await F.readFeaturedOffersVersion(), "2000", `${missing}: re-probed after 60 s`);
     assert.equal(state.reads, 2);
   }
+
+  // The switch (offer_config_versions.enabled, default false): off is "no version", read
+  // once per memo window like a version; on again gives the (moved) version.
+  F.__resetFeaturedOffersCacheForTests();
+  state.reads = 0;
+  state.answer = "2500";
+  state.enabled = false;
+  const off = await Promise.all(Array.from({ length: 4 }, () => F.readFeaturedOffersVersion()));
+  assert.deepEqual(off, Array(4).fill(null), "switched off: nothing shared");
+  assert.equal(state.reads, 1, "one read for the burst while off");
+  t.mock.timers.tick(1_999);
+  assert.equal(await F.readFeaturedOffersVersion(), null);
+  assert.equal(state.reads, 1, "off is memoised for the window");
+  state.enabled = true;
+  state.answer = "2501";
+  t.mock.timers.tick(1);
+  assert.equal(await F.readFeaturedOffersVersion(), "2501", "switched on: the version, after the window");
+  assert.equal(state.reads, 2);
+  F.__resetFeaturedOffersCacheForTests();
+  state.answer = "no-row";
+  assert.equal(await F.readFeaturedOffersVersion(), null, "no scope row: nothing shared");
 
   F.__resetFeaturedOffersCacheForTests();
   state.answer = "boom";

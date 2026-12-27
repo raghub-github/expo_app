@@ -54,6 +54,19 @@ export function groceryCategoriesCacheEnabled(): boolean {
   return !(v === "off" || v === "false" || v === "0");
 }
 
+/**
+ * GROCERY_CATEGORIES_NEAREST_FIRST=true reads the nearest MAX_GEO_STORES candidates inside
+ * a box around the 15 km cap. Unset (the default) keeps the previous read: any
+ * MAX_GEO_STORES active grocery stores, in no particular order. The two answers are the
+ * same while at most MAX_GEO_STORES grocery stores match; past that, the previous read can
+ * leave out nearby stores (owner question Q6, docs/redis-integration/WAVE3_DISCOVERY.md §9).
+ * The air-radius gate after the read is the same either way.
+ */
+export function groceryCategoriesNearestFirst(): boolean {
+  const v = (process.env.GROCERY_CATEGORIES_NEAREST_FIRST ?? "").trim().toLowerCase();
+  return v === "true" || v === "1" || v === "on";
+}
+
 function groceryCategoriesTtlMs(): number {
   const raw = Number((process.env.GROCERY_CATEGORIES_CACHE_TTL_MS ?? "").trim() || NaN);
   return Number.isFinite(raw) ? Math.min(3_600_000, Math.max(1_000, Math.floor(raw))) : 300_000;
@@ -127,6 +140,18 @@ async function loadGroceryStores(
         AND s.store_id = ANY(${input.explicitIds}::text[])
         ${input.vegMode ? pg`AND s.is_pure_veg = true` : pg``}
       LIMIT ${MAX_EXPLICIT_STORES}
+    `;
+  }
+  if (!groceryCategoriesNearestFirst()) {
+    // The previous read (default): no order, so past MAX_GEO_STORES matches the set is arbitrary.
+    return pg<StoreRow[]>`
+      SELECT s.id, s.store_id AS public_id, s.latitude, s.longitude, s.delivery_radius_km, ${version} AS config_version
+      FROM merchant_stores s
+      WHERE s.is_active = true
+        AND s.has_customer_visible_menu = true
+        AND upper(trim(s.store_type::text)) = 'GROCERY'
+        ${input.vegMode ? pg`AND s.is_pure_veg = true` : pg``}
+      LIMIT ${MAX_GEO_STORES}
     `;
   }
   const lat = input.lat!;
