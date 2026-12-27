@@ -5,6 +5,10 @@ Branch `wave3/d-orders-realtime`, rebased onto `feat/redis-wave2` at `6428ac47` 
 Section 6: GitHub Actions `pg-integration` (PostgreSQL 17.6), because local Docker was down. No
 production access, no deploys, no app builds. All rows are synthetic and removed after each run.
 
+Merged as #380 (`c482e3fc`) and deployed on 2026-12-27 (backend and the five workers, including ws-gateway). The
+switches in section 3 are on; `RIDE_SUPPLY_LOCATION_FRESHNESS` and `STORE_SCHEDULE_CONDITIONAL_WRITES` stay off until
+Q-W11-1 and Q-SS-2 are answered. The app side of W10-01 reaches customers only with a new customer app build.
+
 Tasks: D-01 (server cost of an open order screen), W10-01 (order-state push with polling as the
 fallback), W11-01 (ride and parcel operational state: supply freshness and assignment concurrency), and
 the follow-up W14-01 finding 2.1 (store schedule writes, section 6).

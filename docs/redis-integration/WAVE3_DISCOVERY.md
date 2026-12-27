@@ -1,8 +1,8 @@
 # Wave 3, Workstream B: home, discovery, catalogue and query plans
 
 Branch `wave3/b-discovery`, rebased onto `origin/main` at `a1f25777` (#376, Redis waves 0-8, merged). It was first
-built on `c720af45`. Nothing here is merged or deployed. Migrations **0666** and **0667** keep their numbers: `main`
-ends at 0665. CI results are in §7 and §8, kill switches in §10.
+built on `c720af45`. Merged as #382 (`0aa805a3`) and deployed to the backend on 2026-12-27; migrations **0666** and
+**0667** are not applied in production, so everything that depends on them stays inert (§10). CI results are in §7 and §8, kill switches in §10.
 
 Performance numbers are **local** measurements, except where §4 and §7 say CI. The database is PostgreSQL 17 in Docker on a shared 12 GB Windows host
 (see the host-starvation notes in REDIS_PERFORMANCE_RESULTS.md).
