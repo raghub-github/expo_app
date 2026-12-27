@@ -1,9 +1,10 @@
 /**
- * W7-01 / migration 0670 on REAL PostgreSQL: the cache-version triggers on the
- * billing tables that the CI baseline schema has (billing_platform_offers,
- * merchant_offers, merchant_offer_applicability, merchant_menu_items). The full
- * snapshot test (billingQuoteConfig.pg.test.ts) also needs the rule, slab, tax,
- * coupon and override tables, which the frozen CI baseline does not contain.
+ * W7-01 / migration 0670 on REAL PostgreSQL: the cache-version triggers on
+ * billing_platform_offers, merchant_offers, merchant_offer_applicability and
+ * merchant_menu_items (the frozen CI baseline schema has these). The triggers on
+ * the rule, slab, rate card, tax and override tables (built in CI from their
+ * version-controlled migrations, baseline-migrations.txt) are checked by
+ * billingQuoteConfig.pg.test.ts.
  *
  * Checks: configuration writes move the right counter, once per statement for
  * statement triggers and once per changed row for row triggers; the hot

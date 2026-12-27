@@ -10,7 +10,9 @@ the tests again.
 
 `schema.sql` is frozen. It is never regenerated; CI fails if it changes
 (`schema.sql.sha256`). New tables, columns, functions and constraints reach CI
-only as migrations under `backend/drizzle/`.
+only as version-controlled migrations: `backend/drizzle/`, or an existing
+`dashboard/drizzle/` migration that already ran in production. No schema
+derived from production's catalog is written into the repository.
 
 Why a baseline at all: the repository's migrations cannot build a database from
 an empty one. Several core tables (orders, payments, merchant and wallet tables)
@@ -35,6 +37,12 @@ reviewed for credentials, keys, tokens, URLs, e-mail addresses and IP addresses
    a production function the baseline does not contain (it holds tables and
    their trigger functions only): add the migration that defines it, after
    checking that its definition matches production's.
+
+List entries: a bare name (`0246_x.sql`) is `backend/drizzle/0246_x.sql`; a
+dashboard migration is written out (`dashboard/drizzle/0160_x.sql`). No other
+folder is accepted. `migration-list.mjs` resolves a list for the workflow and
+stops the job, naming the entry, when a file is missing, listed twice or in
+another folder (`migration-list.test.mjs` runs first in CI).
 
 `scripts/ci-db/build-pg-fixture.mjs` still exists for private comparison
 against a local copy; by default it writes to a temporary file, never to this

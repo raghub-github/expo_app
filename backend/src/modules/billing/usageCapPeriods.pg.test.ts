@@ -13,14 +13,19 @@ const LOCAL = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
 if (URL_ && !LOCAL.test(URL_)) throw new Error("DB_INTEGRATION_URL must point at a local database");
 const skip = URL_ ? false : "DB_INTEGRATION_URL not set";
 
-// The coupon tables are not in the frozen CI baseline schema (backend/test-support/pg-ci):
-// there only the platform-offer half runs. Locally both halves run.
+// billing_discount_usages comes only from backend 0496 (dashboard 0486), which also needs the
+// geo_pricing_level type of dashboard 0170: not in the CI baseline (owner question CI-B1b).
+// There only the platform-offer half runs. Locally both halves run.
 let couponSkip: string | false = skip;
 if (URL_) {
   const probe = postgres(URL_, { max: 1, prepare: false, onnotice: () => undefined });
   try {
     const [r] = await probe`SELECT to_regclass('public.billing_discounts') AS d, to_regclass('public.billing_discount_usages') AS u`;
-    if (!r?.d || !r?.u) couponSkip = "billing_discounts / billing_discount_usages not in this schema (frozen CI baseline)";
+    if (!r?.d || !r?.u) {
+      couponSkip = `${[!r?.d && "billing_discounts", !r?.u && "billing_discount_usages"].filter(Boolean).join(" and ")} not in this schema: `
+        + "billing_discount_usages comes from backend 0496 (dashboard 0486), which needs the geo_pricing_level type of dashboard 0170, "
+        + "not in the CI baseline (owner question CI-B1b)";
+    }
   } finally {
     await probe.end({ timeout: 2 });
   }

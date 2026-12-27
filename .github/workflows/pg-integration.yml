@@ -65,6 +65,9 @@ on:
       - "backend/src/modules/billing/billingQuoteConfig*.ts"
       - "backend/src/modules/billing/billingConfigVersions*.ts"
       - "backend/src/modules/billing/billing.repository.ts"
+      - "backend/src/modules/billing/billingLegacyEquivalence*.ts"
+      - "backend/src/modules/billing/billingRuleSelection.ts"
+      - "backend/test-support/billing-main-loader/**"
       - "backend/src/modules/billing/ruleCache.ts"
       - "backend/src/modules/billing/usageCapPeriods*.ts"
       - "backend/src/modules/billing/platformOfferUsage*.ts"
@@ -96,6 +99,7 @@ on:
       - "backend/src/lib/db/**"
       - "backend/drizzle/**"
       - "backend/test-support/pg-ci/**"
+      - "dashboard/drizzle/016*_billing_*.sql"
       - "backend/scripts/ci-db/**"
       - "scripts/dev-db/**"
       - ".github/workflows/pg-integration.yml"
@@ -148,6 +152,9 @@ on:
       - "backend/src/modules/billing/billingQuoteConfig*.ts"
       - "backend/src/modules/billing/billingConfigVersions*.ts"
       - "backend/src/modules/billing/billing.repository.ts"
+      - "backend/src/modules/billing/billingLegacyEquivalence*.ts"
+      - "backend/src/modules/billing/billingRuleSelection.ts"
+      - "backend/test-support/billing-main-loader/**"
       - "backend/src/modules/billing/ruleCache.ts"
       - "backend/src/modules/billing/usageCapPeriods*.ts"
       - "backend/src/modules/billing/platformOfferUsage*.ts"
@@ -179,6 +186,7 @@ on:
       - "backend/src/lib/db/**"
       - "backend/drizzle/**"
       - "backend/test-support/pg-ci/**"
+      - "dashboard/drizzle/016*_billing_*.sql"
       - "scripts/dev-db/**"
       - ".github/workflows/pg-integration.yml"
   workflow_dispatch:
@@ -236,6 +244,9 @@ jobs:
             exit 1
           }
 
+      - name: Migration list loader (bare names, dashboard paths, missing files fail)
+        run: node --test backend/test-support/pg-ci/migration-list.test.mjs
+
       - name: Load schema (bootstrap, frozen baseline, migrations since, local marker)
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -244,10 +255,12 @@ jobs:
           mkdir -p test-results
           cat scripts/dev-db/bootstrap.sql backend/test-support/pg-ci/schema.sql scripts/dev-db/post-load.sql \
             | docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null
-          # (grep finds no lines while the list is empty: not an error)
-          { grep -vE '^\s*(#|$)' backend/test-support/pg-ci/baseline-migrations.txt || true; } | tr -d '\r' | while read -r m; do
+          # Bare names are backend/drizzle; dashboard/drizzle/... entries are written out.
+          # The resolver fails the step (::error:: naming the entry) on a missing file.
+          baseline="$(node backend/test-support/pg-ci/migration-list.mjs backend/test-support/pg-ci/baseline-migrations.txt)"
+          for m in $baseline; do
             echo "baseline migration $m"
-            docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null < "backend/drizzle/$m"
+            docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null < "$m"
           done
           docker exec "$PG_CONTAINER" psql -U gatimitra -d gatimitra -Atc \
             "select 'server ' || current_setting('server_version') || ', public tables ' || count(*) from pg_tables where schemaname = 'public'"
@@ -272,6 +285,7 @@ jobs:
           src/lib/pg-soft-write.pg.test.ts
           src/modules/eta/eta.order-ref.pg.test.ts
           src/modules/auth/otpSendGuard.redisDown.pg.test.ts
+          src/modules/billing/billingLegacyEquivalence.pg.test.ts
 
       - name: Financial-rule worker outbox on the current production schema
         working-directory: services/financial-rule-worker
@@ -339,6 +353,7 @@ jobs:
           src/modules/distance/matrixBatching.test.ts
           src/modules/merchants/discovery-batch-input.test.ts
           src/modules/billing/billingConfigVersions.pg.test.ts
+          src/modules/billing/billingLegacyEquivalence.pg.test.ts
           src/modules/billing/billingQuoteConfig.pg.test.ts
           src/modules/billing/usageCapPeriods.pg.test.ts
           src/modules/auth/otpSendDbLimiter.pg.test.ts

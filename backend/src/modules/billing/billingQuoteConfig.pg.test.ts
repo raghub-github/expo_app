@@ -19,10 +19,12 @@ const URL_ = (process.env.DB_INTEGRATION_URL ?? "").trim();
 const LOCAL = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
 if (URL_ && !LOCAL.test(URL_)) throw new Error("DB_INTEGRATION_URL must point at a local database");
 let skip: string | false = URL_ ? false : "DB_INTEGRATION_URL not set";
+/** The typed-coupon read selects billing_discounts.coupon_config. */
+let couponSkip: string | false = skip;
 
-// The loader reads every billing configuration table. The frozen CI baseline schema
-// (backend/test-support/pg-ci) has only some of them; there billingConfigVersions.pg.test.ts
-// covers the 0670 triggers and this suite is skipped with the missing tables named.
+// The loader reads every billing configuration table. CI builds them from version-controlled
+// migrations (backend/test-support/pg-ci/baseline-migrations.txt); a schema without them
+// skips this suite with the missing tables named.
 const NEEDED_TABLES = [
   "billing_ruleset_version", "billing_pricing_rules", "billing_pricing_rule_conditions", "billing_delivery_slabs",
   "billing_packaging_slabs", "billing_delivery_rate_cards", "billing_tax_configs", "billing_platform_offers",
@@ -38,6 +40,11 @@ if (URL_) {
       if (!r?.r) missing.push(t);
     }
     if (missing.length) skip = `schema lacks ${missing.join(", ")} (frozen CI baseline)`;
+    const [c] = await probe`SELECT 1 AS ok FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'billing_discounts' AND column_name = 'coupon_config'`;
+    couponSkip = skip
+      || (c ? false : "billing_discounts.coupon_config is not in this schema: it comes from backend 0496 (dashboard 0486), "
+        + "which also needs the geo_pricing_level type of dashboard 0170, not in the CI baseline (owner question CI-B1b)");
   } finally {
     await probe.end({ timeout: 2 });
   }
@@ -289,7 +296,7 @@ describe("billing configuration snapshot on real PostgreSQL", { skip }, () => {
     assert.deepEqual(food.dataset.merchantOverrides, { PLATFORM_FEE: { enabled: false } });
   });
 
-  test("typed coupon: read per request, same row as before", async () => {
+  test("typed coupon: read per request, same row as before", { skip: couponSkip }, async () => {
     const code = `${RUN.toUpperCase()}CODE`;
     const got = await quote("FOOD", { couponCode: code.toLowerCase() });
     const want = await legacyView("FOOD", code.toLowerCase());
@@ -306,12 +313,12 @@ describe("billing configuration snapshot on real PostgreSQL", { skip }, () => {
     const warm = await counted(() => quote("FOOD"));
     const warmZz = await counted(() => quote(ST));
     const warmRide = await counted(() => quote("RIDE"));
-    const withCoupon = await counted(() => quote("FOOD", { couponCode: `${RUN.toUpperCase()}CODE` }));
+    const withCoupon = couponSkip ? null : await counted(() => quote("FOOD", { couponCode: `${RUN.toUpperCase()}CODE` }));
     assert.ok(cold.n >= 9, `cold load reads the configuration (${cold.n})`);
     assert.equal(warm.n, 1, "food, steady state");
     assert.equal(warmZz.n, 1, "service with a budget-limited platform offer, steady state");
     assert.equal(warmRide.n, 1, "ride, steady state");
-    assert.equal(withCoupon.n, 2, "typed coupon adds its own read");
+    if (withCoupon) assert.equal(withCoupon.n, 2, "typed coupon adds its own read");
     const bypass = await counted(() => quote("FOOD", { useCache: false }));
     assert.equal(bypass.value.source, "legacy", "useCache:false is an explicit bypass");
     assert.ok(bypass.n >= 12, `bypass reads everything (${bypass.n})`);
