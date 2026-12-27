@@ -30,8 +30,20 @@ function install() {
     maxInFlight = Math.max(maxInFlight, inFlight);
     try {
       if (mode === "hang") {
+        // A real hanging request holds an open socket, which keeps the process
+        // alive until the abort. AbortSignal.timeout's own timer does not (Node
+        // unrefs it), so without this handle the test process can run out of
+        // work before the timeout fires.
+        const socketLike = setInterval(() => undefined, 1000);
         await new Promise((_, reject) => {
-          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              clearInterval(socketLike);
+              reject(new Error("aborted"));
+            },
+            { once: true },
+          );
         });
       }
       if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));

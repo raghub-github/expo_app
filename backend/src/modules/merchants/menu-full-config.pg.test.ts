@@ -33,7 +33,28 @@ const LOCAL = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
 const LOCAL_REDIS = /^redis:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/\d+)?$/;
 if (URL_ && !LOCAL.test(URL_)) throw new Error("DB_INTEGRATION_URL must point at a local database");
 if (REDIS_URL_ && !LOCAL_REDIS.test(REDIS_URL_)) throw new Error("REDIS_INTEGRATION_URL must be a local Redis");
-const skip = URL_ ? false : "DB_INTEGRATION_URL not set";
+/** Tables this suite writes or the code under test reads (the item options tables). */
+const REQUIRED_TABLES = ["merchant_menu_item_variants", "merchant_menu_item_customizations", "merchant_menu_item_addons", "merchant_menu_item_images"];
+/**
+ * Skip (naming each missing table) on a database that lacks them, such as the
+ * frozen CI baseline (backend/test-support/pg-ci/schema.sql) until the
+ * migrations that define them are listed in baseline-migrations.txt.
+ */
+async function missingTables(): Promise<string[]> {
+  const probe = postgres(URL_, { max: 1, prepare: false, onnotice: () => undefined });
+  try {
+    const rows = await probe<{ t: string }[]>`SELECT t FROM unnest(${REQUIRED_TABLES}::text[]) AS t WHERE to_regclass('public.' || t) IS NULL`;
+    return rows.map((r) => r.t);
+  } finally {
+    await probe.end({ timeout: 2 });
+  }
+}
+const absent = URL_ ? await missingTables() : [];
+const skip = !URL_
+  ? "DB_INTEGRATION_URL not set"
+  : absent.length > 0
+    ? `schema lacks ${absent.join(", ")}`
+    : false;
 
 const RUN = `fc${Date.now().toString(36)}`;
 
