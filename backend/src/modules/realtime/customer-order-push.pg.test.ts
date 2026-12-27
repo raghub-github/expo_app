@@ -4,7 +4,8 @@
  *
  *  - ws ticket: a customer gets `customer:{own id}` (never one named in the body) and only the
  *    order channels of their own orders; another customer asking for those orders gets none;
- *    kill switches restore the previous ticket; rider tickets are unchanged.
+ *    kill switches restore the previous ticket; a rider ticket carries the rider's own channel and
+ *    only the order channels of orders assigned to the rider (ws-ticket-order-access.ts).
  *  - publish path: a state-changing order event becomes one hint on the owner's channel (alias
  *    double-publish deduplicated), rider location does not, post-commit hints always go out, and
  *    the other customer's channel hears nothing.
@@ -148,12 +149,19 @@ describe("W10-01 customer order push on real PostgreSQL", { skip }, () => {
     }
   });
 
-  test("rider tickets are unchanged", async () => {
+  test("rider tickets: own rider channel, order channels only for orders assigned to the rider", async () => {
     assert.ok(set);
-    const own = set.orders[0]!;
-    const t = await mint(`rider-${set.rider.id}`, "rider", { riderId: set.rider.id, orderIds: [own.orderIdText] });
-    assert.deepEqual(t.channels.sort(), [`order:${own.orderIdText}`, `rider:${set.rider.id}`, "config:referral"].sort());
-    assert.deepEqual(t.features, []);
+    const assigned = set.orders.find((o) => o.state === "picked_up")!;
+    const notAssigned = set.orders.find((o) => o.state === "preparing")!;
+    const t = await mint(`usr_${set.rider.id}`, "rider", {
+      riderId: set.rider.id,
+      orderIds: [assigned.orderIdText, notAssigned.orderIdText],
+    });
+    assert.deepEqual(
+      t.channels.sort(),
+      [`order:${assigned.orderIdText.toUpperCase()}`, `rider:${set.rider.id}`, "config:referral"].sort(),
+    );
+    assert.deepEqual(t.features, [], "no customer channel or feature on a rider ticket");
   });
 
   test("state-changing order events reach the owner's channel once; location does not", { skip: REDIS_URL ? false : "REDIS_INTEGRATION_URL not set" }, async () => {

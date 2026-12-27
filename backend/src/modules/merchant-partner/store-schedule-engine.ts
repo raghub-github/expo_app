@@ -103,14 +103,15 @@ const SCHEDULE_DUE_LOOKAHEAD_MS = 45_000;
  * Conditional schedule writes (W14-01 finding 2.1). The tick re-evaluates due stores every 30 s
  * and used to rewrite the same values (plus NOW() timestamps) on every evaluation: one new row
  * version on merchant_store_availability and one on merchant_stores each time, which Supabase
- * Realtime decodes and Partner Site refetches on. With this ON (default) the cursor, the
- * outside-hours cleanup, the vacation close and the live-status columns are written only when a
- * written value changes; open/close decisions are unchanged. Kill switch:
- * STORE_SCHEDULE_CONDITIONAL_WRITES=off restores the unconditional writes.
+ * Realtime decodes and Partner Site refetches on. With this ON the cursor, the outside-hours
+ * cleanup, the vacation close and the live-status columns are written only when a written value
+ * changes; open/close decisions are unchanged. Switch: STORE_SCHEDULE_CONDITIONAL_WRITES, default
+ * OFF (the unconditional writes) until the owner decides Q-SS-2; "on", "true" or "1" turns the
+ * conditional writes on.
  */
 export function storeScheduleConditionalWritesEnabled(): boolean {
   const v = String(process.env.STORE_SCHEDULE_CONDITIONAL_WRITES ?? "").trim().toLowerCase();
-  return !(v === "off" || v === "false" || v === "0");
+  return v === "on" || v === "true" || v === "1";
 }
 
 const UPDATED_BY_SYSTEM = "system";

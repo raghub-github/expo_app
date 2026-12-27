@@ -3,8 +3,9 @@
  * PostgreSQL: a rider counts as available only while dispatch could offer them a new order, i.e.
  * duty ON and a rider_current_locations fix no older than the dispatch offer window, measured from
  * COALESCE(gps_captured_at, updated_at) exactly like loadRiderGps. Stale fixes, duty-log-only and
- * home-address-only riders, and duty-OFF riders are never counted. The kill switch
- * RIDE_SUPPLY_LOCATION_FRESHNESS=off restores the earlier listing.
+ * home-address-only riders, and duty-OFF riders are never counted, with
+ * RIDE_SUPPLY_LOCATION_FRESHNESS=on. The switch is off by default (until Q-W11-1): unset or off keeps
+ * the current listing. Both modes are covered.
  *
  * Local development database only (gm_local_dev_marker); synthetic riders far from any real data,
  * removed afterwards.
@@ -149,41 +150,61 @@ describe("W11-01 stale or offline riders never count as available supply", { ski
     return { keys, count: r.nearbyRiderCount };
   };
 
-  test("the supply window is the dispatch offer window", async () => {
+  /** Runs `fn` with RIDE_SUPPLY_LOCATION_FRESHNESS set to `value` (undefined: unset, the default). */
+  const withFreshness = async (value: string | undefined, fn: () => Promise<void>) => {
+    if (value === undefined) delete process.env.RIDE_SUPPLY_LOCATION_FRESHNESS;
+    else process.env.RIDE_SUPPLY_LOCATION_FRESHNESS = value;
+    try {
+      await fn();
+    } finally {
+      delete process.env.RIDE_SUPPLY_LOCATION_FRESHNESS;
+    }
+  };
+  const CURRENT_LISTING = ["dutyLogOnly", "fresh", "homeOnly", "insideWindow", "oldFixDeliveredLate", "staleFix"];
+
+  test("switch on: the supply window is the dispatch offer window; unset or off: no window", async () => {
     const { riderDispatchLocationStaleMaxAgeSeconds } = await import("../../lib/order-assignment-engine.js");
-    assert.equal(supply.rideSupplyLocationMaxAgeSeconds(), riderDispatchLocationStaleMaxAgeSeconds());
-    assert.equal(supply.rideSupplyLocationMaxAgeSeconds(), 3600);
-    process.env.RIDE_SUPPLY_LOCATION_FRESHNESS = "off";
-    try {
-      assert.equal(supply.rideSupplyLocationMaxAgeSeconds(), null);
-    } finally {
-      delete process.env.RIDE_SUPPLY_LOCATION_FRESHNESS;
+    await withFreshness("on", async () => {
+      assert.equal(supply.rideSupplyLocationMaxAgeSeconds(), riderDispatchLocationStaleMaxAgeSeconds());
+      assert.equal(supply.rideSupplyLocationMaxAgeSeconds(), 3600);
+    });
+    for (const value of [undefined, "off", ""]) {
+      await withFreshness(value, async () => assert.equal(supply.rideSupplyLocationMaxAgeSeconds(), null, String(value)));
     }
   });
 
-  test("only riders with a fix inside the window and duty ON are available", async () => {
-    const { keys, count } = await listed();
-    assert.deepEqual(keys, ["fresh", "insideWindow"]);
-    assert.equal(count, 2);
-  });
-
-  test("a fix older than the window is stale even when the server received it just now", async () => {
-    const { keys } = await listed();
-    assert.ok(!keys.includes("staleFix"));
-    assert.ok(!keys.includes("oldFixDeliveredLate"), "capture time decides, as in loadRiderGps");
-    assert.ok(!keys.includes("dutyLogOnly"), "no live fix: dispatch cannot offer");
-    assert.ok(!keys.includes("homeOnly"), "home address is not a live position");
-    assert.ok(!keys.includes("offline"), "duty OFF is never available");
-  });
-
-  test("kill switch off restores the earlier listing; duty OFF still excluded", async () => {
-    process.env.RIDE_SUPPLY_LOCATION_FRESHNESS = "off";
-    try {
+  test("switch on: only riders with a fix inside the window and duty ON are available", async () => {
+    await withFreshness("on", async () => {
       const { keys, count } = await listed();
-      assert.deepEqual(keys, ["dutyLogOnly", "fresh", "homeOnly", "insideWindow", "oldFixDeliveredLate", "staleFix"]);
+      assert.deepEqual(keys, ["fresh", "insideWindow"]);
+      assert.equal(count, 2);
+    });
+  });
+
+  test("switch on: a fix older than the window is stale even when the server received it just now", async () => {
+    await withFreshness("on", async () => {
+      const { keys } = await listed();
+      assert.ok(!keys.includes("staleFix"));
+      assert.ok(!keys.includes("oldFixDeliveredLate"), "capture time decides, as in loadRiderGps");
+      assert.ok(!keys.includes("dutyLogOnly"), "no live fix: dispatch cannot offer");
+      assert.ok(!keys.includes("homeOnly"), "home address is not a live position");
+      assert.ok(!keys.includes("offline"), "duty OFF is never available");
+    });
+  });
+
+  test("default (unset) keeps the current listing; duty OFF still excluded", async () => {
+    await withFreshness(undefined, async () => {
+      const { keys, count } = await listed();
+      assert.deepEqual(keys, CURRENT_LISTING);
       assert.equal(count, 6);
-    } finally {
-      delete process.env.RIDE_SUPPLY_LOCATION_FRESHNESS;
-    }
+    });
+  });
+
+  test("switch off keeps the current listing", async () => {
+    await withFreshness("off", async () => {
+      const { keys, count } = await listed();
+      assert.deepEqual(keys, CURRENT_LISTING);
+      assert.equal(count, 6);
+    });
   });
 });

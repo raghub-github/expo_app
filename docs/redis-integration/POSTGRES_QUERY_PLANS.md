@@ -58,7 +58,7 @@ assert no new row versions while nothing changes, and the same open/closed outco
 
 Status (branch `wave3/d-orders-realtime`, commits 6040756b and 93a1e9fd; evidence in `WAVE3_ORDERS_REALTIME.md`
 section 6): the cursor, the outside-hours cleanup, the vacation close and the live columns are now written
-only when a value changes (kill switch `STORE_SCHEDULE_CONDITIONAL_WRITES=off`). Harness
+only when a value changes, with `STORE_SCHEDULE_CONDITIONAL_WRITES=on` (default off until Q-SS-2). Harness
 `store-schedule-writes.pg.test.ts` on CI PostgreSQL 17.6: before, every steady tick wrote 1 `merchant_stores`
 and 1-2 `merchant_store_availability` row versions in all 10 cases (run 51979979494); after, none, with the
 same outcomes and unchanged transition writes (run 51980399429). Readers of the affected columns were checked

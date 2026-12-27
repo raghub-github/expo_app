@@ -24,15 +24,16 @@ export const RIDER_LOCATION_MAX_AGE_MINUTES = 15;
  * home address, or whose last fix is older than that window, are never offered an order, so they no
  * longer appear as nearby supply either.
  *
- * Kill switch: RIDE_SUPPLY_LOCATION_FRESHNESS=off restores the earlier listing (any-age GPS while
- * duty is ON, plus duty-log and home coordinates). Default on.
+ * Switch: RIDE_SUPPLY_LOCATION_FRESHNESS, default OFF until the product decision (Q-W11-1). Off (unset,
+ * "off", or anything other than on/true/1) keeps the current listing: any-age GPS while duty is ON,
+ * plus duty-log and home coordinates. "on", "true" or "1" applies the dispatch offer window above.
  */
 export function rideSupplyFreshnessEnabled(): boolean {
   const raw = (process.env.RIDE_SUPPLY_LOCATION_FRESHNESS ?? "").trim().toLowerCase();
-  return !(raw === "off" || raw === "false" || raw === "0");
+  return raw === "on" || raw === "true" || raw === "1";
 }
 
-/** GPS age limit (seconds) for customer-visible supply; null = no limit (kill switch off). */
+/** GPS age limit (seconds) for customer-visible supply; null = no limit (switch off, the default). */
 export function rideSupplyLocationMaxAgeSeconds(): number | null {
   return rideSupplyFreshnessEnabled() ? riderDispatchLocationStaleMaxAgeSeconds() : null;
 }

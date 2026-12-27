@@ -9,6 +9,8 @@
  *     and reports zero written rows on the wire;
  *   - a real change (schedule edit, schedule boundary, vacation start) still writes, and the
  *     open/closed outcome and the stored reasons are what the engine produced before.
+ * Those cases run with STORE_SCHEDULE_CONDITIONAL_WRITES=on. The switch is off by default (until
+ * Q-SS-2); the last two cases check that unset and off keep the per-tick rewrites.
  * The rows written per tick are counted from PostgreSQL's CommandComplete replies by a wire
  * proxy in front of the engine's pool, and printed as a table at the end (before/after evidence).
  *
@@ -152,7 +154,8 @@ describe("store schedule tick writes on real PostgreSQL", { skip }, () => {
     proxied.port = String(counter.port);
 
     for (const k of Object.keys(process.env)) if (k.startsWith("REDIS_")) delete process.env[k];
-    delete process.env.STORE_SCHEDULE_CONDITIONAL_WRITES;
+    // The conditional mode under test; the default (off) is covered by the last two cases.
+    process.env.STORE_SCHEDULE_CONDITIONAL_WRITES = "on";
     Object.assign(process.env, {
       NODE_ENV: "test",
       DATABASE_URL: proxied.toString(),
@@ -497,18 +500,24 @@ describe("store schedule tick writes on real PostgreSQL", { skip }, () => {
     assertQuiet(r, "transition: closes outside its slot");
   });
 
-  test("kill switch STORE_SCHEDULE_CONDITIONAL_WRITES=off restores the per-tick rewrites", async () => {
-    const id = await createStore("kill-switch", OPEN, "within", AVAIL_OPEN);
-    process.env.STORE_SCHEDULE_CONDITIONAL_WRITES = "off";
-    try {
-      const r = await settleThenSteady("kill switch off: within slot, open", id);
-      assert.ok(isOpen(r.final));
-      assert.deepEqual(visible(r.final), visible(r.settled), "same visible outcome with the switch off");
-      assert.equal(r.xminChanges, STEADY_TICKS, "every steady tick rewrites a row with the switch off");
-      assert.ok((r.steadyWrites["UPDATE merchant_stores"] ?? 0) >= STEADY_TICKS);
-      assert.ok((r.steadyWrites["UPDATE merchant_store_availability"] ?? 0) >= STEADY_TICKS);
-    } finally {
-      delete process.env.STORE_SCHEDULE_CONDITIONAL_WRITES;
-    }
-  });
+  for (const [mode, value] of [
+    ["default (unset)", undefined],
+    ["STORE_SCHEDULE_CONDITIONAL_WRITES=off", "off"],
+  ] as const) {
+    test(`${mode} keeps the per-tick rewrites (current behaviour)`, async () => {
+      const id = await createStore(value === undefined ? "default-mode" : "kill-switch", OPEN, "within", AVAIL_OPEN);
+      if (value === undefined) delete process.env.STORE_SCHEDULE_CONDITIONAL_WRITES;
+      else process.env.STORE_SCHEDULE_CONDITIONAL_WRITES = value;
+      try {
+        const r = await settleThenSteady(`${mode}: within slot, open`, id);
+        assert.ok(isOpen(r.final));
+        assert.deepEqual(visible(r.final), visible(r.settled), "same visible outcome with the switch off");
+        assert.equal(r.xminChanges, STEADY_TICKS, "every steady tick rewrites a row with the switch off");
+        assert.ok((r.steadyWrites["UPDATE merchant_stores"] ?? 0) >= STEADY_TICKS);
+        assert.ok((r.steadyWrites["UPDATE merchant_store_availability"] ?? 0) >= STEADY_TICKS);
+      } finally {
+        process.env.STORE_SCHEDULE_CONDITIONAL_WRITES = "on";
+      }
+    });
+  }
 });

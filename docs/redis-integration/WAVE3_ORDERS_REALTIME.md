@@ -168,9 +168,11 @@ from every food detail and list poll. Raw output: the bench prints both tables
 
 ### Ticket channels
 
-A customer ticket names the order channels of that customer's own orders (one indexed query; on a database
-error no order channels), plus `customer:{own id}` from the verified session (never from the body). The
-response adds `features: ["order-state-v1"]`.
+Order channels in every ticket follow `backend/src/modules/auth/ws-ticket-order-access.ts`: a customer gets the
+order channels of their own orders, a rider those of orders assigned or currently offered to them (and only
+their own `rider:` channel), a merchant those of stores in their scope; lookups fail closed. A customer ticket
+also names `customer:{own id}` from the verified session (never from the body), and the response adds
+`features: ["order-state-v1"]`.
 
 ### ws-gateway
 
@@ -222,7 +224,7 @@ when both the ticket and the gateway advertise `order-state-v1` and the customer
 | `apps/customer_app/lib/orderStatePush.test.ts` + `orderLiveCadence.test.ts` | 15/15 at `1d79d17c`; 16/16 with the list cadence (`3db52175`); full `npm test` 469/469; `tsc` clean |
 
 Covered: another customer cannot get a customer's channel or order channels; kill switches restore the
-old ticket; rider tickets unchanged; a status change reaches the owner once (alias double-publish
+previous customer ticket; a rider ticket carries the rider's own channel and only assigned orders; a status change reaches the owner once (alias double-publish
 deduplicated), rider location does not, the other customer hears nothing; duplicate, delayed and missing
 events; reconnect reconciliation; socket down → previous cadence; background → paused.
 
@@ -230,7 +232,7 @@ Sabotage runs (backup, break, run, restore, `cmp` byte-identical each time):
 
 | safeguard broken | test that failed |
 |---|---|
-| ticket ownership filter disabled (`ws-ticket.routes.ts`) | push.pg: "a customer's ticket names their own channel and only their own orders" |
+| ticket ownership filter disabled (`ws-ticket.routes.ts`; the rule now lives in `ws-ticket-order-access.ts`) | push.pg: "a customer's ticket names their own channel and only their own orders" |
 | gateway no longer subscribes `customer:*` (`app.ts`) | gateway: pattern unit test and the real-Redis delivery test |
 | hint gate accepts an equal version (`orderStatePush.ts`) | "gate: duplicate and delayed events are dropped" |
 | app-wide poll keeps running in the background (`orderLiveCadence.ts`) | "background or hidden screen: nothing polls" |
@@ -258,13 +260,15 @@ Fix (`backend/src/modules/rides/ride.availability.service.ts`): a rider counts a
 duty ON and a `rider_current_locations` fix inside the dispatch offer window, measured exactly like
 dispatch (`rideSupplyLocationMaxAgeSeconds()` returns `riderDispatchLocationStaleMaxAgeSeconds()`, so
 the two can never drift). The duty-log and home-address fallbacks no longer count. Same single
-statement; dispatch, pricing, cancellation and payout rules are untouched. Kill switch
-`RIDE_SUPPLY_LOCATION_FRESHNESS=off` restores the earlier listing. Product question Q-W11-1 below.
+statement; dispatch, pricing, cancellation and payout rules are untouched. Switch
+`RIDE_SUPPLY_LOCATION_FRESHNESS`, default **off** (the current listing) until the product question Q-W11-1
+below is answered; `on` applies the window.
 
 Test `backend/src/modules/rides/ride-supply-freshness.pg.test.ts` (local PostgreSQL, seven synthetic
 riders: fresh, inside the window, stale fix, old fix delivered late, duty-log only, home only, duty OFF):
 4/4 pass with the fix; with the previous query (sabotage: HEAD version swapped in) 3/4 fail (stale,
-duty-log-only and home-only riders were listed); restored byte-identical (`cmp`).
+duty-log-only and home-only riders were listed); restored byte-identical (`cmp`). Since the switch became
+default off, the test covers both modes: `on` (window applied) and unset or `off` (current listing).
 
 ### 4.2 Assignment concurrency on PostgreSQL
 
@@ -339,7 +343,7 @@ cost.
 
 | id | question / follow-up | current behaviour kept |
 |---|---|---|
-| Q-W11-1 | Product: customer-visible ride/parcel supply now equals the dispatch offer window (duty ON and a fix no older than `RIDER_DISPATCH_LOCATION_STALE_MAX_AGE_SECONDS`, default 1 h). With 24 riders, fewer vehicle options may show at quiet times; that is the honest picture (dispatch would not offer to the hidden riders). Confirm, or set `RIDE_SUPPLY_LOCATION_FRESHNESS=off`. | dispatch rule unchanged |
+| Q-W11-1 | Product: customer-visible ride/parcel supply now equals the dispatch offer window (duty ON and a fix no older than `RIDER_DISPATCH_LOCATION_STALE_MAX_AGE_SECONDS`, default 1 h). With 24 riders, fewer vehicle options may show at quiet times; that is the honest picture (dispatch would not offer to the hidden riders). Confirm, then set `RIDE_SUPPLY_LOCATION_FRESHNESS=on`. | listing unchanged (switch default off); dispatch rule unchanged |
 | Q-W11-2 | A rider whose accept loses to a cancellation gets the existing 409 "Order already assigned" (the message used for every lost claim). A clearer "Order was cancelled" would need a rider app copy decision. | existing message |
 | Q-W10-3 | `rider.orders.service.ts` publishes some `status_changed` events inside the transaction (about lines 7457 and 7604), i.e. before commit. The customer hint inherits that; the app's confirm refetch (1.5 s, 4 s) and the 30 s fallback cover it. Moving those publishes after commit is a rider-module change. | unchanged |
 | Q-W10-4 | Payment finalisation hint for food checkout (webhook / verify) belongs to the checkout code (workstream C); `ride_fare_paid` is covered. Suggested: call `hintOrderStateChanged(orderId, null, "payment")` after the finalisation commits. | not added |
@@ -397,7 +401,8 @@ and is skipped when nothing differs. Open/close decisions, the due query and eve
   no longer moves `last_toggled_at`.
 - Live columns: only when phase, next open, next close or the override flag changes, or to backfill
   `live_status_updated_at IS NULL` (kept, the due query relies on it).
-Kill switch `STORE_SCHEDULE_CONDITIONAL_WRITES=off` (default on) restores the unconditional writes.
+Switch `STORE_SCHEDULE_CONDITIONAL_WRITES`, default **off** (the unconditional writes, current behaviour)
+until the owner answers Q-SS-2; `on` turns the conditional writes on.
 
 ### 6.3 Readers checked (git grep over backend, apps, dashboard, partnersite, cxsite, Coredash, packages)
 
@@ -438,7 +443,7 @@ commits. Before: run 51979979494 on 6040756b (harness added, engine unchanged). 
 | 24-hour store, open | availability 1, stores 1 | 5/5 | none | 0/5 |
 | after the schedule opened a store | availability 1, stores 1 | 5/5 | none | 0/5 |
 | after the schedule closed a store | availability 2, stores 1 | 5/5 | none | 0/5 |
-| kill switch off (within slot, open) | availability 1, stores 1 | 5/5 | availability 1, stores 1 | 5/5 |
+| switch off (within slot, open) | availability 1, stores 1 | 5/5 | availability 1, stores 1 | 5/5 |
 
 Writes that must stay are unchanged in both runs: the opening tick writes status log 1, availability 2,
 stores 2; the closing tick the same; a schedule edit that moves the slot away from now closes the store on
@@ -455,8 +460,9 @@ pending migrations" step did not run in either run.
 Sabotage protocol for the whole change: the new engine was backed up, the commit under test carried the
 original engine (identical to 6428ac47), CI ran (before run above, 10 of 11 cases fail as expected, the
 kill-switch case passes), the new engine was restored from the backup and compared byte-identical (`cmp`)
-before it was committed. In-run check that the harness detects rewrites: the kill-switch case asserts 5/5
-rewrites with `STORE_SCHEDULE_CONDITIONAL_WRITES=off` and passes in both runs.
+before it was committed. In-run check that the harness detects rewrites: the switch-off case asserts 5/5
+rewrites with `STORE_SCHEDULE_CONDITIONAL_WRITES=off` and passes in both runs. The cases above run with the
+switch `on`; since it became default off, the harness also checks that unset and `off` keep the 5/5 rewrites.
 
 What a production day loses: every evaluation of an unchanged store used to cost 1 `merchant_stores` and 1-2
 `merchant_store_availability` row versions (each decoded by Realtime, the `merchant_stores` one never HOT);
@@ -469,7 +475,7 @@ counters after deploy (`pg_stat_user_tables.n_tup_upd` on the two tables, and th
 | id | question | kept |
 |---|---|---|
 | Q-SS-1 | Stuck stores (schedule closed, `is_active` TRUE, other flags off) are selected by the due query on every tick, but neither the evaluation nor the reconcile ever changes them (`is_active` alone is deliberately not "online"). After this change they cost a few reads and zero-row statements per tick each, no writes. Either drop `is_active` from the due query's "flags say open" clause or let the reconcile clear it; both are open/close-logic decisions for the engine owner. | unchanged |
-| Q-SS-2 | Vacation: the "Last: Auto closed" time now stays at the moment the vacation close was applied instead of following the latest re-evaluation. What the merchant sees before and after: section 6.6. Confirm this is the intended time. | conditional (set `STORE_SCHEDULE_CONDITIONAL_WRITES=off` to restore) |
+| Q-SS-2 | Vacation: the "Last: Auto closed" time now stays at the moment the vacation close was applied instead of following the latest re-evaluation. What the merchant sees before and after: section 6.6. Confirm this is the intended time, then set `STORE_SCHEDULE_CONDITIONAL_WRITES=on`. | unconditional writes (switch default off) |
 | Q-SS-3 | `ensureAvailabilityRow` runs `INSERT … ON CONFLICT DO NOTHING` on every evaluation; it writes no row version but consumes a sequence value each time. Harmless; an `INSERT … SELECT … WHERE NOT EXISTS` would avoid it. | unchanged |
 
 ### 6.6 Q-SS-2: what the merchant sees during a vacation, before and after
@@ -514,8 +520,8 @@ that moment:
 
 Unchanged: the line text, `last_toggle_type` (`AUTO_CLOSE`), the store staying closed, the
 vacation end shown elsewhere, and every non-vacation path (they already set `last_toggled_at` only
-on a real open or close). With `STORE_SCHEDULE_CONDITIONAL_WRITES=off` the time follows the latest
-evaluation again. Question for the owner: is "closed since the vacation began" the intended
+on a real open or close). The switch is off by default, so until the owner sets
+`STORE_SCHEDULE_CONDITIONAL_WRITES=on` the time follows the latest evaluation as today. Question for the owner: is "closed since the vacation began" the intended
 meaning? The before-behaviour looks like an artefact of rewriting identical rows: the time
 changed although nothing was toggled.
 

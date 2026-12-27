@@ -71,16 +71,16 @@ test("schedulePhaseImpliesSurfaceClosed is true outside WITHIN_SLOT", () => {
   );
 });
 
-test("conditional schedule writes are on by default; off/false/0 turn them off", () => {
+test("conditional schedule writes are off by default; on/true/1 turn them on", () => {
   const prev = process.env.STORE_SCHEDULE_CONDITIONAL_WRITES;
   try {
     delete process.env.STORE_SCHEDULE_CONDITIONAL_WRITES;
-    assert.equal(storeScheduleConditionalWritesEnabled(), true);
-    for (const on of ["on", "true", "1", "", "yes"]) {
+    assert.equal(storeScheduleConditionalWritesEnabled(), false);
+    for (const on of ["on", "true", "1", " ON ", "True"]) {
       process.env.STORE_SCHEDULE_CONDITIONAL_WRITES = on;
       assert.equal(storeScheduleConditionalWritesEnabled(), true, on);
     }
-    for (const off of ["off", "false", "0", " OFF ", "False"]) {
+    for (const off of ["off", "false", "0", "", "yes", " OFF "]) {
       process.env.STORE_SCHEDULE_CONDITIONAL_WRITES = off;
       assert.equal(storeScheduleConditionalWritesEnabled(), false, off);
     }
