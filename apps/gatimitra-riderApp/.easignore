@@ -68,3 +68,8 @@ Thumbs.db
 **/*.spec.*
 **/coverage/
 **/.nyc_output/
+
+# --- Local-only, never uploaded to EAS: owner-private audits and dumps, agent worktrees, test output ---
+/private/
+/.claude/
+/test-results/
