@@ -230,42 +230,93 @@ test("+91 / bare variants of the same number share one limit", async () => {
   assert.equal(b.allowed, false); // same last-10 digits → same cooldown key
 });
 
-test("Redis error falls back to the database ledger (never unlimited, shared across replicas)", async () => {
-  store.clear();
-  const { __resetOtpSendGuardMemoryForTests } = await import("./otpSendGuard.js");
-  __resetOtpSendGuardMemoryForTests();
-  fakeLedger.last.clear();
-  const callsBefore = fakeLedger.calls;
-  const opts = { minIntervalSec: 60, window15mCap: 100, window1hCap: 100, dailyCap: 100 };
-  fakeLimiter.failNext = true;
-  const a = await checkAndRecordOtpSend("+917000000001", opts);
-  assert.equal(a.allowed, true);
-  fakeLimiter.failNext = true;
-  const b = await checkAndRecordOtpSend("+917000000001", opts);
-  assert.equal(b.allowed, false);
-  assert.equal(b.allowed === false && b.reason, "cooldown");
-  assert.equal(fakeLedger.calls - callsBefore, 2, "both decisions came from the ledger");
+async function withLedgerFlag<T>(value: string | undefined, fn: () => Promise<T>): Promise<T> {
+  const prev = process.env.OTP_GUARD_DB_LEDGER;
+  if (value === undefined) delete process.env.OTP_GUARD_DB_LEDGER;
+  else process.env.OTP_GUARD_DB_LEDGER = value;
+  try {
+    return await fn();
+  } finally {
+    if (prev === undefined) delete process.env.OTP_GUARD_DB_LEDGER;
+    else process.env.OTP_GUARD_DB_LEDGER = prev;
+  }
+}
+
+test("OTP_GUARD_DB_LEDGER parsing: default off; only on/true/1 turn it on", async () => {
+  const { otpDbLedgerEnabled } = await import("./otpSendGuard.js");
+  assert.equal(otpDbLedgerEnabled({}), false);
+  for (const v of ["", "off", "false", "0", "yes", "flase"]) assert.equal(otpDbLedgerEnabled({ OTP_GUARD_DB_LEDGER: v }), false, v);
+  for (const v of ["on", "ON", "true", "1", " on "]) assert.equal(otpDbLedgerEnabled({ OTP_GUARD_DB_LEDGER: v }), true, v);
 });
 
-test("Redis AND the database ledger failing: fail closed, no SMS (never the per-process limiter)", async () => {
-  store.clear();
-  const { __resetOtpSendGuardMemoryForTests } = await import("./otpSendGuard.js");
-  __resetOtpSendGuardMemoryForTests();
-  const opts = { minIntervalSec: 60, window15mCap: 100, window1hCap: 100, dailyCap: 100 };
-  fakeLedger.fail = true;
-  try {
-    for (const phone of ["+917000000002", "+917000000003"]) {
-      fakeLimiter.failNext = true;
-      const r = await checkAndRecordOtpSend(phone, opts);
-      assert.equal(r.allowed, false, "a first send for a fresh number is refused too");
-      assert.equal(r.allowed === false && r.retryAfterSec, 60);
-    }
-  } finally {
-    fakeLedger.fail = false;
-  }
-  // Redis back: normal limiting again.
-  assert.equal((await checkAndRecordOtpSend("+917000000004", opts)).allowed, true);
+test("Redis error, ledger flag unset (default): in-process limiter, the ledger is never called (current production behaviour)", async () => {
+  await withLedgerFlag(undefined, async () => {
+    store.clear();
+    const { __resetOtpSendGuardMemoryForTests } = await import("./otpSendGuard.js");
+    __resetOtpSendGuardMemoryForTests();
+    const callsBefore = fakeLedger.calls;
+    const opts = { minIntervalSec: 60, window15mCap: 100, window1hCap: 100, dailyCap: 100 };
+    fakeLimiter.failNext = true;
+    assert.equal((await checkAndRecordOtpSend("+917000000011", opts)).allowed, true);
+    fakeLimiter.failNext = true;
+    const b = await checkAndRecordOtpSend("+917000000011", opts);
+    assert.equal(b.allowed === false && b.reason, "cooldown", "the second send is limited, not unlimited");
+    fakeLimiter.failNext = true;
+    assert.equal((await checkAndRecordOtpSend("+917000000012", opts)).allowed, true, "another number is not refused");
+    assert.equal(fakeLedger.calls, callsBefore, "the ledger is not used while the flag is off");
+  });
 });
+
+test("Redis error, ledger flag on: the database ledger decides (shared across replicas)", async () => {
+  await withLedgerFlag("on", async () => {
+    store.clear();
+    const { __resetOtpSendGuardMemoryForTests } = await import("./otpSendGuard.js");
+    __resetOtpSendGuardMemoryForTests();
+    fakeLedger.last.clear();
+    const callsBefore = fakeLedger.calls;
+    const opts = { minIntervalSec: 60, window15mCap: 100, window1hCap: 100, dailyCap: 100 };
+    fakeLimiter.failNext = true;
+    const a = await checkAndRecordOtpSend("+917000000001", opts);
+    assert.equal(a.allowed, true);
+    // A different replica: no in-process state, the ledger still blocks.
+    __resetOtpSendGuardMemoryForTests();
+    fakeLimiter.failNext = true;
+    const b = await checkAndRecordOtpSend("+917000000001", opts);
+    assert.equal(b.allowed, false);
+    assert.equal(b.allowed === false && b.reason, "cooldown");
+    assert.equal(fakeLedger.calls - callsBefore, 2, "both decisions came from the ledger");
+  });
+});
+
+for (const flag of [undefined, "on"] as const) {
+  test(`Redis down AND the ledger failing (0671 absent), flag ${flag ?? "unset"}: limited, never unlimited, never refuse-all`, async () => {
+    await withLedgerFlag(flag, async () => {
+      store.clear();
+      const { __resetOtpSendGuardMemoryForTests } = await import("./otpSendGuard.js");
+      __resetOtpSendGuardMemoryForTests();
+      const opts = { minIntervalSec: 60, window15mCap: 3, window1hCap: 5, dailyCap: 15 };
+      fakeLedger.fail = true;
+      try {
+        // One number hammered 10 times: exactly one SMS (cooldown), not ten.
+        let allowed = 0;
+        for (let i = 0; i < 10; i++) {
+          fakeLimiter.failNext = true;
+          if ((await checkAndRecordOtpSend("+917000000002", opts)).allowed) allowed++;
+        }
+        assert.equal(allowed, 1, "never unlimited");
+        // Fresh numbers each get their first SMS.
+        for (const phone of ["+917000000003", "+917000000004", "+917000000005"]) {
+          fakeLimiter.failNext = true;
+          assert.equal((await checkAndRecordOtpSend(phone, opts)).allowed, true, "never refuse every send");
+        }
+      } finally {
+        fakeLedger.fail = false;
+      }
+      // Redis back: normal limiting again.
+      assert.equal((await checkAndRecordOtpSend("+917000000006", opts)).allowed, true);
+    });
+  });
+}
 
 test("legacy key names are unchanged while no HMAC secret is configured", async () => {
   hmacSecretSet = false;

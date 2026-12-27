@@ -1,11 +1,13 @@
 /**
  * Durable fallback for the per-phone OTP send limit (U-11).
  *
- * Used only when Redis is configured but a check fails (outage, circuit open):
- * the limit is then served from PostgreSQL instead of a per-process memory map,
- * so it still holds across backend replicas and restarts. If this fallback is
- * unavailable too (no HMAC secret, migration 0671 not applied, database error),
- * the caller fails closed: no SMS is sent.
+ * Used only when OTP_GUARD_DB_LEDGER is on (default off) and Redis is configured
+ * but a check fails (outage, circuit open): the limit is then served from
+ * PostgreSQL instead of a per-process memory map, so it still holds across
+ * backend replicas and restarts. If this fallback is unavailable too (no HMAC
+ * secret, migration 0671 not applied, database error), the caller falls back to
+ * the in-process limiter with the same caps: never unlimited, never a refusal
+ * of every send.
  *
  * Storage: public.otp_send_ledger (0671), one row per allowed send, identified
  * by an HMAC of the phone (REDIS_KEY_HMAC_SECRET, domain "otp-send-phone-db"):
@@ -80,7 +82,7 @@ let purgeCounter = 0;
 /**
  * Check and record one send in the database ledger. Throws when the fallback
  * cannot decide (no HMAC secret, no table, database error): the caller then
- * fails closed.
+ * uses the in-process limiter with the same caps.
  */
 export async function checkAndRecordOtpSendDb(phoneKey: string, limits: OtpDbLimits, sqlOverride?: SqlLike): Promise<OtpDbDecision> {
   const hash = otpLedgerPhoneHash(phoneKey);

@@ -9,8 +9,9 @@
  * The web apps' servers (cxsite /api/auth/otp, partnersite Send-SMS hook and
  * staff action OTP, dashboard OTP routes) call this before spending an SMS, so
  * a phone has ONE budget across every app: the same checkAndRecordOtpSend the
- * backend's own OTP paths use (atomic Redis limiter, HMAC-keyed identifiers,
- * in-process fallback when Redis is down — never unlimited).
+ * backend's own OTP paths use (atomic Redis limiter, HMAC-keyed identifiers;
+ * when Redis is down, the database ledger if OTP_GUARD_DB_LEDGER is on, else or
+ * if that fails too the in-process limiter — never unlimited, never refuse-all).
  *
  * Server-to-server only: the secret lives in server env (never NEXT_PUBLIC_ /
  * EXPO_PUBLIC_), is compared in constant time, and must be at least 32

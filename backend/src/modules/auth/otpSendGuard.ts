@@ -16,12 +16,18 @@
  * longer leave a counter without an expiry (and such counters self-heal).
  *
  * When Redis is configured but fails (outage, circuit open), the limit is never
- * silently dropped: the same caps are served from the PostgreSQL ledger
- * (otpSendDbLimiter.ts, migration 0671, HMAC-identified phone), and if that fails
- * too the send is REFUSED (fail closed: no SMS). Only a process with no Redis
- * configured at all (local development, tests) uses the in-process limiter.
- * Limits are configurable via env; defaults are conservative for billing safety
- * while allowing normal login / resend.
+ * dropped and sends are never all refused:
+ *   - OTP_GUARD_DB_LEDGER unset/off (default, the production behaviour before
+ *     U-11): the same caps are enforced by the in-process limiter (per replica).
+ *   - OTP_GUARD_DB_LEDGER=on (only after migration 0671 is applied and
+ *     REDIS_KEY_HMAC_SECRET is set): the same caps are served from the
+ *     PostgreSQL ledger (otpSendDbLimiter.ts, HMAC-identified phone), shared by
+ *     every replica. If the ledger fails too (table missing, database error, no
+ *     HMAC secret), the in-process limiter decides.
+ * Each fallback is logged once per failure streak (without the phone). A process
+ * with no Redis configured at all (local development, tests) uses the in-process
+ * limiter. Limits are configurable via env; defaults are conservative for
+ * billing safety while allowing normal login / resend.
  *
  * Keys: while REDIS_KEY_HMAC_SECRET is unset, the legacy key names are used (the
  * dashboard, partnersite and cxsite guards share them for the same phone). With the
@@ -279,16 +285,35 @@ export async function checkAndRecordOtpSend(
   }
 }
 
-let fallbackWarned: "db" | "closed" | null = null;
+/**
+ * Serve the limit from the database ledger while Redis fails (U-11, migration 0671).
+ * Default OFF: the production behaviour before U-11 (in-process limiter). Turn on
+ * only after 0671 is applied and REDIS_KEY_HMAC_SECRET is set.
+ */
+export function otpDbLedgerEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = String(env.OTP_GUARD_DB_LEDGER ?? "").trim().toLowerCase();
+  return raw === "on" || raw === "true" || raw === "1";
+}
+
+let fallbackWarned: "db" | "memory" | "db-failed" | null = null;
 
 /**
- * Redis failed: the database ledger decides; if it cannot, fail closed (no SMS).
- * Logged once per failure streak, without the phone.
+ * Redis failed. With OTP_GUARD_DB_LEDGER on, the database ledger decides; when it
+ * is off, or the ledger fails too, the in-process limiter enforces the same caps.
+ * Never unlimited, never a refusal of every send. Logged once per failure streak,
+ * without the phone.
  */
 async function limitWithoutRedis(
   key: string,
   limits: { minIntervalSec: number; window15mCap: number; window1hCap: number; dailyCap: number },
 ): Promise<OtpSendGuardResult> {
+  if (!otpDbLedgerEnabled()) {
+    if (fallbackWarned !== "memory") {
+      console.warn("[otp-guard] Redis unavailable: per-phone send limit enforced in-process (OTP_GUARD_DB_LEDGER off)");
+      fallbackWarned = "memory";
+    }
+    return checkMemory(key, Date.now(), limits);
+  }
   try {
     const d = await checkAndRecordOtpSendDb(key, limits);
     if (fallbackWarned !== "db") {
@@ -297,14 +322,14 @@ async function limitWithoutRedis(
     }
     return d;
   } catch (err) {
-    if (fallbackWarned !== "closed") {
+    if (fallbackWarned !== "db-failed") {
       console.error(
-        "[otp-guard] Redis and the database ledger unavailable: OTP sends refused (fail closed)",
-        (err as Error)?.message ?? "",
+        "[otp-guard] Redis and the database ledger unavailable: per-phone send limit enforced in-process",
+        String((err as { code?: unknown })?.code ?? (err as Error)?.message ?? "").slice(0, 120),
       );
-      fallbackWarned = "closed";
+      fallbackWarned = "db-failed";
     }
-    return { allowed: false, reason: "cooldown", retryAfterSec: limits.minIntervalSec };
+    return checkMemory(key, Date.now(), limits);
   }
 }
 

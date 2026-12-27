@@ -70,6 +70,8 @@ on:
       - "backend/src/modules/billing/platformOfferUsage*.ts"
       - "backend/test-support/billing-config-*.ts"
       - "backend/src/modules/auth/otpSendDbLimiter*.ts"
+      - "backend/src/modules/auth/otpSendGuard.ts"
+      - "backend/src/modules/auth/otpSendGuard.redisDown.pg.test.ts"
       - "backend/src/modules/delivery-rate-card/**"
       - "backend/src/modules/rider-surge/**"
       - "backend/src/modules/ride-state-config/stateSurge*.ts"
@@ -151,6 +153,8 @@ on:
       - "backend/src/modules/billing/platformOfferUsage*.ts"
       - "backend/test-support/billing-config-*.ts"
       - "backend/src/modules/auth/otpSendDbLimiter*.ts"
+      - "backend/src/modules/auth/otpSendGuard.ts"
+      - "backend/src/modules/auth/otpSendGuard.redisDown.pg.test.ts"
       - "backend/src/modules/delivery-rate-card/**"
       - "backend/src/modules/rider-surge/**"
       - "backend/src/modules/ride-state-config/stateSurge*.ts"
@@ -267,6 +271,7 @@ jobs:
           src/modules/eta/eta-access.pg.test.ts
           src/lib/pg-soft-write.pg.test.ts
           src/modules/eta/eta.order-ref.pg.test.ts
+          src/modules/auth/otpSendGuard.redisDown.pg.test.ts
 
       - name: Financial-rule worker outbox on the current production schema
         working-directory: services/financial-rule-worker
@@ -337,6 +342,7 @@ jobs:
           src/modules/billing/billingQuoteConfig.pg.test.ts
           src/modules/billing/usageCapPeriods.pg.test.ts
           src/modules/auth/otpSendDbLimiter.pg.test.ts
+          src/modules/auth/otpSendGuard.redisDown.pg.test.ts
 
       - name: Financial-rule worker outbox after the pending migrations
         working-directory: services/financial-rule-worker

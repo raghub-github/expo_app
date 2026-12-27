@@ -104,21 +104,29 @@ describe("POST /v1/auth/internal/otp-send-guard", () => {
     assert.deepEqual((await call(app, { phone: p, app: "cxsite" })).json(), { allowed: true }, "budget untouched by the refused calls");
   });
 
-  it("Redis unreachable and no database ledger (no HMAC secret): fail closed, no SMS", async () => {
-    process.env.REDIS_URL = "redis://127.0.0.1:1/9";
-    process.env.REDIS_OPTIONAL = "true";
-    try {
-      const first = (await call(app, { phone: phone(), app: "cxsite" })).json();
-      assert.equal(first.allowed, false, "a first send is refused: never the per-process limiter");
-      assert.equal(first.reason, "cooldown");
-      assert.ok(first.retryAfterSec > 0);
-    } finally {
-      const { closeRedis } = await import("@gatimitra/redis");
-      await closeRedis().catch(() => undefined);
-      delete process.env.REDIS_URL;
-      delete process.env.REDIS_OPTIONAL;
-    }
-  });
+  for (const flag of [undefined, "on"] as const) {
+    it(`Redis unreachable and no database ledger (no HMAC secret, 0671 absent), OTP_GUARD_DB_LEDGER ${flag ?? "unset"}: limited, never unlimited, never refuse-all`, async () => {
+      process.env.REDIS_URL = "redis://127.0.0.1:1/9";
+      process.env.REDIS_OPTIONAL = "true";
+      if (flag) process.env.OTP_GUARD_DB_LEDGER = flag;
+      try {
+        const p = phone();
+        const first = (await call(app, { phone: p, app: "cxsite" })).json();
+        assert.deepEqual(first, { allowed: true }, "a first send is allowed: sends are not all refused");
+        const again = (await call(app, { phone: p, app: "partnersite" })).json();
+        assert.equal(again.allowed, false, "the same phone right after: limited, not unlimited");
+        assert.equal(again.reason, "cooldown");
+        assert.ok(again.retryAfterSec > 0);
+        assert.deepEqual((await call(app, { phone: phone(), app: "dashboard" })).json(), { allowed: true }, "another phone is not refused");
+      } finally {
+        const { closeRedis } = await import("@gatimitra/redis");
+        await closeRedis().catch(() => undefined);
+        delete process.env.REDIS_URL;
+        delete process.env.REDIS_OPTIONAL;
+        delete process.env.OTP_GUARD_DB_LEDGER;
+      }
+    });
+  }
 });
 
 // ── End to end over real HTTP, through the three web apps' own client copies ──
