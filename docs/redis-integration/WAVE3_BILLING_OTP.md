@@ -1,13 +1,13 @@
 # Wave 3, workstream C: billing configuration, offer periods, OTP limiter
 
-Branch `wave3/c-billing-otp`, rebased onto `main` cee8890d (includes #376, `feat/redis-wave2`, merged and deployed).
+Branch `wave3/c-billing-otp`, rebased onto `main` c91cfd14 (includes #376 to #386).
 
-Local evidence: Docker PostgreSQL 17 on 127.0.0.1:5433 and Redis 8 on 127.0.0.1:6380/9. Docker Desktop went down during the last step, so the last step ran without them (see §3). CI evidence on 22f3e320: see §6. Statement counts are exact. Latencies come from a 12 GB host with 0.4–3.5 GB free, so treat them as rough indications only.
+Local evidence: Docker PostgreSQL 17 on 127.0.0.1:5433 and Redis 8 on 127.0.0.1:6380/9. Docker Desktop went down during the last step, so the last step ran without them (see §3). CI evidence: §6 (OTP and offer periods) and §7 (billing legacy path and billing tables in CI). Statement counts are exact. Latencies come from a 12 GB host with 0.4–3.5 GB free, so treat them as rough indications only.
 
 | Task | What changed | State |
 |---|---|---|
 | C-01 ext | Extended golden bills: 114 recorded totals covering every implemented rule type | committed, tested |
-| W7-01 | Version-checked billing configuration snapshot (migration 0670): 1 statement per bill in steady state | committed, tested on real PostgreSQL |
+| W7-01 | Version-checked billing configuration snapshot (migration 0670): 1 statement per bill in steady state | committed. In CI on real PostgreSQL: the snapshot suite, and the legacy path loading exactly the inputs main's loader loads (§7) |
 | U-25 | Overnight merchant offer windows open across midnight and belong to the weekday on which they start | committed, tested |
 | U-26 | Daily coupon and platform-offer caps reset at 00:00 Asia/Kolkata. Weekly, monthly and campaign caps are unchanged | committed, tested on real PostgreSQL |
 | U-11 | One OTP send budget per phone across all apps (backend internal endpoint). HMAC keys with a 24 h cut-over. When Redis fails: the in-process limiter as in production today, or with `OTP_GUARD_DB_LEDGER=on` the database ledger (migration 0671), falling back to the in-process limiter if the ledger fails. Never unlimited, never a refusal of every send | committed. Ledger SQL, the Redis-down rule on real PostgreSQL with and without 0671, and 0671 apply/rollback/re-apply tested in CI (§6). Can deploy before 0671 (flag default off) |
@@ -89,6 +89,7 @@ The previous 3-statement "hit" path could serve configuration up to 60 s old. Th
 - `migration-data-api-guard.test.ts`: **4/4 pass**.
 - 0670 was applied locally, rolled back (0 triggers left, only the commission counter row), re-applied, and re-run (idempotent).
 - Backend `tsc --noEmit`: pass.
+- `billingLegacyEquivalence.pg.test.ts` (CI, both phases): with the snapshot unused, the loaded bill inputs equal main's loader's. See §7.
 
 ## 2. U-25 and U-26: offer periods (owner decisions of 2026-12-23)
 
@@ -313,6 +314,8 @@ Nothing below was changed. Each stays as it is in production until the owner dec
    - MANUAL dynamic rules are always active inside their window.
 9. `billing_store` is one global counter. A merchant offer edit in any store makes every store snapshot reload on that store's next bill (3 statements per store and instance). Per-store counters would need one row per store.
 10. `TaxConfigRow.id` is a string at runtime (raw query) while the type says number. This was already so before; it is noted here only.
+11. **Coupon tables in CI (with CI-B1b).** CI cannot build `billing_discounts` as the code reads it: `coupon_config` and `billing_discount_usages` come from backend 0496 (dashboard 0486), which needs the `geo_pricing_level` type of dashboard 0170, and 0170 needs the India Post tables that no migration creates (workstream B's CI-B1b). CI leaves the coupon tables out (§7). Until that is decided, these stay skipped in CI: the typed-coupon tests of `billingQuoteConfig.pg.test.ts` and `billingLegacyEquivalence.pg.test.ts`, the coupon statement count, and the coupon half of `usageCapPeriods.pg.test.ts`. They ran locally before (§1, §2), except the new equivalence coupon case, which has not run anywhere.
+12. **0466 enum labels in CI.** Backend 0466 adds the WAITING_FEE, NIGHT_FEE, TOLL_FEE and SERVICE_FEE tax bases and the waiting, night, toll and service tax groups. It also alters `service_payout_rules`, which the CI baseline lacks, so CI does not apply it and those labels are absent there. No CI test uses them. Should CI get `service_payout_rules` from its migration so 0466 can run?
 
 ## 6. CI wiring and CI evidence
 
@@ -329,13 +332,7 @@ Wired on this branch (the coordinator allowed these three files for this task):
   - web step: partnersite `sms-send-guard.test.ts`, `otp-guard-backend.test.ts`; cxsite `otpSendGuard.central.test.ts`, `review-sms-bypass.test.ts`;
   - path filters for the OTP files of the backend and the three web apps.
 
-**CI schema limitation.** The frozen CI baseline (`backend/test-support/pg-ci/schema.sql`) has no `billing_ruleset_version`, `billing_pricing_rules`, `billing_pricing_rule_conditions`, `billing_delivery_slabs`, `billing_packaging_slabs`, `billing_delivery_rate_cards`, `billing_tax_configs`, `billing_discounts`, `billing_discount_usages` or `merchant_billing_overrides`. These tables come from the dashboard's own migration sequence, so no backend migration can add them. Therefore in CI:
-
-- `billingQuoteConfig.pg.test.ts` (10 tests) skips and names the missing tables. It passed 10/10 locally (§1).
-- The coupon half of `usageCapPeriods.pg.test.ts` skips. It passed locally (§2).
-- `billingConfigVersions.pg.test.ts` (new, 5 tests) runs the 0670 trigger checks on the tables the baseline has: platform offers, merchant offers, offer applicability, menu item ids, rollback visibility and Data API grants.
-
-To run the full snapshot suite in CI, the user or coordinator would have to add those tables to `tables.txt` and regenerate the fixture with `build-pg-fixture.mjs` under review. This workstream did not do that, because `schema.sql` is frozen.
+**Billing tables in CI.** At first the frozen baseline had none of the billing configuration tables, so `billingQuoteConfig.pg.test.ts` and the coupon half of `usageCapPeriods.pg.test.ts` skipped in CI. They are now built from their version-controlled migrations and run; see §7. The tables below and the 22f3e320 runs are from before that change.
 
 **Runs on 22f3e320** (rebased onto `main` cee8890d; `workflow_dispatch`, no secrets, nothing deployed). Later commits change only this document:
 
@@ -387,4 +384,133 @@ integration (Redis job), per step:
 - the 105 cxsite browser chunks contain none of `OTP_GUARD`, `INTERNAL_SECRET`, `REDIS_URL`, `REDIS_PASSWORD` or the guard module names;
 - dashboard: changed files typechecked with its tsconfig. The full dashboard build needs about 8 GB and runs in its deploy workflow only.
 
-Not edited: `baseline-migrations.txt`, `schema.sql`, `tables.txt`. Move 0670 and 0671 to `baseline-migrations.txt` once they are applied in production.
+Not edited: `schema.sql`, `tables.txt`. `baseline-migrations.txt` gained the billing migrations (§7). Move 0670 and 0671 to `baseline-migrations.txt` once they are applied in production.
+
+## 7. Billing legacy path and billing tables in CI (review of #385)
+
+Review finding: `billing.repository.ts` changes about 770 lines on the money path, and the real-PostgreSQL billing suites skipped in CI. The golden bills test the computation, not the database loading.
+
+### Legacy path = main's loader
+
+The legacy path runs when 0670 is absent, when `BILLING_CONFIG_SNAPSHOT=off`, or when a caller passes `useCache:false`. It calls this branch's refactored load and map functions, not main's unchanged code. `billingLegacyEquivalence.pg.test.ts` therefore runs main's loader and this branch's legacy path on the same database and deep-compares what they load.
+
+**Main's loader.** `backend/test-support/billing-main-loader/billing.repository.main.ts` is main's `billing.repository.ts` (git blob 9f43e0e1, the same from 78e4198a to c91cfd14). Only its six relative import paths are rewritten for the folder. The first test undoes the rewrites and checks the git blob hash, so the copy cannot drift. The modules it imports are identical on this branch and on `main` (`git diff origin/main` is empty for `config/env.ts`, `db/client.ts`, `db/schema.ts`, `billing/types.ts`, `billing/billingRuleSelection.ts` and `billing/checkoutCouponConfig.ts`).
+
+**Synthetic configuration** (removed afterwards):
+
+- pricing rules for FOOD, GROCERY, RIDE, PARCEL (one written in lower case), ALL and a synthetic type;
+  - charge rules (platform fee, delivery, small order, surge, convenience, fee, packaging), a discount, a rider tip (formula key) and tax rules;
+  - conditions of four kinds;
+  - inactive fee rules, an inactive delivery rule that switches FOOD delivery off, an inactive tax rule;
+  - a hidden rule, a merchant-owned rule, a charge subtype;
+  - a tie on `charge_order_key`;
+- tax configs linked to rules for several services, with and without a tax group;
+- active and inactive delivery slabs, packaging slabs and rate cards (one rate card with a surge of 0, which maps to 1);
+- platform offers: every column set on one (geo and merchant id lists with invalid entries, budgets, caps, co-funding), an ALL offer, a rider offer, an inactive one;
+- merchant offers on two stores:
+  - three that load: one with applicability rows and metadata ids, one scheduled with a null display priority, one with every column set (weekdays, time window, caps, category applicability);
+  - four that must not load: expired, inactive, disabled, another store's;
+- per-user offer usage (one reversed use), billing overrides, the ruleset version row.
+
+**Compared, field for field.** For FOOD, GROCERY, RIDE, PARCEL, the synthetic type and `"parcel "`, each with the seeded store and with store 0, these main functions:
+
+- `loadBillingDatasetUncached`;
+- `isDeliveryFeeChargeEnabled`;
+- `loadInactiveFeeRules` (compared as multisets: its query has no ORDER BY);
+- `getRulesetVersion`.
+
+They are compared against:
+
+- this branch's repository functions, called directly;
+- `loadBillingQuoteConfig` on the legacy path: uncached (`legacyCache:false`), with `useCache:false`, and through the 60 s cache, cold and warm;
+- with and without a customer id (per-user offer usage).
+
+**Cases:**
+
+- snapshot switched off (both phases);
+- 0670 absent: before the pending migrations there is no `cache_versions` table at all, as in production today. After them the counters are deleted and restored;
+- the env GST lines on delivery and packaging;
+- a ruleset version bump reaching the 60 s cache, and a missing ruleset row reading as 1;
+- after 0670, the snapshot compared with main's loader as well;
+- the typed coupon (active, lower-case code, another service, inactive, unknown). This one is skipped in CI with the reason named (below).
+
+The first test asserts that main's loader really returns the seeded rows, so the comparison is not empty = empty.
+
+### Billing tables in CI, from version-controlled migrations
+
+- `baseline-migrations.txt` now accepts `dashboard/drizzle/<name>` entries as well as bare names, which mean `backend/drizzle`.
+  - `migration-list.mjs` resolves the list for the workflow.
+  - It stops the job, naming the entry, when a file is missing, listed twice, outside those two folders, or not a migration name.
+  - `migration-list.test.mjs` (7 tests) runs first in CI.
+- Listed in release order:
+  - dashboard 0160, 0161, 0163, 0166, 0168 and 0169;
+  - backend 0177, 0179, 0181 and 0230.
+  - The backend copies of 0177, 0179 and 0181 are used. The dashboard copies are identical apart from one comment.
+- Left out:
+  - the seed migrations;
+  - 0466: it alters `service_payout_rules`, which the baseline lacks (question 12 in §5);
+  - the coupon tables (question 11 in §5). 0160 creates `billing_discounts` and 0163 alters it, but `coupon_config` and `billing_discount_usages`, which the code reads, come only from 0486/0496, and those need dashboard 0170's `geo_pricing_level` (CI-B1b).
+    - Partial build: the first attempt kept 0160's `billing_discounts` without `coupon_config`. main's 0667 then failed on it (its trigger lists `coupon_config`).
+    - Now the workflow drops that partial table right after the baseline list (no CASCADE), and 0186 (`billing_discounts` only) is not listed.
+- Not written: no migration from production's catalog, no change to `schema.sql`.
+
+**Comparison with production.** The coordinator took a read-only, structure-only catalog of the ten tables from production. The same catalog was taken from the CI-built database on a throwaway branch. Neither catalog, nor any text from them, is committed. The result is in the PR description.
+
+### CI runs
+
+Pull-request runs on 3308ede5 (rebased onto `main` c91cfd14; `pull_request`, no secrets, nothing deployed). Later commits change only documentation.
+
+| Workflow | Run | Result |
+|---|---|---|
+| ci | 52094655228 | success |
+| pg-integration | 52094655259 | success |
+| integration | 52094655321 | success |
+
+pg-integration, per step:
+
+| Step | Tests | Pass | Fail | Skipped |
+|---|---|---|---|---|
+| Migration list loader | 7 | 7 | 0 | 0 |
+| Load schema: bootstrap, frozen baseline, baseline list with the billing migrations, coupon tables dropped | — | ok | — | — |
+| Tests on the current production schema (0670 and 0671 absent) | 61 | 55 | 0 | 6 |
+| Financial-rule worker outbox / outbox relay (before) | 25 / 3 | 25 / 3 | 0 | 0 |
+| Apply 0661, 0662, 0663, 0666, 0667, 0670, 0671: apply, roll back, re-apply, apply again | — | ok | — | — |
+| Tests after the pending migrations | 135 | 130 | 0 | 5 |
+| Financial-rule worker outbox (after) | 6 | 6 | 0 | 0 |
+| Price and business-time unit tests, each of UTC, Asia/Kolkata, America/Los_Angeles | 211 | 211 | 0 | 0 |
+| Backend cache unit tests | 51 | 51 | 0 | 0 |
+| Order channel and ETA access unit tests | 23 | 23 | 0 | 0 |
+
+Billing suites:
+
+- `billingLegacyEquivalence.pg.test.ts`:
+  - before the migrations: the pinned-copy check and 5 cases pass. 2 are skipped: the typed coupon (coupon tables left out) and the snapshot case (0670 not applied);
+  - after them: the pinned-copy check and 6 cases pass, including the snapshot compared with main's loader. 1 is skipped: the typed coupon.
+- `billingQuoteConfig.pg.test.ts` (after): 9 pass, 1 skipped (typed coupon). Before this change the whole suite was skipped in CI.
+- `usageCapPeriods.pg.test.ts` (after): the platform-offer half passes; the coupon half is skipped.
+- `billingConfigVersions.pg.test.ts` (after): 5/5.
+- 0670 now also installs its triggers on the rule, slab, rate card, tax and override tables in CI. Its rollback and re-apply ran with them.
+
+The other skips are as before:
+
+- before the migrations: the "0671 applied" Redis-down case, and three existing cases (two U-34 ticket cases, one 0663 case);
+- after them: the "0671 absent" Redis-down case and a Redis L2 case without Redis;
+- also skipped after them: main's item options and featured offers suites (CI-B1a, CI-B1b).
+
+integration: unit 41 + 5, `@gatimitra/redis` 26, `@gatimitra/queue` 10, money paths 6, OTP send guard 51, web OTP clients 19. All pass.
+
+Earlier green pg-integration runs during this work: 52093067070 (d7ede9ba, on 0aa805a3). The first attempts failed and were fixed:
+
+- 52091903073: a seed hit the per-store menu item name index;
+- 52092500192: the partial `billing_discounts` broke 0667.
+
+### Sabotage (CI, throwaway branches, deleted afterwards)
+
+Each run is one commit on top of d7ede9ba, changing one file. Afterwards the working files were checked against `HEAD` (`git diff --quiet` and `cmp`): identical.
+
+| # | Safeguard broken | Run | Failed step | Result |
+|---|---|---|---|---|
+| A1 | Legacy equivalence: a rate card surge of 0 no longer maps to 1, in the row mapper the legacy path and the snapshot share | 52093956549 | before the migrations | 3 fail, all in `billingLegacyEquivalence`: "switch off", "0670 absent" and "env GST", each first at "RIDE … dataset" |
+| A2 | Snapshot version check: the snapshot key ignores the `billing` counter | 52093961775 | after the migrations | before the migrations green (47 pass); after them 3 fail in `billingQuoteConfig`: "a rule written between two quotes" ("next quote sees the committed change"), "merchant offer windows" ("same as a direct read"), "two backend processes" ("process B, next call") |
+
+A1 breaks the snapshot and the legacy path in the same way. The suite that compares the snapshot with the legacy path uses that mapper on both sides, so only the comparison with main's loader can see this kind of change.
