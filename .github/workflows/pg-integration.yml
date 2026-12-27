@@ -79,6 +79,7 @@ on:
       - "backend/src/modules/merchant-partner/merchant-staff-access*.ts"
       - "backend/src/modules/eta/eta-access*.ts"
       - "backend/src/modules/eta/eta.routes.ts"
+      - "backend/src/modules/eta/eta.order-ref*.ts"
       - "scripts/patches/**"
       - "backend/src/modules/financial-rules/**"
       - "backend/src/db/**"
@@ -151,6 +152,7 @@ on:
       - "backend/src/modules/merchant-partner/merchant-staff-access*.ts"
       - "backend/src/modules/eta/eta-access*.ts"
       - "backend/src/modules/eta/eta.routes.ts"
+      - "backend/src/modules/eta/eta.order-ref*.ts"
       - "scripts/patches/**"
       - "backend/src/modules/financial-rules/**"
       - "backend/src/db/**"
@@ -248,6 +250,7 @@ jobs:
           src/modules/auth/ws-ticket-order-access.pg.test.ts
           src/modules/eta/eta-access.pg.test.ts
           src/lib/pg-soft-write.pg.test.ts
+          src/modules/eta/eta.order-ref.pg.test.ts
 
       - name: Financial-rule worker outbox on the current production schema
         working-directory: services/financial-rule-worker
@@ -304,6 +307,7 @@ jobs:
           src/modules/outbox/outbox-disposition.pg.test.ts
           src/modules/auth/ws-ticket-order-access.pg.test.ts
           src/modules/eta/eta-access.pg.test.ts
+          src/modules/eta/eta.order-ref.pg.test.ts
           src/modules/merchants/menu-full-config.pg.test.ts
           src/modules/merchants/groceryHomeMenuCategories.pg.test.ts
           src/modules/merchants/merchant-list-matrix.pg.test.ts
@@ -375,6 +379,7 @@ jobs:
           --test-reporter=junit --test-reporter-destination=../test-results/ws-ticket-access-unit.xml
           src/modules/auth/ws-ticket-order-access.test.ts
           src/modules/eta/eta-access.test.ts
+          src/modules/eta/eta.order-ref.test.ts
 
       # Manual only: repeat the wallet harness to catch a rare failure (U-24).
       # Each run's full output and diagnostics file go into the uploaded results.

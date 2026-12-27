@@ -21,21 +21,21 @@ afterEach(() => {
   for (const k of SWITCHES) delete process.env[k];
 });
 
-/** A tagged-template stand-in for postgres.js: answers each query from `answer(sqlText)`. */
+/** A stand-in for postgres.js (tagged template and `unsafe`): answers each query from `answer(sqlText)`. */
 function fakeSql(answer: (text: string) => unknown[] | Error): Sql & { calls: string[] } {
   const calls: string[] = [];
-  const fn = (strings: TemplateStringsArray) => {
-    const text = strings.join("?");
+  const run = (text: string) => {
     calls.push(text);
     const out = answer(text);
     return out instanceof Error ? Promise.reject(out) : Promise.resolve(out);
   };
-  return Object.assign(fn, { calls }) as unknown as Sql & { calls: string[] };
+  const fn = (strings: TemplateStringsArray) => run(strings.join("?"));
+  return Object.assign(fn, { calls, unsafe: (text: string) => run(text) }) as unknown as Sql & { calls: string[] };
 }
 
 const CORE_ID = 4321;
-/** The order lookup of resolveEtaOrderCoreId (not the ownership queries, which select more columns). */
-const LOOKUP = /SELECT id\s+FROM orders_core/;
+/** The order-ref lookup (findEtaOrderRows), not the ownership queries, which select more columns. */
+const LOOKUP = /^SELECT id, order_id FROM orders_core WHERE/;
 /** Order lookup finds core id 4321; the ownership query answers `owned`. */
 function orderSql(owned: boolean) {
   return fakeSql((text) => {

@@ -221,6 +221,7 @@ jobs:
           backend/src/modules/notifications/inbox-twin-window.pg.test.ts
           backend/src/modules/auth/ws-ticket-order-access.pg.test.ts
           backend/src/modules/eta/eta-access.pg.test.ts
+          backend/src/modules/eta/eta.order-ref.pg.test.ts
           services/financial-rule-worker/src/outbox.pg.test.ts
           services/financial-rule-worker/src/process-safety.test.ts
           services/financial-rule-worker/src/process-safety.pg.test.ts
@@ -240,6 +241,7 @@ jobs:
           backend/src/modules/outbox/outbox-disposition.pg.test.ts
           backend/src/modules/auth/ws-ticket-order-access.pg.test.ts
           backend/src/modules/eta/eta-access.pg.test.ts
+          backend/src/modules/eta/eta.order-ref.pg.test.ts
           backend/src/modules/merchants/menu-full-config.pg.test.ts
           backend/src/modules/merchants/groceryHomeMenuCategories.pg.test.ts
           backend/src/modules/merchants/merchant-list-matrix.pg.test.ts
