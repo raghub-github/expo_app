@@ -93,3 +93,21 @@ apps/gatimitra-riderApp/archive-output/
 /private/
 /.claude/
 /test-results/
+
+# --- Web-only assets and local bundle checks: no mobile app uses them (workspace package.json files stay) ---
+/cxsite/public/
+/cxsite/img/
+/rider-web/public/
+/partnersite/public/
+/partnersite/src/
+/Coredash/public/
+**/.expo-bundle-check/
+
+# --- Signing keys and certificates: builds use EAS remote credentials, so a local copy is never uploaded ---
+*.jks
+*.pem
+*.p8
+*.p12
+*.mobileprovision
+**/credentials.json
+**/credentials/
