@@ -300,11 +300,11 @@ had no food rider-accept-flow row; the test now inserts it when missing and remo
 
 ### 4.3 Redis GEO / hashes / sorted sets for rider presence
 
-Not implemented: not justified by the evidence. Production has 24 riders in total; the supply query
+Not implemented: not justified by the evidence. The supply query
 reads `rider_current_locations` (one row per rider) through a bounding box in one statement
 (two statements per request (catalog + supply), 22–91 ms locally with 16 fresh riders in the box), and dispatch reads the same table. A Redis GEO index would add a second presence
 store that must be kept consistent with PostgreSQL (the freshness rule above would have to be
-duplicated), a network hop, and a failure mode, to save sub-millisecond work on a few dozen rows. Revisit
+duplicated), a network hop, and a failure mode, to save sub-millisecond work on one row per rider. Revisit
 when the rider count is in the thousands or the supply query shows up in slow-query logs; the natural
 shape then is a GEO set per city keyed by rider id with the fix time in a sorted set for expiry, written
 by the location ping and read by availability only, with PostgreSQL staying authoritative for dispatch.
@@ -343,7 +343,7 @@ cost.
 
 | id | question / follow-up | current behaviour kept |
 |---|---|---|
-| Q-W11-1 | Product: customer-visible ride/parcel supply now equals the dispatch offer window (duty ON and a fix no older than `RIDER_DISPATCH_LOCATION_STALE_MAX_AGE_SECONDS`, default 1 h). With 24 riders, fewer vehicle options may show at quiet times; that is the honest picture (dispatch would not offer to the hidden riders). Confirm, then set `RIDE_SUPPLY_LOCATION_FRESHNESS=on`. | listing unchanged (switch default off); dispatch rule unchanged |
+| Q-W11-1 | Product: customer-visible ride/parcel supply now equals the dispatch offer window (duty ON and a fix no older than `RIDER_DISPATCH_LOCATION_STALE_MAX_AGE_SECONDS`, default 1 h). Fewer vehicle options may show at quiet times; that is the honest picture (dispatch would not offer to the hidden riders). Confirm, then set `RIDE_SUPPLY_LOCATION_FRESHNESS=on`. | listing unchanged (switch default off); dispatch rule unchanged |
 | Q-W11-2 | A rider whose accept loses to a cancellation gets the existing 409 "Order already assigned" (the message used for every lost claim). A clearer "Order was cancelled" would need a rider app copy decision. | existing message |
 | Q-W10-3 | `rider.orders.service.ts` publishes some `status_changed` events inside the transaction (about lines 7457 and 7604), i.e. before commit. The customer hint inherits that; the app's confirm refetch (1.5 s, 4 s) and the 30 s fallback cover it. Moving those publishes after commit is a rider-module change. | unchanged |
 | Q-W10-4 | Payment finalisation hint for food checkout (webhook / verify) belongs to the checkout code (workstream C); `ride_fare_paid` is covered. Suggested: call `hintOrderStateChanged(orderId, null, "payment")` after the finalisation commits. | not added |
@@ -546,7 +546,7 @@ on top of `schema.sql` plus the migrations before it in this table.
 |---|---|---|---|---|
 | rider_current_locations | backend 0352 | backend 0541 (index), 0620 (`gps_captured_at`) | 0352: a `DO` block that copies and drops a legacy `rider_live_locations` table (absent in CI, so skipped), then creates the view `rider_live_locations`; it also adds 2 indexes to rider_location_events and creates `prune_rider_location_events`, so rider_location_events (0259) must come first. 0541, 0620: this table only. 0353 only names it in a comment. | yes after 0259 (needs `riders`, present) |
 | customer_ride_service_catalog | backend 0265 (dashboard 0265 is identical) | none (0503, 0573-0575 only insert or update rows) | 0265 seeds 6 public catalog rows; nothing else | yes. Do not add 0503 (new assignments table), 0573/0574 (billing_pricing_rules, absent) or 0575 (app_static_assets, absent) |
-| order_rider_tracking | backend 0084 | backend 0097 (default `orders_core`, which 0084 already sets), 0471 (adds session_id, assignment_id, service_type, sequence_number, source + an index) | 0084: also the view `order_rider_tracking_latest`. 0097: also order_events, order_eta_snapshots and order_kitchen_timeline (absent). 0471: also creates tracking_config (one seed row) and tracking_sessions. 0393 and 0483 (merchant store reset) only delete from it inside a function body | 0084 yes. 0097 no (order_kitchen_timeline). 0471 yes. Production's columns need 0084 and 0471 |
+| order_rider_tracking | backend 0084 | backend 0097 (default `orders_core`, which 0084 already sets), 0471 (adds session_id, assignment_id, service_type, sequence_number, source + an index) | 0084: also the view `order_rider_tracking_latest`. 0097: also order_events, order_eta_snapshots and order_kitchen_timeline (absent). 0471: also creates tracking_config (one seed row) and tracking_sessions. 0393 and 0483 (merchant store reset) only delete from it inside a function body | 0084 yes. 0097 no (order_kitchen_timeline). 0471 yes. The tests need 0084 and 0471 |
 | platform_service_rider_accept_flow | backend 0277 | none | 0277 also creates order_rider_dispatch_assignment_audit, which references order_dispatch_sessions (created by 0276 with order_dispatch_rider_notifications and two wave-settings tables, each seeded) | only after 0276 (0276 is clean: orders_core, riders present) |
 | platform_service_assignment_limits, platform_dispatch_assignment_settings | backend 0285 | backend 0286 (unique constraint; skips itself when 0285 already made it) | 0285 also creates two audit tables and their triggers, rider_dispatch_eligibility_audit, and alters order_rider_dispatch_assignment_audit's CHECK (from 0277) | only after 0276 and 0277 |
 | order_rider_dispatch_exclusions | backend 0281 | none | this table only (orders_core, riders present) | yes |
@@ -555,25 +555,22 @@ on top of `schema.sql` plus the migrations before it in this table.
 | orders_parcel | none in backend/drizzle; dashboard 0067 | backend 0505 (43 columns, 3 CHECKs, 6 indexes; dashboard 0505 the same), 0533 (pickup_wait_seconds), 0648 (proof columns; dashboard 0648 the same) | dashboard 0067: also order_providers (4 seed rows), order_provider_mapping, no-op `IF NOT EXISTS` on orders_core/orders_food/orders_ride and their indexes, a guarded FK on orders_core. 0505: also adds 7 columns to orders_core (`IF NOT EXISTS`, already in the baseline). 0648: also changes order_delivery_images (absent) | 0067 would apply, but CI applies only backend/drizzle. 0505 and 0533 yes after 0067. 0648 no |
 | order_refunds | backend 0008 (dashboard 0008 the same) | backend 0023 (indexes), 0029 (constraints), 0422, 0483_order_refunds_customer_capture, 0484, 0485 (unique index), 0523 (index); dashboard 0023, 0029, 0112 (indexes), 0113 (FK to orders_core). Data only: 0487. Tables that reference it: 0009, 0498 (dashboard 0487) | 0008 is the 1,615-line unified order schema: 17 tables (5 already in the baseline), 13 enum types, triggers, RLS | no: `CREATE TRIGGER order_rider_assignments_updated_at_trigger` and others already exist in the baseline |
 
-Added to `baseline-migrations.txt` after a read-only production catalog check (2026-12-27):
-0084, 0259, 0265, 0352, 0471, 0541 (geo_fresh_idx), 0620 (gps_captured_at), 0642, in that order.
-Applied to an empty Postgres 17 (PGlite, with a `riders` stub) and compared line by line with the
-production catalog (columns and their order, types, nullability, defaults, indexes, constraints,
-view definitions, the prune function):
+Added to `baseline-migrations.txt`: 0084, 0259, 0265, 0352, 0471, 0541 (geo_fresh_idx),
+0620 (gps_captured_at), 0642, in that order. A read-only comparison was done privately before adding
+them. What they create on an empty Postgres 17 (PGlite, with a `riders` stub):
 
-| object | result |
+| object | created by |
 |---|---|
-| rider_location_events (16 columns, 7 indexes) | matches: 0259 creates the table and 4 indexes, 0352 the other 2. 0262, 0350, 0353 and 0561 add nothing more |
-| rider_current_locations (11 columns, 6 indexes, PK, UNIQUE, FK) | matches (0352, 0541, 0620) |
-| view rider_live_locations, function prune_rider_location_events | match (0352) |
-| order_rider_tracking (15 columns, 4 indexes) and view order_rider_tracking_latest | match (0084, 0471) |
-| customer_ride_service_catalog (11 columns) | matches (0265; 6 seed rows of product configuration) |
-| tracking_config (from 0471; 0642 adds 8 columns) | 22 of production's 26 columns, same order. Missing pickup_radius_m, drop_radius_m, enforce_pickup_geofence and enforce_drop_geofence: no migration creates them and no code reads them |
-| tracking_sessions (from 0471) | 17 of 18 columns. Missing geo_state (0473), left out because 0473 also creates tracking_violations, which was not part of the check |
+| rider_location_events | 0259 creates the table and 4 indexes, 0352 the other 2. 0262, 0350, 0353 and 0561 add nothing more |
+| rider_current_locations | 0352, 0541, 0620 |
+| view rider_live_locations, function prune_rider_location_events | 0352 |
+| order_rider_tracking and view order_rider_tracking_latest | 0084, 0471 |
+| customer_ride_service_catalog | 0265, with 6 seed rows of product configuration |
+| tracking_config | 0471 (one row); 0642 adds 8 columns |
+| tracking_sessions | 0471. 0473 (geo_state) is left out because it also creates tracking_violations |
 
 No test reads tracking_config or tracking_sessions: none of the 269 modules the three tests import
-queries them. Row-level security is not part of the comparison (the tests connect as the table
-owner, which it does not restrict).
+queries them.
 
 In CI (run 52074797947) the store lookup, order push (3 of 4; the Redis case needs
 `REDIS_INTEGRATION_URL`, which this workflow does not set) and ride supply (4) tests now run and

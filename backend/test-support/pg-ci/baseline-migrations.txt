@@ -49,27 +49,18 @@ dashboard/drizzle/0169_billing_pricing_rules_priority_unique.sql
 # Body identical to production's on 2026-12-21 (whitespace and comments ignored).
 0608_pure_veg_store_filter.sql
 # Rider location and order tracking tables for the order fixtures, the order store
-# lookup, order push and ride supply tests. Read-only catalog check 2026-12-27
-# (columns and their order, types, nullability, defaults, indexes, constraints,
-# views, functions); the result of these migrations on an empty database:
+# lookup, order push and ride supply tests. What these migrations create:
 #  - rider_location_events: 0259 creates the table and 4 indexes, 0352 the other
-#    2 indexes. Matches production. (0262, 0350, 0353 and 0561 change nothing more.)
+#    2 indexes. (0262, 0350, 0353 and 0561 change nothing more.)
 #  - rider_current_locations, view rider_live_locations and function
-#    prune_rider_location_events: 0352, 0541, 0620. Match production. 0352 copies
-#    and drops a legacy rider_live_locations table only when one exists (not here).
+#    prune_rider_location_events: 0352, 0541, 0620. 0352 copies and drops a legacy
+#    rider_live_locations table only when one exists (not here).
 #  - order_rider_tracking and view order_rider_tracking_latest: 0084 and 0471.
-#    Match production.
-#  - customer_ride_service_catalog: 0265. Matches production; its 6 seed rows are
-#    product configuration.
+#  - customer_ride_service_catalog: 0265, with 6 seed rows of product configuration.
 #  - tracking_config and tracking_sessions, created by 0471 as well. tracking_config
-#    gets 0642's columns and 0471's single row. They differ from production, and no
-#    test reads them: production's tracking_config also has pickup_radius_m,
-#    drop_radius_m, enforce_pickup_geofence and enforce_drop_geofence, which no
-#    migration creates and no code reads; tracking_sessions lacks geo_state, from
-#    0473, left out because 0473 also creates tracking_violations.
-# Row-level security is not part of this: the migrations do not enable it,
-# production sets it separately, and the tests connect as the table owner, which
-# it does not restrict.
+#    gets 0642's columns and 0471's single row. No test reads either table.
+#    0473 (geo_state on tracking_sessions) is left out: it also creates
+#    tracking_violations.
 0084_live_rider_tracking.sql
 0259_rider_location_events.sql
 0265_customer_ride_service_catalog.sql

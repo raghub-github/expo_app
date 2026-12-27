@@ -7,11 +7,10 @@
  * missing ones in `public` for the duration of the test and `drop()` removes exactly those; on
  * a database that has them (the local development copy), it creates and drops nothing.
  *
- * Definitions: column names, types, nullability and defaults as the local development database
- * (a schema-only copy of production) reports them, which match the migrations that created
- * them (0011, 0122, 0125, 0127, 0133-0135, 0214, 0368 for availability; 0037 for operating
- * hours). Not reproduced: row-level security, grants, comments and the availability BEFORE
- * trigger (`sync_availability_with_schedule`, which returns NEW unchanged in production).
+ * Definitions: column names, types, nullability and defaults as the migrations that created
+ * them define them (0011, 0122, 0125, 0127, 0133-0135, 0214, 0368 for availability; 0037 for
+ * operating hours). Not reproduced: row-level security, grants, comments and the availability
+ * BEFORE trigger (`sync_availability_with_schedule`, which 0135 defines to return NEW unchanged).
  * merchant_store_status_change, merchant_store_notifications and merchant_store_settings are
  * not created: the engine writes them only on a transition, inside try/catch blocks that log
  * and continue.

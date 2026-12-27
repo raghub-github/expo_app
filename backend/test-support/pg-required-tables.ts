@@ -1,8 +1,8 @@
 /**
  * Real-PostgreSQL tests on the CI baseline: backend/test-support/pg-ci/schema.sql holds a
- * reviewed subset of production's tables (92), so a test that needs a table outside it skips
+ * reviewed subset of the application's tables, so a test that needs a table outside it skips
  * with the list of what is missing instead of failing. On the local development database
- * (all of production's tables) nothing is missing and the test runs.
+ * (every table) nothing is missing and the test runs.
  */
 import postgres from "postgres";
 

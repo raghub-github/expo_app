@@ -3,7 +3,7 @@
  * customer ride / parcel booking flow that can run against the LOCAL schema-only database:
  *
  *   - supply lookup (GET /v1/rides/availability) for person_ride and parcel, with the fixture riders
- *     (16 fresh dispatch-ready riders in the box; production has 24 riders in total);
+ *     (16 fresh dispatch-ready riders in the box);
  *   - fare quote and quote batch (POST /v1/rides/quote, /quote-batch): server-side routing and the
  *     fare engine (the local database has no fare configuration, so the answer is a refusal, but the
  *     routing and lookups up to that point are real);
