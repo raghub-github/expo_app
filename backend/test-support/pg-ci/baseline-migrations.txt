@@ -8,7 +8,8 @@
 #    production definition matches the migration's.
 # A bare name is backend/drizzle/<name>; other folders are written out in full
 # (dashboard/drizzle/<name>). migration-list.mjs resolves the list and fails on
-# a missing file. See README.md in this folder.
+# a missing file; apply-baseline.sh applies it (pg-integration.yml,
+# backend-full-suite.yml, e2e/stack.sh). See README.md in this folder.
 #
 # Billing configuration tables (billing quote loader, W7-01 snapshot, usage caps):
 # billing_ruleset_version, billing_pricing_rules, billing_pricing_rule_conditions,
@@ -23,10 +24,10 @@
 #  - the coupon tables (owner question CI-B1b). 0160 creates billing_discounts and
 #    0163 alters it, but the code also reads billing_discounts.coupon_config and
 #    billing_discount_usages, which only 0486/0496 create, and those need the
-#    geo_pricing_level type of dashboard 0170. The workflow drops the partial
-#    table after this list (0667's trigger on coupon_config fails on it), so 0186
-#    (billing_discounts only) is not listed. The coupon cases are skipped with
-#    that reason.
+#    geo_pricing_level type of dashboard 0170. apply-baseline.sh drops the
+#    partial table after this list (0667's trigger on coupon_config fails on it),
+#    so 0186 (billing_discounts only) is not listed. The coupon cases are skipped
+#    with that reason.
 dashboard/drizzle/0160_billing_rule_engine.sql
 dashboard/drizzle/0161_billing_packaging_slabs.sql
 dashboard/drizzle/0163_billing_service_scope.sql

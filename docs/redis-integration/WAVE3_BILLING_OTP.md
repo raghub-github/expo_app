@@ -451,10 +451,12 @@ The first test asserts that main's loader really returns the seeded rows, so the
   - 0466: it alters `service_payout_rules`, which the baseline lacks (question 12 in §5);
   - the coupon tables (question 11 in §5). 0160 creates `billing_discounts` and 0163 alters it, but `coupon_config` and `billing_discount_usages`, which the code reads, come only from 0486/0496, and those need dashboard 0170's `geo_pricing_level` (CI-B1b).
     - Partial build: the first attempt kept 0160's `billing_discounts` without `coupon_config`. main's 0667 then failed on it (its trigger lists `coupon_config`).
-    - Now the workflow drops that partial table right after the baseline list (no CASCADE), and 0186 (`billing_discounts` only) is not listed.
+    - Now `apply-baseline.sh` drops that partial table right after the baseline list (no CASCADE), and 0186 (`billing_discounts` only) is not listed.
+- `backend/test-support/pg-ci/apply-baseline.sh` applies the list and the left-out step for all three schema builders: `pg-integration.yml`, `backend-full-suite.yml` and the e2e stack (`backend/test-support/e2e/stack.sh`, used by `e2e-isolated.yml` and `load-test.yml`). The e2e stack then creates `billing_discounts` and `billing_discount_usages` from its `schema.ts` gap fill, as it did before.
+- `backend-full-suite.yml` lists this workstream's real-PostgreSQL files in the same phases as `pg-integration.yml`.
 - Not written: no migration from production's catalog, no change to `schema.sql`.
 
-**Comparison with production.** The coordinator took a read-only, structure-only catalog of the ten tables from production. The same catalog was taken from the CI-built database on a throwaway branch. Neither catalog, nor any text from them, is committed. The result is in the PR description.
+**Structure check.** The CI-built tables were compared with production's structure using a read-only catalog (coordinator, 2026-12-27). The catalogs and the comparison are kept outside the repository.
 
 ### CI runs
 

@@ -255,17 +255,9 @@ jobs:
           mkdir -p test-results
           cat scripts/dev-db/bootstrap.sql backend/test-support/pg-ci/schema.sql scripts/dev-db/post-load.sql \
             | docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null
-          # Bare names are backend/drizzle; dashboard/drizzle/... entries are written out.
-          # The resolver fails the step (::error:: naming the entry) on a missing file.
-          baseline="$(node backend/test-support/pg-ci/migration-list.mjs backend/test-support/pg-ci/baseline-migrations.txt)"
-          for m in $baseline; do
-            echo "baseline migration $m"
-            docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null < "$m"
-          done
-          # Coupon tables stay out (owner question CI-B1b; baseline-migrations.txt): 0160
-          # creates billing_discounts without production's coupon_config (0486/0496 need
-          # geo_pricing_level, dashboard 0170). No CASCADE: nothing else may depend on it.
-          docker exec "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -qc "DROP TABLE public.billing_discounts"
+          # baseline-migrations.txt (bare names = backend/drizzle, dashboard/drizzle/... written
+          # out; a missing entry stops here), then the tables left out on purpose (README.md).
+          bash backend/test-support/pg-ci/apply-baseline.sh
           docker exec "$PG_CONTAINER" psql -U gatimitra -d gatimitra -Atc \
             "select 'server ' || current_setting('server_version') || ', public tables ' || count(*) from pg_tables where schemaname = 'public'"
 

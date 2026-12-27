@@ -195,10 +195,9 @@ jobs:
           mkdir -p test-results
           cat scripts/dev-db/bootstrap.sql backend/test-support/pg-ci/schema.sql scripts/dev-db/post-load.sql \
             | docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null
-          { grep -vE '^\s*(#|$)' backend/test-support/pg-ci/baseline-migrations.txt || true; } | tr -d '\r' | while read -r m; do
-            echo "baseline migration $m"
-            docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null < "backend/drizzle/$m"
-          done
+          # As pg-integration.yml: baseline-migrations.txt (bare names = backend/drizzle,
+          # dashboard/drizzle/... written out), then the tables left out on purpose.
+          bash backend/test-support/pg-ci/apply-baseline.sh
           docker exec "$PG_CONTAINER" psql -U gatimitra -d gatimitra -Atc \
             "select 'server ' || current_setting('server_version') || ', public tables ' || count(*) from pg_tables where schemaname = 'public'"
 
@@ -227,6 +226,8 @@ jobs:
           services/financial-rule-worker/src/process-safety.pg.test.ts
           services/outbox-relay/src/relay.pg.test.ts
           backend/src/lib/pg-soft-write.pg.test.ts
+          backend/src/modules/auth/otpSendGuard.redisDown.pg.test.ts
+          backend/src/modules/billing/billingLegacyEquivalence.pg.test.ts
           LIST
           cat > test-results/pg-files-after.txt <<'LIST'
           backend/src/lib/rider-subscription-wallet.pg.test.ts
@@ -246,6 +247,12 @@ jobs:
           backend/src/modules/merchants/groceryHomeMenuCategories.pg.test.ts
           backend/src/modules/merchants/merchant-list-matrix.pg.test.ts
           backend/src/modules/offers/featured-offers.pg.test.ts
+          backend/src/modules/billing/billingConfigVersions.pg.test.ts
+          backend/src/modules/billing/billingLegacyEquivalence.pg.test.ts
+          backend/src/modules/billing/billingQuoteConfig.pg.test.ts
+          backend/src/modules/billing/usageCapPeriods.pg.test.ts
+          backend/src/modules/auth/otpSendDbLimiter.pg.test.ts
+          backend/src/modules/auth/otpSendGuard.redisDown.pg.test.ts
           services/financial-rule-worker/src/outbox.pg.test.ts
           LIST
           sed -i 's/^ *//' test-results/pg-files-before.txt test-results/pg-files-after.txt
