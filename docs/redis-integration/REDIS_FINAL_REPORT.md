@@ -199,6 +199,7 @@ deployed before or after 0661–0663, 0666, 0667, 0670 and 0671.
 |---|---|
 | Backend, full (local, real Redis and PostgreSQL, `de610bb9`) | 1987 tests: 1984 pass, 0 skipped, 3 failed safe on a starved host (0.5–1 GB of 12 GB free; Redis's own slow log showed single trivial commands taking up to 5.9 s). The reconcile lock test: the first trigger's lock command missed its deadline, so it ran no sweep (zero runs, never two). Two wallet contention tests: operations refused after lock timeouts, ledger and balance consistent after each. Evidence in U-24 and W8-02; all three files pass in CI (`integration.yml`, `pg-integration.yml`). The reconcile test also used to hang the whole run when it failed; fixed (`finally`), proven by a forced failure |
 | Backend, full, on the release candidate (CI, `backend-full-suite.yml`, run 52070446016, 2026-12-27) | every non-PostgreSQL backend test file in one run with real Redis 8: 1937/1937 on Node 22 and 1937/1937 on Node 24; every `*.pg.test.ts` in phases on PostgreSQL 17.6: green. Replaces the local 1984/1987 run above as the release figure |
+| Gates on every later release (CI, 2026-12-27) | each of #383, #387 and #385 merged only with every workflow green on its final head: the full backend suite on Node 22 and 24 (1993/1993 on #383's head; 2000/2000 on #387's), every `*.pg.test.ts` in both migration phases (a file in no phase fails the run), `pg-integration`, `integration`, and the dispatched customer journeys (`e2e-isolated`: 32 pass, 0 fail, 11 known gaps that name a table missing from the CI schema; a cancelled paid order refunds 24706 of 24706 paise), `regression-matrix` (11 targets, including the customer app typecheck, unit tests and `expo export`) and `load-test` (mock-based, four modes, zero errors; a comparison of modes on one CI runner, not production performance) |
 | Backend typecheck | clean (`tsc --noEmit`, `de610bb9`); the changed test files typecheck clean |
 | Customer app (`apps/customer_app`) | 453/453, typecheck clean (on this branch); Android bundle `expo export` exit 0 on the identical tree |
 | `pg-integration.yml` (CI, disposable PostgreSQL 17.6) | real-PostgreSQL suites before and after the pending migrations, cache unit step. Run on `de610bb9`: production schema 22 pass + 1 skipped by design, after the migrations 50/50, outbox 4/4 on each, price and business-time units 200/200 in each of three server zones, cache units 51/51 |
@@ -211,13 +212,13 @@ deployed before or after 0661–0663, 0666, 0667, 0670 and 0671.
 
 | Test | Why |
 |---|---|
-| End-to-end payments with Razorpay test keys | no staging (U-14) |
-| Load test, million-user readiness | no staging; never against production |
+| End-to-end payments with Razorpay test keys | no staging (U-14); the CI customer journeys use a mock gateway with signed webhooks |
+| Load test, million-user readiness | no staging; never against production. The CI load test compares modes on mocks only; no capacity figure is claimed |
 | Device tests (cold start, render, memory, the frontend savings) | no devices or device farm (U-13) |
 | Production performance before/after | needs deployment |
 | `financial-rule-worker` in production | decision U-08 |
-| Web OTP limiter (dashboard, partner site, website) | design decision U-11 |
-| Server cost of live-order polling (D-01) | needs a synthetic order builder |
+| Web OTP limiter (dashboard, partner site, website) across processes | built in #385 and off until configured (U-11) |
+| Server cost of live-order polling (D-01) | measured with synthetic orders in workstream D (#380, not yet merged) |
 | Rider and merchant app regression | outside this pass (group G) |
 
 ## 7. Performance (local Docker on Windows; not production)
@@ -323,7 +324,7 @@ proposal.
 | Hard menu deletes before 0662 | until 0662 is applied, a hard-deleted menu item can stay in the customer menu for up to the 60 s snapshot TTL (`MENU_SNAPSHOT_TTL_MS`); checkout reads the database. Applying 0662 removes it; `MENU_SNAPSHOT_CACHE=off` is the kill switch |
 | Display staleness from new caches | bounded: store-list card values 60 s, plans 30 s, tiles 60 s, geo refs 10 min, commission display about 5 s; money paths always check the database |
 | Two unexplained early wallet-test failures (U-24) | not reproduced in 30 CI repeats; the harness now keeps every failure; treated as open |
-| Recurring windows past midnight and usage-cap day boundaries (U-25, U-26) | business rules, flagged, unchanged in code |
+| Recurring windows past midnight and usage-cap day boundaries (U-25, U-26) | resolved by owner decision; live since #385 (2026-12-27). Customers may now get an overnight merchant offer after midnight, and a once-per-day coupon resets at IST midnight instead of 05:30 IST |
 | 52 old outbox events would send stale notices if handled carelessly (U-06) | worker ignores events older than 24 h; suppression procedure ready, not run |
 | Stacked PRs: #376 contains #374 and #378 | resolved: merged in the order of §11 (§0) |
 | Unhandled postgres.js rejection in two workers during a database stall (U-28) | fixed in #376: patched postgres.js 3.4.9 (U-31, U-33, revision 2) and worker process safety, with real-PostgreSQL fault tests; deployed 2026-12-27 |
@@ -331,13 +332,19 @@ proposal.
 
 ## 14. Approvals needed
 
-Done on 2026-12-26/27 (§0): merging and deploying #377, #374, #373, #378 and #376. Still needed:
+Done on 2026-12-26/27 (§0): merging and deploying #377, #374, #373, #378, #376, #384, #382, #386, #383, #387 and
+#385 under the release authorisation, each after its gates passed. Still needed:
 
-1. Optionally apply 0663 (the renewal backstop index; the code is safe without it).
-2. Apply 0661 and 0662 in production.
-3. Run the suppression of the 52 old outbox events (0664 is already applied).
-4. Decide whether `financial-rule-worker` runs in production (U-08, after U-34). The reconcile owner (U-03) is settled in code: one scheduler, the backend tick.
-5. Buy the Redis operational database (about $8–9 a month) and approve the credential cut-over.
-6. Enable Redis L2 caching (only after 5).
-7. Business rules U-25 and U-26; customer app decisions U-30; the CI schema baseline option.
-8. Device verification of the customer preview build, then separate approval to distribute it.
+1. Migrations in production: 0661 and 0662 (commission and menu versioning), optionally 0663 (renewal backstop
+   index), 0666 and 0667 (#382 item options and offer configuration versions), 0670 (#385 billing snapshot) and 0671
+   (#385 OTP ledger). The deployed code keeps the previous behaviour without each of them.
+2. Run the suppression of the 52 old outbox events (0664 is already applied).
+3. Decide whether `financial-rule-worker` runs in production (U-08, after U-34). The reconcile owner (U-03) is
+   settled in code: one scheduler, the backend tick.
+4. Buy the Redis operational database (about $8–9 a month) and approve the credential cut-over.
+5. Enable Redis L2 caching (only after 4).
+6. OTP send budget rollout (U-11): set the backend and web-app secrets in the order of the #385 release notes.
+7. ETA anonymous access cutoff: turn off `ETA_ANONYMOUS_READS`/`ETA_ANONYMOUS_RECALC` after the merchant app build
+   that sends its token is installed.
+8. Customer app decisions U-30; CI schema questions (coupon tables, 0466) in WAVE3_BILLING_OTP.md.
+9. Device verification of the customer preview build, then separate approval to distribute it.
