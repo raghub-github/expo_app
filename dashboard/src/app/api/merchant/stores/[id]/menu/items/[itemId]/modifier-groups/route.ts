@@ -18,9 +18,11 @@ async function syncHasAddonsFlag(sql: ReturnType<typeof getSql>, storeId: number
     ) AS has_links
   `;
   const hasLinks = Boolean((row as any)?.has_links);
+  // updated_at moves the customer menu version (ETag / delta sync); without it the
+  // add-on flag and the item's options stay stale in cached customer menus.
   await sql`
     UPDATE merchant_menu_items
-    SET has_addons = ${hasLinks}
+    SET has_addons = ${hasLinks}, updated_at = NOW()
     WHERE id = ${menuItemId} AND store_id = ${storeId}
   `;
 }
