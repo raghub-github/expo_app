@@ -1,0 +1,45 @@
+# Redis — Rollback Plan
+
+Redis never holds the only copy of business data (orders, payments, wallets, settlements, menus, prices). Every
+rollback below therefore loses at most cached copies, counters and transient state.
+
+## 1. Switches (no deploy needed)
+
+| Switch | Effect when off / changed | Used for |
+|---|---|---|
+| `REDIS_CACHE_ENABLED=false` | every new cache reads Postgres directly (L1 may stay) | any cache problem |
+| Per-feature flags (`MENU_SNAPSHOT_ENABLED`, layout, availability, …) | one cache back to the old path; per store where supported | targeted rollback |
+| `REDIS_REALTIME_ENABLED=false` | publishing stops; apps poll (existing behaviour when the socket is down) | realtime problems |
+| `REDIS_LOCK_FALLBACK=none` | today's behaviour (skip ticks while Redis is unavailable) | if the local fallback misbehaves |
+| `REDIS_URL` per service | back to the previous database (kept until retirement) | infrastructure problems during R1 |
+
+Changing env values needs a service restart (`docker compose … up -d <service>`); after a manual recreate, reload nginx
+(known requirement on this VPS).
+
+## 2. Per-stage rollback
+
+| Stage | Rollback | Data impact |
+|---|---|---|
+| R1-01..03 new database | point the service back to the old `REDIS_URL`; restart | BullMQ repeatable reconcile re-registers; in-flight OTP counters reset (in-process limits cover) |
+| R1-04 client hardening | redeploy the previous image (`:sha` tag) | none |
+| R1-05 lock policy | `REDIS_LOCK_FALLBACK=none`, or previous image | none |
+| R1-06 key prefix | previous image; old database still has the old key names until retired | counters reset |
+| R2 cache library | previous image | none |
+| R3–R6 caches | flag off; keys age out by TTL (no deletes needed) | none |
+| R7-02 commission version | previous image; the additive column/trigger stays (harmless); contract only after a soak | none |
+| R8-01 OTP limiter | previous image per app; new keys expire within 24 h | limit windows restart once |
+| R9 tracking/realtime | flag off; apps poll | none |
+| R12 retention | previous defaults | none |
+
+## 3. Procedure
+
+1. Decide: user-visible error, wrong price/stock, or latency regression → roll back first, investigate after.
+2. Flip the narrowest switch that removes the symptom; restart the affected service only.
+3. Verify: `/v1/health`, the endpoint's server timing, error logs, tick logs, payment reconcile.
+4. If a switch is not enough: redeploy the previous image by its `:sha` tag (existing deploy practice).
+5. Record the event in `REDIS_PROGRESS.md` with the cause and the follow-up task.
+
+## 4. Never during rollback
+
+`FLUSHALL`/`FLUSHDB`, pattern deletes, `CONFIG SET` on production, deleting the old database before 7 quiet days,
+or editing Postgres data to "match" a cache.
