@@ -176,9 +176,9 @@ export default function OrderDetailScreen() {
   const etaOrderIdText = (order?.formatted_order_id ?? "").trim() || null;
   const refreshEtaOnResume = useCallback(async () => {
     if (!etaOrderIdText) return;
-    const next = await fetchOrderEta(etaOrderIdText);
+    const next = await fetchOrderEta(etaOrderIdText, token);
     if (next) setEta(next);
-  }, [etaOrderIdText]);
+  }, [etaOrderIdText, token]);
   useOrderEtaRealtime({
     enabled: Boolean(token && etaOrderIdText),
     orderIdText: etaOrderIdText,
@@ -281,7 +281,7 @@ export default function OrderDetailScreen() {
 
       const idText = (o.formatted_order_id ?? "").trim();
       if (idText && /^GM\d+/i.test(idText)) {
-        const etaRes = await soft(fetchOrderEta(idText), null);
+        const etaRes = await soft(fetchOrderEta(idText, token), null);
         if (!stillCurrent()) return;
         setEta(etaRes);
       } else {

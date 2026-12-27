@@ -3,6 +3,8 @@
  * Do not invent pickup/delivery minutes locally when stageAware is present.
  */
 import { getRiderAppConfig } from "@/src/config/env";
+import { etaRequestInit } from "@/src/lib/etaRequestInit";
+import { useSessionStore } from "@/src/stores/sessionStore";
 
 export type EtaPromise = {
   minMinutes: number | null;
@@ -60,10 +62,18 @@ export type OrderEtaResponse = {
 export const RIDER_ORDER_ETA_QUERY_KEY = (orderIdText: string) =>
   ["riderOrderEta", orderIdText] as const;
 
-export async function fetchOrderEta(orderIdText: string): Promise<OrderEtaResponse | null> {
+/** Sends the signed-in session token (`accessToken`, else the current session's) on every call. */
+export async function fetchOrderEta(
+  orderIdText: string,
+  accessToken?: string | null
+): Promise<OrderEtaResponse | null> {
   try {
     const cfg = getRiderAppConfig();
-    const res = await fetch(`${cfg.apiBaseUrl}/v1/eta/orders/${encodeURIComponent(orderIdText)}`);
+    const token = accessToken ?? useSessionStore.getState().session?.accessToken ?? null;
+    const res = await fetch(
+      `${cfg.apiBaseUrl}/v1/eta/orders/${encodeURIComponent(orderIdText)}`,
+      etaRequestInit(token)
+    );
     if (!res.ok) return null;
     const json = (await res.json()) as OrderEtaResponse;
     return json?.ok ? json : null;

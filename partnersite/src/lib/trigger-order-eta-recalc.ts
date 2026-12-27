@@ -8,9 +8,15 @@ export async function triggerOrderEtaRecalcAfterAccept(
   const id = orderIdText.trim();
   if (!id) return false;
 
+  // Server-to-server call: the backend serves ETA recalc to internal callers.
+  const secret =
+    process.env.INTERNAL_API_TOKEN?.trim() || process.env.BACKEND_SCHEDULE_TICK_SECRET?.trim() || '';
   const res = await fetchBackend(`/v1/eta/orders/${encodeURIComponent(id)}/recalc`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(secret ? { 'X-Internal-Secret': secret } : {}),
+    },
     body: JSON.stringify({ reason }),
     timeoutMs: 8_000,
   });

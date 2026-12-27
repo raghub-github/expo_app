@@ -39,6 +39,7 @@ import {
 import { broadcastMerchantIncomingResolved } from "@/lib/merchant-incoming-resolved-broadcast";
 import { notifyOrderCancelled } from "@/lib/notify-order-cancelled";
 import { notifyMerchantAccepted } from "@/lib/notify-merchant-accepted";
+import { fetchBackendInternal } from "@/lib/backend-internal";
 
 export const runtime = "nodejs";
 
@@ -83,18 +84,15 @@ export async function GET(
   }
 }
 
+/** Backend ETA recalc with the internal secret (as the other dashboard → backend calls). */
 async function triggerOrderEtaRecalcAfterAccept(orderIdText: string): Promise<void> {
-  const backendUrl =
-    process.env.BACKEND_INTERNAL_URL ??
-    process.env.BACKEND_URL ??
-    process.env.NEXT_PUBLIC_BACKEND_URL;
   const id = orderIdText.trim();
-  if (!backendUrl || !id) return;
+  if (!id) return;
   try {
-    await fetch(`${backendUrl.replace(/\/$/, "")}/v1/eta/orders/${encodeURIComponent(id)}/recalc`, {
+    await fetchBackendInternal(`/v1/eta/orders/${encodeURIComponent(id)}/recalc`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ reason: "STATUS_CHANGE" }),
+      timeoutMs: 8_000,
     });
   } catch (err) {
     console.warn("[orders PATCH] ETA recalc request failed:", err);

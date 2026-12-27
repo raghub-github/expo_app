@@ -2,8 +2,12 @@
  * Public ETA routes mounted at /v1/eta/*.
  *
  *   GET    /orders/:orderIdText               → promise + live ETA (customer + merchant + rider safe)
- *   GET    /orders/:orderIdText/history       → full recalc audit trail (auth-gated)
+ *   GET    /orders/:orderIdText/timeline      → customer-audience timeline
+ *   GET    /orders/:orderIdText/history       → full recalc audit trail
+ *   GET    /analytics/drift                   → drift analytics
  *   POST   /orders/:orderIdText/recalc        → trigger a recalc with a reason; appends history row
+ *
+ * Access (who may call each route) is decided in eta-access.ts.
  *
  * Recalc routing details (origin, drop coords) are taken from orders_core so
  * external callers can't tamper with the inputs. Reasons accepted:
@@ -11,8 +15,12 @@
  *   MERCHANT_DELAY | BATCHING_CHANGE | MANUAL_OVERRIDE | STATUS_CHANGE
  */
 
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { auth } from "../../plugins/auth.js";
+import { getEnv } from "../../config/env.js";
+import { getSql } from "../../db/client.js";
+import { decideEtaAccess, etaInternalSecretMatches, type EtaRouteKind } from "./eta-access.js";
 import { getEtaForOrder, type EtaRecalcReason } from "./eta.repository.js";
 import { recalcOrderEta } from "./eta.recalc-service.js";
 import { runLiveEtaForOrder } from "./eta.live-engine.js";
@@ -31,13 +39,36 @@ const RECALC_REASONS: EtaRecalcReason[] = [
   "STATUS_CHANGE",
 ];
 
+/** Route-level guard: runs after the optional session check registered below. */
+function etaAccessGuard(route: EtaRouteKind) {
+  return async (req: FastifyRequest, reply: FastifyReply) => {
+    const env = getEnv();
+    const internal = etaInternalSecretMatches(req.headers, [
+      env.INTERNAL_API_TOKEN,
+      env.BACKEND_SCHEDULE_TICK_SECRET,
+    ]);
+    const params = (req.params ?? {}) as { orderIdText?: string };
+    const decision = await decideEtaAccess(
+      { route, internal, auth: req.auth, orderRef: params.orderIdText ?? null },
+      { sql: getSql(), log: req.log },
+    );
+    if (!decision.allowed) {
+      return reply.code(decision.status).send({ ok: false, error: decision.error });
+    }
+  };
+}
+
 export async function etaRoutes(app: FastifyInstance) {
+  // Optional session: a Bearer token, when valid, identifies the caller for eta-access.ts.
+  await app.register(auth, { required: false });
+
   app.get(
     "/orders/:orderIdText",
     {
       schema: {
         params: z.object({ orderIdText: z.string().min(1) }),
       },
+      preHandler: etaAccessGuard("order"),
     },
     async (req, reply) => {
       const { orderIdText: orderRef } = req.params as { orderIdText: string };
@@ -89,6 +120,7 @@ export async function etaRoutes(app: FastifyInstance) {
           })
           .optional(),
       },
+      preHandler: etaAccessGuard("audit"),
     },
     async (req, reply) => {
       const { orderIdText } = req.params as { orderIdText: string };
@@ -119,6 +151,7 @@ export async function etaRoutes(app: FastifyInstance) {
       schema: {
         params: z.object({ orderIdText: z.string().min(1) }),
       },
+      preHandler: etaAccessGuard("order"),
     },
     async (req, reply) => {
       const { orderIdText } = req.params as { orderIdText: string };
@@ -143,6 +176,7 @@ export async function etaRoutes(app: FastifyInstance) {
           })
           .optional(),
       },
+      preHandler: etaAccessGuard("audit"),
     },
     async (req, reply) => {
       const q = (req.query ?? {}) as { days?: number; merchantStoreId?: number };
@@ -182,6 +216,7 @@ export async function etaRoutes(app: FastifyInstance) {
           riderId: z.number().int().min(1).optional(),
         }),
       },
+      preHandler: etaAccessGuard("recalc"),
     },
     async (req, reply) => {
       const { orderIdText } = req.params as { orderIdText: string };
