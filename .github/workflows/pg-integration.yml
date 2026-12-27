@@ -67,6 +67,8 @@ on:
       - "services/outbox-relay/src/**"
       - "backend/test-support/u31-*.ts"
       - "backend/src/modules/notifications/inbox-twin-window*.ts"
+      - "backend/src/modules/auth/ws-ticket*.ts"
+      - "backend/src/modules/merchant-partner/merchant-staff-access*.ts"
       - "scripts/patches/**"
       - "backend/src/modules/financial-rules/**"
       - "backend/src/db/**"
@@ -127,6 +129,8 @@ on:
       - "services/outbox-relay/src/**"
       - "backend/test-support/u31-*.ts"
       - "backend/src/modules/notifications/inbox-twin-window*.ts"
+      - "backend/src/modules/auth/ws-ticket*.ts"
+      - "backend/src/modules/merchant-partner/merchant-staff-access*.ts"
       - "scripts/patches/**"
       - "backend/src/modules/financial-rules/**"
       - "backend/src/db/**"
@@ -221,6 +225,7 @@ jobs:
           src/modules/financial-rules/process-event.pg.test.ts
           src/db/postgres-js-closed-connection.pg.test.ts
           src/modules/notifications/inbox-twin-window.pg.test.ts
+          src/modules/auth/ws-ticket-order-access.pg.test.ts
 
       - name: Financial-rule worker outbox on the current production schema
         working-directory: services/financial-rule-worker
@@ -275,6 +280,7 @@ jobs:
           src/modules/merchants/search.geo.pg.test.ts
           src/modules/merchants/merchant-list-enrichment-cache.pg.test.ts
           src/modules/outbox/outbox-disposition.pg.test.ts
+          src/modules/auth/ws-ticket-order-access.pg.test.ts
 
       - name: Financial-rule worker outbox after the pending migrations
         working-directory: services/financial-rule-worker
@@ -328,6 +334,14 @@ jobs:
           src/modules/commission/commission.resolver.cache.test.ts
           src/modules/distance/distance.route-cache.test.ts
           src/modules/eta/restaurantLoad.cache.test.ts
+
+      - name: Order channel access unit tests (no database)
+        working-directory: backend
+        run: >-
+          node --import tsx/esm --test --test-concurrency=1
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=../test-results/ws-ticket-access-unit.xml
+          src/modules/auth/ws-ticket-order-access.test.ts
 
       # Manual only: repeat the wallet harness to catch a rare failure (U-24).
       # Each run's full output and diagnostics file go into the uploaded results.
