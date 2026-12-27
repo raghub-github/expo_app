@@ -95,13 +95,44 @@ describe("OTP send ledger on real PostgreSQL (U-11, 0671)", { skip }, () => {
 
   test("concurrent sends for one phone from separate connections: exactly one allowed", async () => {
     const p = track(phone());
-    const rs = await Promise.all(Array.from({ length: 10 }, () => check(p)));
-    assert.equal(rs.filter((r) => r.allowed).length, 1);
+    // Force the overlap instead of hoping for it: a barrier transaction holds
+    // EXCLUSIVE on the ledger (reads pass, inserts wait) until all ten checks
+    // are blocked inside their transactions. Without the per-phone lock all ten
+    // read "no sends" before any insert lands, so all ten would be allowed.
+    // Pool: 12 = lockConn + barrier + 10 checks.
+    const barrier = await sql.reserve();
+    let released = false;
+    const release = async () => {
+      if (released) return;
+      released = true;
+      await barrier`COMMIT`.catch(() => undefined);
+      barrier.release();
+    };
+    try {
+      await barrier`BEGIN`;
+      await barrier`LOCK TABLE public.otp_send_ledger IN EXCLUSIVE MODE`;
+      const pending = Promise.all(Array.from({ length: 10 }, () => check(p)));
+      pending.catch(() => undefined); // awaited below; never an unhandled rejection if the barrier assertion fails first
+      let waiting = 0;
+      for (let i = 0; i < 100 && waiting < 10; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        const w = await barrier`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`;
+        waiting = Number(w[0]!.n);
+      }
+      assert.equal(waiting, 10, "all ten checks are blocked inside their transactions before any insert lands");
+      await release();
+      const rs = await pending;
+      assert.equal(rs.filter((r) => r.allowed).length, 1, "exactly one of ten overlapping sends is allowed");
+    } finally {
+      await release();
+    }
     const rows = await sql`SELECT count(*)::int AS n FROM public.otp_send_ledger WHERE phone_hash = ${L.otpLedgerPhoneHash(p)!}`;
     assert.equal(rows[0]!.n, 1);
   });
 
-  test("without the HMAC secret the ledger refuses to decide (the guard then fails closed)", async () => {
+  test("without the HMAC secret the ledger refuses to decide (the guard then uses the in-process limiter)", async () => {
     const saved = process.env.REDIS_KEY_HMAC_SECRET;
     delete process.env.REDIS_KEY_HMAC_SECRET;
     try {
