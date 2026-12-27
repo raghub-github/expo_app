@@ -26,7 +26,9 @@ import {
   cleanupOrderFixtures,
   createFixtureRiders,
   createOrderFixtures,
-  ORDER_FIXTURE_TABLES,
+  orderFixtureTables,
+  type FixtureKind,
+  type FixtureState,
   type OrderFixture,
   type OrderFixtureSet,
 } from "../../../test-support/order-fixtures.js";
@@ -34,11 +36,20 @@ import {
 const URL_ = (process.env.DB_INTEGRATION_URL ?? "").trim();
 const LOCAL = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
 if (URL_ && !LOCAL.test(URL_)) throw new Error("DB_INTEGRATION_URL must point at a local database");
+const FIXTURE_KINDS_USED: FixtureKind[] = ["food", "parcel", "ride"];
+const FIXTURE_STATES_USED: FixtureState[] = ["placed", "preparing"];
 const skip = await pgTestSkip(URL_, [
-  ...ORDER_FIXTURE_TABLES,
+  ...orderFixtureTables({ kinds: FIXTURE_KINDS_USED, states: FIXTURE_STATES_USED }),
+  // Config the accept path reads (the test inserts missing rows and removes them again).
   "platform_dispatch_assignment_settings",
   "platform_service_assignment_limits",
   "platform_service_rider_accept_flow",
+  // Written or read on the awaited accept path (pre-check and claim transaction); the
+  // post-accept side effects are fail-open and only log.
+  "order_rider_dispatch_exclusions",
+  "order_rider_assignment_events",
+  "order_rider_assignments_current",
+  "delivery_assignments",
 ]);
 
 const RACERS = 3;
@@ -96,7 +107,7 @@ describe("W11-01 rider assignment under concurrency (real PostgreSQL)", { skip }
 
     // Food: PREPARING (dispatchable in both food accept flows). Parcel / ride: SEARCHING_RIDER.
     for (let i = 0; i < 2; i++) {
-      sets.push(await createOrderFixtures(sql, { kinds: ["food", "parcel", "ride"], states: ["placed", "preparing"] }));
+      sets.push(await createOrderFixtures(sql, { kinds: FIXTURE_KINDS_USED, states: FIXTURE_STATES_USED }));
     }
     raceRiders = await createFixtureRiders(sql, sets[0]!.runId, RACERS);
     cancelRiders = await createFixtureRiders(sql, sets[1]!.runId, 3);

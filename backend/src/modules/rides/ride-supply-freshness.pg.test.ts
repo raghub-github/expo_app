@@ -18,7 +18,14 @@ import { pgTestSkip } from "../../../test-support/pg-required-tables.js";
 const URL_ = (process.env.DB_INTEGRATION_URL ?? "").trim();
 const LOCAL = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
 if (URL_ && !LOCAL.test(URL_)) throw new Error("DB_INTEGRATION_URL must point at a local database");
-const skip = await pgTestSkip(URL_, ["riders", "rider_vehicles", "duty_logs", "rider_current_locations"]);
+// getNearbyRideSupply also reads the ride option catalog (empty is fine: these tests check riders).
+const skip = await pgTestSkip(URL_, [
+  "riders",
+  "rider_vehicles",
+  "duty_logs",
+  "rider_current_locations",
+  "customer_ride_service_catalog",
+]);
 
 /** Pickup far from any other local data (synthetic). */
 const PICKUP = { lat: -45.0312, lng: 168.6626 };

@@ -20,7 +20,9 @@ import { SignJWT } from "jose";
 import {
   createOrderFixtures,
   cleanupOrderFixtures,
-  ORDER_FIXTURE_TABLES,
+  orderFixtureTables,
+  type FixtureKind,
+  type FixtureState,
   type OrderFixtureSet,
 } from "../../../test-support/order-fixtures.js";
 import { pgTestSkip } from "../../../test-support/pg-required-tables.js";
@@ -31,7 +33,9 @@ const LOCAL = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
 const LOCAL_REDIS = /^redis:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/\d+)?$/;
 if (URL_ && !LOCAL.test(URL_)) throw new Error("DB_INTEGRATION_URL must point at a local database");
 if (REDIS_URL && !LOCAL_REDIS.test(REDIS_URL)) throw new Error("REDIS_INTEGRATION_URL must be a local Redis");
-const skip = await pgTestSkip(URL_, ORDER_FIXTURE_TABLES);
+const KINDS: FixtureKind[] = ["food"];
+const STATES: FixtureState[] = ["preparing", "picked_up"];
+const skip = await pgTestSkip(URL_, orderFixtureTables({ kinds: KINDS, states: STATES }));
 const JWT_SECRET = "dev-jwt-secret-for-local-tests-only-0123456789";
 
 async function token(sub: string, role: string): Promise<string> {
@@ -65,7 +69,7 @@ describe("W10-01 customer order push on real PostgreSQL", { skip }, () => {
     if (REDIS_URL) Object.assign(process.env, { REDIS_URL, REDIS_OPTIONAL: "true" });
     delete process.env.CUSTOMER_ORDER_STATE_PUSH;
     delete process.env.WS_TICKET_ORDER_OWNERSHIP;
-    set = await createOrderFixtures(sql, { kinds: ["food"], states: ["preparing", "picked_up"] });
+    set = await createOrderFixtures(sql, { kinds: KINDS, states: STATES });
     const { wsTicketRoutes } = await import("../auth/ws-ticket.routes.js");
     app = Fastify({ logger: false });
     app.setValidatorCompiler(validatorCompiler);

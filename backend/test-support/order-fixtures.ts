@@ -68,6 +68,47 @@ export const FIXTURE_STATES_BY_KIND: Record<FixtureKind, readonly FixtureState[]
   parcel: ["placed", "assigned", "picked_up", "delivered", "cancelled", "refunded"],
 };
 
+/**
+ * The tables that one `createOrderFixtures` call with these kinds and states (and
+ * `createFixtureRiders`) writes, so a test that asks for only some kinds or states can run on a
+ * schema without the others' tables (the CI baseline, for example). Food and grocery orders use
+ * orders_food and orders_core_items, rides orders_ride, parcels orders_parcel; states with a rider
+ * add order_rider_tracking, "refunded" adds order_refunds. Every set has a rider location.
+ */
+export function orderFixtureTables(
+  opts: { kinds?: readonly FixtureKind[]; states?: readonly FixtureState[] } = {},
+): string[] {
+  const kinds = opts.kinds ?? FIXTURE_KINDS;
+  const wantStates = new Set<FixtureState>(opts.states ?? FIXTURE_STATES);
+  const used = new Set<string>([
+    "customers",
+    "merchant_parents",
+    "merchant_stores",
+    "merchant_menu_categories",
+    "merchant_menu_items",
+    "orders_core",
+    "order_eta_snapshots",
+    "riders",
+    "rider_vehicles",
+    "duty_logs",
+    "rider_current_locations",
+  ]);
+  for (const kind of kinds) {
+    for (const state of FIXTURE_STATES_BY_KIND[kind]) {
+      if (!wantStates.has(state)) continue;
+      if (kind === "ride") used.add("orders_ride");
+      else if (kind === "parcel") used.add("orders_parcel");
+      else {
+        used.add("orders_food");
+        used.add("orders_core_items");
+      }
+      if (coreStateFields(kind, state).rider) used.add("order_rider_tracking");
+      if (state === "refunded") used.add("order_refunds");
+    }
+  }
+  return ORDER_FIXTURE_TABLES.filter((t) => used.has(t));
+}
+
 export type OrderFixture = {
   kind: FixtureKind;
   state: FixtureState;

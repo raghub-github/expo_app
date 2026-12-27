@@ -8,7 +8,9 @@ import postgres from "postgres";
 import {
   cleanupOrderFixtures,
   createOrderFixtures,
-  ORDER_FIXTURE_TABLES,
+  orderFixtureTables,
+  type FixtureKind,
+  type FixtureState,
   type OrderFixtureSet,
 } from "../../../test-support/order-fixtures.js";
 import { pgTestSkip } from "../../../test-support/pg-required-tables.js";
@@ -16,7 +18,9 @@ import { pgTestSkip } from "../../../test-support/pg-required-tables.js";
 const URL_ = (process.env.DB_INTEGRATION_URL ?? "").trim();
 const LOCAL = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
 if (URL_ && !LOCAL.test(URL_)) throw new Error("DB_INTEGRATION_URL must point at a local database");
-const skip = await pgTestSkip(URL_, ORDER_FIXTURE_TABLES);
+const KINDS: FixtureKind[] = ["food", "grocery"];
+const STATES: FixtureState[] = ["preparing"];
+const skip = await pgTestSkip(URL_, orderFixtureTables({ kinds: KINDS, states: STATES }));
 
 let sql: postgres.Sql;
 let lockConn: postgres.ReservedSql | null = null;
@@ -37,7 +41,7 @@ before(async () => {
     SUPABASE_JWT_SECRET: "dev-jwt-secret-for-local-tests-only-0123456789",
   });
   delete process.env.ORDER_STORE_LOOKUP_PG;
-  set = await createOrderFixtures(sql, { kinds: ["food", "grocery"], states: ["preparing"] });
+  set = await createOrderFixtures(sql, { kinds: KINDS, states: STATES });
 });
 
 after(async () => {
