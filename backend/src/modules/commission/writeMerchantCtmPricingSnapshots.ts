@@ -21,7 +21,8 @@ import {
   cartSurfaceMerchantDiscountFromBilling,
   isCartSurfaceDiscountRow,
 } from "../../lib/merchant-billing-discount.js";
-import { pgErrorCode, runTolerating, type ToleratedResult } from "../../lib/pg-soft-write.js";
+import { pgErrorCode, type GuardedWrite } from "../../lib/pg-soft-write.js";
+import { orderSnapshotSchema } from "./orderSnapshotSchema.js";
 import type { ResolvedCommission } from "./commission.resolver.js";
 import {
   ITEM_PRICING_CALCULATION_VERSION,
@@ -1113,11 +1114,12 @@ export function buildSettlementBreakdownFromCtmRows(
  * settlement-time fields (merchant_net, settled, ledger_id, ...) — those are legitimately
  * computed later by payment_process_delivered_settlement() on delivery.
  *
- * Runs in a savepoint (runTolerating): a missing table or column (42P01/42703, deploy
- * skew) is logged and skipped without aborting the placement transaction. Any other
- * error is rethrown. Before the savepoint it was caught here but had already aborted the
- * transaction, so the order failed at its next statement with 25P02; rethrowing keeps
- * that outcome and reports the real error.
+ * Guarded by orderSnapshotSchema ("breakdown"): when the table and its columns exist (the
+ * normal case) the upsert runs directly, and any error fails the order with its own code.
+ * A missing table or column (deploy ahead of 0380/0381/0559) is logged and skipped. Only
+ * when the schema probe failed does the upsert run in a savepoint, tolerating 42P01/42703.
+ * (Before, a caught error here had already aborted the transaction, so the order failed at
+ * its next statement with 25P02.)
  */
 async function upsertSettlementBreakdownFromCtm(
   tx: PostgresJsDatabase<Record<string, unknown>>,
@@ -1139,9 +1141,9 @@ async function upsertSettlementBreakdownFromCtm(
   const legacyOtherRestaurantDiscount = round2(
     breakdown.percentageFlatOfferDiscount + breakdown.comboOfferDiscount
   );
-  let result: ToleratedResult<unknown>;
+  let result: GuardedWrite<unknown>;
   try {
-    result = await runTolerating(tx, ["42P01", "42703"], (scope) => scope.execute(sql`
+    result = await orderSnapshotSchema.write(tx, "breakdown", ["42P01", "42703"], (scope) => scope.execute(sql`
         INSERT INTO order_settlement_breakdown (
         order_id, item_total, packaging_charge, merchant_gross, commission_percentage,
         coupon_offer_discount, percentage_flat_offer_discount, combo_offer_discount,
@@ -1198,7 +1200,7 @@ async function upsertSettlementBreakdownFromCtm(
     console.error(
       "[merchant-ctm] order_settlement_breakdown missing/stale — apply backend/drizzle/0380-0381 migrations. Settlement will fall back to legacy figures for core_order_id=",
       coreOrderId,
-      { code: result.code }
+      { code: result.mode === "skipped" ? "schema probe: missing" : result.code }
     );
   }
 }
@@ -1208,9 +1210,11 @@ async function upsertSettlementBreakdownFromCtm(
  * Returns number of rows written. Soft-fails only if table missing (42P01).
  *
  * `tx` is the placement transaction (or, for the completion backfill, the plain database).
- * The row inserts and each tolerated follow-up write run in their own savepoint
- * (runTolerating), so a tolerated missing table/column is rolled back on its own instead
- * of leaving the placement transaction aborted (every later statement failing with 25P02).
+ * The row inserts and the tolerated follow-up writes are guarded by orderSnapshotSchema:
+ * with every table and column present (production) they run directly, with no savepoint
+ * and no extra statement; a known-missing table or column is skipped; only when the schema
+ * probe failed do they run in a savepoint. Either way a tolerated missing object can never
+ * leave the placement transaction aborted (every later statement failing with 25P02).
  */
 export async function writeMerchantCtmPricingSnapshots(
   tx: PostgresJsDatabase<Record<string, unknown>>,
@@ -1265,9 +1269,9 @@ export async function writeMerchantCtmPricingSnapshots(
   const funding = platformFundingFromBilling(billingSnapshot);
   const netSum = rows.reduce((s, r) => s + Math.max(0, r.net), 0);
 
-  // One savepoint for all row inserts: the table can only be missing on the first one, and
-  // rolling the savepoint back keeps the placement transaction usable (42P01 is tolerated).
-  const inserted = await runTolerating(tx, ["42P01"], async (scope) => {
+  // All row inserts in one guarded write: the table can only be missing on the first one.
+  // Present: direct inserts. Missing: skipped. Probe failed: one savepoint, 42P01 tolerated.
+  const inserted = await orderSnapshotSchema.write(tx, "ctmRows", ["42P01"], async (scope) => {
     let n = 0;
     for (const p of rows) {
       if (!Number.isFinite(p.orderItemId) || p.orderItemId <= 0) continue;
@@ -1365,7 +1369,8 @@ export async function writeMerchantCtmPricingSnapshots(
         n += 1;
       } catch (err) {
         const code = pgErrorCode(err);
-        // Table missing: runTolerating rolls the savepoint back and the caller logs it.
+        // Table missing: rethrown; the guard rolls its savepoint back (probe failed) or
+        // fails the order with 42P01 and probes again on the next one (table dropped).
         if (code === "42P01") throw err;
         if (code === "23514") {
           console.error(
@@ -1402,13 +1407,13 @@ export async function writeMerchantCtmPricingSnapshots(
     // Engine precision landed in the DB as ₹90 × (100 − commission%)/100 ≈ ₹77.
     const precision = Math.max(0, round2(cartPrecisionCustomer));
     const precisionMerchant = Math.max(0, merchantRupee(cartPrecisionMerchant));
-    // Each follow-up write below runs in its own savepoint (runTolerating): a tolerated
-    // missing column is rolled back on its own. Any other error is rethrown; before the
-    // savepoints it was caught here but had already aborted the placement transaction, so
-    // the order failed at its next statement with 25P02 anyway.
+    // Each follow-up write below is guarded like the rows: direct when its column exists,
+    // skipped when it is known to be missing, in a savepoint only when the probe failed.
+    // Any other error is rethrown: inside the placement transaction nothing can run after
+    // it (the transaction is aborted), so the order fails with that error, not with 25P02.
     try {
       // Dedicated update — do not bundle total_ctm (missing/legacy cols must not block this).
-      const frozen = await runTolerating(tx, ["42703"], (scope) => scope.execute(sql`
+      const frozen = await orderSnapshotSchema.write(tx, "precision", ["42703"], (scope) => scope.execute(sql`
         UPDATE orders_core
         SET
           merchant_precision_discount = ${precision.toFixed(2)}::numeric,
@@ -1425,24 +1430,10 @@ export async function writeMerchantCtmPricingSnapshots(
         );
       }
     } catch (err) {
+      // No retry of the same UPDATE through the drizzle builder: after a direct failure the
+      // placement transaction is aborted and the retry could only fail with 25P02.
       console.error("[merchant-ctm] failed to freeze merchant_precision_discount:", err);
-      // Retry via drizzle schema column (same tx, own savepoint) before giving up.
-      try {
-        const { ordersCore } = await import("../../db/schema.js");
-        const { eq } = await import("drizzle-orm");
-        await runTolerating(tx, [], (scope) =>
-          scope
-            .update(ordersCore)
-            .set({
-              merchantPrecisionDiscount: precision.toFixed(2),
-              updatedAt: new Date(),
-            })
-            .where(eq(ordersCore.id, coreOrderId))
-        );
-      } catch (err2) {
-        console.error("[merchant-ctm] drizzle fallback also failed for merchant_precision_discount:", err2);
-        throw err;
-      }
+      throw err;
     }
 
     // Settlement/ledger must never diverge from the CTM figures just written — upsert
@@ -1464,7 +1455,7 @@ export async function writeMerchantCtmPricingSnapshots(
     });
     try {
       // 42703 (no total_ctm column) is skipped silently, as before.
-      await runTolerating(tx, ["42703"], (scope) => scope.execute(sql`
+      await orderSnapshotSchema.write(tx, "totalCtm", ["42703"], (scope) => scope.execute(sql`
         UPDATE orders_core
         SET total_ctm = ${breakdown.merchantGross.toFixed(2)}::numeric,
             updated_at = NOW()
