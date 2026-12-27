@@ -40,6 +40,7 @@ on:
       - "backend/src/modules/offers/offers.routes.ts"
       - "backend/src/modules/distance/distance.service.ts"
       - "backend/src/modules/distance/matrixBatching*.ts"
+      - "backend/src/modules/merchants/discovery-batch-input*.ts"
       - "backend/src/**/*cache*.ts"
       - "backend/src/modules/pricing/canonicalItemPricing*.ts"
       - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
@@ -108,6 +109,7 @@ on:
       - "backend/src/modules/offers/offers.routes.ts"
       - "backend/src/modules/distance/distance.service.ts"
       - "backend/src/modules/distance/matrixBatching*.ts"
+      - "backend/src/modules/merchants/discovery-batch-input*.ts"
       - "backend/src/**/*cache*.ts"
       - "backend/src/modules/pricing/canonicalItemPricing*.ts"
       - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
@@ -300,6 +302,7 @@ jobs:
           src/modules/merchants/menu-full-config.test.ts
           src/modules/offers/featured-offers.cache.test.ts
           src/modules/distance/matrixBatching.test.ts
+          src/modules/merchants/discovery-batch-input.test.ts
 
       - name: Financial-rule worker outbox after the pending migrations
         working-directory: services/financial-rule-worker
