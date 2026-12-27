@@ -193,8 +193,8 @@ const ALL_TABLES = [ORDERS_CORE, CTM, breakdownTable(""), ITEM_COMMISSION, ADDON
 // A statement timeout (57014) on every UPDATE that sets merchant_precision_discount: a
 // failure that is not a missing object. UPDATEs of other columns are not affected.
 const FAIL_PRECISION_UPDATES = [
-  sql`CREATE FUNCTION gm_fail_precision_update() RETURNS trigger LANGUAGE plpgsql AS $
-    BEGIN RAISE EXCEPTION 'synthetic statement timeout' USING ERRCODE = '57014'; END $`,
+  sql`CREATE FUNCTION gm_fail_precision_update() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'synthetic statement timeout' USING ERRCODE = '57014'; END $$`,
   sql`CREATE TRIGGER gm_fail_precision_update BEFORE UPDATE OF merchant_precision_discount ON orders_core
     FOR EACH ROW EXECUTE FUNCTION gm_fail_precision_update()`,
 ];
