@@ -5,6 +5,12 @@
  *
  * The DB is a fake that answers by table; the policy loader and the background
  * resync are stubbed. Nothing real is touched.
+ *
+ * The resync is fire-and-forget (setImmediate + dynamic import). On a loaded CI
+ * host it can land after its own test has ended, inside the NEXT test's module
+ * mock (seen once on Node 22: [1001, 1001]). So every test uses its own rider id,
+ * resyncs are logged per rider across the file, every test asserts its exact
+ * count, and a test that expects a resync waits for it — none is left in flight.
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -12,13 +18,13 @@ import * as schema from "../db/schema.js";
 
 type Block = { serviceType: string; reason: string };
 
-function fakeDb(opts: { balance: number; blocks: Block[]; status?: string }) {
+function fakeDb(opts: { riderId: number; balance: number; blocks: Block[]; status?: string }) {
   const rowsFor = (table: unknown): unknown[] => {
     if (table === schema.riders) return [{ status: opts.status ?? "ACTIVE" }];
     if (table === schema.riderWallet) {
       return [
         {
-          riderId: 1001,
+          riderId: opts.riderId,
           totalBalance: String(opts.balance),
           penaltiesFood: "0",
           penaltiesParcel: "0",
@@ -41,12 +47,47 @@ function fakeDb(opts: { balance: number; blocks: Block[]; status?: string }) {
   return { select: () => ({ from: (table: unknown) => chain(table) }) };
 }
 
+/** Every resync any module instance in this file ran, by rider id. */
+const resyncCalls: number[] = [];
+const resyncWaiters = new Map<number, () => void>();
+let nextRiderId = 1001;
+
+const resyncsOf = (riderId: number) => resyncCalls.filter((id) => id === riderId);
+
+function recordResync(riderId: number): void {
+  resyncCalls.push(riderId);
+  resyncWaiters.get(riderId)?.();
+}
+
+async function waitForResync(riderId: number, ms = 10_000): Promise<void> {
+  if (resyncsOf(riderId).length > 0) return;
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      resyncWaiters.delete(riderId);
+      reject(new Error(`no wallet resync for rider ${riderId} within ${ms} ms`));
+    }, ms);
+    resyncWaiters.set(riderId, () => {
+      clearTimeout(timer);
+      resyncWaiters.delete(riderId);
+      resolve();
+    });
+  });
+}
+
+/** Give a resync the call may have queued the chance to run: its setImmediate, then the import. */
+async function settle(): Promise<void> {
+  await new Promise((res) => setImmediate(res));
+  await new Promise((res) => setImmediate(res));
+  await import("./rider-negative-wallet-blocks.js");
+  await new Promise((res) => setImmediate(res));
+}
+
 async function restrictionsFor(
   t: TestContext,
-  opts: { balance: number; blocks?: Block[]; floor?: number; status?: string }
+  opts: { balance: number; blocks?: Block[]; floor?: number; status?: string; expectResync?: boolean }
 ) {
-  const resyncs: number[] = [];
-  const db = fakeDb({ balance: opts.balance, blocks: opts.blocks ?? [], status: opts.status });
+  const riderId = nextRiderId++;
+  const db = fakeDb({ riderId, balance: opts.balance, blocks: opts.blocks ?? [], status: opts.status });
   t.mock.module("../db/client.js", {
     namedExports: { getDb: () => db, getSql: () => async () => [] },
   });
@@ -66,16 +107,21 @@ async function restrictionsFor(
       NEGATIVE_WALLET_THRESHOLD: 50,
       GLOBAL_BLOCK_THRESHOLD: -200,
       applyFifoAllocation: async () => undefined,
-      syncNegativeWalletBlocks: async (riderId: number) => {
-        resyncs.push(riderId);
+      syncNegativeWalletBlocks: async (id: number) => {
+        recordResync(id);
       },
     },
   });
   const m = await import(`./rider-account-restrictions.js?v=${Math.random()}`);
-  const r = await m.getRiderAccountRestrictions(1001);
-  await new Promise((res) => setImmediate(res));
-  await new Promise((res) => setImmediate(res));
-  return { r, resyncs };
+  const r = await m.getRiderAccountRestrictions(riderId);
+  if (opts.expectResync) await waitForResync(riderId);
+  await settle();
+  assert.deepEqual(
+    resyncsOf(riderId),
+    opts.expectResync ? [riderId] : [],
+    opts.expectResync ? "exactly one wallet resync queued" : "no wallet resync queued"
+  );
+  return { r, riderId, m, resyncs: () => resyncsOf(riderId) };
 }
 
 test("GMR1001 at ₹0 (after withdrawing the whole wallet) is NOT restricted", async (t) => {
@@ -106,7 +152,8 @@ test("balance −₹200 → every service paused, with the exact unlock amount",
 });
 
 test("balance −₹350 → paused; recharge ₹151 to unlock, ₹350 clears dues", async (t) => {
-  const { r } = await restrictionsFor(t, { balance: -350 });
+  // No stored global rows yet → the stored cache is behind the balance → resync.
+  const { r } = await restrictionsFor(t, { balance: -350, expectResync: true });
   assert.equal(r.globalWalletBlock, true);
   assert.equal(r.walletFloor.unlockAmount, 151);
   assert.equal(r.walletFloor.clearDuesAmount, 350);
@@ -114,12 +161,21 @@ test("balance −₹350 → paused; recharge ₹151 to unlock, ₹350 clears due
 
 test("recharged from −₹250 to −₹150 with a stale global row → unblocked now, resync queued", async (t) => {
   const stale = ["food", "parcel", "person_ride"].map((s) => ({ serviceType: s, reason: "global_emergency" }));
-  const { r, resyncs } = await restrictionsFor(t, { balance: -150, blocks: stale });
+  const { r, riderId, resyncs } = await restrictionsFor(t, { balance: -150, blocks: stale, expectResync: true });
   assert.equal(r.globalWalletBlock, false);
   assert.equal(r.accountRestricted, false);
   assert.deepEqual(r.blacklistBlockedServices, []);
   assert.equal(r.penaltyDutyStopped, false);
-  assert.deepEqual(resyncs, [1001]);
+  assert.deepEqual(resyncs(), [riderId]);
+});
+
+test("a second snapshot within the minute does not queue another resync", async (t) => {
+  const stale = ["food", "parcel", "person_ride"].map((s) => ({ serviceType: s, reason: "global_emergency" }));
+  const { riderId, m, resyncs } = await restrictionsFor(t, { balance: -150, blocks: stale, expectResync: true });
+  const again = await m.getRiderAccountRestrictions(riderId);
+  assert.equal(again.globalWalletBlock, false);
+  await settle();
+  assert.deepEqual(resyncs(), [riderId], "rate-limited to one resync per rider per minute");
 });
 
 test("the Super Admin floor is honoured (−₹500 keeps −₹300 active; no hardcoded −200)", async (t) => {
