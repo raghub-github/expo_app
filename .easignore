@@ -93,3 +93,12 @@ apps/gatimitra-riderApp/archive-output/
 /private/
 /.claude/
 /test-results/
+
+# --- Web-only assets and local bundle checks: no mobile app uses them (workspace package.json files stay) ---
+/cxsite/public/
+/cxsite/img/
+/rider-web/public/
+/partnersite/public/
+/partnersite/src/
+/Coredash/public/
+**/.expo-bundle-check/
