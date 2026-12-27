@@ -23,7 +23,12 @@ import { auth } from "../../plugins/auth.js";
 import { getEnv } from "../../config/env.js";
 import { handleZonePresenceJoin } from "../weather/weather.presence.js";
 import { getCachedZoneWeatherContext } from "../weather/weather.service.js";
-import { normalizeTicketOrderIds, ticketOrderAccess } from "./ws-ticket-order-access.js";
+import { normalizeTicketOrderIds, resolveCustomerPk, ticketOrderAccess } from "./ws-ticket-order-access.js";
+import {
+  CUSTOMER_ORDER_STATE_FEATURE,
+  customerChannel,
+  customerOrderStatePushEnabled,
+} from "../realtime/customer-order-state.js";
 
 const body = z.object({
   orderIds: z.array(z.string().min(1).max(64)).max(20).optional(),
@@ -102,17 +107,33 @@ export async function wsTicketRoutes(app: FastifyInstance) {
           // Channel whitelist. The gateway accepts these verbatim, so any
           // server-side check we do here is the ENTIRE access-control story.
           const channels: string[] = [];
+          const features: string[] = [];
           const riderIdText = input.riderId != null ? String(input.riderId).trim() : "";
           const { getSql } = await import("../../db/client.js");
+          const sql = getSql();
+          const internal = internalCallers.has(req);
           const access = await ticketOrderAccess(
             {
               auth: { ...req.auth!, role },
-              internal: internalCallers.has(req),
+              internal,
               orderIds: normalizeTicketOrderIds(input.orderIds),
               riderIdText,
             },
-            { sql: getSql(), log: req.log },
+            { sql, log: req.log },
           );
+          if (role === "customer" && !internal && customerOrderStatePushEnabled()) {
+            // The customer's own channel, derived from the verified session (never from the body).
+            let customerPk: number | null = null;
+            try {
+              customerPk = await resolveCustomerPk(sql, { ...req.auth!, role });
+            } catch (err) {
+              req.log.warn({ err }, "ws_ticket_customer_lookup_failed");
+            }
+            if (customerPk != null) {
+              channels.push(customerChannel(customerPk));
+              features.push(CUSTOMER_ORDER_STATE_FEATURE);
+            }
+          }
           for (const id of access.orderIds) channels.push(`order:${id}`);
           if (access.riderChannel) channels.push(`rider:${riderIdText}`);
           if (Array.isArray(input.zoneKeys)) {
@@ -159,6 +180,7 @@ export async function wsTicketRoutes(app: FastifyInstance) {
             ticket,
             expiresIn: TICKET_TTL_SEC,
             channels,
+            features,
             zoneWeather: Object.keys(zoneWeather).length > 0 ? zoneWeather : undefined,
           });
         } catch (err) {

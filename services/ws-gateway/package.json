@@ -9,7 +9,8 @@
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "echo 'TODO: shared eslint'",
-    "build": "echo 'consumed as TS source'"
+    "build": "echo 'consumed as TS source'",
+    "test": "node --import tsx/esm --test src/app.test.ts"
   },
   "dependencies": {
     "@fastify/websocket": "^11.0.2",

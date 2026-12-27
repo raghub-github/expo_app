@@ -28,6 +28,8 @@ import {
   readSyncMyOrders,
   writeCachedMyOrders,
 } from "@/lib/myOrdersCache";
+import { myOrdersListPollMs } from "@/lib/orderLiveCadence";
+import { useOrderStatePushHealthy } from "@/lib/orderStatePushHealth";
 
 /**
  * A live order (food / ride / parcel) always completes within a few hours. An
@@ -90,6 +92,9 @@ export function useActiveOrdersHydration() {
   const hydrated = useAuthStore((s) => s.hydrated);
   const hasSession = useAuthStore((s) => !!s.session);
   const hasTrackableOrders = useOrderStore((s) => s.activeOrders.length > 0);
+  // W10-01: slow safety-net poll while order-state push is healthy (react-query already pauses
+  // interval refetches in the background: refetchIntervalInBackground false + focusManager).
+  const orderPushHealthy = useOrderStatePushHealthy();
   const addActiveOrder = useOrderStore((s) => s.addActiveOrder);
   const removeActiveOrder = useOrderStore((s) => s.removeActiveOrder);
   const cachedOrders = readSyncMyOrders() as OrderSummary[] | undefined;
@@ -110,8 +115,11 @@ export function useActiveOrdersHydration() {
     refetchOnMount: "always",
     refetchOnReconnect: true,
     refetchOnWindowFocus: "always",
-    refetchInterval:
-      hydrated && hasSession && hasTrackableOrders ? 8_000 : false,
+    refetchInterval: myOrdersListPollMs({
+      appActive: true,
+      hasLiveOrders: hydrated && hasSession && hasTrackableOrders,
+      pushHealthy: orderPushHealthy,
+    }),
     refetchIntervalInBackground: false,
     initialData: cachedOrders,
     initialDataUpdatedAt: getMyOrdersCachedAt(),

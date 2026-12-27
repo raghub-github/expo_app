@@ -326,5 +326,23 @@ export async function recordOrderCancellation(
     attribute: input.attribute ?? null,
   }).catch(() => undefined);
 
+  scheduleCancellationHint(sql, input.orderCorePk);
   return cancellationReasonId;
+}
+
+/**
+ * W10-01: tell the customer's app the order was cancelled. Called from inside a transaction by
+ * some paths: then the hint waits a moment so it normally lands after the commit (the app also
+ * re-checks once more if its snapshot is still behind). A hint for a rolled-back cancellation
+ * costs the app one refetch and nothing else.
+ */
+function scheduleCancellationHint(sql: Sql, orderCorePk: number): void {
+  const insideTransaction = typeof (sql as unknown as { savepoint?: unknown }).savepoint === "function";
+  const fire = () => {
+    void import("../modules/realtime/customer-order-state.js")
+      .then(({ hintOrderStateChanged }) => hintOrderStateChanged(orderCorePk, "CANCELLED", "cancellation"))
+      .catch(() => undefined);
+  };
+  if (insideTransaction) setTimeout(fire, 1_000).unref?.();
+  else fire();
 }

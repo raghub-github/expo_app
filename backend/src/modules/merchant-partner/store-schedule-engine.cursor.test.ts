@@ -4,6 +4,7 @@ import {
   resolveNextSlotTransitionIso,
   merchantStoresRowHasStaleOnlineFlags,
   schedulePhaseImpliesSurfaceClosed,
+  storeScheduleConditionalWritesEnabled,
 } from "./store-schedule-engine.js";
 
 function mockHoursRow(): Record<string, unknown> {
@@ -70,3 +71,21 @@ test("schedulePhaseImpliesSurfaceClosed is true outside WITHIN_SLOT", () => {
   );
 });
 
+test("conditional schedule writes are off by default; on/true/1 turn them on", () => {
+  const prev = process.env.STORE_SCHEDULE_CONDITIONAL_WRITES;
+  try {
+    delete process.env.STORE_SCHEDULE_CONDITIONAL_WRITES;
+    assert.equal(storeScheduleConditionalWritesEnabled(), false);
+    for (const on of ["on", "true", "1", " ON ", "True"]) {
+      process.env.STORE_SCHEDULE_CONDITIONAL_WRITES = on;
+      assert.equal(storeScheduleConditionalWritesEnabled(), true, on);
+    }
+    for (const off of ["off", "false", "0", "", "yes", " OFF "]) {
+      process.env.STORE_SCHEDULE_CONDITIONAL_WRITES = off;
+      assert.equal(storeScheduleConditionalWritesEnabled(), false, off);
+    }
+  } finally {
+    if (prev === undefined) delete process.env.STORE_SCHEDULE_CONDITIONAL_WRITES;
+    else process.env.STORE_SCHEDULE_CONDITIONAL_WRITES = prev;
+  }
+});

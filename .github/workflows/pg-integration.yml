@@ -93,6 +93,18 @@ on:
       - "backend/src/modules/eta/eta-access*.ts"
       - "backend/src/modules/eta/eta.routes.ts"
       - "backend/src/modules/eta/eta.order-ref*.ts"
+      - "backend/src/modules/merchant-partner/store-schedule-*.ts"
+      - "backend/src/modules/orders/order-store-lookup*.ts"
+      - "backend/src/modules/realtime/**"
+      - "backend/src/modules/rides/ride.availability.service.ts"
+      - "backend/src/modules/rides/ride-supply-freshness*.ts"
+      - "backend/src/modules/rider/rider.orders.service.ts"
+      - "backend/src/modules/rider/rider-accept-race*.ts"
+      - "backend/src/modules/rider/rider-order-claim*.ts"
+      - "backend/test-support/order-fixtures*.ts"
+      - "backend/test-support/pg-wire-counter.ts"
+      - "backend/test-support/pg-required-tables.ts"
+      - "backend/test-support/store-schedule-tables.ts"
       - "scripts/patches/**"
       - "backend/src/modules/financial-rules/**"
       - "backend/src/db/**"
@@ -180,6 +192,18 @@ on:
       - "backend/src/modules/eta/eta-access*.ts"
       - "backend/src/modules/eta/eta.routes.ts"
       - "backend/src/modules/eta/eta.order-ref*.ts"
+      - "backend/src/modules/merchant-partner/store-schedule-*.ts"
+      - "backend/src/modules/orders/order-store-lookup*.ts"
+      - "backend/src/modules/realtime/**"
+      - "backend/src/modules/rides/ride.availability.service.ts"
+      - "backend/src/modules/rides/ride-supply-freshness*.ts"
+      - "backend/src/modules/rider/rider.orders.service.ts"
+      - "backend/src/modules/rider/rider-accept-race*.ts"
+      - "backend/src/modules/rider/rider-order-claim*.ts"
+      - "backend/test-support/order-fixtures*.ts"
+      - "backend/test-support/pg-wire-counter.ts"
+      - "backend/test-support/pg-required-tables.ts"
+      - "backend/test-support/store-schedule-tables.ts"
       - "scripts/patches/**"
       - "backend/src/modules/financial-rules/**"
       - "backend/src/db/**"
@@ -282,6 +306,13 @@ jobs:
           src/modules/eta/eta.order-ref.pg.test.ts
           src/modules/auth/otpSendGuard.redisDown.pg.test.ts
           src/modules/billing/billingLegacyEquivalence.pg.test.ts
+          src/modules/merchant-partner/store-schedule-writes.pg.test.ts
+          src/modules/orders/order-store-lookup.pg.test.ts
+          src/modules/realtime/customer-order-push.pg.test.ts
+          src/modules/rides/ride-supply-freshness.pg.test.ts
+          src/modules/rider/rider-accept-race.pg.test.ts
+          src/modules/rider/rider-order-claim.pg.test.ts
+          test-support/order-fixtures.pg.test.ts
 
       - name: Financial-rule worker outbox on the current production schema
         working-directory: services/financial-rule-worker
@@ -354,6 +385,13 @@ jobs:
           src/modules/billing/usageCapPeriods.pg.test.ts
           src/modules/auth/otpSendDbLimiter.pg.test.ts
           src/modules/auth/otpSendGuard.redisDown.pg.test.ts
+          src/modules/merchant-partner/store-schedule-writes.pg.test.ts
+          src/modules/orders/order-store-lookup.pg.test.ts
+          src/modules/realtime/customer-order-push.pg.test.ts
+          src/modules/rides/ride-supply-freshness.pg.test.ts
+          src/modules/rider/rider-accept-race.pg.test.ts
+          src/modules/rider/rider-order-claim.pg.test.ts
+          test-support/order-fixtures.pg.test.ts
 
       - name: Financial-rule worker outbox after the pending migrations
         working-directory: services/financial-rule-worker
@@ -410,7 +448,7 @@ jobs:
           src/modules/distance/distance.route-cache.test.ts
           src/modules/eta/restaurantLoad.cache.test.ts
 
-      - name: Order channel and ETA access unit tests (no database)
+      - name: Order channel, ETA access and rider claim unit tests (no database)
         working-directory: backend
         run: >-
           node --import tsx/esm --test --test-concurrency=1
@@ -419,6 +457,7 @@ jobs:
           src/modules/auth/ws-ticket-order-access.test.ts
           src/modules/eta/eta-access.test.ts
           src/modules/eta/eta.order-ref.test.ts
+          src/modules/rider/rider-order-claim.test.ts
 
       # Manual only: repeat the wallet harness to catch a rare failure (U-24).
       # Each run's full output and diagnostics file go into the uploaded results.

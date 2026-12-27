@@ -48,6 +48,27 @@ dashboard/drizzle/0169_billing_pricing_rules_priority_unique.sql
 # get_nearby_merchant_stores (customer store lists; items-under-price test).
 # Body identical to production's on 2026-12-21 (whitespace and comments ignored).
 0608_pure_veg_store_filter.sql
+# Rider location and order tracking tables for the order fixtures, the order store
+# lookup, order push and ride supply tests. What these migrations create:
+#  - rider_location_events: 0259 creates the table and 4 indexes, 0352 the other
+#    2 indexes. (0262, 0350, 0353 and 0561 change nothing more.)
+#  - rider_current_locations, view rider_live_locations and function
+#    prune_rider_location_events: 0352, 0541, 0620. 0352 copies and drops a legacy
+#    rider_live_locations table only when one exists (not here).
+#  - order_rider_tracking and view order_rider_tracking_latest: 0084 and 0471.
+#  - customer_ride_service_catalog: 0265, with 6 seed rows of product configuration.
+#  - tracking_config and tracking_sessions, created by 0471 as well. tracking_config
+#    gets 0642's columns and 0471's single row. No test reads either table.
+#    0473 (geo_state on tracking_sessions) is left out: it also creates
+#    tracking_violations.
+0084_live_rider_tracking.sql
+0259_rider_location_events.sql
+0265_customer_ride_service_catalog.sql
+0352_rider_current_locations_dispatch_optimization.sql
+0471_realtime_tracking_foundation.sql
+0541_rider_current_locations_geo_fresh_idx.sql
+0620_rider_current_locations_gps_captured_at.sql
+0642_tracking_auto_action_config.sql
 # Released to production 2026-12-22 (approved), moved from pending-migrations.txt.
 0664_event_outbox_disposition.sql
 0665_search_functions_missing_columns.sql

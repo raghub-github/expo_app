@@ -231,4 +231,14 @@ export async function syncOrderRefundCompletionMarkers(
       }
     }
   }
+
+  // W10-01: the refund state is customer-visible; hint the customer's app to refetch.
+  const insideTransaction = typeof (sql as unknown as { savepoint?: unknown }).savepoint === "function";
+  const fire = () => {
+    void import("../modules/realtime/customer-order-state.js")
+      .then(({ hintOrderStateChanged }) => hintOrderStateChanged(orderCoreId, "REFUNDED", "refund"))
+      .catch(() => undefined);
+  };
+  if (insideTransaction) setTimeout(fire, 1_000).unref?.();
+  else fire();
 }

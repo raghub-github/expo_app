@@ -121,7 +121,7 @@ case "$target" in
       s="${s%/}"
       step "typecheck $(basename "$s")" "$s" npm run typecheck
     done
-    note "tests" "the only worker test is financial-rule-worker src/outbox.pg.test.ts (real PostgreSQL): backend-full-suite.yml"
+    note "tests" "financial-rule-worker src/outbox.pg.test.ts (real PostgreSQL): backend-full-suite.yml; ws-gateway src/app.test.ts (real Redis): integration.yml"
     note "build (all workers)" "build scripts are 'consumed as TS source' echoes; typecheck is the gate"
     note "lint (all workers)" "lint scripts are TODO echoes"
     ;;

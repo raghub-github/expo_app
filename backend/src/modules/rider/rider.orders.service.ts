@@ -6,6 +6,11 @@ import { and, eq, isNull, isNotNull, inArray, or, sql, desc, asc, notInArray } f
 import { getDb, getSql } from "../../db/client.js";
 import { recordRiderOrderMilestoneLocationEvent } from "../../lib/rider-location-business-event.js";
 import { assertRiderServiceCapacityInTx } from "../../lib/rider-assignment-capacity-guard.js";
+import {
+  claimFoodOrderForRider,
+  claimParcelOrderForRider,
+  PARCEL_CLAIMABLE_CURRENT_STATUSES,
+} from "./rider-order-claim.js";
 import { assertBatchFeasibleAtAccept } from "../../lib/batch-dispatch/batch-dispatch-integration.js";
 import {
   customers,
@@ -3195,23 +3200,14 @@ async function acceptFoodOrderForRider(
     const nextCoreStatus = readyNow ? "OUT_FOR_DELIVERY" : "RIDER_ASSIGNED";
     const nextFoodStatus = readyNow ? "OUT_FOR_DELIVERY" : currentFoodStatus;
 
-    const [updated] = await tx
-      .update(ordersCore)
-      .set({
-        riderId,
-        status: "accepted",
-        currentStatus: readyNow ? "RIDER_ASSIGNED" : nextCoreStatus,
-        actualPickupTime: null,
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(ordersCore.id, preCheck.id),
-          isNull(ordersCore.riderId),
-          eq(ordersCore.orderType, "food")
-        )
-      )
-      .returning({ id: ordersCore.id, orderId: ordersCore.orderId });
+    // W11-01: the claim re-checks the pre-check's availability rule atomically (rider-order-claim.ts).
+    const updated = await claimFoodOrderForRider(tx, {
+      orderCoreId: preCheck.id,
+      riderId,
+      dispatchableStatuses,
+      currentStatus: readyNow ? "RIDER_ASSIGNED" : nextCoreStatus,
+      now,
+    });
 
     if (!updated?.id) {
       throwOrderAlreadyAssigned({
@@ -3464,12 +3460,7 @@ async function acceptParcelOrderForRider(
         orderRefWhere(orderRef),
         eq(ordersCore.orderType, "parcel"),
         isNull(ordersCore.riderId),
-        inArray(ordersCore.currentStatus, [
-          "SEARCHING_RIDER",
-          "PLACED",
-          "CREATED",
-          "READY_FOR_PICKUP",
-        ])
+        inArray(ordersCore.currentStatus, [...PARCEL_CLAIMABLE_CURRENT_STATUSES])
       )
     )
     .limit(1);
@@ -3513,16 +3504,8 @@ async function acceptParcelOrderForRider(
       throw Object.assign(new Error("Order not available"), { statusCode: 409 });
     }
 
-    const [updated] = await tx
-      .update(ordersCore)
-      .set({
-        riderId,
-        status: "accepted",
-        currentStatus: "RIDER_ASSIGNED",
-        updatedAt: now,
-      })
-      .where(and(eq(ordersCore.id, existing.id), isNull(ordersCore.riderId)))
-      .returning({ id: ordersCore.id });
+    // W11-01: the claim re-checks the pre-check's statuses atomically (rider-order-claim.ts).
+    const updated = await claimParcelOrderForRider(tx, { orderCoreId: existing.id, riderId, now });
 
     if (!updated?.id) {
       throwOrderAlreadyAssigned({

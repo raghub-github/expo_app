@@ -28,7 +28,7 @@ catalogs, constraints, `pg_timezone_names`, table browsing with `OFFSET`), about
 
 ## 2. Findings
 
-### 2.1 Realtime decoding is fed almost entirely by store schedule heartbeats (open)
+### 2.1 Realtime decoding is fed almost entirely by store schedule heartbeats (fixed in code, not deployed)
 
 Row changes on the `supabase_realtime` publication (cumulative table counters):
 
@@ -55,6 +55,15 @@ OR next_schedule_transition_at IS DISTINCT FROM $3)`, and the same for the five 
 `live_status_updated_at IS NULL` backfill). Not changed yet: the engine decides whether stores are open, so this
 needs a real-PostgreSQL harness for the tick (synthetic store, hours, availability; run the tick repeatedly and
 assert no new row versions while nothing changes, and the same open/closed outcome as today).
+
+Status (branch `wave3/d-orders-realtime`, commits 6040756b and 93a1e9fd; evidence in `WAVE3_ORDERS_REALTIME.md`
+section 6): the cursor, the outside-hours cleanup, the vacation close and the live columns are now written
+only when a value changes, with `STORE_SCHEDULE_CONDITIONAL_WRITES=on` (default off until Q-SS-2). Harness
+`store-schedule-writes.pg.test.ts` on CI PostgreSQL 17.6: before, every steady tick wrote 1 `merchant_stores`
+and 1-2 `merchant_store_availability` row versions in all 10 cases (run 51979979494); after, none, with the
+same outcomes and unchanged transition writes (run 51980399429). Readers of the affected columns were checked
+first (section 6.3 there). The due query still re-selects stuck stores (`is_active` alone TRUE) every tick;
+they now cost reads only (question Q-SS-1).
 
 ### 2.2 Inbox twin check could not use its index (fixed)
 
@@ -93,7 +102,7 @@ distance, joined up to `states`. At this call volume it is not urgent. It is the
 
 | Finding | Status |
 |---|---|
-| 2.1 Store-schedule heartbeat writes feed realtime decoding | open: proposal; needs a tick harness |
+| 2.1 Store-schedule heartbeat writes feed realtime decoding | fixed in code with a real-PostgreSQL harness and sabotage run (CI); not deployed |
 | 2.2 Inbox twin check (16× fewer buffers) | fixed in code, test with sabotage check |
 | 2.3 Redundant type lookups | open: optional patch |
 | 2.4 Accept capacity guard lock waits | open: proposal; needs a concurrency test |
