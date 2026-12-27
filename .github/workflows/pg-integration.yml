@@ -34,6 +34,13 @@ on:
       - "backend/src/modules/merchants/merchant-menu-*.ts"
       - "backend/src/modules/merchants/merchant-store-ratings.ts"
       - "backend/src/modules/merchants/merchant-store-order-stats.ts"
+      - "backend/src/modules/merchants/groceryHomeMenuCategories*.ts"
+      - "backend/src/modules/merchants/merchant-list-matrix*.ts"
+      - "backend/src/modules/offers/featured-offers*.ts"
+      - "backend/src/modules/offers/offers.routes.ts"
+      - "backend/src/modules/distance/distance.service.ts"
+      - "backend/src/modules/distance/matrixBatching*.ts"
+      - "backend/src/modules/merchants/discovery-batch-input*.ts"
       - "backend/src/**/*cache*.ts"
       - "backend/src/modules/pricing/canonicalItemPricing*.ts"
       - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
@@ -96,6 +103,13 @@ on:
       - "backend/src/modules/merchants/merchant-menu-*.ts"
       - "backend/src/modules/merchants/merchant-store-ratings.ts"
       - "backend/src/modules/merchants/merchant-store-order-stats.ts"
+      - "backend/src/modules/merchants/groceryHomeMenuCategories*.ts"
+      - "backend/src/modules/merchants/merchant-list-matrix*.ts"
+      - "backend/src/modules/offers/featured-offers*.ts"
+      - "backend/src/modules/offers/offers.routes.ts"
+      - "backend/src/modules/distance/distance.service.ts"
+      - "backend/src/modules/distance/matrixBatching*.ts"
+      - "backend/src/modules/merchants/discovery-batch-input*.ts"
       - "backend/src/**/*cache*.ts"
       - "backend/src/modules/pricing/canonicalItemPricing*.ts"
       - "backend/src/modules/pricing/loadMerchantOffersForPricing.ts"
@@ -281,6 +295,15 @@ jobs:
           src/modules/merchants/merchant-list-enrichment-cache.pg.test.ts
           src/modules/outbox/outbox-disposition.pg.test.ts
           src/modules/auth/ws-ticket-order-access.pg.test.ts
+          src/modules/merchants/menu-full-config.pg.test.ts
+          src/modules/merchants/groceryHomeMenuCategories.pg.test.ts
+          src/modules/merchants/merchant-list-matrix.pg.test.ts
+          src/modules/offers/featured-offers.pg.test.ts
+          src/modules/merchants/menu-full-config.test.ts
+          src/modules/merchants/menu-full-config-commission.test.ts
+          src/modules/offers/featured-offers.cache.test.ts
+          src/modules/distance/matrixBatching.test.ts
+          src/modules/merchants/discovery-batch-input.test.ts
 
       - name: Financial-rule worker outbox after the pending migrations
         working-directory: services/financial-rule-worker

@@ -8,7 +8,8 @@ import { overlayFlashSaleOnMenuRows } from "../billing/flashSaleApply.js";
 import { loadActiveFoodFlashSalesForStores } from "../billing/flashSaleRedemption.service.js";
 import { toAbsoluteClientMediaUrl } from "../../utils/publicAttachmentUrl.js";
 import { foodTypeIsListedAsVeg } from "../../lib/food-order-veg.js";
-import { listStores } from "./merchant.service.js";
+import { enrichStoresWithRoadDistance, listStores } from "./merchant.service.js";
+import type { NearbyStoreRow } from "./merchant.types.js";
 import {
   getCustomerVisibleApprovalExpr,
   getCustomerVisibleItemImageExpr,
@@ -253,12 +254,14 @@ export async function listFoodItemsUnderPrice(params: {
   const maxPrice = Math.max(1, Math.min(5000, Math.trunc(params.maxPrice)));
   const limit = Math.max(1, Math.min(60, params.limit ?? 12));
 
+  // Only the store ids are used here (no distance is shown or sorted on): air rows, no
+  // Mapbox Matrix call (B-04). Same stores as before — road enrichment never filtered rows.
   const { items: stores } = await listStores({
     lat: params.lat,
     lng: params.lng,
     limit: 80,
     veg_mode: params.vegOnly,
-    distanceMode: "road",
+    distanceMode: "air",
   });
   const storeIds = await filterToFoodStoreIds(
     stores.map((s) => Number(s.id)).filter((id) => Number.isFinite(id) && id > 0)
@@ -342,12 +345,13 @@ export async function listFoodItemsUnderPriceGrouped(params: {
   const maxStores = Math.max(1, Math.min(50, params.maxStores ?? 15));
   const itemsPerStore = Math.max(1, Math.min(10, params.itemsPerStore ?? 6));
 
+  // Air rows; road km (display only) is asked for below, only for the stores the rail shows (B-04).
   const { items: stores } = await listStores({
     lat: params.lat,
     lng: params.lng,
     limit: 80,
     veg_mode: params.vegOnly,
-    distanceMode: "road",
+    distanceMode: "air",
   });
   const storeIds = await filterToFoodStoreIds(
     stores
@@ -453,19 +457,34 @@ export async function listFoodItemsUnderPriceGrouped(params: {
     grouped.set(storePublicId, bucket);
   }
 
-  return [...grouped.entries()]
-    .filter(([, items]) => items.length > 0)
-    .slice(0, maxStores)
-    .map(([storePublicId, items]) => {
-      const meta = storeMetaByPublicId.get(storePublicId);
-      return {
-        storePublicId,
-        storeName: meta?.storeName ?? items[0]?.storeName ?? storePublicId,
-        avgRating: meta?.avgRating ?? null,
-        totalReviews: meta?.totalReviews ?? null,
-        deliveryTime: meta?.deliveryTime ?? null,
-        distanceKm: meta?.distanceKm ?? null,
-        items,
-      };
+  const shown = [...grouped.entries()].filter(([, items]) => items.length > 0).slice(0, maxStores);
+
+  // Road km for the shown stores only (one budgeted Matrix call, cached per ~110 m cell);
+  // on a failure the air km stays, as before.
+  const shownIds = new Set(shown.map(([storePublicId]) => storePublicId));
+  const shownRows = (stores as NearbyStoreRow[]).filter((s) => shownIds.has(String(s.store_id)));
+  const roadKmByPublicId = new Map<string, number | null>();
+  if (shownRows.length > 0) {
+    const enriched = await enrichStoresWithRoadDistance({
+      userLat: params.lat,
+      userLng: params.lng,
+      items: shownRows,
     });
+    for (const row of enriched) roadKmByPublicId.set(String(row.store_id), row.distance_km ?? null);
+  }
+
+  return shown.map(([storePublicId, items]) => {
+    const meta = storeMetaByPublicId.get(storePublicId);
+    return {
+      storePublicId,
+      storeName: meta?.storeName ?? items[0]?.storeName ?? storePublicId,
+      avgRating: meta?.avgRating ?? null,
+      totalReviews: meta?.totalReviews ?? null,
+      deliveryTime: meta?.deliveryTime ?? null,
+      distanceKm: roadKmByPublicId.has(storePublicId)
+        ? roadKmByPublicId.get(storePublicId) ?? null
+        : meta?.distanceKm ?? null,
+      items,
+    };
+  });
 }
