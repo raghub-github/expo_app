@@ -102,3 +102,12 @@ apps/gatimitra-riderApp/archive-output/
 /partnersite/src/
 /Coredash/public/
 **/.expo-bundle-check/
+
+# --- Signing keys and certificates: builds use EAS remote credentials, so a local copy is never uploaded ---
+*.jks
+*.pem
+*.p8
+*.p12
+*.mobileprovision
+**/credentials.json
+**/credentials/
