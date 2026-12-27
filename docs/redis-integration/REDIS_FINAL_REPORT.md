@@ -19,7 +19,7 @@ no staging results are claimed.
 | #377 rider wallet postings | 2026-12-26 16:53 | `fa8e9218` | backend | success |
 | #374 reconciler conditional writes, timed out-of-stock | 2026-12-27 04:18 | `601ea06f` | backend, dashboard | success |
 | #373 documents | 2026-12-27 04:28 | `2d5ec9f8` | none (documents) | — |
-| #378 verified TLS for every Redis client (no-op until the URL uses TLS) | 2026-12-27 04:28 | `a5686fb5` | backend, five workers, dashboard, partner site, website | success |
+| #378 verified TLS for every Redis client | 2026-12-27 04:28 | `a5686fb5` | backend, five workers, dashboard, partner site, website | success |
 | #376 Redis waves 0–8 (contains #375) | 2026-12-27 06:51 | `a1f25777` | backend, five workers | success |
 
 #375 was closed: every commit of it shipped in #376. `financial-rule-worker` is not started by any deploy and stays
