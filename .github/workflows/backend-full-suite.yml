@@ -238,6 +238,10 @@ jobs:
           backend/src/modules/merchants/merchant-list-enrichment-cache.pg.test.ts
           backend/src/modules/outbox/outbox-disposition.pg.test.ts
           backend/src/modules/auth/ws-ticket-order-access.pg.test.ts
+          backend/src/modules/merchants/menu-full-config.pg.test.ts
+          backend/src/modules/merchants/groceryHomeMenuCategories.pg.test.ts
+          backend/src/modules/merchants/merchant-list-matrix.pg.test.ts
+          backend/src/modules/offers/featured-offers.pg.test.ts
           services/financial-rule-worker/src/outbox.pg.test.ts
           LIST
           sed -i 's/^ *//' test-results/pg-files-before.txt test-results/pg-files-after.txt
