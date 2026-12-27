@@ -1,8 +1,8 @@
 # Wave 3, workstream C: billing configuration, offer periods, OTP limiter
 
-Branch `wave3/c-billing-otp`, rebased onto `main` a1f25777 (#376, `feat/redis-wave2`, merged and deployed).
+Branch `wave3/c-billing-otp`, rebased onto `main` cee8890d (includes #376, `feat/redis-wave2`, merged and deployed).
 
-Local evidence: Docker PostgreSQL 17 on 127.0.0.1:5433 and Redis 8 on 127.0.0.1:6380/9. Docker Desktop went down during the last step, so the last step ran without them (see §3). CI evidence on 922f39e4 (rebased onto `feat/redis-wave2` 58e66326): see §6. Statement counts are exact. Latencies come from a 12 GB host with 0.4–3.5 GB free, so treat them as rough indications only.
+Local evidence: Docker PostgreSQL 17 on 127.0.0.1:5433 and Redis 8 on 127.0.0.1:6380/9. Docker Desktop went down during the last step, so the last step ran without them (see §3). CI evidence on 22f3e320: see §6. Statement counts are exact. Latencies come from a 12 GB host with 0.4–3.5 GB free, so treat them as rough indications only.
 
 | Task | What changed | State |
 |---|---|---|
@@ -279,7 +279,21 @@ For each safeguard: break it, see the test fail, restore the file, and compare i
 | S13 | cxsite: unreachable backend falls through to its own limiter | cxsite otpSendGuard.central | 1 fail |
 | S14 | Ledger decision ignores the cooldown | otpSendDbLimiter unit | 2 fail |
 
-<!-- CI-SABOTAGE -->
+**CI runs, on the current code** (`workflow_dispatch` on throwaway `wave3/c-sab-*` branches, each one commit with one file changed; every file restored and checked with `cmp` and `git diff`, all identical; the branches were deleted afterwards). L1b is based on 22f3e320. The others are based on 9edb2a3d, whose backend differs from 22f3e320 only in `otpSendDbLimiter.pg.test.ts`.
+
+| # | Safeguard broken | Run(s) | Failed step | Result |
+|---|---|---|---|---|
+| L1 | Ledger: per-phone advisory lock removed | 52075545378 | — | **passed: the concurrency test could not see it** (connections opened one after another). The test now forces the overlap with a lock barrier |
+| L1b | Same, against the strengthened test | 52086591647 | after the migrations | 1 fail: "exactly one of ten overlapping sends is allowed" |
+| L2 | Ledger: allowed send not recorded | 52075555173 | after the migrations | 3 fail: ledger cooldown, ledger concurrency, Redis-down "0671 applied, across replicas" |
+| L3 | Redis down and ledger failing: every send refused (the earlier design) | pg 52075577949, int 52075667271 | pg before the migrations (0671 absent); int OTP guard | pg 1 fail ("flag on, 0671 absent"); int 2 fail (unit and real-Redis route, flag on) |
+| L4 | Redis down and ledger failing: every send allowed | pg 52075594869, int 52075675651 | pg before the migrations; int OTP guard | pg 1 fail ("hammered 8 times gets exactly 1 SMS"); int 2 fail |
+| L5 | `OTP_GUARD_DB_LEDGER` defaults to on | pg 52075609547, int 52075684348 | pg after the migrations; int OTP guard | pg 1 fail (ledger written while unset); int 2 fail (parsing, ledger never called) |
+| L6 | Redis down, flag off: limit dropped | pg 52075619108, int 52075689856 | pg before the migrations; int OTP guard | pg 1 fail; int 3 fail (unit and real-Redis route) |
+| T1 | Overnight window judged on the calendar day | 52075631974 | three-zone unit | 2 fail (weekday of start; same rule on UTC, IST and LA servers) |
+| T2 | Overnight window end minute exclusive (closes 02:00, not 02:00:59) | 52075639049 | three-zone unit | 4 fail |
+| T3 | Coupon daily cap back to 00:00 UTC | 52075647473 | three-zone unit | 3 fail |
+| T4 | Platform-offer daily cap at the server's local midnight | 52075656471 | after the migrations | 1 fail (daily count around IST midnight on real PostgreSQL) |
 
 ## 5. Open questions (current behaviour kept)
 
@@ -306,7 +320,8 @@ Wired on this branch (the coordinator allowed these three files for this task):
 
 - `backend/test-support/pg-ci/pending-migrations.txt`: `0670_billing_config_cache_versions.sql`, then `0671_otp_send_ledger.sql`.
 - `.github/workflows/pg-integration.yml`:
-  - "Tests after the pending migrations": `billingConfigVersions.pg.test.ts`, `billingQuoteConfig.pg.test.ts`, `usageCapPeriods.pg.test.ts`, `otpSendDbLimiter.pg.test.ts`;
+  - "Tests on the current production schema" (0671 absent): `otpSendGuard.redisDown.pg.test.ts`;
+  - "Tests after the pending migrations": `billingConfigVersions.pg.test.ts`, `billingQuoteConfig.pg.test.ts`, `usageCapPeriods.pg.test.ts`, `otpSendDbLimiter.pg.test.ts`, `otpSendGuard.redisDown.pg.test.ts`;
   - three-zone unit step: `billing.golden.extended.test.ts`, `usageCapPeriods.test.ts` (`merchantOfferSchedule.test.ts` was already there);
   - path filters for the billing snapshot, usage-cap, platform-offer usage and OTP ledger files.
 - `.github/workflows/integration.yml`, Redis job:
@@ -322,29 +337,35 @@ Wired on this branch (the coordinator allowed these three files for this task):
 
 To run the full snapshot suite in CI, the user or coordinator would have to add those tables to `tables.txt` and regenerate the fixture with `build-pg-fixture.mjs` under review. This workstream did not do that, because `schema.sql` is frozen.
 
-**Runs on 922f39e4** (`workflow_dispatch`, no secrets, nothing deployed):
+**Runs on 22f3e320** (rebased onto `main` cee8890d; `workflow_dispatch`, no secrets, nothing deployed). Later commits change only this document:
 
 | Workflow | Run | Result |
 |---|---|---|
-| pg-integration | 52056196584 | success |
-| integration | 52056203154 | success |
+| pg-integration | 52086568032 | success |
+| integration | 52086583213 | success |
+
+Earlier green runs: 52056196584 and 52056203154 on 922f39e4, 52075113154 and 52075117483 on 9edb2a3d.
 
 pg-integration, per step:
 
 | Step | Tests | Pass | Fail | Skipped |
 |---|---|---|---|---|
-| Tests on the current production schema | 37 | 34 | 0 | 3 |
+| Tests on the current production schema (0671 absent) | 40 | 36 | 0 | 4 (3 existing, plus the "0671 applied" Redis-down case) |
 | Financial-rule worker outbox (before) | 25 | 25 | 0 | 0 |
 | Outbox relay (before) | 3 | 3 | 0 | 0 |
 | Apply pending migrations (0661, 0662, 0663, 0670, 0671): apply, rollback, re-apply, apply again | — | ok | — | — |
-| Tests after the pending migrations | 61 | 60 | 0 | 1 (the coupon test, schema) |
+| Tests after the pending migrations | 64 | 62 | 0 | 2 (the coupon test, schema; the "0671 absent" Redis-down case) |
 | Financial-rule worker outbox (after) | 6 | 6 | 0 | 0 |
 | Price and business-time unit tests, each of UTC, Asia/Kolkata, America/Los_Angeles | 211 | 211 | 0 | 0 |
 | Backend cache unit tests | 51 | 51 | 0 | 0 |
 
-This workstream's suites after the pending migrations:
+This workstream's pg suites:
 
-- `otpSendDbLimiter.pg.test.ts`: 4/4;
+- `otpSendGuard.redisDown.pg.test.ts` (Redis failing, real guard, real ledger, real PostgreSQL):
+  - before the migrations: "flag unset" and "flag on, 0671 absent (42P01)" pass;
+  - after them: "flag unset" and "flag on, 0671 applied, across replicas" pass;
+  - each case hammers one number (exactly 1 SMS) and gives fresh numbers their first SMS;
+- `otpSendDbLimiter.pg.test.ts`: 4/4, with the concurrency case now forced by a lock barrier;
 - `billingConfigVersions.pg.test.ts`: 5/5;
 - `usageCapPeriods.pg.test.ts`: 1/1 run, 1 skipped (coupon);
 - `billingQuoteConfig.pg.test.ts`: suite skipped (schema).
@@ -356,7 +377,14 @@ integration (Redis job), per step:
 | @gatimitra/redis on real Redis | 26 | 26 | 0 | 0 |
 | @gatimitra/queue on real Redis | 10 | 10 | 0 | 0 |
 | Backend, Redis-backed money paths | 6 | 6 | 0 | 0 |
-| Backend, OTP send guard (28 unit + 11 route + 8 real-Redis cut-over) | 47 | 47 | 0 | 0 |
+| Backend, OTP send guard (31 unit + 12 route + 8 real-Redis cut-over) | 51 | 51 | 0 | 0 |
 | Web apps, OTP guard clients (12 partnersite + 7 cxsite) | 19 | 19 | 0 | 0 |
+
+**Local builds** (memory-tight host, one heavy job at a time):
+
+- partnersite `next build` (Next 16, with its TypeScript check): pass;
+- cxsite `next build`: pass. It needs the `NEXT_PUBLIC_*` variables at build time; inert values on an unresolvable `.invalid` host were used. A value containing "placeholder" selects cxsite's own stub client, so two build-time routes fail;
+- the 105 cxsite browser chunks contain none of `OTP_GUARD`, `INTERNAL_SECRET`, `REDIS_URL`, `REDIS_PASSWORD` or the guard module names;
+- dashboard: changed files typechecked with its tsconfig. The full dashboard build needs about 8 GB and runs in its deploy workflow only.
 
 Not edited: `baseline-migrations.txt`, `schema.sql`, `tables.txt`. Move 0670 and 0671 to `baseline-migrations.txt` once they are applied in production.
