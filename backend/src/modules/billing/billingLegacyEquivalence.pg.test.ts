@@ -259,7 +259,7 @@ describe("billing legacy path = main's loader on real PostgreSQL", { skip }, () 
     ids.otherStore = await store("2");
     const item = async (suffix: string) => {
       const [it] = await sql`INSERT INTO merchant_menu_items (store_id, item_id, item_name, base_price, selling_price, approval_status, is_active)
-        VALUES (${ids.store}, ${`${RUN}-${suffix}`}, 'IT item', 200, 180, 'APPROVED', TRUE) RETURNING id`;
+        VALUES (${ids.store}, ${`${RUN}-${suffix}`}, ${`IT ${suffix}`}, 200, 180, 'APPROVED', TRUE) RETURNING id`;
       return Number(it!.id);
     };
     ids.item1 = await item("item1");
