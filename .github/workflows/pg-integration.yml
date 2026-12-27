@@ -62,6 +62,14 @@ on:
       - "backend/src/modules/billing/money.ts"
       - "backend/src/modules/billing/rateCard*.ts"
       - "backend/src/modules/billing/rideParcelPromoApply*.ts"
+      - "backend/src/modules/billing/billingQuoteConfig*.ts"
+      - "backend/src/modules/billing/billingConfigVersions*.ts"
+      - "backend/src/modules/billing/billing.repository.ts"
+      - "backend/src/modules/billing/ruleCache.ts"
+      - "backend/src/modules/billing/usageCapPeriods*.ts"
+      - "backend/src/modules/billing/platformOfferUsage*.ts"
+      - "backend/test-support/billing-config-*.ts"
+      - "backend/src/modules/auth/otpSendDbLimiter*.ts"
       - "backend/src/modules/delivery-rate-card/**"
       - "backend/src/modules/rider-surge/**"
       - "backend/src/modules/ride-state-config/stateSurge*.ts"
@@ -135,6 +143,14 @@ on:
       - "backend/src/modules/billing/money.ts"
       - "backend/src/modules/billing/rateCard*.ts"
       - "backend/src/modules/billing/rideParcelPromoApply*.ts"
+      - "backend/src/modules/billing/billingQuoteConfig*.ts"
+      - "backend/src/modules/billing/billingConfigVersions*.ts"
+      - "backend/src/modules/billing/billing.repository.ts"
+      - "backend/src/modules/billing/ruleCache.ts"
+      - "backend/src/modules/billing/usageCapPeriods*.ts"
+      - "backend/src/modules/billing/platformOfferUsage*.ts"
+      - "backend/test-support/billing-config-*.ts"
+      - "backend/src/modules/auth/otpSendDbLimiter*.ts"
       - "backend/src/modules/delivery-rate-card/**"
       - "backend/src/modules/rider-surge/**"
       - "backend/src/modules/ride-state-config/stateSurge*.ts"
@@ -317,6 +333,10 @@ jobs:
           src/modules/offers/featured-offers.cache.test.ts
           src/modules/distance/matrixBatching.test.ts
           src/modules/merchants/discovery-batch-input.test.ts
+          src/modules/billing/billingConfigVersions.pg.test.ts
+          src/modules/billing/billingQuoteConfig.pg.test.ts
+          src/modules/billing/usageCapPeriods.pg.test.ts
+          src/modules/auth/otpSendDbLimiter.pg.test.ts
 
       - name: Financial-rule worker outbox after the pending migrations
         working-directory: services/financial-rule-worker
@@ -353,6 +373,8 @@ jobs:
               src/modules/rides/pricing/rideWaitingNight.test.ts \
               src/lib/dynamic-pricing.test.ts \
               src/modules/billing/billing.golden.test.ts \
+              src/modules/billing/billing.golden.extended.test.ts \
+              src/modules/billing/usageCapPeriods.test.ts \
               src/modules/billing/executeBillingPipeline.test.ts
             echo "::endgroup::"
           done

@@ -8,3 +8,5 @@
 0663_rider_subscription_renewal_ref_unique.sql
 0666_store_menu_config_versions.sql
 0667_offer_config_versions.sql
+0670_billing_config_cache_versions.sql
+0671_otp_send_ledger.sql
