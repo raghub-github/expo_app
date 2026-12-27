@@ -39,6 +39,7 @@ function isUpstreamAuthFailure(status: number, body: unknown): boolean {
     err === "forbidden" ||
     err === "auth_failed" ||
     err === "unauthorized" ||
+    err === "authentication_required" ||
     err === ""
   );
 }

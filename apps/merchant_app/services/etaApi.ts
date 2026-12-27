@@ -5,6 +5,7 @@
  * server (and `eta.updated.v1` WebSocket) — do not invent ETA locally.
  */
 import { getConfig } from "@/config/env";
+import { etaRequestInit } from "@/lib/etaRequestInit";
 
 const base = () => getConfig().apiBaseUrl;
 
@@ -62,9 +63,16 @@ export type OrderEtaResponse = {
   stageAware?: StageAwareEta;
 };
 
-export async function fetchOrderEta(orderIdText: string): Promise<OrderEtaResponse | null> {
+/** `token`: the signed-in session token (sent on every ETA call). */
+export async function fetchOrderEta(
+  orderIdText: string,
+  token: string | null | undefined
+): Promise<OrderEtaResponse | null> {
   try {
-    const res = await fetch(`${base()}/v1/eta/orders/${encodeURIComponent(orderIdText)}`);
+    const res = await fetch(
+      `${base()}/v1/eta/orders/${encodeURIComponent(orderIdText)}`,
+      etaRequestInit(token)
+    );
     if (!res.ok) return null;
     const json = (await res.json()) as OrderEtaResponse;
     return json?.ok ? json : null;

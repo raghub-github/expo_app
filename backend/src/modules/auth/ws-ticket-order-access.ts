@@ -55,7 +55,14 @@ function switchOn(name: string): boolean {
   return !(v === "off" || v === "false" || v === "0");
 }
 
-export const ticketOrderAccessSwitches = {
+export type TicketOrderAccessSwitches = {
+  customer: () => boolean;
+  rider: () => boolean;
+  merchant: () => boolean;
+  other: () => boolean;
+};
+
+export const ticketOrderAccessSwitches: TicketOrderAccessSwitches = {
   customer: () => switchOn("WS_TICKET_ORDER_OWNERSHIP"),
   rider: () => switchOn("WS_TICKET_RIDER_ORDER_ACCESS"),
   merchant: () => switchOn("WS_TICKET_MERCHANT_ORDER_ACCESS"),
@@ -139,6 +146,10 @@ export type TicketOrderAccessDeps = {
   sql: Sql;
   offeredOrderRefs?: (riderId: number) => Promise<TicketOrderRef[]>;
   log?: Log;
+  /** Per-role switches; defaults to the WS_TICKET_* switches. Other callers pass their own. */
+  switches?: TicketOrderAccessSwitches;
+  /** Prefix of the fail-closed log messages (default `ws_ticket`). */
+  logPrefix?: string;
 };
 
 export type TicketOrderAccess = {
@@ -148,11 +159,15 @@ export type TicketOrderAccess = {
   riderChannel: boolean;
 };
 
-async function failClosed<T>(log: Log | undefined, what: string, fn: () => Promise<T[]>): Promise<T[]> {
+async function failClosed<T>(
+  deps: Pick<TicketOrderAccessDeps, "log" | "logPrefix">,
+  what: string,
+  fn: () => Promise<T[]>,
+): Promise<T[]> {
   try {
     return await fn();
   } catch (err) {
-    log?.warn({ err }, `ws_ticket_${what}_failed`);
+    deps.log?.warn({ err }, `${deps.logPrefix ?? "ws_ticket"}_${what}_failed`);
     return [];
   }
 }
@@ -169,23 +184,24 @@ export async function ticketOrderAccess(
   const requested = [...input.orderIds];
   const role = auth.role || "customer";
   const riderChannelRequested = role === "rider" && /^[0-9]+$/.test(riderIdText);
+  const switches = deps.switches ?? ticketOrderAccessSwitches;
   if (internal) return { orderIds: requested, riderChannel: riderChannelRequested };
 
   if (role === "customer") {
-    if (!ticketOrderAccessSwitches.customer()) return { orderIds: requested, riderChannel: false };
+    if (!switches.customer()) return { orderIds: requested, riderChannel: false };
     if (requested.length === 0) return { orderIds: [], riderChannel: false };
-    const pkRows = await failClosed(deps.log, "customer_lookup", async () => {
+    const pkRows = await failClosed(deps, "customer_lookup", async () => {
       const pk = await resolveCustomerPk(deps.sql, auth);
       return pk == null ? [] : [pk];
     });
     const customerPk = pkRows[0];
     if (customerPk == null) return { orderIds: [], riderChannel: false };
-    const refs = await failClosed(deps.log, "order_ownership", () => customerOrderRefs(deps.sql, customerPk, requested));
+    const refs = await failClosed(deps, "order_ownership", () => customerOrderRefs(deps.sql, customerPk, requested));
     return { orderIds: filterOwnedTicketOrderIds(requested, refs), riderChannel: false };
   }
 
   if (role === "rider") {
-    if (!ticketOrderAccessSwitches.rider()) return { orderIds: requested, riderChannel: riderChannelRequested };
+    if (!switches.rider()) return { orderIds: requested, riderChannel: riderChannelRequested };
     const own = riderIdTextFromSub(auth.sub);
     const riderChannel = riderChannelRequested && own != null && riderIdText === own;
     const riderId = own != null ? Number(own) : NaN;
@@ -194,7 +210,7 @@ export async function ticketOrderAccess(
     }
     const assigned = filterOwnedTicketOrderIds(
       requested,
-      await failClosed(deps.log, "rider_assigned_orders", () => riderAssignedOrderRefs(deps.sql, riderId, requested)),
+      await failClosed(deps, "rider_assigned_orders", () => riderAssignedOrderRefs(deps.sql, riderId, requested)),
     );
     const rest = requested.filter((id) => !assigned.includes(id));
     const offered =
@@ -202,7 +218,7 @@ export async function ticketOrderAccess(
         ? []
         : filterOwnedTicketOrderIds(
             rest,
-            await failClosed(deps.log, "rider_offered_orders", () =>
+            await failClosed(deps, "rider_offered_orders", () =>
               (deps.offeredOrderRefs ?? riderOfferedOrderRefs)(riderId),
             ),
           );
@@ -210,12 +226,12 @@ export async function ticketOrderAccess(
   }
 
   if (role === "merchant") {
-    if (!ticketOrderAccessSwitches.merchant()) return { orderIds: requested, riderChannel: false };
+    if (!switches.merchant()) return { orderIds: requested, riderChannel: false };
     if (requested.length === 0) return { orderIds: [], riderChannel: false };
-    const refs = await failClosed(deps.log, "merchant_store_orders", () => merchantOrderRefs(deps.sql, auth, requested));
+    const refs = await failClosed(deps, "merchant_store_orders", () => merchantOrderRefs(deps.sql, auth, requested));
     return { orderIds: filterOwnedTicketOrderIds(requested, refs), riderChannel: false };
   }
 
-  if (!ticketOrderAccessSwitches.other()) return { orderIds: requested, riderChannel: false };
+  if (!switches.other()) return { orderIds: requested, riderChannel: false };
   return { orderIds: [], riderChannel: false };
 }
