@@ -10,12 +10,16 @@
  *    or currently offered to them; merchant, orders of stores in their scope; other roles, none.
  *  - A signed-in caller on the audit routes (order history, drift analytics): refused; those
  *    are for internal callers.
- *  - A caller with neither: reads are served while ETA_ANONYMOUS_READS is on, recalc while
- *    ETA_ANONYMOUS_RECALC is on. Both default on.
+ *  - A caller with neither: order reads are served while ETA_ANONYMOUS_READS is on, recalc while
+ *    ETA_ANONYMOUS_RECALC is on (both default on, for app builds that send no token); the audit
+ *    routes only while ETA_ANONYMOUS_AUDIT_READS is on (default off: only the Control Dashboard
+ *    reads them, through its proxy with the internal secret).
  *
  * Switches ("off", "false" or "0" turns one off):
- *  - ETA_ANONYMOUS_READS (default on): anonymous GETs are served.
+ *  - ETA_ANONYMOUS_READS (default on): anonymous GETs of the order routes are served.
  *  - ETA_ANONYMOUS_RECALC (default on): anonymous POST recalc is served.
+ *  - ETA_ANONYMOUS_AUDIT_READS (default off; "on", "true" or "1" turns it on): anonymous GETs of
+ *    the audit routes are served.
  *  - ETA_CALLER_ACCESS (default on): the signed-in rules above apply; off serves signed-in
  *    callers as requested.
  *
@@ -43,9 +47,16 @@ function switchOn(name: string): boolean {
   return !(v === "off" || v === "false" || v === "0");
 }
 
+/** Default off: only "on", "true" or "1" turns it on. */
+function switchOnWhenSet(name: string): boolean {
+  const v = (process.env[name] ?? "").trim().toLowerCase();
+  return v === "on" || v === "true" || v === "1";
+}
+
 export const etaAccessSwitches = {
   anonymousReads: () => switchOn("ETA_ANONYMOUS_READS"),
   anonymousRecalc: () => switchOn("ETA_ANONYMOUS_RECALC"),
+  anonymousAuditReads: () => switchOnWhenSet("ETA_ANONYMOUS_AUDIT_READS"),
   callerAccess: () => switchOn("ETA_CALLER_ACCESS"),
 };
 
@@ -123,7 +134,12 @@ export async function decideEtaAccess(
 
   const auth = input.auth;
   if (!auth?.sub || !auth.role) {
-    const on = input.route === "recalc" ? etaAccessSwitches.anonymousRecalc() : etaAccessSwitches.anonymousReads();
+    const on =
+      input.route === "recalc"
+        ? etaAccessSwitches.anonymousRecalc()
+        : input.route === "audit"
+          ? etaAccessSwitches.anonymousAuditReads()
+          : etaAccessSwitches.anonymousReads();
     return on ? { allowed: true, caller: "anonymous" } : AUTH_REQUIRED;
   }
 

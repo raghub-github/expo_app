@@ -10,6 +10,7 @@ import { decideEtaAccess, etaInternalSecretMatches, type EtaRouteKind } from "./
 const SWITCHES = [
   "ETA_ANONYMOUS_READS",
   "ETA_ANONYMOUS_RECALC",
+  "ETA_ANONYMOUS_AUDIT_READS",
   "ETA_CALLER_ACCESS",
   "WS_TICKET_ORDER_OWNERSHIP",
   "WS_TICKET_RIDER_ORDER_ACCESS",
@@ -74,7 +75,7 @@ test("internal callers are served on every route without a lookup", async () => 
 
 test("anonymous reads follow ETA_ANONYMOUS_READS, anonymous recalc ETA_ANONYMOUS_RECALC (both default on)", async () => {
   const sql = fakeSql(() => new Error("no query expected"));
-  for (const route of ["order", "audit", "recalc"] as const) {
+  for (const route of ["order", "recalc"] as const) {
     assert.deepEqual(await decide(route, undefined, sql), { allowed: true, caller: "anonymous" });
   }
   process.env.ETA_ANONYMOUS_READS = "off";
@@ -87,6 +88,27 @@ test("anonymous reads follow ETA_ANONYMOUS_READS, anonymous recalc ETA_ANONYMOUS
   assert.deepEqual(await decide("order", undefined, sql), { allowed: true, caller: "anonymous" });
   // A session without a subject or role is not a signed-in caller.
   assert.deepEqual(await decide("recalc", { sub: "", role: "" }, sql), AUTH_REQUIRED);
+  assert.equal(sql.calls.length, 0);
+});
+
+test("anonymous audit reads follow ETA_ANONYMOUS_AUDIT_READS (default off), not ETA_ANONYMOUS_READS", async () => {
+  const sql = fakeSql(() => new Error("no query expected"));
+  assert.deepEqual(await decide("audit", undefined, sql), AUTH_REQUIRED, "default: refused");
+  assert.deepEqual(await decide("audit", undefined, sql, { orderRef: null }), AUTH_REQUIRED, "drift: refused");
+  for (const v of ["", "off", "false", "0", "yes"]) {
+    process.env.ETA_ANONYMOUS_AUDIT_READS = v;
+    assert.deepEqual(await decide("audit", undefined, sql), AUTH_REQUIRED, `value ${JSON.stringify(v)}: refused`);
+  }
+  for (const v of ["on", "true", "1", " ON "]) {
+    process.env.ETA_ANONYMOUS_AUDIT_READS = v;
+    assert.deepEqual(await decide("audit", undefined, sql), { allowed: true, caller: "anonymous" }, `value ${JSON.stringify(v)}`);
+  }
+  // The order-read switch does not open the audit routes, and the audit switch does not close order reads.
+  delete process.env.ETA_ANONYMOUS_AUDIT_READS;
+  process.env.ETA_ANONYMOUS_READS = "on";
+  assert.deepEqual(await decide("audit", undefined, sql), AUTH_REQUIRED);
+  assert.deepEqual(await decide("order", undefined, sql), { allowed: true, caller: "anonymous" });
+  assert.deepEqual(await decide("audit", undefined, sql, { internal: true }), { allowed: true, caller: "internal" });
   assert.equal(sql.calls.length, 0);
 });
 

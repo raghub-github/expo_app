@@ -5,8 +5,9 @@
  *
  * Per role: a signed-in caller is served for an order they may follow and refused (403) for
  * another; the audit routes refuse signed-in callers; anonymous callers are served while
- * ETA_ANONYMOUS_READS / ETA_ANONYMOUS_RECALC are on and refused (401) when off; internal callers
- * are served on every route.
+ * ETA_ANONYMOUS_READS / ETA_ANONYMOUS_RECALC are on and refused (401) when off, and on the audit
+ * routes only while ETA_ANONYMOUS_AUDIT_READS is on (default off); internal callers are served on
+ * every route.
  */
 import { after, before, describe, mock, test } from "node:test";
 import assert from "node:assert/strict";
@@ -20,7 +21,7 @@ const LOCAL = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
 if (URL_ && !LOCAL.test(URL_)) throw new Error("DB_INTEGRATION_URL must point at a local database");
 const JWT_SECRET = "dev-jwt-secret-for-local-tests-only-0123456789";
 const INTERNAL_TOKEN = "dev-internal-token-local-tests-only";
-const SWITCHES = ["ETA_ANONYMOUS_READS", "ETA_ANONYMOUS_RECALC", "ETA_CALLER_ACCESS"] as const;
+const SWITCHES = ["ETA_ANONYMOUS_READS", "ETA_ANONYMOUS_RECALC", "ETA_ANONYMOUS_AUDIT_READS", "ETA_CALLER_ACCESS"] as const;
 
 /** Calls that reached the stubbed ETA engines (a refused request must add none). */
 const engineCalls: string[] = [];
@@ -428,9 +429,21 @@ describe("ETA route access on real PostgreSQL", { skip }, () => {
     for (const h of [none, invalid]) {
       served(await view(h, s!.o1.orderId), "anonymous view");
       served(await timeline(h, s!.o1.orderId), "anonymous timeline");
-      served(await history(h, s!.o1.orderId), "anonymous history");
-      served(await drift(h), "anonymous drift");
       served(await recalc(h, s!.o1.orderId), "anonymous recalc");
+      // The audit routes have their own switch, default off.
+      await noEngineCalls(async () => {
+        authRequired(await history(h, s!.o1.orderId), "anonymous history, audit reads off (default)");
+        authRequired(await drift(h), "anonymous drift, audit reads off (default)");
+      });
+    }
+    process.env.ETA_ANONYMOUS_AUDIT_READS = "on";
+    try {
+      for (const h of [none, invalid]) {
+        served(await history(h, s!.o1.orderId), "anonymous history, audit reads on");
+        served(await drift(h), "anonymous drift, audit reads on");
+      }
+    } finally {
+      delete process.env.ETA_ANONYMOUS_AUDIT_READS;
     }
     await withSwitchOff("ETA_ANONYMOUS_READS", async () => {
       for (const h of [none, invalid]) {
