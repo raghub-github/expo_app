@@ -34,6 +34,7 @@ import {
   type TicketOrderAccessDeps,
   type TicketOrderAccessSwitches,
 } from "../auth/ws-ticket-order-access.js";
+import { findEtaOrderRows } from "./eta.order-ref.js";
 
 /** `order`: order view + timeline. `audit`: history + drift analytics. `recalc`: POST recalc. */
 export type EtaRouteKind = "order" | "audit" | "recalc";
@@ -99,21 +100,11 @@ export type EtaAccessDeps = {
 
 /**
  * orders_core ids an ETA order ref names (GM… order id, formatted id or numeric id), with the
- * same match as resolveCanonicalOrderIdText, which the route handlers use. Every row it can name
- * is returned, so access is checked for whichever row a handler resolves.
+ * same match as resolveCanonicalOrderIdText (findEtaOrderRows), which the route handlers use.
+ * Every row it can name is returned, so access is checked for whichever row a handler resolves.
  */
 export async function resolveEtaOrderCoreIds(sql: Sql, orderRef: string): Promise<string[]> {
-  const trimmed = String(orderRef ?? "").replace(/^#/, "").trim();
-  if (!trimmed) return [];
-  const rows = await sql<Array<{ id: string | number }>>`
-    SELECT id
-    FROM orders_core
-    WHERE order_id = ${trimmed}
-       OR formatted_order_id = ${trimmed}
-       OR UPPER(TRIM(COALESCE(formatted_order_id, ''))) = UPPER(${trimmed})
-       OR id::text = ${trimmed}
-    LIMIT 5
-  `;
+  const rows = await findEtaOrderRows(sql, orderRef, 5);
   return [...new Set(rows.map((r) => String(r.id)))];
 }
 
