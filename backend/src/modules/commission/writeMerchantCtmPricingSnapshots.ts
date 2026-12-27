@@ -15,7 +15,8 @@
  */
 
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import { sql } from "drizzle-orm";
+import { is, sql } from "drizzle-orm";
+import { PgTransaction } from "drizzle-orm/pg-core";
 import {
   merchantFundedDiscountFromBilling,
   cartSurfaceMerchantDiscountFromBilling,
@@ -1115,11 +1116,11 @@ export function buildSettlementBreakdownFromCtmRows(
  * computed later by payment_process_delivered_settlement() on delivery.
  *
  * Guarded by orderSnapshotSchema ("breakdown"): when the table and its columns exist (the
- * normal case) the upsert runs directly, and any error fails the order with its own code.
- * A missing table or column (deploy ahead of 0380/0381/0559) is logged and skipped. Only
- * when the schema probe failed does the upsert run in a savepoint, tolerating 42P01/42703.
- * (Before, a caught error here had already aborted the transaction, so the order failed at
- * its next statement with 25P02.)
+ * normal case) the upsert runs directly. A missing table or column (deploy ahead of
+ * 0380/0381/0559) is logged and skipped. Only when the schema probe failed does the upsert
+ * run in a savepoint, tolerating 42P01/42703. Any other error is logged, then rethrown inside
+ * a transaction (the order fails with its own code, not 25P02) and swallowed on the plain
+ * database (completion backfill), where the next write can still run.
  */
 async function upsertSettlementBreakdownFromCtm(
   tx: PostgresJsDatabase<Record<string, unknown>>,
@@ -1127,9 +1128,10 @@ async function upsertSettlementBreakdownFromCtm(
     coreOrderId: number;
     commissionPercent: number;
     breakdown: SettlementBreakdownFromCtm;
+    inTransaction: boolean;
   }
 ): Promise<void> {
-  const { coreOrderId, commissionPercent, breakdown } = args;
+  const { coreOrderId, commissionPercent, breakdown, inTransaction } = args;
   const pct =
     Number.isFinite(commissionPercent) && commissionPercent >= 0 && commissionPercent < 100
       ? commissionPercent
@@ -1194,7 +1196,8 @@ async function upsertSettlementBreakdownFromCtm(
       coreOrderId,
       err
     );
-    throw err;
+    if (inTransaction) throw err;
+    return;
   }
   if (!result.ok) {
     console.error(
@@ -1229,6 +1232,17 @@ export async function writeMerchantCtmPricingSnapshots(
      * Never overwrite a snapshot that was already frozen at placement.
      */
     preserveExisting?: boolean;
+    /**
+     * Whether `tx` is a transaction. Default: derived from `tx` (a drizzle transaction or
+     * the plain database). Decides what a failed follow-up write (precision, breakdown,
+     * total_ctm) does:
+     *   true  (placement): rethrown. The transaction is aborted, nothing can run after it,
+     *         and the order fails with that error's own code.
+     *   false (completion backfill on the plain database): logged, and the next follow-up
+     *         write still runs. Each statement commits on its own, so a transient failure
+     *         of one (a statement or lock timeout) must not leave the others unwritten.
+     */
+    inTransaction?: boolean;
   }
 ): Promise<number> {
   const { coreOrderId, billingSnapshot, lines } = args;
@@ -1247,6 +1261,7 @@ export async function writeMerchantCtmPricingSnapshots(
     billingSnapshot
   );
   const preserveExisting = args.preserveExisting === true;
+  const inTransaction = args.inTransaction ?? is(tx, PgTransaction);
 
   console.info(
     "[merchant-ctm] ORDER_PLACEMENT",
@@ -1409,8 +1424,9 @@ export async function writeMerchantCtmPricingSnapshots(
     const precisionMerchant = Math.max(0, merchantRupee(cartPrecisionMerchant));
     // Each follow-up write below is guarded like the rows: direct when its column exists,
     // skipped when it is known to be missing, in a savepoint only when the probe failed.
-    // Any other error is rethrown: inside the placement transaction nothing can run after
-    // it (the transaction is aborted), so the order fails with that error, not with 25P02.
+    // Any other error: inside a transaction it is rethrown (the transaction is aborted and
+    // nothing can run after it, so the order fails with that error, not 25P02); on the plain
+    // database it is logged and the next follow-up write still runs (see `inTransaction`).
     try {
       // Dedicated update — do not bundle total_ctm (missing/legacy cols must not block this).
       const frozen = await orderSnapshotSchema.write(tx, "precision", ["42703"], (scope) => scope.execute(sql`
@@ -1430,10 +1446,23 @@ export async function writeMerchantCtmPricingSnapshots(
         );
       }
     } catch (err) {
-      // No retry of the same UPDATE through the drizzle builder: after a direct failure the
-      // placement transaction is aborted and the retry could only fail with 25P02.
       console.error("[merchant-ctm] failed to freeze merchant_precision_discount:", err);
-      throw err;
+      // Inside a transaction a retry could only fail with 25P02: the order fails here.
+      if (inTransaction) throw err;
+      // Plain database: retry once through the drizzle builder, then go on either way.
+      try {
+        const { ordersCore } = await import("../../db/schema.js");
+        const { eq } = await import("drizzle-orm");
+        await tx
+          .update(ordersCore)
+          .set({
+            merchantPrecisionDiscount: precision.toFixed(2),
+            updatedAt: new Date(),
+          })
+          .where(eq(ordersCore.id, coreOrderId));
+      } catch (err2) {
+        console.error("[merchant-ctm] drizzle fallback also failed for merchant_precision_discount:", err2);
+      }
     }
 
     // Settlement/ledger must never diverge from the CTM figures just written — upsert
@@ -1452,6 +1481,7 @@ export async function writeMerchantCtmPricingSnapshots(
       coreOrderId,
       commissionPercent: args.commissionPercent,
       breakdown,
+      inTransaction,
     });
     try {
       // 42703 (no total_ctm column) is skipped silently, as before.
@@ -1463,7 +1493,7 @@ export async function writeMerchantCtmPricingSnapshots(
       `));
     } catch (err) {
       console.error("[merchant-ctm] failed to freeze orders_core.total_ctm", err);
-      throw err;
+      if (inTransaction) throw err;
     }
   }
 
@@ -1745,6 +1775,8 @@ export async function ensureMerchantCtmPricingSnapshotsForOrder(
         ? lines.filter((l) => !existingIds.has(l.orderItemId))
         : lines,
       preserveExisting: existingIds.size > 0,
+      // The plain database: a failed follow-up write is logged and the next one still runs.
+      inTransaction: false,
     });
     if (written > 0) {
       console.info(

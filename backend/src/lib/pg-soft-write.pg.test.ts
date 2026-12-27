@@ -190,6 +190,14 @@ const ADDON_COMMISSION = sql`CREATE TABLE order_item_addon_commission_snapshots 
   created_at timestamptz NOT NULL DEFAULT now()
 )`;
 const ALL_TABLES = [ORDERS_CORE, CTM, breakdownTable(""), ITEM_COMMISSION, ADDON_COMMISSION];
+// A statement timeout (57014) on every UPDATE that sets merchant_precision_discount: a
+// failure that is not a missing object. UPDATEs of other columns are not affected.
+const FAIL_PRECISION_UPDATES = [
+  sql`CREATE FUNCTION gm_fail_precision_update() RETURNS trigger LANGUAGE plpgsql AS $
+    BEGIN RAISE EXCEPTION 'synthetic statement timeout' USING ERRCODE = '57014'; END $`,
+  sql`CREATE TRIGGER gm_fail_precision_update BEFORE UPDATE OF merchant_precision_discount ON orders_core
+    FOR EACH ROW EXECUTE FUNCTION gm_fail_precision_update()`,
+];
 
 function rowsOf(r: unknown): Record<string, unknown>[] {
   return (Array.isArray(r) ? r : ((r as { rows?: unknown[] })?.rows ?? [])) as Record<string, unknown>[];
@@ -549,6 +557,85 @@ describe("snapshot writes keep the placement transaction usable (real PostgreSQL
       assert.equal(r.statements.filter((q) => q.includes("order_item_commission_snapshots")).length, 0);
       assert.equal(await count(tx, "order_item_addon_commission_snapshots"), 1);
     });
+  });
+
+  test("placement: a precision UPDATE failing with 57014 fails the order with 57014, not 25P02", async () => {
+    await inRolledBackTx(async (tx) => {
+      await createAll(tx, [ORDERS_CORE, CTM, breakdownTable(""), ...FAIL_PRECISION_UPDATES]);
+      await assert.rejects(
+        writeMerchantCtmPricingSnapshots(tx, {
+          coreOrderId: CORE_ORDER_ID,
+          commissionPercent: COMMISSION,
+          billingSnapshot: null,
+          lines: LINES,
+        }),
+        (e) => pgErrorCode(e) === "57014"
+      );
+      await assert.rejects(tx.execute(sql`SELECT 1`), code25P02);
+    });
+  });
+
+  // Completion backfill (ensureMerchantCtmPricingSnapshotsForOrder) writes on the plain
+  // database: each statement commits on its own, so one failed follow-up write must not
+  // stop the others (as before the guard). Settlement reads the breakdown.
+  test("backfill on the plain database: a precision UPDATE failing with 57014 is logged; breakdown and total_ctm are still written", async () => {
+    try {
+      for (const q of [ORDERS_CORE, CTM, breakdownTable(""), ...FAIL_PRECISION_UPDATES]) await db.execute(q);
+      await db.execute(sql`INSERT INTO orders_core (id) VALUES (${CORE_ORDER_ID})`);
+      const r = await counted(() =>
+        writeMerchantCtmPricingSnapshots(db, {
+          coreOrderId: CORE_ORDER_ID,
+          commissionPercent: COMMISSION,
+          billingSnapshot: null,
+          lines: LINES,
+        })
+      );
+      assert.equal(r.value, 1);
+      // The direct UPDATE and its one retry through the drizzle builder both failed.
+      assert.equal(r.statements.filter((q) => /^\s*update\s+"?orders_core"?\s+set\b[\s\S]*merchant_precision_discount/i.test(q)).length, 2);
+      const [c] = await raw.unsafe(
+        `SELECT (SELECT count(*)::int FROM ${SCHEMA}.merchant_ctm_pricing_snapshot) AS ctm,
+                (SELECT merchant_gross::text FROM ${SCHEMA}.order_settlement_breakdown WHERE order_id = $1) AS gross,
+                (SELECT total_ctm::text FROM ${SCHEMA}.orders_core WHERE id = $1) AS t,
+                (SELECT merchant_precision_discount::text FROM ${SCHEMA}.orders_core WHERE id = $1) AS p`,
+        [CORE_ORDER_ID]
+      );
+      assert.deepEqual(
+        { ctm: c!.ctm, gross: c!.gross, t: c!.t, p: c!.p },
+        { ctm: 1, gross: EXPECTED.merchantGross.toFixed(2), t: EXPECTED.merchantGross.toFixed(2), p: "0.00" }
+      );
+    } finally {
+      await raw.unsafe(
+        `DROP TABLE IF EXISTS ${SCHEMA}.orders_core, ${SCHEMA}.merchant_ctm_pricing_snapshot, ${SCHEMA}.order_settlement_breakdown;
+         DROP FUNCTION IF EXISTS ${SCHEMA}.gm_fail_precision_update()`
+      );
+    }
+  });
+
+  test("backfill on the plain database: a failing breakdown upsert is logged; total_ctm is still written", async () => {
+    try {
+      for (const q of [ORDERS_CORE, CTM, breakdownTable(",\n  CONSTRAINT gm_reject_all CHECK (item_total < 0)")]) {
+        await db.execute(q);
+      }
+      await db.execute(sql`INSERT INTO orders_core (id) VALUES (${CORE_ORDER_ID})`);
+      const written = await writeMerchantCtmPricingSnapshots(db, {
+        coreOrderId: CORE_ORDER_ID,
+        commissionPercent: COMMISSION,
+        billingSnapshot: null,
+        lines: LINES,
+      });
+      assert.equal(written, 1);
+      const [c] = await raw.unsafe(
+        `SELECT (SELECT count(*)::int FROM ${SCHEMA}.order_settlement_breakdown) AS b,
+                (SELECT total_ctm::text FROM ${SCHEMA}.orders_core WHERE id = $1) AS t`,
+        [CORE_ORDER_ID]
+      );
+      assert.deepEqual({ b: c!.b, t: c!.t }, { b: 0, t: EXPECTED.merchantGross.toFixed(2) });
+    } finally {
+      await raw.unsafe(
+        `DROP TABLE IF EXISTS ${SCHEMA}.orders_core, ${SCHEMA}.merchant_ctm_pricing_snapshot, ${SCHEMA}.order_settlement_breakdown`
+      );
+    }
   });
 
   test("writer on the plain database (completion backfill): rows committed, breakdown missing", async () => {
