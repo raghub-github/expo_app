@@ -97,6 +97,13 @@ case-insensitive match as a fallback only when nothing matches exactly.
   count only riders whom dispatch would offer the order to, Q-W11-1) and `STORE_SCHEDULE_CONDITIONAL_WRITES` (the
   store schedule tick writes only values that change, Q-SS-2). Both modes of each are tested. No migration.
 
+**Customer preview build (2026-12-27):** EAS build `d276a292` (Android APK, `preview` profile, internal
+distribution, version 1.0.1 (18)) from main `45c3d2d3`, which carries every customer app change above, including the
+#380 order-state push. Before it: customer app unit tests 492/492 and `expo export --platform android` exit 0 on main.
+Checks on the finished APK: no secret patterns in the JavaScript bundle or the compiled code (only the public anon key;
+the one name match is a Firebase SDK constant name, not a value). Nothing was published to a store or distributed.
+Device verification has not been done; it is needed before any distribution (§14).
+
 #375 was closed: every commit of it shipped in #376. `financial-rule-worker` is not started by any deploy and stays
 stopped (U-08, U-34).
 
