@@ -1,0 +1,9 @@
+# Real migrations from backend/drizzle/, all already in production, that also touch a
+# table backend/src/db/schema.ts declares and the frozen pg-ci baseline lacks. stack.sh
+# applies them, in this order, after the schema.ts gap fill has created those tables.
+# MOCK-BASED e2e and load tests only; the pg-ci baseline and its lists are not changed.
+#
+# order_refunds.original_gati_cash_txn_id (the refund executor writes it) and an index
+# on orders_core_payments (schema.ts). Its backfill blocks skip the customer wallet
+# tables the baseline lacks (EXCEPTION WHEN undefined_table).
+0484_gaticash_unique_txn_id.sql

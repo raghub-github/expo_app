@@ -1,0 +1,70 @@
+# Real migrations from backend/drizzle/, all already in production, that build
+# the tables the frozen pg-ci baseline lacks and the customer journeys read.
+# stack.sh applies them, in this order, after fixture-schema.sql. MOCK-BASED e2e
+# and load tests only; the pg-ci baseline and its lists are not changed.
+#
+# merchant_store_operating_hours (created whole by 0037)
+0037_redesign_operating_hours_single_row.sql
+# user_device_sessions (customer/rider/merchant session check in plugins/auth.ts)
+0119_user_device_sessions.sql
+0120_user_device_sessions_device_id.sql
+0378_rider_device_session_tracker.sql
+0379_user_device_sessions_login_geo.sql
+0650_user_device_sessions_app_source.sql
+0651_customer_device_sessions.sql
+# merchant_store_settings (created by fixture-schema.sql), columns since 0011
+0121_merchant_store_settings_floating_orders.sql
+0228_show_floating_orders_default_true.sql
+0350_order_auto_accept_cron_index.sql
+0351_merchant_store_preparation_buffer.sql
+0442_merchant_thermal_printer_width.sql
+# merchant_store_availability (created by fixture-schema.sql), columns since 0011
+0122_store_availability_manual_closure.sql
+0133_merchant_store_availability_close_reason.sql
+0134_merchant_store_availability_clear_manual_close_cache.sql
+0135_merchant_store_availability_complete.sql
+0214_store_availability_unified_engine.sql
+0368_store_schedule_transition_cursor.sql
+# store_ranking_config (store list ranking profile)
+0623_store_ranking_config.sql
+# rider_current_locations (created by fixture-schema.sql): ride availability, dispatch
+0541_rider_current_locations_geo_fresh_idx.sql
+0620_rider_current_locations_gps_captured_at.sql
+# store schedule (rush windows, scheduled closures): store status tick on menu/live status
+0125_merchant_store_rush_windows.sql
+0127_merchant_store_scheduled_closures.sql
+0223_store_schedule_rush_marked_from.sql
+# menu item options (customizations, addons, variants; blocks in fixture-schema.sql):
+# item full-config, bill quote, checkout. 0120's price CHECKs are left out: 0120 also
+# needs merchant_menu_combos, which the baseline lacks.
+0115_merchant_menu_aux_tables_ensure_all.sql
+0119_merchant_menu_variants_item_id_nullable.sql
+0237_menu_addon_image_size.sql
+0238_variant_size_value_text.sql
+0603_menu_size_preset.sql
+# customer_service_blocks (orders/pending refuses a blocked service; raw SQL, not in schema.ts)
+0510_customer_service_blocks.sql
+0511_customer_service_blocks_extend_services.sql
+# customer_subscriptions (membership benefits in the bill and at order placement; raw SQL)
+0304_customer_subscription_system.sql
+0586_customer_subscription_refund_revocation_enums.sql
+0586_customer_subscription_refund_revocation.sql
+# Delivery fee when no geo slab applies (bill quote, order placement): fallback
+# config keys (0305), the slab table (0366, needs system_config and the two enums in
+# fixture-schema.sql) and its production seed (0392)
+0305_delivery_fallback_system_config.sql
+0366_geo_fallback_pricing_slabs.sql
+0392_geo_fallback_pricing_seed_v1.sql
+# Per-line commission snapshots written inside order finalisation (raw SQL; 0236
+# also adds the addon id columns, which the production-cloned baseline already has)
+0227_order_item_commission_snapshots.sql
+0236_order_addon_commission_snapshots.sql
+# order_refunds (created by fixture-schema.sql): the customer cancel queues the refund
+# there before the gateway call. Execution audit (0422), customer capture fields (0483),
+# unique refund reference (0485), the (order_id, created_at) lookup index (0523). 0484
+# also indexes orders_core_payments, a schema.ts table, so it is in
+# fixture-migrations-after-gap-fill.txt.
+0422_order_refunds_execution_audit.sql
+0483_order_refunds_customer_capture.sql
+0485_unique_refund_rrn.sql
+0523_order_refunds_orderid_created_idx.sql

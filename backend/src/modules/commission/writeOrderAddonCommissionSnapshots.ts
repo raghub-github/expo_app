@@ -6,6 +6,8 @@
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { orderItemAddonCommissionSnapshots } from "../../db/schema.js";
 import { resolveStoreCommission, type ResolvedCommission } from "./commission.resolver.js";
+import { orderSnapshotSchema } from "./orderSnapshotSchema.js";
+import type { GuardedWrite } from "../../lib/pg-soft-write.js";
 
 export type AddonForCommissionSnapshot = {
   orderItemAddonId: number;
@@ -74,20 +76,24 @@ export async function writeOrderAddonCommissionSnapshots(
 
   if (rows.length === 0) return;
 
+  // Guarded by orderSnapshotSchema ("addonCommission"): direct insert when the table exists
+  // (no savepoint, no extra statement), skipped when it is known to be missing (0236 not
+  // applied), in a savepoint tolerating 42P01 only when the schema probe failed.
+  let r: GuardedWrite<unknown>;
   try {
-    await tx.insert(orderItemAddonCommissionSnapshots).values(rows);
+    r = await orderSnapshotSchema.write(tx, "addonCommission", ["42P01"], (scope) =>
+      scope.insert(orderItemAddonCommissionSnapshots).values(rows),
+    );
   } catch (err) {
-    const code = (err as { code?: string })?.code;
-    if (code === "42P01") {
-      console.warn(
-        "[commission] order_item_addon_commission_snapshots missing — apply 0236. Add-on snapshot skipped.",
-      );
-      return;
-    }
     console.error(
       `[commission] failed to write ${rows.length} addon snapshot(s) for order ${orderIdNum} item ${orderItemId}:`,
       err,
     );
     throw err;
+  }
+  if (!r.ok) {
+    console.warn(
+      "[commission] order_item_addon_commission_snapshots missing — apply 0236. Add-on snapshot skipped.",
+    );
   }
 }

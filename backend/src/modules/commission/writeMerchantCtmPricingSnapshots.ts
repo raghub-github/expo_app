@@ -15,12 +15,15 @@
  */
 
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import { sql } from "drizzle-orm";
+import { is, sql } from "drizzle-orm";
+import { PgTransaction } from "drizzle-orm/pg-core";
 import {
   merchantFundedDiscountFromBilling,
   cartSurfaceMerchantDiscountFromBilling,
   isCartSurfaceDiscountRow,
 } from "../../lib/merchant-billing-discount.js";
+import { pgErrorCode, type GuardedWrite } from "../../lib/pg-soft-write.js";
+import { orderSnapshotSchema } from "./orderSnapshotSchema.js";
 import type { ResolvedCommission } from "./commission.resolver.js";
 import {
   ITEM_PRICING_CALCULATION_VERSION,
@@ -1111,6 +1114,13 @@ export function buildSettlementBreakdownFromCtmRows(
  * from the CTM rows just written, in the same placement transaction. Never touches
  * settlement-time fields (merchant_net, settled, ledger_id, ...) — those are legitimately
  * computed later by payment_process_delivered_settlement() on delivery.
+ *
+ * Guarded by orderSnapshotSchema ("breakdown"): when the table and its columns exist (the
+ * normal case) the upsert runs directly. A missing table or column (deploy ahead of
+ * 0380/0381/0559) is logged and skipped. Only when the schema probe failed does the upsert
+ * run in a savepoint, tolerating 42P01/42703. Any other error is logged, then rethrown inside
+ * a transaction (the order fails with its own code, not 25P02) and swallowed on the plain
+ * database (completion backfill), where the next write can still run.
  */
 async function upsertSettlementBreakdownFromCtm(
   tx: PostgresJsDatabase<Record<string, unknown>>,
@@ -1118,9 +1128,10 @@ async function upsertSettlementBreakdownFromCtm(
     coreOrderId: number;
     commissionPercent: number;
     breakdown: SettlementBreakdownFromCtm;
+    inTransaction: boolean;
   }
 ): Promise<void> {
-  const { coreOrderId, commissionPercent, breakdown } = args;
+  const { coreOrderId, commissionPercent, breakdown, inTransaction } = args;
   const pct =
     Number.isFinite(commissionPercent) && commissionPercent >= 0 && commissionPercent < 100
       ? commissionPercent
@@ -1132,8 +1143,9 @@ async function upsertSettlementBreakdownFromCtm(
   const legacyOtherRestaurantDiscount = round2(
     breakdown.percentageFlatOfferDiscount + breakdown.comboOfferDiscount
   );
+  let result: GuardedWrite<unknown>;
   try {
-    await tx.execute(sql`
+    result = await orderSnapshotSchema.write(tx, "breakdown", ["42P01", "42703"], (scope) => scope.execute(sql`
         INSERT INTO order_settlement_breakdown (
         order_id, item_total, packaging_charge, merchant_gross, commission_percentage,
         coupon_offer_discount, percentage_flat_offer_discount, combo_offer_discount,
@@ -1177,20 +1189,21 @@ async function upsertSettlementBreakdownFromCtm(
         platform_discount_total = EXCLUDED.platform_discount_total,
         updated_at = NOW()
       WHERE order_settlement_breakdown.settled = FALSE
-    `);
+    `));
   } catch (err) {
-    const code = (err as { code?: string })?.code;
-    if (code === "42P01" || code === "42703") {
-      console.error(
-        "[merchant-ctm] order_settlement_breakdown missing/stale — apply backend/drizzle/0380-0381 migrations. Settlement will fall back to legacy figures for core_order_id=",
-        coreOrderId
-      );
-      return;
-    }
     console.error(
       "[merchant-ctm] failed to upsert order_settlement_breakdown for core_order_id=",
       coreOrderId,
       err
+    );
+    if (inTransaction) throw err;
+    return;
+  }
+  if (!result.ok) {
+    console.error(
+      "[merchant-ctm] order_settlement_breakdown missing/stale — apply backend/drizzle/0380-0381 migrations. Settlement will fall back to legacy figures for core_order_id=",
+      coreOrderId,
+      { code: result.mode === "skipped" ? "schema probe: missing" : result.code }
     );
   }
 }
@@ -1198,6 +1211,13 @@ async function upsertSettlementBreakdownFromCtm(
 /**
  * Insert one immutable Merchant CTM row per order item.
  * Returns number of rows written. Soft-fails only if table missing (42P01).
+ *
+ * `tx` is the placement transaction (or, for the completion backfill, the plain database).
+ * The row inserts and the tolerated follow-up writes are guarded by orderSnapshotSchema:
+ * with every table and column present (production) they run directly, with no savepoint
+ * and no extra statement; a known-missing table or column is skipped; only when the schema
+ * probe failed do they run in a savepoint. Either way a tolerated missing object can never
+ * leave the placement transaction aborted (every later statement failing with 25P02).
  */
 export async function writeMerchantCtmPricingSnapshots(
   tx: PostgresJsDatabase<Record<string, unknown>>,
@@ -1212,6 +1232,17 @@ export async function writeMerchantCtmPricingSnapshots(
      * Never overwrite a snapshot that was already frozen at placement.
      */
     preserveExisting?: boolean;
+    /**
+     * Whether `tx` is a transaction. Default: derived from `tx` (a drizzle transaction or
+     * the plain database). Decides what a failed follow-up write (precision, breakdown,
+     * total_ctm) does:
+     *   true  (placement): rethrown. The transaction is aborted, nothing can run after it,
+     *         and the order fails with that error's own code.
+     *   false (completion backfill on the plain database): logged, and the next follow-up
+     *         write still runs. Each statement commits on its own, so a transient failure
+     *         of one (a statement or lock timeout) must not leave the others unwritten.
+     */
+    inTransaction?: boolean;
   }
 ): Promise<number> {
   const { coreOrderId, billingSnapshot, lines } = args;
@@ -1230,6 +1261,7 @@ export async function writeMerchantCtmPricingSnapshots(
     billingSnapshot
   );
   const preserveExisting = args.preserveExisting === true;
+  const inTransaction = args.inTransaction ?? is(tx, PgTransaction);
 
   console.info(
     "[merchant-ctm] ORDER_PLACEMENT",
@@ -1252,119 +1284,129 @@ export async function writeMerchantCtmPricingSnapshots(
   const funding = platformFundingFromBilling(billingSnapshot);
   const netSum = rows.reduce((s, r) => s + Math.max(0, r.net), 0);
 
-  for (const p of rows) {
-    if (!Number.isFinite(p.orderItemId) || p.orderItemId <= 0) continue;
-    const canon = p.canonicalPricing;
-    const calcVer = p.calculationVersion === ITEM_PRICING_CALCULATION_VERSION ? ITEM_PRICING_CALCULATION_VERSION : 1;
-    const share =
-      calcVer === ITEM_PRICING_CALCULATION_VERSION && netSum > 0.005
-        ? round2(funding.merchantShare * (p.net / netSum))
-        : 0;
-    const companyShare =
-      calcVer === ITEM_PRICING_CALCULATION_VERSION && netSum > 0.005
-        ? round2(funding.companyShare * (p.net / netSum))
-        : 0;
-    const settlement = round2(Math.max(0, p.net - share));
-    const offerSnap = JSON.stringify(canon?.merchantOfferSnapshot ?? {});
-    const fulfilled = Math.max(1, Number(p.quantity) || 1);
-    let paidQty = fulfilled;
-    let freeQty = 0;
-    if (p.offerType === "BOGO") {
-      const catalog = num(p.customerCatalogLine);
-      const custDisc = num(p.customerOfferDiscount);
-      const unit = catalog / fulfilled;
-      if (unit > 0.005 && custDisc > 0.005) {
-        freeQty = Math.min(fulfilled, Math.max(0, Math.round(custDisc / unit)));
-        paidQty = fulfilled - freeQty;
+  // All row inserts in one guarded write: the table can only be missing on the first one.
+  // Present: direct inserts. Missing: skipped. Probe failed: one savepoint, 42P01 tolerated.
+  const inserted = await orderSnapshotSchema.write(tx, "ctmRows", ["42P01"], async (scope) => {
+    let n = 0;
+    for (const p of rows) {
+      if (!Number.isFinite(p.orderItemId) || p.orderItemId <= 0) continue;
+      const canon = p.canonicalPricing;
+      const calcVer = p.calculationVersion === ITEM_PRICING_CALCULATION_VERSION ? ITEM_PRICING_CALCULATION_VERSION : 1;
+      const share =
+        calcVer === ITEM_PRICING_CALCULATION_VERSION && netSum > 0.005
+          ? round2(funding.merchantShare * (p.net / netSum))
+          : 0;
+      const companyShare =
+        calcVer === ITEM_PRICING_CALCULATION_VERSION && netSum > 0.005
+          ? round2(funding.companyShare * (p.net / netSum))
+          : 0;
+      const settlement = round2(Math.max(0, p.net - share));
+      const offerSnap = JSON.stringify(canon?.merchantOfferSnapshot ?? {});
+      const fulfilled = Math.max(1, Number(p.quantity) || 1);
+      let paidQty = fulfilled;
+      let freeQty = 0;
+      if (p.offerType === "BOGO") {
+        const catalog = num(p.customerCatalogLine);
+        const custDisc = num(p.customerOfferDiscount);
+        const unit = catalog / fulfilled;
+        if (unit > 0.005 && custDisc > 0.005) {
+          freeQty = Math.min(fulfilled, Math.max(0, Math.round(custDisc / unit)));
+          paidQty = fulfilled - freeQty;
+        }
+      }
+      const conflictClause = preserveExisting
+        ? sql`ON CONFLICT (order_item_id) DO NOTHING`
+        : sql`ON CONFLICT (order_item_id) DO UPDATE SET
+              core_order_id = EXCLUDED.core_order_id,
+              menu_item_id = EXCLUDED.menu_item_id,
+              gross_value = EXCLUDED.gross_value,
+              merchant_offer_type = EXCLUDED.merchant_offer_type,
+              merchant_offer_name = EXCLUDED.merchant_offer_name,
+              merchant_offer_discount = EXCLUDED.merchant_offer_discount,
+              net_ctm_value = EXCLUDED.net_ctm_value,
+              calculation_version = EXCLUDED.calculation_version,
+              base_ctm_value = EXCLUDED.base_ctm_value,
+              discounted_ctm_value = EXCLUDED.discounted_ctm_value,
+              commission_percent = EXCLUDED.commission_percent,
+              commission_amount = EXCLUDED.commission_amount,
+              customer_item_price = EXCLUDED.customer_item_price,
+              merchant_offer_id = EXCLUDED.merchant_offer_id,
+              merchant_offer_snapshot = EXCLUDED.merchant_offer_snapshot,
+              platform_offer_id = EXCLUDED.platform_offer_id,
+              platform_discount_total = EXCLUDED.platform_discount_total,
+              merchant_funded_discount = EXCLUDED.merchant_funded_discount,
+              company_funded_discount = EXCLUDED.company_funded_discount,
+              merchant_settlement_ctm = EXCLUDED.merchant_settlement_ctm,
+              paid_quantity = EXCLUDED.paid_quantity,
+              free_quantity = EXCLUDED.free_quantity,
+              fulfilled_quantity = EXCLUDED.fulfilled_quantity`;
+      try {
+        await scope.execute(sql`
+            INSERT INTO merchant_ctm_pricing_snapshot (
+              core_order_id, order_item_id, menu_item_id,
+              gross_value, merchant_offer_type, merchant_offer_name,
+              merchant_offer_discount, net_ctm_value,
+              calculation_version, base_ctm_value, discounted_ctm_value,
+              commission_percent, commission_amount, customer_item_price,
+              merchant_offer_id, merchant_offer_snapshot,
+              platform_offer_id, platform_discount_total,
+              merchant_funded_discount, company_funded_discount,
+              merchant_settlement_ctm,
+              paid_quantity, free_quantity, fulfilled_quantity
+            ) VALUES (
+              ${coreOrderId},
+              ${p.orderItemId},
+              ${p.menuItemId},
+              ${p.gross.toFixed(2)},
+              ${p.offerType},
+              ${p.offerName},
+              ${p.disc.toFixed(2)},
+              ${p.net.toFixed(2)},
+              ${calcVer},
+              ${(canon?.baseCtmLine ?? p.gross).toFixed(2)},
+              ${(canon?.discountedCtmLine ?? p.net).toFixed(2)},
+              ${(canon?.commissionRate ?? args.commissionPercent).toFixed(2)},
+              ${(canon?.commissionAmount ?? 0).toFixed(2)},
+              ${(canon?.customerItemPriceLine ?? 0).toFixed(2)},
+              ${canon?.merchantOfferId ?? null},
+              ${offerSnap}::jsonb,
+              ${funding.offerId},
+              ${round2(funding.total * (netSum > 0 ? p.net / netSum : 0)).toFixed(2)},
+              ${share.toFixed(2)},
+              ${companyShare.toFixed(2)},
+              ${settlement.toFixed(2)},
+              ${paidQty.toFixed(3)},
+              ${freeQty.toFixed(3)},
+              ${fulfilled.toFixed(3)}
+            )
+            ${conflictClause}
+        `);
+        n += 1;
+      } catch (err) {
+        const code = pgErrorCode(err);
+        // Table missing: rethrown; the guard rolls its savepoint back (probe failed) or
+        // fails the order with 42P01 and probes again on the next one (table dropped).
+        if (code === "42P01") throw err;
+        if (code === "23514") {
+          console.error(
+            "[merchant-ctm] snapshot check constraint rejected the row — apply backend/drizzle/0560_merchant_ctm_offer_type_percentage.sql (PERCENTAGE/FLAT) plus 0555/0557. order_item_id=",
+            p.orderItemId,
+            { offerType: p.offerType, disc: p.disc, net: p.net, gross: p.gross }
+          );
+        }
+        console.error("[merchant-ctm] insert failed for order_item_id=", p.orderItemId, err);
+        throw err;
       }
     }
-    const conflictClause = preserveExisting
-      ? sql`ON CONFLICT (order_item_id) DO NOTHING`
-      : sql`ON CONFLICT (order_item_id) DO UPDATE SET
-            core_order_id = EXCLUDED.core_order_id,
-            menu_item_id = EXCLUDED.menu_item_id,
-            gross_value = EXCLUDED.gross_value,
-            merchant_offer_type = EXCLUDED.merchant_offer_type,
-            merchant_offer_name = EXCLUDED.merchant_offer_name,
-            merchant_offer_discount = EXCLUDED.merchant_offer_discount,
-            net_ctm_value = EXCLUDED.net_ctm_value,
-            calculation_version = EXCLUDED.calculation_version,
-            base_ctm_value = EXCLUDED.base_ctm_value,
-            discounted_ctm_value = EXCLUDED.discounted_ctm_value,
-            commission_percent = EXCLUDED.commission_percent,
-            commission_amount = EXCLUDED.commission_amount,
-            customer_item_price = EXCLUDED.customer_item_price,
-            merchant_offer_id = EXCLUDED.merchant_offer_id,
-            merchant_offer_snapshot = EXCLUDED.merchant_offer_snapshot,
-            platform_offer_id = EXCLUDED.platform_offer_id,
-            platform_discount_total = EXCLUDED.platform_discount_total,
-            merchant_funded_discount = EXCLUDED.merchant_funded_discount,
-            company_funded_discount = EXCLUDED.company_funded_discount,
-            merchant_settlement_ctm = EXCLUDED.merchant_settlement_ctm,
-            paid_quantity = EXCLUDED.paid_quantity,
-            free_quantity = EXCLUDED.free_quantity,
-            fulfilled_quantity = EXCLUDED.fulfilled_quantity`;
-    try {
-      await tx.execute(sql`
-          INSERT INTO merchant_ctm_pricing_snapshot (
-            core_order_id, order_item_id, menu_item_id,
-            gross_value, merchant_offer_type, merchant_offer_name,
-            merchant_offer_discount, net_ctm_value,
-            calculation_version, base_ctm_value, discounted_ctm_value,
-            commission_percent, commission_amount, customer_item_price,
-            merchant_offer_id, merchant_offer_snapshot,
-            platform_offer_id, platform_discount_total,
-            merchant_funded_discount, company_funded_discount,
-            merchant_settlement_ctm,
-            paid_quantity, free_quantity, fulfilled_quantity
-          ) VALUES (
-            ${coreOrderId},
-            ${p.orderItemId},
-            ${p.menuItemId},
-            ${p.gross.toFixed(2)},
-            ${p.offerType},
-            ${p.offerName},
-            ${p.disc.toFixed(2)},
-            ${p.net.toFixed(2)},
-            ${calcVer},
-            ${(canon?.baseCtmLine ?? p.gross).toFixed(2)},
-            ${(canon?.discountedCtmLine ?? p.net).toFixed(2)},
-            ${(canon?.commissionRate ?? args.commissionPercent).toFixed(2)},
-            ${(canon?.commissionAmount ?? 0).toFixed(2)},
-            ${(canon?.customerItemPriceLine ?? 0).toFixed(2)},
-            ${canon?.merchantOfferId ?? null},
-            ${offerSnap}::jsonb,
-            ${funding.offerId},
-            ${round2(funding.total * (netSum > 0 ? p.net / netSum : 0)).toFixed(2)},
-            ${share.toFixed(2)},
-            ${companyShare.toFixed(2)},
-            ${settlement.toFixed(2)},
-            ${paidQty.toFixed(3)},
-            ${freeQty.toFixed(3)},
-            ${fulfilled.toFixed(3)}
-          )
-          ${conflictClause}
-      `);
-      written += 1;
-    } catch (err) {
-      const code = (err as { code?: string })?.code;
-      if (code === "42P01") {
-        console.error(
-          "[merchant-ctm] merchant_ctm_pricing_snapshot missing — apply backend/drizzle/0411_merchant_ctm_pricing_snapshot.sql (and partnersite 0128). Order placed WITHOUT CTM snapshot."
-        );
-        return 0;
-      }
-      if (code === "23514") {
-        console.error(
-          "[merchant-ctm] snapshot check constraint rejected the row — apply backend/drizzle/0560_merchant_ctm_offer_type_percentage.sql (PERCENTAGE/FLAT) plus 0555/0557. order_item_id=",
-          p.orderItemId,
-          { offerType: p.offerType, disc: p.disc, net: p.net, gross: p.gross }
-        );
-      }
-      console.error("[merchant-ctm] insert failed for order_item_id=", p.orderItemId, err);
-      throw err;
-    }
+    return n;
+  });
+  if (!inserted.ok) {
+    console.error(
+      "[merchant-ctm] merchant_ctm_pricing_snapshot missing — apply backend/drizzle/0411_merchant_ctm_pricing_snapshot.sql (and partnersite 0128). Order placed WITHOUT CTM snapshot."
+    );
+    return 0;
   }
+  written = inserted.value;
 
   // Freeze cart/precision ₹ on the order so partner CTM can always subtract it.
   // Completion/backfill must not rewrite precision or settlement once placement froze them.
@@ -1380,42 +1422,46 @@ export async function writeMerchantCtmPricingSnapshots(
     // Engine precision landed in the DB as ₹90 × (100 − commission%)/100 ≈ ₹77.
     const precision = Math.max(0, round2(cartPrecisionCustomer));
     const precisionMerchant = Math.max(0, merchantRupee(cartPrecisionMerchant));
+    // Each follow-up write below is guarded like the rows: direct when its column exists,
+    // skipped when it is known to be missing, in a savepoint only when the probe failed.
+    // Any other error: inside a transaction it is rethrown (the transaction is aborted and
+    // nothing can run after it, so the order fails with that error, not 25P02); on the plain
+    // database it is logged and the next follow-up write still runs (see `inTransaction`).
     try {
       // Dedicated update — do not bundle total_ctm (missing/legacy cols must not block this).
-      await tx.execute(sql`
+      const frozen = await orderSnapshotSchema.write(tx, "precision", ["42703"], (scope) => scope.execute(sql`
         UPDATE orders_core
         SET
           merchant_precision_discount = ${precision.toFixed(2)}::numeric,
           updated_at = NOW()
         WHERE id = ${coreOrderId}
-      `);
-      if (precision > 0.005) {
+      `));
+      if (!frozen.ok) {
+        console.error(
+          "[merchant-ctm] orders_core.merchant_precision_discount missing — apply backend/drizzle/0412_merchant_precision_discount_ctm.sql"
+        );
+      } else if (precision > 0.005) {
         console.info(
           `[merchant-ctm] froze merchant_precision_discount=${precision} (billing-engine value) for core_order_id=${coreOrderId}`
         );
       }
     } catch (err) {
-      const code = (err as { code?: string })?.code;
-      if (code === "42703") {
-        console.error(
-          "[merchant-ctm] orders_core.merchant_precision_discount missing — apply backend/drizzle/0412_merchant_precision_discount_ctm.sql"
-        );
-      } else {
-        console.error("[merchant-ctm] failed to freeze merchant_precision_discount:", err);
-        // Retry via drizzle schema column (same tx) before giving up silently.
-        try {
-          const { ordersCore } = await import("../../db/schema.js");
-          const { eq } = await import("drizzle-orm");
-          await tx
-            .update(ordersCore)
-            .set({
-              merchantPrecisionDiscount: precision.toFixed(2),
-              updatedAt: new Date(),
-            })
-            .where(eq(ordersCore.id, coreOrderId));
-        } catch (err2) {
-          console.error("[merchant-ctm] drizzle fallback also failed for merchant_precision_discount:", err2);
-        }
+      console.error("[merchant-ctm] failed to freeze merchant_precision_discount:", err);
+      // Inside a transaction a retry could only fail with 25P02: the order fails here.
+      if (inTransaction) throw err;
+      // Plain database: retry once through the drizzle builder, then go on either way.
+      try {
+        const { ordersCore } = await import("../../db/schema.js");
+        const { eq } = await import("drizzle-orm");
+        await tx
+          .update(ordersCore)
+          .set({
+            merchantPrecisionDiscount: precision.toFixed(2),
+            updatedAt: new Date(),
+          })
+          .where(eq(ordersCore.id, coreOrderId));
+      } catch (err2) {
+        console.error("[merchant-ctm] drizzle fallback also failed for merchant_precision_discount:", err2);
       }
     }
 
@@ -1435,18 +1481,19 @@ export async function writeMerchantCtmPricingSnapshots(
       coreOrderId,
       commissionPercent: args.commissionPercent,
       breakdown,
+      inTransaction,
     });
     try {
-      await tx.execute(sql`
+      // 42703 (no total_ctm column) is skipped silently, as before.
+      await orderSnapshotSchema.write(tx, "totalCtm", ["42703"], (scope) => scope.execute(sql`
         UPDATE orders_core
         SET total_ctm = ${breakdown.merchantGross.toFixed(2)}::numeric,
             updated_at = NOW()
         WHERE id = ${coreOrderId}
-      `);
+      `));
     } catch (err) {
-      if ((err as { code?: string })?.code !== "42703") {
-        console.error("[merchant-ctm] failed to freeze orders_core.total_ctm", err);
-      }
+      console.error("[merchant-ctm] failed to freeze orders_core.total_ctm", err);
+      if (inTransaction) throw err;
     }
   }
 
@@ -1728,6 +1775,8 @@ export async function ensureMerchantCtmPricingSnapshotsForOrder(
         ? lines.filter((l) => !existingIds.has(l.orderItemId))
         : lines,
       preserveExisting: existingIds.size > 0,
+      // The plain database: a failed follow-up write is logged and the next one still runs.
+      inTransaction: false,
     });
     if (written > 0) {
       console.info(
@@ -1735,7 +1784,7 @@ export async function ensureMerchantCtmPricingSnapshotsForOrder(
       );
     }
   } catch (err) {
-    const code = (err as { code?: string })?.code;
+    const code = pgErrorCode(err);
     if (code === "42P01") {
       console.error(
         "[merchant-ctm] ensure skipped — table missing. Apply 0411 / 0128 migrations."

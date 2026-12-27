@@ -21,6 +21,7 @@
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { sql } from "drizzle-orm";
 import { resolveStoreCommission, type ResolvedCommission } from "./commission.resolver.js";
+import { orderSnapshotSchema } from "./orderSnapshotSchema.js";
 
 type ItemForSnapshot = {
   /** order_id text (e.g. GM10000001) — used to look up the inserted order's PK */
@@ -75,14 +76,20 @@ export async function writeOrderItemCommissionSnapshots(
     return;
   }
 
-  for (const it of items) {
-    const customer = it.customerVisiblePerUnitRupees;
-    if (!Number.isFinite(customer) || customer <= 0) continue;
-    // merchant_base = customer * (100 - pct) / 100
-    const merchantBaseRupees = (customer * (100 - pct)) / 100;
-    const platformEarningRupees = customer - merchantBaseRupees;
-    try {
-      await tx.execute(sql`
+  // Guarded by orderSnapshotSchema ("itemCommission"). In production the table exists: the
+  // inserts run directly (no savepoint, no extra statement) and any error fails the order
+  // with its own code. Table known missing (0227 not applied): skipped, the order is placed
+  // without snapshots. Probe failed: one savepoint, 42P01 tolerated. Before, a caught 42P01
+  // was never matched (drizzle puts the code on err.cause) and, inside finalisation, would
+  // have aborted the transaction anyway.
+  const r = await orderSnapshotSchema.write(tx, "itemCommission", ["42P01"], async (scope) => {
+    for (const it of items) {
+      const customer = it.customerVisiblePerUnitRupees;
+      if (!Number.isFinite(customer) || customer <= 0) continue;
+      // merchant_base = customer * (100 - pct) / 100
+      const merchantBaseRupees = (customer * (100 - pct)) / 100;
+      const platformEarningRupees = customer - merchantBaseRupees;
+      await scope.execute(sql`
         INSERT INTO order_item_commission_snapshots (
           order_id, order_item_id, store_id,
           merchant_base_price, commission_percent,
@@ -102,18 +109,11 @@ export async function writeOrderItemCommissionSnapshots(
           ${commission.sourceSubscriptionId}
         )
       `);
-    } catch (err) {
-      // 42P01 = order_item_commission_snapshots not yet created (migration 0227
-      // not applied). We do NOT want order placement to fail in this case — log
-      // and skip so the order succeeds; settlement can backfill once migrations run.
-      const code = (err as { code?: string })?.code;
-      if (code === "42P01") {
-        console.warn(
-          "[commission] order_item_commission_snapshots missing — apply 0227. Order placed without snapshot.",
-        );
-        return;
-      }
-      throw err;
     }
+  });
+  if (!r.ok) {
+    console.warn(
+      "[commission] order_item_commission_snapshots missing — apply 0227. Order placed without snapshot.",
+    );
   }
 }
