@@ -13,6 +13,19 @@ const LOCAL = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
 if (URL_ && !LOCAL.test(URL_)) throw new Error("DB_INTEGRATION_URL must point at a local database");
 const skip = URL_ ? false : "DB_INTEGRATION_URL not set";
 
+// The coupon tables are not in the frozen CI baseline schema (backend/test-support/pg-ci):
+// there only the platform-offer half runs. Locally both halves run.
+let couponSkip: string | false = skip;
+if (URL_) {
+  const probe = postgres(URL_, { max: 1, prepare: false, onnotice: () => undefined });
+  try {
+    const [r] = await probe`SELECT to_regclass('public.billing_discounts') AS d, to_regclass('public.billing_discount_usages') AS u`;
+    if (!r?.d || !r?.u) couponSkip = "billing_discounts / billing_discount_usages not in this schema (frozen CI baseline)";
+  } finally {
+    await probe.end({ timeout: 2 });
+  }
+}
+
 const RUN = `uc${Date.now().toString(36)}`;
 const ist = (date: string, hhmmss: string) => new Date(`${date}T${hhmmss}+05:30`);
 const WED = "2026-12-23";
@@ -38,17 +51,21 @@ describe(`usage cap days on real PostgreSQL (process TZ=${process.env.TZ ?? "uns
       SUPABASE_SERVICE_ROLE_KEY: "dev-placeholder-service",
       SUPABASE_JWT_SECRET: "dev-jwt-secret-for-local-tests-only-0123456789",
     });
-    const [c] = await sql`INSERT INTO billing_discounts (code, discount_type, value_numeric, is_active, service_type)
-      VALUES (${`${RUN.toUpperCase()}DAY`}, 'FIXED', 10, TRUE, 'ZZTEST') RETURNING id`;
-    ids.coupon = Number(c!.id);
+    if (!couponSkip) {
+      const [c] = await sql`INSERT INTO billing_discounts (code, discount_type, value_numeric, is_active, service_type)
+        VALUES (${`${RUN.toUpperCase()}DAY`}, 'FIXED', 10, TRUE, 'ZZTEST') RETURNING id`;
+      ids.coupon = Number(c!.id);
+    }
     const [o] = await sql`INSERT INTO billing_platform_offers (name, service_type, discount_type, value_numeric, is_active, coupon_code, max_uses_per_day)
       VALUES (${`${RUN} daily`}, 'ZZTEST', 'PERCENTAGE', 10, TRUE, ${`${RUN.toUpperCase()}PO`}, 1) RETURNING id`;
     ids.offer = Number(o!.id);
     // 05:00 IST Wednesday (= 23:30 UTC Tuesday) and 23:00 IST Tuesday, and one on Nov 30 UTC.
     for (const at of [ist(WED, "05:00:00"), ist("2026-12-22", "23:00:00"), new Date("2026-11-30T20:00:00Z")]) {
       const iso = at.toISOString();
-      await sql`INSERT INTO billing_discount_usages (billing_discount_id, customer_id, status, applied_at, usage_count)
-        VALUES (${ids.coupon}, ${customerId}, 'consumed', ${iso}::timestamptz, 1)`;
+      if (!couponSkip) {
+        await sql`INSERT INTO billing_discount_usages (billing_discount_id, customer_id, status, applied_at, usage_count)
+          VALUES (${ids.coupon}, ${customerId}, 'consumed', ${iso}::timestamptz, 1)`;
+      }
       await sql`INSERT INTO platform_offer_usages (platform_offer_id, customer_id, status, applied_at, usage_count, order_id_text)
         VALUES (${ids.offer}, ${customerId}, 'consumed', ${iso}::timestamptz, 1, ${`${RUN}-${iso}`})`;
     }
@@ -57,7 +74,7 @@ describe(`usage cap days on real PostgreSQL (process TZ=${process.env.TZ ?? "uns
   after(async () => {
     if (!sql) return;
     // Usage rows cascade from their parents.
-    await sql`DELETE FROM billing_discounts WHERE id = ${ids.coupon}`.catch(() => undefined);
+    if (ids.coupon) await sql`DELETE FROM billing_discounts WHERE id = ${ids.coupon}`.catch(() => undefined);
     await sql`DELETE FROM billing_platform_offers WHERE id = ${ids.offer}`.catch(() => undefined);
     const { getSql } = await import("../../db/client.js");
     await getSql().end({ timeout: 2 }).catch(() => undefined);
@@ -68,7 +85,7 @@ describe(`usage cap days on real PostgreSQL (process TZ=${process.env.TZ ?? "uns
     await sql.end({ timeout: 2 });
   });
 
-  test("coupon: a 05:00 IST use counts as today at 06:00 IST; week/month/year unchanged", async () => {
+  test("coupon: a 05:00 IST use counts as today at 06:00 IST; week/month/year unchanged", { skip: couponSkip }, async () => {
     const { loadCheckoutCouponUsageSnapshot } = await import("./checkoutCouponUsage.service.js");
     const { getDb } = await import("../../db/client.js");
     const snap = await loadCheckoutCouponUsageSnapshot(getDb(), customerId, ids.coupon, ist(WED, "06:00:00"));

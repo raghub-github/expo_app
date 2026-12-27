@@ -18,7 +18,30 @@ import postgres from "postgres";
 const URL_ = (process.env.DB_INTEGRATION_URL ?? "").trim();
 const LOCAL = /^postgres(ql)?:\/\/[^@]+@(localhost|127\.0\.0\.1)(:\d+)?\//;
 if (URL_ && !LOCAL.test(URL_)) throw new Error("DB_INTEGRATION_URL must point at a local database");
-const skip = URL_ ? false : "DB_INTEGRATION_URL not set";
+let skip: string | false = URL_ ? false : "DB_INTEGRATION_URL not set";
+
+// The loader reads every billing configuration table. The frozen CI baseline schema
+// (backend/test-support/pg-ci) has only some of them; there billingConfigVersions.pg.test.ts
+// covers the 0670 triggers and this suite is skipped with the missing tables named.
+const NEEDED_TABLES = [
+  "billing_ruleset_version", "billing_pricing_rules", "billing_pricing_rule_conditions", "billing_delivery_slabs",
+  "billing_packaging_slabs", "billing_delivery_rate_cards", "billing_tax_configs", "billing_platform_offers",
+  "billing_discounts", "merchant_billing_overrides", "merchant_offers", "merchant_offer_applicability",
+  "merchant_menu_items", "merchant_stores", "merchant_parents",
+];
+if (URL_) {
+  const probe = postgres(URL_, { max: 1, prepare: false, onnotice: () => undefined });
+  try {
+    const missing: string[] = [];
+    for (const t of NEEDED_TABLES) {
+      const [r] = await probe`SELECT to_regclass(${`public.${t}`}) AS r`;
+      if (!r?.r) missing.push(t);
+    }
+    if (missing.length) skip = `schema lacks ${missing.join(", ")} (frozen CI baseline)`;
+  } finally {
+    await probe.end({ timeout: 2 });
+  }
+}
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUN = `bq${Date.now().toString(36)}`;
