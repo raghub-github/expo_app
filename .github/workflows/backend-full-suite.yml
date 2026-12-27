@@ -223,6 +223,7 @@ jobs:
           services/financial-rule-worker/src/process-safety.test.ts
           services/financial-rule-worker/src/process-safety.pg.test.ts
           services/outbox-relay/src/relay.pg.test.ts
+          backend/src/lib/pg-soft-write.pg.test.ts
           LIST
           cat > test-results/pg-files-after.txt <<'LIST'
           backend/src/lib/rider-subscription-wallet.pg.test.ts
