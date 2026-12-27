@@ -1,16 +1,50 @@
 # Release package — Redis, performance and financial correctness
 
-Date: 2026-12-23 (replaces the 2026-12-21 report). Branch `feat/redis-wave2` (PR #376) and the two financial PRs
-#374 and #377. Details live in the linked documents; private security specifics stay in the private audit, outside
+Date: 2026-12-23, release status updated 2026-12-27 (§0). Branch `feat/redis-wave2` (PR #376) and the two
+financial PRs #374 and #377. Details live in the linked documents; private security specifics stay in the private audit, outside
 this repository.
 
-**Status in one line:** implemented and tested on an isolated local stack (Docker PostgreSQL 17 with a schema-only
-copy of production, Docker Redis 8) and in CI. **No PR of this program is merged and nothing is deployed.** The only
-production changes are migrations 0664 and 0665, applied with approval on 2026-12-22. No production Redis data,
-Redis configuration, credentials, environment variables or rows were changed; production was otherwise touched only
-by read-only counts (no personal data). No staging environment exists, so no staging results are claimed.
+**Status in one line (2026-12-27):** #377, #374, #373, #378 and #376 are merged and deployed (§0). Migrations 0664
+and 0665 are applied (2026-12-22); 0661, 0662 and 0663 are **not** applied, and the deployed code keeps the previous
+behaviour without them. No production Redis data, Redis configuration, credentials or environment variables were
+changed; production rows were touched only by read-only counts (no personal data). No staging environment exists, so
+no staging results are claimed.
 
 ---
+
+## 0. Release status (2026-12-27)
+
+| PR | Merged (UTC) | Merge commit | Deployed by Actions | Result |
+|---|---|---|---|---|
+| #377 rider wallet postings | 2026-12-26 16:53 | `fa8e9218` | backend | success |
+| #374 reconciler conditional writes, timed out-of-stock | 2026-12-27 04:18 | `601ea06f` | backend, dashboard | success |
+| #373 documents | 2026-12-27 04:28 | `2d5ec9f8` | none (documents) | — |
+| #378 verified TLS for every Redis client | 2026-12-27 04:28 | `a5686fb5` | backend, five workers, dashboard, partner site, website | success |
+| #376 Redis waves 0–8 (contains #375) | 2026-12-27 06:51 | `a1f25777` | backend, five workers | success |
+
+#375 was closed: every commit of it shipped in #376. `financial-rule-worker` is not started by any deploy and stays
+stopped (U-08, U-34).
+
+**Gates on the final #376 head (`013d40bc`):** `ci`, `integration` (real Redis 8 and BullMQ), `pg-integration`
+(disposable PostgreSQL 17.6, before and after the pending migrations) and `image-build-check` (all seven images,
+including the postgres.js patch step) green; the full backend suite (`backend-full-suite.yml`, run 52070446016)
+1937 of 1937 on Node 22 and 1937 of 1937 on Node 24, plus the real-PostgreSQL job. The earlier Node 22 run had one
+failure: a test-isolation leak in `rider-account-restrictions.wallet-floor.test.ts`, where a fire-and-forget wallet
+resync from one test landed in the next test's module mock. That was fixed in `013d40bc` and proven with three
+sabotage runs; production schedules at most one resync per rider per minute. GitGuardian still flags the historical
+commit `ed718ab6` for a synthetic test literal that was removed in `40d4f3fa`.
+
+**Checks after each deploy** (public endpoints, read-only database aggregates, Redis `INFO` counters only):
+`/v1/health` ok, and the website, rider, partner, control and treasury sites answer as before. Redis was unchanged
+across the #378 and #376 deploys (11 clients, about 11.7 MB, 3434–3435 keys, 0 rejected connections, about 3.3
+commands per second). No renewal charge was due after the #377 and #376 deploys; duplicate renewal-reference groups,
+all time: 0. Pending customer payments past their confirmation window: 0. Reconciliation has one scheduler: the
+backend tick stays on, and payment-worker's own schedule is off unless `PAYMENT_RECONCILE_SCHEDULE_ENABLED=true` (U-03).
+
+**Rollback:** redeploy the previous images. For #376: backend and workers at `a5686fb5`. For #378: backend and dashboard
+at `601ea06f`, partner site and website at `1d2e14f7`, workers at `b0fe84f6`. For #374: backend at `fa8e9218`,
+dashboard at `1d2e14f7`. For #377: backend at `1d2e14f7`. No migration was applied with these releases, so no database rollback
+is involved.
 
 ## 1. What is ready, by group
 
@@ -48,12 +82,12 @@ rows B-04, discovery ranks 7 and 11–14 and the result cache of rank 5 (`HOME_D
 
 | PR | Branch → base | Content | State |
 |---|---|---|---|
-| #373 | `docs/redis-architecture-plan` → `main` | audit, matrices, roadmap | open |
-| #374 | `fix/reconciler-cas-and-menu-stock-expiry` → `main` | reconciler conditional writes; timed out-of-stock reaches cached menus | open, checks green |
-| #375 | `feat/redis-foundation` → #373 | client foundation, lock policy, cache layer, OTP limiter | open |
-| #376 | `feat/redis-wave2` → #375 | everything else above (contains #374 and #378) | open |
-| #377 | `fix/rider-wallet-locked-postings` → `main` | rider wallet fixes for `main` (same wallet code as #376) | draft, checks green |
-| #378 | `fix/redis-tls-verified` → `main` | verified Redis TLS (contained in #376) | draft |
+| #373 | `docs/redis-architecture-plan` → `main` | audit, matrices, roadmap | merged 2026-12-27 |
+| #374 | `fix/reconciler-cas-and-menu-stock-expiry` → `main` | reconciler conditional writes; timed out-of-stock reaches cached menus | merged and deployed 2026-12-27 |
+| #375 | `feat/redis-foundation` → #373 | client foundation, lock policy, cache layer, OTP limiter | closed; shipped in #376 |
+| #376 | `feat/redis-wave2` → `main` | everything else above (contains #374 and #378) | merged and deployed 2026-12-27 |
+| #377 | `fix/rider-wallet-locked-postings` → `main` | rider wallet fixes for `main` (same wallet code as #376) | merged and deployed 2026-12-26 |
+| #378 | `fix/redis-tls-verified` → `main` | verified Redis TLS (contained in #376) | merged and deployed 2026-12-27 |
 
 `feat/redis-wave2` has 63 commits after #375 with this report (`git log origin/feat/redis-foundation..origin/feat/redis-wave2`),
 including the two #374 commits and two merges.
@@ -69,7 +103,7 @@ The rider and merchant apps are unchanged.
 
 | Migration | What | Local | Production |
 |---|---|---|---|
-| 0661 `cache_versions_commission` | version counter bumped by every commission write | applied, rolled back, re-applied; in CI | **not applied** (approval) |
+| 0661 `cache_versions_commission` | version counter bumped by every commission write | applied, rolled back, re-applied; in CI | **not applied** (approval); deployed code runs without it |
 | 0662 `store_menu_versions` | `updated_at` triggers, delete/move record, price fingerprints | same | **not applied** (approval) |
 | 0663 `rider_subscription_renewal_ref_unique` | unique index on renewal references (backstop; the code is safe without it) | same | **not applied** (approval) |
 | 0664 `event_outbox_disposition` | delivered / suppressed with reason, time and actor; guard trigger | same | applied 2026-12-22; suppression of the 52 events **not run** |
@@ -84,6 +118,7 @@ deployed before or after 0661–0663.
 | Suite | Result |
 |---|---|
 | Backend, full (local, real Redis and PostgreSQL, `de610bb9`) | 1987 tests: 1984 pass, 0 skipped, 3 failed safe on a starved host (0.5–1 GB of 12 GB free; Redis's own slow log showed single trivial commands taking up to 5.9 s). The reconcile lock test: the first trigger's lock command missed its deadline, so it ran no sweep (zero runs, never two). Two wallet contention tests: operations refused after lock timeouts, ledger and balance consistent after each. Evidence in U-24 and W8-02; all three files pass in CI (`integration.yml`, `pg-integration.yml`). The reconcile test also used to hang the whole run when it failed; fixed (`finally`), proven by a forced failure |
+| Backend, full, on the release candidate (CI, `backend-full-suite.yml`, run 52070446016, 2026-12-27) | every non-PostgreSQL backend test file in one run with real Redis 8: 1937/1937 on Node 22 and 1937/1937 on Node 24; every `*.pg.test.ts` in phases on PostgreSQL 17.6: green. Replaces the local 1984/1987 run above as the release figure |
 | Backend typecheck | clean (`tsc --noEmit`, `de610bb9`); the changed test files typecheck clean |
 | Customer app (`apps/customer_app`) | 453/453, typecheck clean (on this branch); Android bundle `expo export` exit 0 on the identical tree |
 | `pg-integration.yml` (CI, disposable PostgreSQL 17.6) | real-PostgreSQL suites before and after the pending migrations, cache unit step. Run on `de610bb9`: production schema 22 pass + 1 skipped by design, after the migrations 50/50, outbox 4/4 on each, price and business-time units 200/200 in each of three server zones, cache units 51/51 |
@@ -162,7 +197,9 @@ non-local URL, a schema-only local database with a marker table, disposable CI c
 Before Redis L2 is enabled or end-to-end payment correctness is claimed, a staging environment with Razorpay test
 keys, its own database and its own Redis is needed.
 
-## 11. Deployment (every step needs separate approval)
+## 11. Deployment
+
+Steps 1, 3 and 4 below are done (§0). Steps 2 and 5 (migrations 0663, 0661, 0662) are not done and need approval.
 
 Financial release first (`FINANCIAL_RELEASE_PROPOSAL.md`), then the Redis chain (`REDIS_DEPLOYMENT_PLAN.md`). A merge
 into `main` deploys automatically. `gh` commands run from the repository root, `node scripts/db/…` from `backend/`:
@@ -203,23 +240,24 @@ proposal.
 |---|---|
 | Production Redis is a free plan without persistence; a restart loses delayed BullMQ jobs (F-26) | schedules re-register automatically; delayed jobs need a persistent plan (U-01, U-21) |
 | No staging, device or load tests | listed in §6; staging needed before L2 or load claims |
+| Hard menu deletes before 0662 | until 0662 is applied, a hard-deleted menu item can stay in the customer menu for up to the 60 s snapshot TTL (`MENU_SNAPSHOT_TTL_MS`); checkout reads the database. Applying 0662 removes it; `MENU_SNAPSHOT_CACHE=off` is the kill switch |
 | Display staleness from new caches | bounded: store-list card values 60 s, plans 30 s, tiles 60 s, geo refs 10 min, commission display about 5 s; money paths always check the database |
 | Two unexplained early wallet-test failures (U-24) | not reproduced in 30 CI repeats; the harness now keeps every failure; treated as open |
 | Recurring windows past midnight and usage-cap day boundaries (U-25, U-26) | business rules, flagged, unchanged in code |
 | 52 old outbox events would send stale notices if handled carelessly (U-06) | worker ignores events older than 24 h; suppression procedure ready, not run |
-| Stacked PRs: #376 contains #374 and #378 | merge in the order in §11; identical wallet code in #377 and #376 |
-| Unhandled postgres.js rejection in two workers during a database stall (U-28) | recorded; not changed in this program |
+| Stacked PRs: #376 contains #374 and #378 | resolved: merged in the order of §11 (§0) |
+| Unhandled postgres.js rejection in two workers during a database stall (U-28) | fixed in #376: patched postgres.js 3.4.9 (U-31, U-33, revision 2) and worker process safety, with real-PostgreSQL fault tests; deployed 2026-12-27 |
 | Local benchmarks on a host with Docker pauses | statement counts are the firm figures; production must be measured after deployment |
 
 ## 14. Approvals needed
 
-1. Merge #377 and deploy the backend; optionally apply 0663 (financial proposal).
-2. Merge #374 and deploy the backend and dashboard.
-3. Merge #373, #375 and #376 in that order (backend and all five workers).
-4. Apply 0661 and 0662 in production.
-5. Run the suppression of the 52 old outbox events (0664 is already applied).
-6. Decide whether `financial-rule-worker` runs in production (U-08) and the reconcile owner (U-03).
-7. Buy the Redis operational database (about $8–9 a month) and approve the credential cut-over.
-8. Enable Redis L2 caching (only after 7).
-9. Business rules U-25 and U-26; customer app decisions U-30; the CI schema baseline option.
-10. A customer app build with the frontend changes.
+Done on 2026-12-26/27 (§0): merging and deploying #377, #374, #373, #378 and #376. Still needed:
+
+1. Optionally apply 0663 (the renewal backstop index; the code is safe without it).
+2. Apply 0661 and 0662 in production.
+3. Run the suppression of the 52 old outbox events (0664 is already applied).
+4. Decide whether `financial-rule-worker` runs in production (U-08, after U-34). The reconcile owner (U-03) is settled in code: one scheduler, the backend tick.
+5. Buy the Redis operational database (about $8–9 a month) and approve the credential cut-over.
+6. Enable Redis L2 caching (only after 5).
+7. Business rules U-25 and U-26; customer app decisions U-30; the CI schema baseline option.
+8. Device verification of the customer preview build, then separate approval to distribute it.
