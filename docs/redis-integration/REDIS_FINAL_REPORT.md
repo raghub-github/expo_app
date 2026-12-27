@@ -4,9 +4,9 @@ Date: 2026-12-23, release status updated 2026-12-27 (§0). Branch `feat/redis-wa
 financial PRs #374 and #377. Details live in the linked documents; private security specifics stay in the private audit, outside
 this repository.
 
-**Status in one line (2026-12-27):** #377, #374, #373, #378, #376, #379, #381, #384, #382, #386, #383 and #387 are merged, and every
-one that deploys is deployed (§0). Migrations 0664 and 0665 are applied (2026-12-22); 0661, 0662, 0663, 0666 and 0667
-are **not** applied, and the deployed code keeps the previous behaviour without them. No production Redis data, Redis configuration, credentials or environment variables were
+**Status in one line (2026-12-27):** #377, #374, #373, #378, #376, #379, #381, #384, #382, #386, #383, #387 and #385 are merged, and every
+one that deploys is deployed (§0). Migrations 0664 and 0665 are applied (2026-12-22); 0661, 0662, 0663, 0666, 0667, 0670 and
+0671 are **not** applied, and the deployed code keeps the previous behaviour without them. No production Redis data, Redis configuration, credentials or environment variables were
 changed; production rows were touched only by read-only counts (no personal data). No staging environment exists, so
 no staging results are claimed.
 
@@ -28,6 +28,7 @@ no staging results are claimed.
 | #386 ETA routes serve callers by the order access rules | 2026-12-27 10:13 | `c91cfd14` | backend, dashboard, partner site | success |
 | #383 CI full backend suite, regression matrix, e2e and load tests; snapshot writes in order placement | 2026-12-27 10:58 | `d0b05d84` | backend | success on re-run (first attempt: runner could not reach the server over SSH; nothing was rolled) |
 | #387 ETA order-ref lookup on the orders_core indexes | 2026-12-27 16:53 | `552bba83` | backend | success |
+| #385 billing config snapshot, offer windows and daily caps in IST, one OTP send budget per phone | 2026-12-27 17:20 | `b9b41bd1` | backend, website, partner site, dashboard | success |
 
 #382 ships migrations 0666 and 0667 as files only; neither is applied, and without them the deployed code keeps
 main's behaviour (§5). Its switches also default to main's behaviour: `MENU_FULL_CONFIG_COMMISSION=display`,
@@ -58,6 +59,22 @@ commission snapshots; no food order had been placed after the deploy when this w
 #387 makes the ETA order lookup (used by every ETA route and its access check) an exact, indexed query, with the
 case-insensitive match as a fallback only when nothing matches exactly.
 
+#385 (workstream C):
+- **Billing configuration snapshot (W7-01):** one statement per bill in steady state, but only once migration 0670
+  exists. Without it (production today) every bill loads its inputs exactly as before. A real-PostgreSQL test compares
+  the loaded inputs field by field with a pinned copy of the previous loader for every service type, with and without
+  a store; a sabotage run in the shared row mapper was caught only by that comparison. Kill switch
+  `BILLING_CONFIG_SNAPSHOT=off`.
+- **Offer windows (U-25) and daily caps (U-26), owner decisions of 2026-12-23, live with this deploy:** a merchant
+  offer window that crosses midnight (for example 22:00–02:00) now stays open past midnight and belongs to the weekday
+  it starts on; before, such a window never opened. Coupon and platform-offer daily caps reset at 00:00 Asia/Kolkata
+  instead of 00:00 UTC (05:30 IST). Weekly, monthly, yearly, lifetime and campaign caps are unchanged. Tested in three
+  server time zones.
+- **One OTP send budget per phone (U-11):** off until configured. Without `OTP_GUARD_INTERNAL_SECRET` the internal
+  endpoint answers 503 (checked after the deploy) and the website, partner site and dashboard keep their own limiters;
+  with Redis down the backend uses its in-process limiter as before, never unlimited and never refuse-all. Migration
+  0671 (database ledger) and the rollout steps wait for approval.
+
 #375 was closed: every commit of it shipped in #376. `financial-rule-worker` is not started by any deploy and stays
 stopped (U-08, U-34).
 
@@ -72,7 +89,7 @@ commit `ed718ab6` for a synthetic test literal that was removed in `40d4f3fa`.
 
 **Checks after each deploy** (public endpoints, read-only database aggregates, Redis `INFO` counters only):
 `/v1/health` ok, and the website, rider, partner, control and treasury sites answer as before. Redis was unchanged
-across the #378, #376, #382, #386 and #383 deploys (11 clients, about 11.7–11.8 MB, 3434–3435 keys, 0 rejected connections,
+across the #378, #376, #382, #386, #383 and #385 deploys (11 clients, about 11.7–11.8 MB, 3434–3435 keys, 0 rejected connections,
 about 3.3 commands per second). After #384, a request for an order channel without a login is refused (401). After
 #382, both batch routes answer and an unknown route still returns 404. After #386, an anonymous order view is served as
 before, an invalid token is treated as anonymous, and anonymous or wrong-secret calls to history and drift get 401. No renewal charge was due after the #377 and #376 deploys; duplicate renewal-reference groups,
@@ -89,7 +106,8 @@ plans) and shows no regression at normal traffic; it is two hours of production 
 hour), which the backend does not issue; reducing it means changing which tables the realtime publication carries, a
 project setting outside this release.
 
-**Rollback:** redeploy the previous images. For #387: backend at `d0b05d84`. For #383: backend at `c91cfd14`.
+**Rollback:** redeploy the previous images. For #385: backend at `552bba83`, website at `a5686fb5`, partner site
+and dashboard at `c91cfd14` (or `BILLING_CONFIG_SNAPSHOT=off`; reverting U-25/U-26 needs a code rollback). For #387: backend at `d0b05d84`. For #383: backend at `c91cfd14`.
 For #386: backend at `0aa805a3`, dashboard and partner site at `a5686fb5`
 (or set `ETA_ANONYMOUS_AUDIT_READS=on` to reopen only the audit routes). For #382: backend at `78e4198a`. For #384: backend at `cee8890d`. For #376: backend and workers at `a5686fb5`. For #378: backend and dashboard
 at `601ea06f`, partner site and website at `1d2e14f7`, workers at `b0fe84f6`. For #374: backend at `fa8e9218`,
@@ -141,6 +159,7 @@ rows B-04, discovery ranks 7 and 11–14 and the result cache of rank 5 (`HOME_D
 | #379 | `build/eas-upload-scope` → `main` | smaller mobile build uploads; local signing keys never uploaded | merged 2026-12-27 |
 | #381 | `docs/release-record-2026-12-27` → `main` | release record | merged 2026-12-27 |
 | #384 | `fix/order-channel-access` → `main` | order channels limited to the caller's own orders | merged and deployed 2026-12-27 |
+| #385 | `wave3/c-billing-otp` → `main` | billing config snapshot (inert until 0670); U-25/U-26; OTP send budget (off until configured) | merged and deployed 2026-12-27 |
 | #383 | `ci/wave3-test-infra` → `main` | full backend suite, regression matrix, e2e and load tests in CI; snapshot writes never abort order placement | merged and deployed 2026-12-27 |
 | #387 | `perf/eta-order-ref-lookup` → `main` | indexed ETA order lookup | merged and deployed 2026-12-27 |
 | #386 | `fix/eta-access` → `main` | ETA routes serve callers by the order access rules; audit routes internal only | merged and deployed 2026-12-27 |
@@ -167,10 +186,12 @@ The rider and merchant apps are unchanged.
 | 0665 `search_functions_missing_columns` | both location-search functions recreated without removed columns | same | applied 2026-12-22 |
 | 0666 `store_menu_config_versions` | version counter for each store's item-options configuration (#382) | in CI | **not applied** (approval); deployed code runs without it |
 | 0667 `offer_config_versions` | version counter for offer configuration, with an `enabled` flag that ships false (#382) | in CI | **not applied** (approval) |
+| 0670 `billing_config_cache_versions` | version counters for the billing configuration snapshot (#385) | in CI | **not applied** (approval); bills load as before without it |
+| 0671 `otp_send_ledger` | database ledger for OTP send caps across replicas (#385) | in CI | **not applied** (approval); unused unless `OTP_GUARD_DB_LEDGER=on` |
 
 All are additive and idempotent, set lock and statement timeouts, ship RLS and revokes where they add tables or
 functions, and have rollback files. The code detects missing tables and keeps the previous behaviour, so it can be
-deployed before or after 0661–0663, 0666 and 0667.
+deployed before or after 0661–0663, 0666, 0667, 0670 and 0671.
 
 ## 6. Test results
 
