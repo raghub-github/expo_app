@@ -2,7 +2,7 @@
 
 Branch `wave3/c-billing-otp`, based on `feat/redis-wave2`.
 
-All evidence is local: Docker PostgreSQL 17 on 127.0.0.1:5433 and Redis 8 on 127.0.0.1:6380/9. Docker Desktop went down during the last step, so the last step ran without them (see §3). Statement counts are exact. Latencies come from a 12 GB host with 0.4–3.5 GB free, so treat them as rough indications only.
+Local evidence: Docker PostgreSQL 17 on 127.0.0.1:5433 and Redis 8 on 127.0.0.1:6380/9. Docker Desktop went down during the last step, so the last step ran without them (see §3). CI evidence on 922f39e4 (rebased onto `feat/redis-wave2` 58e66326): see §6. Statement counts are exact. Latencies come from a 12 GB host with 0.4–3.5 GB free, so treat them as rough indications only.
 
 | Task | What changed | State |
 |---|---|---|
@@ -10,7 +10,7 @@ All evidence is local: Docker PostgreSQL 17 on 127.0.0.1:5433 and Redis 8 on 127
 | W7-01 | Version-checked billing configuration snapshot (migration 0670): 1 statement per bill in steady state | committed, tested on real PostgreSQL |
 | U-25 | Overnight merchant offer windows open across midnight and belong to the weekday on which they start | committed, tested |
 | U-26 | Daily coupon and platform-offer caps reset at 00:00 Asia/Kolkata. Weekly, monthly and campaign caps are unchanged | committed, tested on real PostgreSQL |
-| U-11 | One OTP send budget per phone across all apps (backend internal endpoint). HMAC keys with a 24 h cut-over. Database ledger when Redis fails, and fail closed when that fails too (migration 0671) | committed. Ledger SQL is untested here (Docker down); CI must run it |
+| U-11 | One OTP send budget per phone across all apps (backend internal endpoint). HMAC keys with a 24 h cut-over. Database ledger when Redis fails, and fail closed when that fails too (migration 0671) | committed. Ledger SQL and 0671 apply/rollback/re-apply tested in CI (§6). Must not deploy before 0671 is applied |
 
 ## 1. W7-01: billing configuration snapshot
 
@@ -193,6 +193,8 @@ The backend used one atomic limiter, and fell back to an in-process limiter when
 
 ### Release order
 
+**U-11 must not deploy before 0671 is applied.** Without the ledger table, a Redis failure would refuse every OTP send (the guard fails closed when the ledger cannot decide).
+
 1. Apply 0671.
 2. Deploy the backend with `OTP_GUARD_INTERNAL_SECRET`.
 3. Check the endpoint from each web app's host (a 200 with `allowed`).
@@ -240,12 +242,11 @@ The route tests cover:
   - `OTP_GUARD_LEGACY_KEYS=off`;
   - concurrent bursts.
 
-**Not run here (Docker down):**
+**Not run locally (Docker down), run in CI instead (§6):**
 
-- `otpSendDbLimiter.pg.test.ts`: the ledger SQL, rolling windows, HMAC-only storage, and 10 concurrent connections giving exactly 1 allowed. It skips without `DB_INTEGRATION_URL`.
-- Applying 0671, rolling it back, and re-applying it.
-
-CI must run both before merge. If the ledger SQL were wrong, the Redis-failure path would fail closed, which is still an accepted outcome.
+- `otpSendDbLimiter.pg.test.ts`: the ledger SQL, rolling windows, HMAC-only storage, and 10 concurrent connections giving exactly 1 allowed. **4/4 pass** in CI after the pending migrations.
+- Applying 0671, rolling it back, re-applying it and applying it again: done in CI without error.
+- `otpSendGuard.cutover.redis.test.ts` on the final code: **8/8 pass** in CI on real Redis 8.
 
 ## 4. Sabotage runs
 
@@ -283,25 +284,63 @@ For each safeguard: break it, see the test fail, restore the file, and compare i
 7. `billing_store` is one global counter. A merchant offer edit in any store makes every store snapshot reload on that store's next bill (3 statements per store and instance). Per-store counters would need one row per store.
 8. `TaxConfigRow.id` is a string at runtime (raw query) while the type says number. This was already so before; it is noted here only.
 
-## 6. CI and release lists (for the coordinator; this workstream does not edit them)
+## 6. CI wiring and CI evidence
 
-- `pending-migrations.txt`: add `0670_billing_config_cache_versions.sql` and `0671_otp_send_ledger.sql`, in that order.
-- `pg-integration.yml`, the "Tests after the pending migrations" step: add these 3 files:
-  - `src/modules/billing/billingQuoteConfig.pg.test.ts`;
-  - `src/modules/billing/usageCapPeriods.pg.test.ts`;
-  - `src/modules/auth/otpSendDbLimiter.pg.test.ts`.
-- `pg-integration.yml`, the three-zone unit step: add these 2 files:
-  - `src/modules/billing/billing.golden.extended.test.ts`;
-  - `src/modules/billing/usageCapPeriods.test.ts`.
+Wired on this branch (the coordinator allowed these three files for this task):
 
-  `merchantOfferSchedule.test.ts` is already in that step.
-- Backend unit tests: add these 4 files:
-  - `src/modules/auth/otpSendGuard.test.ts`;
-  - `src/modules/auth/otpSendGuard.concurrent.test.ts`;
-  - `src/modules/auth/otpSendDbLimiter.test.ts`;
-  - `src/modules/auth/otpGuardInternal.routes.test.ts`.
-- Redis integration job (`REDIS_INTEGRATION_URL`): add `src/modules/auth/otpSendGuard.cutover.redis.test.ts`. It skips without that variable.
-- Web apps: run these 2 tests with `node --import tsx --test`:
-  - `partnersite/src/lib/auth/otp-guard-backend.test.ts`;
-  - `cxsite/lib/server/otpSendGuard.central.test.ts`.
-- Builds CI must run, because the full dashboard/cxsite/partnersite `tsc` and `next build` were not run locally: cxsite, partnersite and dashboard typecheck and build. Only the changed files were typechecked locally, with each app's own tsconfig.
+- `backend/test-support/pg-ci/pending-migrations.txt`: `0670_billing_config_cache_versions.sql`, then `0671_otp_send_ledger.sql`.
+- `.github/workflows/pg-integration.yml`:
+  - "Tests after the pending migrations": `billingConfigVersions.pg.test.ts`, `billingQuoteConfig.pg.test.ts`, `usageCapPeriods.pg.test.ts`, `otpSendDbLimiter.pg.test.ts`;
+  - three-zone unit step: `billing.golden.extended.test.ts`, `usageCapPeriods.test.ts` (`merchantOfferSchedule.test.ts` was already there);
+  - path filters for the billing snapshot, usage-cap, platform-offer usage and OTP ledger files.
+- `.github/workflows/integration.yml`, Redis job:
+  - backend step: `otpSendGuard.test.ts`, `otpSendGuard.concurrent.test.ts`, `otpRequestAutomatedClient.route.test.ts`, `otpSendDbLimiter.test.ts`, `otpGuardInternal.routes.test.ts`, `otpSendGuard.cutover.redis.test.ts`;
+  - web step: partnersite `sms-send-guard.test.ts`, `otp-guard-backend.test.ts`; cxsite `otpSendGuard.central.test.ts`, `review-sms-bypass.test.ts`;
+  - path filters for the OTP files of the backend and the three web apps.
+
+**CI schema limitation.** The frozen CI baseline (`backend/test-support/pg-ci/schema.sql`) has no `billing_ruleset_version`, `billing_pricing_rules`, `billing_pricing_rule_conditions`, `billing_delivery_slabs`, `billing_packaging_slabs`, `billing_delivery_rate_cards`, `billing_tax_configs`, `billing_discounts`, `billing_discount_usages` or `merchant_billing_overrides`. These tables come from the dashboard's own migration sequence, so no backend migration can add them. Therefore in CI:
+
+- `billingQuoteConfig.pg.test.ts` (10 tests) skips and names the missing tables. It passed 10/10 locally (§1).
+- The coupon half of `usageCapPeriods.pg.test.ts` skips. It passed locally (§2).
+- `billingConfigVersions.pg.test.ts` (new, 5 tests) runs the 0670 trigger checks on the tables the baseline has: platform offers, merchant offers, offer applicability, menu item ids, rollback visibility and Data API grants.
+
+To run the full snapshot suite in CI, the user or coordinator would have to add those tables to `tables.txt` and regenerate the fixture with `build-pg-fixture.mjs` under review. This workstream did not do that, because `schema.sql` is frozen.
+
+**Runs on 922f39e4** (`workflow_dispatch`, no secrets, nothing deployed):
+
+| Workflow | Run | Result |
+|---|---|---|
+| pg-integration | 52056196584 | success |
+| integration | 52056203154 | success |
+
+pg-integration, per step:
+
+| Step | Tests | Pass | Fail | Skipped |
+|---|---|---|---|---|
+| Tests on the current production schema | 37 | 34 | 0 | 3 |
+| Financial-rule worker outbox (before) | 25 | 25 | 0 | 0 |
+| Outbox relay (before) | 3 | 3 | 0 | 0 |
+| Apply pending migrations (0661, 0662, 0663, 0670, 0671): apply, rollback, re-apply, apply again | — | ok | — | — |
+| Tests after the pending migrations | 61 | 60 | 0 | 1 (the coupon test, schema) |
+| Financial-rule worker outbox (after) | 6 | 6 | 0 | 0 |
+| Price and business-time unit tests, each of UTC, Asia/Kolkata, America/Los_Angeles | 211 | 211 | 0 | 0 |
+| Backend cache unit tests | 51 | 51 | 0 | 0 |
+
+This workstream's suites after the pending migrations:
+
+- `otpSendDbLimiter.pg.test.ts`: 4/4;
+- `billingConfigVersions.pg.test.ts`: 5/5;
+- `usageCapPeriods.pg.test.ts`: 1/1 run, 1 skipped (coupon);
+- `billingQuoteConfig.pg.test.ts`: suite skipped (schema).
+
+integration (Redis job), per step:
+
+| Step | Tests | Pass | Fail | Skipped |
+|---|---|---|---|---|
+| @gatimitra/redis on real Redis | 26 | 26 | 0 | 0 |
+| @gatimitra/queue on real Redis | 10 | 10 | 0 | 0 |
+| Backend, Redis-backed money paths | 6 | 6 | 0 | 0 |
+| Backend, OTP send guard (28 unit + 11 route + 8 real-Redis cut-over) | 47 | 47 | 0 | 0 |
+| Web apps, OTP guard clients (12 partnersite + 7 cxsite) | 19 | 19 | 0 | 0 |
+
+Not edited: `baseline-migrations.txt`, `schema.sql`, `tables.txt`. Move 0670 and 0671 to `baseline-migrations.txt` once they are applied in production.
