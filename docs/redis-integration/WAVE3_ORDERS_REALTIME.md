@@ -412,7 +412,7 @@ Kill switch `STORE_SCHEDULE_CONDITIONAL_WRITES=off` (default on) restores the un
 | `merchant_store_availability.last_schedule_evaluated_at` | none | now "last evaluation that changed the cursor" |
 | `merchant_store_availability.next_schedule_transition_at` | engine due query only; dashboard and Partner Site compute their own value (`computeNextScheduleTransitionIso`) | none (same value, or an earlier re-check for the 6 h fallback) |
 | `merchant_store_availability.updated_at` | none found (no SELECT of it; writers only) | moves only on real changes |
-| `merchant_store_availability.last_toggled_at` | merchant app header "since" time (`MerchantHeader.tsx`, via `services/storeStatusApi.ts`), dashboard and Partner Site store operations | vacation: keeps the moment the vacation close was applied instead of the last re-evaluation (all other writers already set it only on transitions) |
+| `merchant_store_availability.last_toggled_at` | merchant app header line "Last: Auto closed · time" (`MerchantHeader.tsx`, via `services/storeStatusApi.ts`), dashboard store status card "Last activity" and Partner Site dashboard (date and time) | vacation: keeps the moment the vacation close was applied instead of the last re-evaluation (all other writers already set it only on transitions) |
 | `merchant_stores.live_status_updated_at` | engine `IS NULL` backfill check; passed through by `merchant-store-sql.ts` and Partner Site `store-operations`; no UI or app reads it | now "last time a live column changed" |
 | `merchant_stores.updated_at` (set by trigger on every UPDATE) | customer menu version and ETag (`getMenuVersion`, `store_version`); dashboard store APIs pass it through and the area-manager store page shows it as "Updated At"; the subscription job's `ms.updated_at` is `merchant_subscriptions`, not this table | the menu version/ETag moves only when the store row really changes (fewer full menu refetches, same content); "Updated At" shows the last real change instead of the last evaluation for stores evaluated every tick |
 | Realtime UPDATE events on both tables | Partner Site dashboard and food-orders pages refetch store status (1.5 s debounce); customer app ignores no-op events (U-30) | fewer refetches; transitions still emit events |
@@ -474,5 +474,96 @@ counters after deploy (`pg_stat_user_tables.n_tup_upd` on the two tables, and th
 | id | question | kept |
 |---|---|---|
 | Q-SS-1 | Stuck stores (schedule closed, `is_active` TRUE, other flags off) are selected by the due query on every tick, but neither the evaluation nor the reconcile ever changes them (`is_active` alone is deliberately not "online"). After this change they cost a few reads and zero-row statements per tick each, no writes. Either drop `is_active` from the due query's "flags say open" clause or let the reconcile clear it; both are open/close-logic decisions for the engine owner. | unchanged |
-| Q-SS-2 | Vacation: `last_toggled_at` (merchant app "Offline since") now stays at the moment the vacation close was applied; before, any re-evaluation during the vacation (hours edit, `runStoreScheduleTickForStore`) moved it to that moment. Confirm this is the intended "since". | conditional (set `STORE_SCHEDULE_CONDITIONAL_WRITES=off` to restore) |
+| Q-SS-2 | Vacation: the "Last: Auto closed" time now stays at the moment the vacation close was applied instead of following the latest re-evaluation. What the merchant sees before and after: section 6.6. Confirm this is the intended time. | conditional (set `STORE_SCHEDULE_CONDITIONAL_WRITES=off` to restore) |
 | Q-SS-3 | `ensureAvailabilityRow` runs `INSERT … ON CONFLICT DO NOTHING` on every evaluation; it writes no row version but consumes a sequence value each time. Harmless; an `INSERT … SELECT … WHERE NOT EXISTS` would avoid it. | unchanged |
+
+### 6.6 Q-SS-2: what the merchant sees during a vacation, before and after
+
+Where the time is shown (all read `merchant_store_availability.last_toggled_at` and
+`last_toggle_type`, which is `AUTO_CLOSE` during a vacation):
+
+- merchant app header, store offline: `Last: Auto closed · 03:41:12 pm` (time only, IST, no date);
+- dashboard store status card, "Last activity", and Partner Site dashboard: the same moment with
+  date and time.
+
+When a vacation store is evaluated (each evaluation used to write `last_toggled_at = now()`):
+
+- the merchant app's status poll: `GET /v1/merchant-partner/stores/:id/status` starts a background
+  evaluation on every call. The app polls every 60 s while in the foreground and again when it
+  comes back to the foreground. The response is read before that background evaluation finishes,
+  so it carries the time written by the previous poll;
+- the Partner Site status snapshot (at most one evaluation per store every 20 s while it polls);
+- an operating-hours edit or a status change by the merchant, Partner Site or dashboard;
+- the 30 s schedule tick only when the store is due. A store in vacation has all online flags off
+  and its cursor at the vacation end, so the tick picks it up only in the last 45 s of the vacation.
+
+Before (one vacation applied at 09:00:04, merchant app open from 15:40):
+
+| moment | merchant app header | dashboard / Partner Site |
+|---|---|---|
+| 09:00:04, vacation applied | `Last: Auto closed · 09:00:04 am` | 27 Dec 2026, 09:00:04 am |
+| 15:40:10, app opened (first poll) | `Last: Auto closed · 09:00:04 am`, or the time of the last Partner Site or dashboard evaluation | same |
+| 15:41:12, next poll | `Last: Auto closed · 03:40:10 pm` (the previous poll) | 27 Dec 2026, 03:40:10 pm |
+| every following minute while the app is open | the time of the previous poll, about one minute ago | the same, moving |
+| day 3 of the vacation | the time of the last poll, any day | the date and time of the last poll |
+
+After (default): the time is the moment the vacation close was applied, `Last: Auto closed ·
+09:00:04 am`, on every poll and every day of the vacation (dashboard and Partner Site: 27 Dec 2026,
+09:00:04 am). It moves only when something the vacation close writes really changes, and then to
+that moment:
+
+- the vacation end is changed (`manual_close_until` differs);
+- someone opens or closes the store by hand during the vacation (`updated_by`, `last_toggle_type`
+  or the online flags change), and the next evaluation applies the vacation close again;
+- a manual override or schedule-end prompt is set on the row and the vacation close clears it.
+
+Unchanged: the line text, `last_toggle_type` (`AUTO_CLOSE`), the store staying closed, the
+vacation end shown elsewhere, and every non-vacation path (they already set `last_toggled_at` only
+on a real open or close). With `STORE_SCHEDULE_CONDITIONAL_WRITES=off` the time follows the latest
+evaluation again. Question for the owner: is "closed since the vacation began" the intended
+meaning? The before-behaviour looks like an artefact of rewriting identical rows: the time
+changed although nothing was toggled.
+
+### 6.7 Tables the five skipped pg tests need in CI (for `baseline-migrations.txt`; not edited)
+
+The CI baseline (`backend/test-support/pg-ci/schema.sql`, 89 tables) lacks these. As of
+5413b1a1 each test lists only the tables its fixtures and awaited code path use
+(`orderFixtureTables({ kinds, states })`), so the skip reason names exactly what is missing:
+
+| test | missing in the CI baseline |
+|---|---|
+| `order-store-lookup.pg.test.ts` (food, grocery; preparing) | rider_current_locations |
+| `customer-order-push.pg.test.ts` (food; preparing, picked_up) | rider_current_locations, order_rider_tracking |
+| `ride-supply-freshness.pg.test.ts` | rider_current_locations, customer_ride_service_catalog |
+| `test-support/order-fixtures.pg.test.ts` (every kind and state) | rider_current_locations, order_rider_tracking, orders_parcel, order_refunds |
+| `rider-accept-race.pg.test.ts` | rider_current_locations, orders_parcel, platform_service_rider_accept_flow, platform_service_assignment_limits, platform_dispatch_assignment_settings, order_rider_dispatch_exclusions, order_rider_assignment_events, order_rider_assignments_current, delivery_assignments (static scan of the awaited path; the side effects after the claim are fail-open) |
+
+Migrations per table. "Later" lists every migration in `backend/drizzle` and `dashboard/drizzle`
+that changes the table (ALTER, index, constraint). "Clean" means it applies with `ON_ERROR_STOP`
+on top of `schema.sql` plus the migrations before it in this table.
+
+| table | created by | later changes | what else the migrations touch | clean on schema.sql |
+|---|---|---|---|---|
+| rider_current_locations | backend 0352 | backend 0541 (index), 0620 (`gps_captured_at`) | 0352: a `DO` block that copies and drops a legacy `rider_live_locations` table (absent in CI, so skipped), then creates the view `rider_live_locations`. 0541, 0620: this table only. 0353 only names it in a comment. | yes (needs `riders`, present) |
+| customer_ride_service_catalog | backend 0265 (dashboard 0265 is identical) | none (0503, 0573-0575 only insert or update rows) | 0265 seeds 6 public catalog rows; nothing else | yes. Do not add 0503 (new assignments table), 0573/0574 (billing_pricing_rules, absent) or 0575 (app_static_assets, absent) |
+| order_rider_tracking | backend 0084 | backend 0097 (default `orders_core`, which 0084 already sets), 0471 (adds session_id, assignment_id, service_type, sequence_number, source + an index) | 0084: also the view `order_rider_tracking_latest`. 0097: also order_events, order_eta_snapshots and order_kitchen_timeline (absent). 0471: also creates tracking_config (one seed row) and tracking_sessions. 0393 and 0483 (merchant store reset) only delete from it inside a function body | 0084 yes. 0097 no (order_kitchen_timeline). 0471 yes. The tests need only 0084 |
+| platform_service_rider_accept_flow | backend 0277 | none | 0277 also creates order_rider_dispatch_assignment_audit, which references order_dispatch_sessions (created by 0276 with order_dispatch_rider_notifications and two wave-settings tables, each seeded) | only after 0276 (0276 is clean: orders_core, riders present) |
+| platform_service_assignment_limits, platform_dispatch_assignment_settings | backend 0285 | backend 0286 (unique constraint; skips itself when 0285 already made it) | 0285 also creates two audit tables and their triggers, rider_dispatch_eligibility_audit, and alters order_rider_dispatch_assignment_audit's CHECK (from 0277) | only after 0276 and 0277 |
+| order_rider_dispatch_exclusions | backend 0281 | none | this table only (orders_core, riders present) | yes |
+| delivery_assignments | backend 0093 | none | 0093 also creates order_tracking_tokens, rider_location_history and a legacy rider_live_locations table (0352 later replaces it with a view, so 0093 must come before 0352) | yes, if ordered before 0352 |
+| order_rider_assignment_events, order_rider_assignments_current | backend 0182 | none outside 0182 | 0182 creates 19 billing and ledger tables (ledger_*, payment_*, refund_*, order_*_lines, rider_tracking_points, ...) | no: references billing_tax_configs, absent |
+| orders_parcel | none in backend/drizzle; dashboard 0067 | backend 0505 (43 columns, 3 CHECKs, 6 indexes; dashboard 0505 the same), 0533 (pickup_wait_seconds), 0648 (proof columns; dashboard 0648 the same) | dashboard 0067: also order_providers (4 seed rows), order_provider_mapping, no-op `IF NOT EXISTS` on orders_core/orders_food/orders_ride and their indexes, a guarded FK on orders_core. 0505: also adds 7 columns to orders_core (`IF NOT EXISTS`, already in the baseline). 0648: also changes order_delivery_images (absent) | 0067 would apply, but CI applies only backend/drizzle. 0505 and 0533 yes after 0067. 0648 no |
+| order_refunds | backend 0008 (dashboard 0008 the same) | backend 0023 (indexes), 0029 (constraints), 0422, 0483_order_refunds_customer_capture, 0484, 0485 (unique index), 0523 (index); dashboard 0023, 0029, 0112 (indexes), 0113 (FK to orders_core). Data only: 0487. Tables that reference it: 0009, 0498 (dashboard 0487) | 0008 is the 1,615-line unified order schema: 17 tables (5 already in the baseline), 13 enum types, triggers, RLS | no: `CREATE TRIGGER order_rider_assignments_updated_at_trigger` and others already exist in the baseline |
+
+Proposed order for `baseline-migrations.txt`, after the production catalog check:
+
+1. `0352`, `0541`, `0620` (rider_current_locations): store lookup runs.
+2. `0084` (order_rider_tracking): order push runs.
+3. `0265` (customer_ride_service_catalog): ride supply runs.
+
+Each of these touches only its own table, or adds a view that only reads it. The full fixture
+test also needs orders_parcel and order_refunds, and neither has a clean backend migration.
+Keep it local-only unless the owner allows dashboard 0067 or some other route. The accept race
+would also need 0276, 0277, 0285, 0286, 0281 and 0093 (each clean in that order, with extra
+tables) and the 0182 tables, which have no clean route. Keep it local-only too, or decide
+separately.
