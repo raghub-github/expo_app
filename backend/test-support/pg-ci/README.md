@@ -1,0 +1,41 @@
+# Real-PostgreSQL CI schema
+
+`schema.sql` is the schema that the real-PostgreSQL CI tests run on. CI loads it
+into an empty PostgreSQL 17.6 container, then applies the migrations in
+`baseline-migrations.txt` (already in production), runs the tests, applies
+`pending-migrations.txt` (not yet in production) with rollback checks, and runs
+the tests again.
+
+## Frozen baseline
+
+`schema.sql` is frozen. It is never regenerated; CI fails if it changes
+(`schema.sql.sha256`). New tables, columns, functions and constraints reach CI
+only as migrations under `backend/drizzle/`.
+
+Why a baseline at all: the repository's migrations cannot build a database from
+an empty one. Several core tables (orders, payments, merchant and wallet tables)
+were created outside the five migration folders, the folders are independent
+sequences with no shared order, and most of these tables have no definition in
+`backend/src/db/schema.ts` (62 of the 92 tables here). Rebuilding them from
+fragments would mean guessing column types, defaults and constraints, which
+would make the money tests weaker than production, not stronger.
+
+What it contains: definitions of 92 tables (columns, constraints, indexes,
+partitions, sequences, triggers) and the trigger functions they need, plus enum
+and domain types. What it does not contain: any data, grants, row-level
+security, policies, comments, owners, roles, or connection details. It was
+reviewed for credentials, keys, tokens, URLs, e-mail addresses and IP addresses
+(none present) before being frozen.
+
+## Adding schema a test needs
+
+1. Write a migration in `backend/drizzle/` (with its `_rollback.sql`).
+2. Not yet in production: add it to `pending-migrations.txt`.
+3. Already in production: add it to `baseline-migrations.txt`. This also covers
+   a production function the baseline does not contain (it holds tables and
+   their trigger functions only): add the migration that defines it, after
+   checking that its definition matches production's.
+
+`scripts/ci-db/build-pg-fixture.mjs` still exists for private comparison
+against a local copy; by default it writes to a temporary file, never to this
+folder.

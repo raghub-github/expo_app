@@ -55,7 +55,7 @@ export async function writeOrderItemCommissionSnapshots(
   commissionOverride?: ResolvedCommission | null,
 ): Promise<void> {
   if (items.length === 0) return;
-  const commission = commissionOverride ?? (await resolveStoreCommission(storeId));
+  const commission = commissionOverride ?? (await resolveStoreCommission(storeId, { authoritative: true }));
   const pct = commission.percent;
   // If somehow commission resolved to 100% (invalid) we skip writing and let
   // upstream alert us — better to drop the snapshot than insert nonsense.

@@ -9,43 +9,56 @@ type Entry = { v: string; exp: number };
 const store = new Map<string, Entry>();
 const now = () => Date.now();
 
-const fakeRedis = {
-  async set(key: string, val: string, ...args: unknown[]): Promise<string | null> {
-    // Atomic SET NX (matches Redis): check+write must not interleave with awaits.
-    const nx = args.includes("NX");
-    const exIdx = args.indexOf("EX");
-    const ttl = exIdx >= 0 ? Number(args[exIdx + 1]) : 0;
-    const existing = store.get(key);
-    const alive = existing != null && existing.exp > now();
-    if (nx && alive) return null;
-    store.set(key, { v: String(val), exp: ttl ? now() + ttl * 1000 : Number.POSITIVE_INFINITY });
-    return "OK";
-  },
-  async ttl(key: string): Promise<number> {
-    const e = store.get(key);
-    if (!e) return -2;
-    const s = Math.ceil((e.exp - now()) / 1000);
-    return s > 0 ? s : -2;
-  },
-  async incr(key: string): Promise<number> {
-    const e = store.get(key);
-    const alive = e != null && e.exp > now();
-    const n = (alive ? Number(e!.v) : 0) + 1;
-    store.set(key, { v: String(n), exp: alive ? e!.exp : Number.POSITIVE_INFINITY });
-    return n;
-  },
-  async expire(key: string, sec: number): Promise<number> {
-    const e = store.get(key);
-    if (e) e.exp = now() + sec * 1000;
-    return 1;
+/**
+ * In-memory model of @gatimitra/redis checkAndRecordLimits (the Lua script's contract):
+ * cooldown SET NX EX, then INCR each window in order (TTL set on the first count, and
+ * re-set when a counter has none), blocking on the first window above its cap. The body
+ * has no awaits, so it is atomic like the script.
+ */
+const ttlOf = (key: string): number => {
+  const e = store.get(key);
+  if (!e || e.exp <= now()) return -2;
+  if (e.exp === Number.POSITIVE_INFINITY) return -1;
+  return Math.ceil((e.exp - now()) / 1000);
+};
+
+type LimitCheck = { cooldownKey: string; cooldownSec: number; windows: Array<{ key: string; ttlSec: number; cap: number }> };
+
+const fakeLimiter = {
+  failNext: false,
+  async checkAndRecordLimits(check: LimitCheck) {
+    if (fakeLimiter.failNext) {
+      fakeLimiter.failNext = false;
+      throw new Error("redis down");
+    }
+    const cd = store.get(check.cooldownKey);
+    if (cd && cd.exp > now()) return { allowed: false as const, blockedBy: 0, ttlSec: ttlOf(check.cooldownKey) };
+    store.set(check.cooldownKey, { v: "1", exp: now() + check.cooldownSec * 1000 });
+    for (let i = 0; i < check.windows.length; i++) {
+      const w = check.windows[i]!;
+      const e = store.get(w.key);
+      const alive = e != null && e.exp > now();
+      const n = (alive ? Number(e!.v) : 0) + 1;
+      const exp = alive && e!.exp !== Number.POSITIVE_INFINITY ? e!.exp : now() + w.ttlSec * 1000;
+      store.set(w.key, { v: String(n), exp });
+      if (n > w.cap) return { allowed: false as const, blockedBy: i + 1, ttlSec: ttlOf(w.key) };
+    }
+    return { allowed: true as const };
   },
 };
+
+let hmacSecretSet = false;
 
 let checkAndRecordOtpSend: typeof import("./otpSendGuard.js").checkAndRecordOtpSend;
 
 before(async () => {
   mock.module("@gatimitra/redis", {
-    namedExports: { getRedis: () => fakeRedis, isRedisConfigured: () => true },
+    namedExports: {
+      checkAndRecordLimits: (c: LimitCheck) => fakeLimiter.checkAndRecordLimits(c),
+      fullKey: (k: string) => k,
+      hashIdentifier: (_d: string, v: string) => (hmacSecretSet ? `h${v.length}x` : null),
+      isRedisConfigured: () => true,
+    },
   });
   ({ checkAndRecordOtpSend } = await import("./otpSendGuard.js"));
 });

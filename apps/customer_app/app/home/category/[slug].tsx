@@ -340,12 +340,24 @@ export default function CategoryBrowseScreen() {
     gridFirstUnder250FilterLabel,
     gridFirstUnder250MaxPrice,
   ]);
+  // API max is 50 — higher values 400 and empty the whole category list.
+  const categoryListLimit = activeCategory !== "all" ? 50 : 20;
   const { data, isLoading } = useQuery({
-    queryKey: ["merchants", activeCategory, debouncedCoords?.latitude, debouncedCoords?.longitude, effectiveVegOnly, sheetStoreType],
+    // The category is not sent to /v1/merchants (it is applied client-side below), so it is
+    // not part of the key: switching category tabs reuses one list instead of refetching an
+    // identical one. The limit is what actually changes the request ("all" asks for 20).
+    queryKey: [
+      "merchants",
+      "category-browse",
+      categoryListLimit,
+      debouncedCoords?.latitude,
+      debouncedCoords?.longitude,
+      effectiveVegOnly,
+      sheetStoreType,
+    ],
     queryFn: () =>
       merchantService.getMerchants({
-        // API max is 50 — higher values 400 and empty the whole category list.
-        limit: activeCategory !== "all" ? 50 : 20,
+        limit: categoryListLimit,
         ...(debouncedCoords?.latitude != null && debouncedCoords?.longitude != null
           ? { lat: debouncedCoords.latitude, lng: debouncedCoords.longitude }
           : {}),
@@ -355,7 +367,7 @@ export default function CategoryBrowseScreen() {
     enabled: debouncedCoords?.latitude != null && debouncedCoords?.longitude != null,
     staleTime: 60 * 1000,
     placeholderData: (previousData, previousQuery) => {
-      const prevVeg = previousQuery?.queryKey?.[4];
+      const prevVeg = previousQuery?.queryKey?.[5];
       if (prevVeg !== effectiveVegOnly) return undefined;
       return previousData;
     },

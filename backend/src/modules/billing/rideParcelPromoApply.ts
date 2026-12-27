@@ -12,6 +12,7 @@ import {
   type RideParcelPromoConfig,
 } from "./rideParcelPromo.js";
 import { platformOfferRequiresFirstRideOnly } from "./platformOfferFirstRide.js";
+import { businessClock } from "../../lib/business-time.js";
 
 function num(v: unknown): number {
   const n = typeof v === "number" ? v : parseFloat(String(v ?? ""));
@@ -32,8 +33,9 @@ function isRideOrParcelService(ctx: BillContext): boolean {
 }
 
 function peakSlotNow(now: Date): string[] {
-  const day = now.getDay(); // 0 Sun
-  const hour = now.getHours();
+  const clock = businessClock(now); // local business time, not the server's zone
+  const day = clock.weekday; // 0 Sun
+  const hour = clock.hour;
   const slots: string[] = [];
   if (day === 0 || day === 6) slots.push("weekend");
   if (hour >= 7 && hour < 11) slots.push("morning_peak");

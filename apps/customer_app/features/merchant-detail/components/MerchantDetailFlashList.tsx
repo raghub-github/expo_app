@@ -73,6 +73,11 @@ import {
   MENU_EAGER_IMAGE_COUNT,
   prefetchMenuItemImagesAround,
 } from "@/lib/prefetchMenuItemImages";
+import { MENU_CONFIG_EAGER_PREFETCH_ROWS } from "@/lib/menu-item-config-query";
+import {
+  firstMenuItemsWithOptions,
+  menuItemsWithOptionsInRows,
+} from "../lib/menuConfigWarmRows";
 
 /**
  * Virtualized merchant menu.
@@ -175,6 +180,12 @@ export type MerchantDetailFlashListProps = {
   onRefresh?: () => void;
   /** Menu catalog — powers Recently Removed thumbnails on the inner page. */
   menu?: MenuItem[] | undefined;
+  /**
+   * Items with options the customer is about to see: the first rows when the list data
+   * changes ("initial"), then rows as they scroll into view ("visible"). The page warms
+   * their options so the sheet opens without a loading state.
+   */
+  onMenuItemsNearViewport?: (items: MenuItem[], reason: "initial" | "visible") => void;
 };
 
 /**
@@ -294,6 +305,7 @@ const MerchantDetailFlashListInner = forwardRef<
     refreshing = false,
     onRefresh,
     menu,
+    onMenuItemsNearViewport,
   } = props;
   const dark = useMerchantUiDark();
   const menuForRecentlyRemoved =
@@ -779,6 +791,18 @@ const MerchantDetailFlashListInner = forwardRef<
 
   const menuPrefetchLastMinRef = useRef(-1);
   const menuItemsForPrefetchRef = useRef<MenuItem[]>([]);
+  const onMenuItemsNearViewportRef = useRef(onMenuItemsNearViewport);
+  onMenuItemsNearViewportRef.current = onMenuItemsNearViewport;
+  const listItemsForWarmRef = useRef(listItems);
+  listItemsForWarmRef.current = listItems;
+
+  useEffect(() => {
+    const notify = onMenuItemsNearViewportRef.current;
+    if (!notify) return;
+    const first = firstMenuItemsWithOptions(data, MENU_CONFIG_EAGER_PREFETCH_ROWS);
+    if (first.length > 0) notify(first, "initial");
+  }, [data]);
+
   useEffect(() => {
     menuItemsForPrefetchRef.current = menuForRecentlyRemoved ?? [];
     menuPrefetchLastMinRef.current = -1;
@@ -794,6 +818,22 @@ const MerchantDetailFlashListInner = forwardRef<
 
   const onMenuViewableItemsChanged = useRef(
     ({ viewableItems }: { viewableItems: ViewToken[]; changed: ViewToken[] }) => {
+      const notify = onMenuItemsNearViewportRef.current;
+      if (notify) {
+        // Rows on screen plus the next two below them.
+        const rows: MerchantFlashListItem[] = [];
+        let maxIdx = -1;
+        for (const token of viewableItems) {
+          if (token.item) rows.push(token.item as MerchantFlashListItem);
+          if (typeof token.index === "number") maxIdx = Math.max(maxIdx, token.index);
+        }
+        if (maxIdx >= 0) {
+          const all = listItemsForWarmRef.current;
+          for (let i = maxIdx + 1; i <= maxIdx + 2 && i < all.length; i++) rows.push(all[i]!);
+        }
+        const near = menuItemsWithOptionsInRows(rows);
+        if (near.length > 0) notify(near, "visible");
+      }
       let minIdx = Number.POSITIVE_INFINITY;
       for (const token of viewableItems) {
         if (typeof token.index === "number" && token.index >= 0) {

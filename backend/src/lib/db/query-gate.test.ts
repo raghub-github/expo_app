@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
 import net from "node:net";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { after, afterEach, beforeEach, describe, it } from "node:test";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { sql as dsql } from "drizzle-orm";
 import { createQueryGate, DbQueueTimeoutError, gateSql, isDbQueueTimeoutError } from "./query-gate.js";
+
+// The code under test unrefs its timers (they must never hold a server process
+// open). A test process has nothing else keeping its event loop alive, so on
+// some Node versions (CI: 22.24) the loop drains while a test still awaits such
+// a timer and node:test cancels it ("Promise resolution is still pending but the
+// event loop has already resolved"). Hold the loop open for this file's tests,
+// as a server's listening socket does.
+const keepAlive = setInterval(() => undefined, 60_000);
+after(() => clearInterval(keepAlive));
 
 /* ------------------------------------------------------------------------------------ */
 /* Fake Postgres server: just enough of the v3 protocol for postgres.js, plus a pooler-  */

@@ -1722,7 +1722,7 @@ export async function finalizeOrder(
   // the pool under load and hit statement_timeout, aborting paid orders.
   let storeCommission: ResolvedCommission | null = null;
   try {
-    storeCommission = await resolveStoreCommission(pending.merchantStoreId);
+    storeCommission = await resolveStoreCommission(pending.merchantStoreId, { authoritative: true });
   } catch (e) {
     console.warn(
       "[commission] pre-resolve before finalize failed — item snapshots may skip:",
@@ -2726,7 +2726,7 @@ export async function finalizePendingOrderFromWebhook(
 
       let storeCommissionWebhook: ResolvedCommission | null = null;
       try {
-        storeCommissionWebhook = await resolveStoreCommission(Number(pending.merchant_store_id));
+        storeCommissionWebhook = await resolveStoreCommission(Number(pending.merchant_store_id), { authoritative: true });
       } catch (e) {
         console.warn(
           "[commission] pre-resolve before webhook finalize failed — item snapshots may skip:",

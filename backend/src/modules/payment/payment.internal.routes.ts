@@ -5,8 +5,9 @@
  * VPS reverse proxy with an allowlist.
  *
  * Endpoints:
- *   POST /payments/reconcile        — runs the same logic the old setInterval
- *                                     ran; returns { checked, finalized }
+ *   POST /payments/reconcile        — one sweep of every reconcile flow under the
+ *                                     shared lock (see lib/payment/reconcile-all.ts);
+ *                                     returns { checked, finalized, skipped }
  *   POST /payments/webhook-replay   — re-enters the Razorpay webhook pipeline
  *                                     with a previously-failed payload
  *
@@ -16,16 +17,8 @@
  */
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { getDb } from "../../db/client.js";
 import { getEnv } from "../../config/env.js";
-import { reconcilePendingPayments } from "../orders/order.placement.service.js";
-import { reconcileOnboardingPayments } from "../../lib/rider-onboarding-payment.service.js";
-import { reconcileMerchantSubscriptionPayments } from "../../lib/merchant-subscription-payment-reconcile.service.js";
-import { reconcileRideFarePayments } from "../../lib/ride-fare-payment-reconcile.service.js";
-import { reconcileParcelFarePayments } from "../../lib/parcel-fare-payment-reconcile.service.js";
-import { reconcileAnchoredPayments } from "../../lib/payment/anchored-payment-recovery.js";
-import { reconcileWalletTopups } from "../../lib/wallet-topup-payment.service.js";
-import { reconcileMerchantOnboardingPayments } from "../../lib/merchant-onboarding-payment-reconcile.service.js";
+import { runAllPaymentReconcilersLocked } from "../../lib/payment/reconcile-all.js";
 
 const reconcileBody = z.object({
   scheduled: z.boolean().optional().default(true),
@@ -54,44 +47,21 @@ export async function paymentInternalRoutes(app: FastifyInstance) {
     "/payments/reconcile",
     { schema: { body: reconcileBody } },
     async (req, reply) => {
-      const db = getDb();
-      // Note: reconcilePendingPayments today returns void; once we surface
-      // per-call counters, plumb them through. For now we infer "checked"
-      // from logs and return 0/0 to keep the API contract typed.
+      // Shares the legacy tick's lock: when the in-process tick (or another
+      // backend instance) is already sweeping, this call skips instead of
+      // running a second concurrent sweep. A skip is a success for the worker.
       try {
-        // Failure isolation: one flow's sweep must not abort the others.
-        await reconcilePendingPayments(db).catch((err) =>
-          req.log.error({ err }, "reconcile_customer_pending")
-        );
-        await reconcileOnboardingPayments(db).catch((err) =>
-          req.log.error({ err }, "reconcile_onboarding")
-        );
-        await reconcileMerchantSubscriptionPayments().catch((err) =>
-          req.log.error({ err }, "reconcile_merchant_subscription")
-        );
-        await reconcileRideFarePayments().catch((err) =>
-          req.log.error({ err }, "reconcile_ride_fare")
-        );
-        await reconcileParcelFarePayments().catch((err) =>
-          req.log.error({ err }, "reconcile_parcel_fare")
-        );
-        await reconcileAnchoredPayments().catch((err) =>
-          req.log.error({ err }, "reconcile_anchored_payments")
-        );
-        await reconcileWalletTopups().catch((err) =>
-          req.log.error({ err }, "reconcile_wallet_topups")
-        );
-        await reconcileMerchantOnboardingPayments().catch((err) =>
-          req.log.error({ err }, "reconcile_merchant_onboarding")
-        );
-        return reply.send({ ok: true, checked: 0, finalized: 0 });
+        const run = await runAllPaymentReconcilersLocked(req.log, getEnv().PAYMENT_RECONCILER_INTERVAL_SEC);
+        return reply.send({
+          ok: true,
+          checked: 0,
+          finalized: 0,
+          skipped: !run.ran,
+          ...(run.ran ? {} : { reason: run.outcome }),
+        });
       } catch (err) {
         req.log.error({ err }, "internal_reconcile_failed");
-        return reply.code(500).send({
-          ok: false,
-          error: "reconcile_failed",
-          message: (err as Error).message,
-        });
+        return reply.code(500).send({ ok: false, error: "reconcile_failed" });
       }
     },
   );

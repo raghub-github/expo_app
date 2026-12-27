@@ -13,6 +13,7 @@ import {
 } from "./discountEligibility.js";
 import { parseMenuItemIdsFromMeta } from "../offers/offer-display-surface.js";
 import { buildCheckoutOfferDisplayTitle } from "../merchants/merchant-offer-headline.js";
+import { merchantOfferScheduleOpen } from "./merchantOfferSchedule.js";
 
 function num(v: unknown): number {
   if (v == null) return 0;
@@ -84,18 +85,9 @@ function eligibleSubtotal(ctx: BillContext, offer: MerchantOfferRow, grossCart: 
 }
 
 /** Check applicable_on_days and time window. Returns true if no restriction set. */
+/** Recurring days/time window, in the store's local time (see merchantOfferSchedule.ts). */
 function timeEligible(offer: MerchantOfferRow, now: Date): boolean {
-  if (offer.applicableOnDays && offer.applicableOnDays.length > 0) {
-    const dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-    const today = dayNames[now.getDay()];
-    const allowed = offer.applicableOnDays.map((d) => d.toLowerCase().slice(0, 3));
-    if (!allowed.includes(today)) return false;
-  }
-  if (offer.applicableTimeStart && offer.applicableTimeEnd) {
-    const hhmm = now.toTimeString().slice(0, 5);
-    if (hhmm < offer.applicableTimeStart || hhmm > offer.applicableTimeEnd) return false;
-  }
-  return true;
+  return merchantOfferScheduleOpen(offer, now);
 }
 
 /** Check first_order_only / new_user_only eligibility from ctx.userSegment. */

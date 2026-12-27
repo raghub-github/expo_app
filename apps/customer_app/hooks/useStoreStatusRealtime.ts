@@ -29,6 +29,10 @@ import { patchMerchantDetailLiveStatus } from "@/lib/patchMerchantLiveStatus";
 import { STORE_LIVE_STATUS_QUERY_KEY } from "@/hooks/useStoreDetailLiveStatus";
 import { MERCHANT_DETAIL_QUERY_KEY } from "@/lib/merchantMenuCache";
 import type { MerchantSummary } from "@/services/merchant.service";
+import {
+  createStoreListVisibilityTracker,
+  listsContainStore,
+} from "@/lib/storeListVisibilityTracker";
 
 type RealtimePayloadRow = {
   /** merchant_stores primary key (numeric). */
@@ -50,6 +54,29 @@ type RealtimePayloadRow = {
 
 /** Last schedule signature per public store_id — skip no-op 30s-tick heartbeats. */
 const lastScheduleSigByStoreId = new Map<string, string>();
+
+/**
+ * Last observed list visibility (delisted / empty menu) per public store_id. Store lists are
+ * refetched only when it changes: the row is rewritten on every schedule tick, so refetching on
+ * every event refetched every open list once per heartbeat of every store.
+ */
+const listVisibility = createStoreListVisibilityTracker();
+
+function isStoreInListCaches(queryClient: QueryClient, publicStoreId: string): boolean {
+  return listsContainStore(
+    [
+      ...queryClient.getQueriesData({ queryKey: ["merchants"] }),
+      ...queryClient.getQueriesData({ queryKey: ["search"] }),
+    ],
+    publicStoreId
+  );
+}
+
+function invalidateStoreLists(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: ["merchants"] });
+  void queryClient.invalidateQueries({ queryKey: ["search"] });
+  void queryClient.invalidateQueries({ queryKey: ["food-home"] });
+}
 
 function scheduleSignature(
   liveStatus: LiveStatus,
@@ -166,11 +193,20 @@ export function useStoreStatusRealtime() {
           const prevStatus = useStoreStatusStore.getState().getStatus(publicStoreId);
           setStatus(publicStoreId, liveStatus);
 
+          // Delisted / inactive, or catalog empty <-> non-empty: the store must leave or
+          // join Home/Search lists. Refetch only when that visibility actually changed
+          // (or is seen for the first time and no cached list shows the store yet).
+          const visibility = listVisibility.decide(
+            publicStoreId,
+            { hidden: hiddenFromCustomers, hasVisibleMenu: row.has_customer_visible_menu },
+            () => isStoreInListCaches(queryClient, publicStoreId)
+          );
           if (hiddenFromCustomers) {
+            // In-place and idempotent: no observer is notified when the store is not listed.
             removeMerchantFromListCaches(queryClient, publicStoreId);
-            void queryClient.invalidateQueries({ queryKey: ["merchants"] });
-            void queryClient.invalidateQueries({ queryKey: ["search"] });
-            void queryClient.invalidateQueries({ queryKey: ["food-home"] });
+          }
+          if (visibility.invalidateLists) invalidateStoreLists(queryClient);
+          if (visibility.dropDetail) {
             void queryClient.removeQueries({
               queryKey: MERCHANT_DETAIL_QUERY_KEY(publicStoreId),
             });
@@ -199,21 +235,6 @@ export function useStoreStatusRealtime() {
               void queryClient.invalidateQueries({ queryKey: ["merchants"] });
               void queryClient.invalidateQueries({ queryKey: ["search"] });
             }
-          }
-
-          // Catalog empty ↔ non-empty: store must appear/disappear on Home/Search instantly.
-          const hasVisible = row.has_customer_visible_menu;
-          if (hasVisible === false) {
-            void queryClient.invalidateQueries({ queryKey: ["merchants"] });
-            void queryClient.invalidateQueries({ queryKey: ["search"] });
-            void queryClient.invalidateQueries({ queryKey: ["food-home"] });
-            void queryClient.removeQueries({
-              queryKey: MERCHANT_DETAIL_QUERY_KEY(publicStoreId),
-            });
-          } else if (hasVisible === true) {
-            void queryClient.invalidateQueries({ queryKey: ["merchants"] });
-            void queryClient.invalidateQueries({ queryKey: ["search"] });
-            void queryClient.invalidateQueries({ queryKey: ["food-home"] });
           }
 
           // Only touch the query caches for a store the user actually has in

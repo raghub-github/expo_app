@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { merchantService, type MerchantSummary } from "@/services/merchant.service";
 import { SEARCH_CATEGORIES, type SearchCategory, type SearchDish } from "@/constants/search";
+import { geoQueryBucket } from "@/lib/geoQueryBucket";
 
 const DEBOUNCE_MS = 150;
 
@@ -108,7 +109,8 @@ export function useDebouncedSearch(
   const resolvedStoreType = (storeType ?? "FOOD").trim().toUpperCase() || "FOOD";
 
   const { data, isFetching, isError, error, refetch, isPending } = useQuery({
-    queryKey: ["food-search", debouncedQuery, lat, lng, vegOnly === true, resolvedStoreType],
+    // ~110 m bucket (geoQueryBucket): a GPS refine mid-search does not refetch the same query.
+    queryKey: ["food-search", debouncedQuery, geoQueryBucket(lat, lng), vegOnly === true, resolvedStoreType],
     queryFn: ({ signal }) =>
       runSearch(debouncedQuery, {
         signal,

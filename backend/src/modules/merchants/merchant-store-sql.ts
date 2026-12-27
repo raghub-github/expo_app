@@ -211,6 +211,58 @@ export async function callNearbyMerchantStoresSql(args: {
   return rows.map((r) => toRestShape(r));
 }
 
+/** A numeric column as the REST JSON gave it: a number (bigint and numeric come back as strings here). */
+function restNumber(v: unknown): number | null {
+  if (v == null) return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * `search_stores_nearby` on the Postgres pool instead of over REST. Rows as the REST
+ * JSON had them: `id` (bigint) as a number; the double precision columns already are.
+ */
+export async function callSearchStoresNearbySql(args: {
+  q: string;
+  lat: number;
+  lng: number;
+  lim: number;
+}): Promise<Record<string, unknown>[]> {
+  const pg = getSql();
+  const rows = await pg<Record<string, unknown>[]>`
+    SELECT * FROM public.search_stores_nearby(
+      ${args.q}::text,
+      ${args.lat}::double precision,
+      ${args.lng}::double precision,
+      ${args.lim}::integer
+    )
+  `;
+  return rows.map((r) => ({ ...r, id: restNumber(r.id) }));
+}
+
+/**
+ * `search_dishes_nearby` on the Postgres pool instead of over REST. Rows as the REST
+ * JSON had them: `store_id` (bigint) and `selling_price` (numeric) as numbers, so
+ * `String(selling_price)` reads "120", not the driver's "120.00".
+ */
+export async function callSearchDishesNearbySql(args: {
+  q: string;
+  lat: number;
+  lng: number;
+  lim: number;
+}): Promise<Record<string, unknown>[]> {
+  const pg = getSql();
+  const rows = await pg<Record<string, unknown>[]>`
+    SELECT * FROM public.search_dishes_nearby(
+      ${args.q}::text,
+      ${args.lat}::double precision,
+      ${args.lng}::double precision,
+      ${args.lim}::integer
+    )
+  `;
+  return rows.map((r) => ({ ...r, store_id: restNumber(r.store_id), selling_price: restNumber(r.selling_price) }));
+}
+
 /**
  * Short-lived memo for read paths that look up the same store several times while building one
  * response (menu: version check, menu, live status). Keyed by the public id; 2 s TTL; also

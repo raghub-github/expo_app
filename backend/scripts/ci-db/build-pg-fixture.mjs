@@ -24,9 +24,17 @@
  *
  * pg_dump runs inside the source container (`docker exec`), so the dump uses the
  * server's own pg_dump version. Set DOCKER_BIN when docker is not on PATH.
+ *
+ * FROZEN (owner decision, 2026-12-21): schema.sql is a reviewed baseline and is
+ * not regenerated from production any more. New schema reaches CI as migrations
+ * (baseline-migrations.txt / pending-migrations.txt). Without
+ * --write-production-derived-baseline this script writes to FIXTURE_OUT
+ * (default: a file in the OS temp folder) for private comparison only;
+ * overwriting the committed baseline needs the owner's approval.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
@@ -233,7 +241,12 @@ try {
     "-- Tables, partitions, sequences, constraints, indexes and triggers (pg_dump)",
   ].join("\n");
   const out = `${header}\n${kept.join("\n")}\n`;
-  writeFileSync(join(fixtureDir, "schema.sql"), out);
+  const overwriteBaseline = process.argv.includes("--write-production-derived-baseline");
+  const target = overwriteBaseline
+    ? join(fixtureDir, "schema.sql")
+    : (process.env.FIXTURE_OUT ?? "").trim() || join(tmpdir(), "gm-pg-ci-schema.private.sql");
+  writeFileSync(target, out);
+  if (!overwriteBaseline) console.error(`schema.sql is frozen; wrote a private comparison copy to ${target} (do not commit it)`);
   console.log(JSON.stringify({ tables: inTables.size, functions: fnDdl.length, types: typeDdl.length, sequences: sequences.size, dropped, bytes: out.length }));
 } finally {
   await sql.end({ timeout: 2 });

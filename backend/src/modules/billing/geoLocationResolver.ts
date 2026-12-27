@@ -19,10 +19,10 @@
  */
 
 import {
-  resolveDropGeoRefsFromPincode,
   resolvePlatformOfferGeoBindingEffectiveIds,
   resolveCheckoutCouponGeoBindingEffectiveIds,
 } from "./geoRefFromPincode.js";
+import { resolveDropGeoRefsCached } from "./geoRefsCache.js";
 import { reverseGeocodeCoords, type ReverseGeocodeBackendResult } from "../../services/mapbox/geocoding.js";
 import type { DropGeoRefByLevel } from "./types.js";
 
@@ -140,19 +140,20 @@ export type ResolveGeoLocationResult = {
   reverseGeocoded: ReverseGeocodeBackendResult | null;
 };
 
+/** resolveGeoLocation without the geo-bound offer and coupon ids. */
+export type ResolveGeoRefsResult = Omit<ResolveGeoLocationResult, "geoBoundOfferIds" | "geoBoundCouponIds">;
+
 /**
- * Resolve a customer's geo hierarchy from any combination of inputs.
+ * Resolve a customer's geo hierarchy (refs) from any combination of inputs —
+ * for callers that do not need geo-bound offers or coupons (serviceability,
+ * home layouts). Skips the 12 binding lookups resolveGeoLocation adds. The
+ * refs themselves come from a short-lived cache of complete answers
+ * (geoRefsCache.ts).
  *
  * Cascade:
  *   1. live values → 2. saved values → 3. reverse-geocode lat/lng → 4. state-name fallback
- *
- * Returns refs (geo UUIDs) and the effective platform-offer IDs bound at any ancestor
- * level via `geo_platform_offer_bindings`. The caller is responsible for persisting
- * `reverseGeocoded` back to its source row when applicable.
  */
-export async function resolveGeoLocation(
-  input: ResolveGeoLocationInput,
-): Promise<ResolveGeoLocationResult> {
+export async function resolveGeoRefs(input: ResolveGeoLocationInput): Promise<ResolveGeoRefsResult> {
   const livePincode = sanitize(input.livePincode);
   const liveState = sanitize(input.liveState);
   const liveCity = sanitize(input.liveCity);
@@ -196,11 +197,28 @@ export async function resolveGeoLocation(
   }
 
   // Step 4: chain walk + state-name fallback inside resolveDropGeoRefsFromPincode.
-  const refs = await resolveDropGeoRefsFromPincode(pincode, stateName);
-  const [geoBoundOfferIds, geoBoundCouponIds] = await Promise.all([
-    resolvePlatformOfferGeoBindingEffectiveIds(refs),
-    resolveCheckoutCouponGeoBindingEffectiveIds(refs),
-  ]);
+  const refs = await resolveDropGeoRefsCached(pincode, stateName);
+  return { pincode, stateName, city, refs, source, reverseGeocoded };
+}
 
-  return { pincode, stateName, city, refs, geoBoundOfferIds, geoBoundCouponIds, source, reverseGeocoded };
+/**
+ * Resolve a customer's geo hierarchy from any combination of inputs.
+ *
+ * Cascade:
+ *   1. live values → 2. saved values → 3. reverse-geocode lat/lng → 4. state-name fallback
+ *
+ * Returns refs (geo UUIDs) and the effective platform-offer IDs bound at any ancestor
+ * level via `geo_platform_offer_bindings` (read from the database on every call: admin
+ * edits, used at checkout). The caller is responsible for persisting
+ * `reverseGeocoded` back to its source row when applicable.
+ */
+export async function resolveGeoLocation(
+  input: ResolveGeoLocationInput,
+): Promise<ResolveGeoLocationResult> {
+  const base = await resolveGeoRefs(input);
+  const [geoBoundOfferIds, geoBoundCouponIds] = await Promise.all([
+    resolvePlatformOfferGeoBindingEffectiveIds(base.refs),
+    resolveCheckoutCouponGeoBindingEffectiveIds(base.refs),
+  ]);
+  return { ...base, geoBoundOfferIds, geoBoundCouponIds };
 }

@@ -24,6 +24,43 @@ function isValidGeoState(value?: string | null): value is string {
   return true;
 }
 
+/** Values the backend's geo `sanitize` treats as missing (geoLocationResolver.ts). */
+const SERVER_MISSING_GEO_TOKENS = new Set([
+  "—",
+  "–",
+  "-",
+  "--",
+  "---",
+  "n/a",
+  "na",
+  "null",
+  "none",
+  "unknown",
+  "undefined",
+]);
+
+/**
+ * Coordinates for a geo layout query key (/v1/geo/food-home-layout and
+ * /v1/geo/grocery-home-layout). The backend uses coordinates only to reverse-geocode a
+ * missing pincode or state, so when both are present the answer depends on them alone:
+ * leave the coordinates out and moving inside the same place reuses the cached layout.
+ */
+export function geoLayoutKeyCoords(hints: {
+  pincode: string | null;
+  state: string | null;
+  lat: number | null;
+  lng: number | null;
+}): { lat: number | null; lng: number | null } {
+  const pincode = hints.pincode?.trim() ?? "";
+  const state = hints.state?.trim() ?? "";
+  const placeComplete =
+    /^\d{6}$/.test(pincode) &&
+    state.length >= 2 &&
+    state.length <= 80 &&
+    !SERVER_MISSING_GEO_TOKENS.has(state.toLowerCase());
+  return placeComplete ? { lat: null, lng: null } : { lat: hints.lat, lng: hints.lng };
+}
+
 export function extractCustomerGeoHints(
   address: ReverseGeocodeResult | null | undefined,
   coords?: { latitude: number; longitude: number } | null

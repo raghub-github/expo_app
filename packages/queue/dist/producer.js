@@ -1,33 +1,35 @@
 /**
  * BullMQ producer — opens one Queue per topic, lazily.
  *
- * Reuses the `@gatimitra/redis` connection: BullMQ accepts an ioredis instance
- * via `connection: getRedis()`. We pass through the existing client so we
- * don't open a second TCP pool.
+ * Uses the `@gatimitra/redis` QUEUE connection (`getQueueRedis()`), not the
+ * command connection: the command connection has a short reply deadline that
+ * BullMQ's blocking commands must never get, and BullMQ requires
+ * maxRetriesPerRequest: null.
  *
  * Default job options favor durability + observability over throughput:
  *   - 3 retries with exponential backoff (1s, 4s, 9s)
  *   - completed jobs are kept for 24h (debugging)
- *   - failed jobs are kept until manually cleared (postmortem)
+ *   - failed jobs are kept for 7 days, at most 1,000 per queue (postmortem
+ *     window without unbounded growth; they used to be kept forever)
  *
  * For very high volume (>10k/s) workloads we can tune `removeOnComplete`
  * down — none of our current queues hit that.
  */
 import { Queue } from "bullmq";
-import { getRedis } from "@gatimitra/redis";
+import { getQueueRedis } from "@gatimitra/redis";
 import { QUEUE_NAMES } from "./topics.js";
 const queueCache = new Map();
 const DEFAULT_JOB_OPTS = {
     attempts: 3,
     backoff: { type: "exponential", delay: 1_000 },
     removeOnComplete: { age: 24 * 60 * 60, count: 10_000 },
-    removeOnFail: false,
+    removeOnFail: { age: 7 * 24 * 60 * 60, count: 1_000 },
 };
 function getQueue(name) {
     const cached = queueCache.get(name);
     if (cached)
         return cached;
-    const q = new Queue(name, { connection: getRedis(), defaultJobOptions: DEFAULT_JOB_OPTS });
+    const q = new Queue(name, { connection: getQueueRedis(), defaultJobOptions: DEFAULT_JOB_OPTS });
     queueCache.set(name, q);
     return q;
 }
@@ -60,6 +62,37 @@ export async function scheduleRepeating(topic, payload, repeat, opts) {
         repeat,
         // jobId omitted so BullMQ generates a stable repeatable-job id
     });
+}
+/**
+ * Keep a repeatable job registered: register now, then re-assert it every
+ * `reassertMs` (default 5 min) until the returned stop() is called.
+ *
+ * Why: a one-shot registration at boot is lost when (a) Redis was unreachable
+ * at that moment (the error was only logged), or (b) Redis restarts or fails
+ * over without persistence — the schedule disappears until the worker
+ * restarts. Re-adding the same name + repeat options is idempotent in BullMQ
+ * (one schedule, one pending run), so re-asserting costs one call per period.
+ */
+export function keepRepeatingScheduled(topic, payload, repeat, opts = {}) {
+    const every = Math.max(50, opts.reassertMs ?? 5 * 60_000);
+    let lastOk = true;
+    const assertOnce = async () => {
+        try {
+            await scheduleRepeating(topic, payload, repeat, opts.jobOpts);
+            lastOk = true;
+        }
+        catch (err) {
+            // Log on the first failure of a streak only; keep retrying every period.
+            if (lastOk)
+                opts.log?.warn(`[queue] schedule ${topic} not registered yet:`, err.message);
+            lastOk = false;
+        }
+    };
+    void assertOnce();
+    const timer = setInterval(() => void assertOnce(), every);
+    if (timer.unref)
+        timer.unref();
+    return () => clearInterval(timer);
 }
 /** Useful for graceful-shutdown handlers. */
 export async function closeAllQueues() {

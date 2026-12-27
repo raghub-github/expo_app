@@ -10,11 +10,13 @@ const realFetch = globalThis.fetch;
 let delayMs = 0;
 let dropIndex: number | null = null;
 let calls = 0;
+let failStatus: number | null = null;
 
 /** Fake Mapbox Matrix: road km = 2 × (position + 1) km; optionally one destination unroutable. */
 function installFakeMapbox() {
   globalThis.fetch = (async (input: string | URL) => {
     calls++;
+    if (failStatus != null) return new Response(JSON.stringify({ message: "fail" }), { status: failStatus });
     const dests = (new URL(String(input)).searchParams.get("destinations") ?? "").split(";").length;
     if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
     const distances = [
@@ -44,6 +46,7 @@ describe("list road-distance enrichment (display/ETA/sort only)", () => {
     delayMs = 0;
     dropIndex = null;
     calls = 0;
+    failStatus = null;
     __resetMatrixPairCache();
     installFakeMapbox();
   });
@@ -70,6 +73,15 @@ describe("list road-distance enrichment (display/ETA/sort only)", () => {
     assert.deepEqual(again.map((r: any) => r.distance_km), [2, 4, 6]);
     assert.equal(calls, 1, "second list served from the road-distance cache");
   });
+
+  for (const status of [401, 429, 503]) {
+    it(`Mapbox ${status}: air km for every row, and no per-store route request`, async () => {
+      failStatus = status;
+      const out = await __test__enrichNearbyWithRoadDistance({ ...user, items: items() });
+      assert.deepEqual(out.map((r: any) => r.distance_km), [0.5, 0.9, 1.4]);
+      assert.equal(calls, 1, "one Matrix request, no Directions request per store");
+    });
+  }
 
   it("partial Mapbox answer: one distance type for the list (air), not road+air mixed", async () => {
     dropIndex = 1;

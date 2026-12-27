@@ -9,54 +9,34 @@
  */
 
 import { getSql } from "../../db/client.js";
-import { cacheGet, cacheSet } from "@gatimitra/redis";
+import { getOrLoad } from "@gatimitra/redis";
 
-type LoadEntry = { activeOrders: number; expiresAt: number };
-const LOAD_CACHE = new Map<number, LoadEntry>();
 const LOAD_TTL_MS = 20_000;
 const LOAD_TTL_SEC = 20;
+
+export function storeLoadCacheKey(storeId: number): string {
+  return `store_load:${storeId}`;
+}
 
 /**
  * Active orders at a store = anything placed but not yet delivered, cancelled,
  * or refunded. The status set matches the merchant kitchen's open queue.
  * We bound the window to the last 4 hours so an old stuck row doesn't
  * permanently inflate the load.
+ *
+ * Cached 20 s (getOrLoad: in-process L1, one query per store per instance per
+ * window however many checkouts arrive at once; Redis L2 only when
+ * REDIS_CACHE_ENABLED=true). A failed query answers 0 and is not cached.
  */
 export async function getActiveOrdersForStore(storeId: number): Promise<number> {
   if (!storeId || !Number.isFinite(storeId)) return 0;
-
-  // 1. In-process cache for hot stores within a single replica.
-  const cached = LOAD_CACHE.get(storeId);
-  if (cached && cached.expiresAt > Date.now()) return cached.activeOrders;
-
-  // 2. Redis — shared across replicas. 20 s TTL bounds staleness across nodes
-  //    and prevents every replica from hitting orders_core simultaneously.
-  const redisKey = `store_load:${storeId}`;
   try {
-    const remote = await cacheGet<number>(redisKey);
-    if (typeof remote === "number" && Number.isFinite(remote) && remote >= 0) {
-      LOAD_CACHE.set(storeId, { activeOrders: remote, expiresAt: Date.now() + LOAD_TTL_MS });
-      return remote;
-    }
-  } catch {
-    /* Redis down — fall through to DB. */
-  }
-
-  // 3. Authoritative DB lookup. Populates both layers on success.
-  const sql = getSql();
-  try {
-    const rows = await sql<Array<{ active_orders: string | number }>>`
-      SELECT COUNT(*)::text AS active_orders
-      FROM orders_core
-      WHERE merchant_store_id = ${storeId}
-        AND current_status NOT IN ('DELIVERED','CANCELLED','REJECTED','REFUNDED','COMPLETED')
-        AND created_at > NOW() - INTERVAL '4 hours'
-    `;
-    const n = Number(rows[0]?.active_orders ?? 0);
-    const value = Number.isFinite(n) && n >= 0 ? n : 0;
-    LOAD_CACHE.set(storeId, { activeOrders: value, expiresAt: Date.now() + LOAD_TTL_MS });
-    void cacheSet(redisKey, value, LOAD_TTL_SEC).catch(() => undefined);
-    return value;
+    const value = await getOrLoad<number>(storeLoadCacheKey(storeId), () => countActiveOrders(storeId), {
+      ttlSec: LOAD_TTL_SEC,
+      l1TtlMs: LOAD_TTL_MS,
+      family: "store_load",
+    });
+    return value ?? 0;
   } catch (err) {
     // current_status enum mismatch or migration drift — log + fall back to 0
     // so a metric query failure can't 500 every checkout call.
@@ -66,6 +46,19 @@ export async function getActiveOrdersForStore(storeId: number): Promise<number> 
     );
     return 0;
   }
+}
+
+async function countActiveOrders(storeId: number): Promise<number> {
+  const sql = getSql();
+  const rows = await sql<Array<{ active_orders: string | number }>>`
+    SELECT COUNT(*)::text AS active_orders
+    FROM orders_core
+    WHERE merchant_store_id = ${storeId}
+      AND current_status NOT IN ('DELIVERED','CANCELLED','REJECTED','REFUNDED','COMPLETED')
+      AND created_at > NOW() - INTERVAL '4 hours'
+  `;
+  const n = Number(rows[0]?.active_orders ?? 0);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
 /**

@@ -6,6 +6,7 @@ import {
 import { mergeMenuDelta, menuVersionsMatch } from "@/lib/merchantMenuDelta";
 import {
   MERCHANT_DETAIL_QUERY_KEY,
+  menuCacheOwner,
   readSyncMerchantMenu,
   updateCachedMerchantMenu,
   writeCachedMerchantMenu,
@@ -36,6 +37,9 @@ export async function syncMerchantMenuInBackground(
 ): Promise<void> {
   if (!merchantId || syncInFlight.has(merchantId)) return;
   syncInFlight.add(merchantId);
+  // Menus are per customer: a response that lands after logout / account switch is dropped.
+  const fetchedFor = menuCacheOwner();
+  const stillOwner = () => menuCacheOwner() === fetchedFor;
 
   try {
     const queryKey = MERCHANT_DETAIL_QUERY_KEY(merchantId);
@@ -44,10 +48,10 @@ export async function syncMerchantMenuInBackground(
 
     if (!cached?.menu?.length) {
       const detail = await merchantService.getMerchantById(merchantId);
-      if (!detail) return;
+      if (!detail || !stillOwner()) return;
       // Publish to React Query first — disk write must not delay menu rows.
       queryClient.setQueryData(queryKey, detail);
-      void writeCachedMerchantMenu(merchantId, detail);
+      void writeCachedMerchantMenu(merchantId, detail, fetchedFor);
       void prefetchMenuItemImagesForMenu(detail.menu ?? []);
       return;
     }
@@ -79,9 +83,9 @@ export async function syncMerchantMenuInBackground(
       if (!detail) {
         detail = await merchantService.getMerchantById(merchantId);
       }
-      if (!detail) return;
+      if (!detail || !stillOwner()) return;
       queryClient.setQueryData(queryKey, detail);
-      void writeCachedMerchantMenu(merchantId, detail);
+      void writeCachedMerchantMenu(merchantId, detail, fetchedFor);
       void prefetchMenuItemImagesForMenu(detail.menu ?? []);
       return;
     }
@@ -94,8 +98,9 @@ export async function syncMerchantMenuInBackground(
       etag: version.etag,
     };
 
+    if (!stillOwner()) return;
     queryClient.setQueryData(queryKey, nextDetail);
-    await updateCachedMerchantMenu(merchantId, nextDetail);
+    await updateCachedMerchantMenu(merchantId, nextDetail, fetchedFor);
 
     // Invalidate cart lines that disappeared from the customer-visible menu
     // (plan-locked, deleted, OOS, rejected). Checkout already rejects these;

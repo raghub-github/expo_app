@@ -11,14 +11,44 @@
  * So no client bug, retry loop, or auto-resend — from ANY app — can trigger repeated real
  * SMS to a number.
  *
- * Redis-backed so the limit holds across replicas. If Redis is unavailable, an in-process
- * memory fallback still enforces the same limits (fail closed for SMS spend). Limits are
- * configurable via env; defaults are conservative for billing safety while allowing normal
- * login / resend.
+ * Redis-backed so the limit holds across replicas: ONE atomic Lua round trip
+ * (checkAndRecordLimits) instead of up to seven separate commands, so a crash can no
+ * longer leave a counter without an expiry (and such counters self-heal). If Redis is
+ * unavailable, an in-process memory fallback still enforces the same limits (fail closed
+ * for SMS spend). Limits are configurable via env; defaults are conservative for billing
+ * safety while allowing normal login / resend.
+ *
+ * Keys: while REDIS_KEY_HMAC_SECRET is unset, the legacy key names are used (the
+ * dashboard, partnersite and cxsite guards share them for the same phone). With the
+ * secret set, the phone never appears in a key: `rl:otp:{hmac}:…`. Set the secret on
+ * all four apps at the same time so they keep sharing one limit per phone.
  */
-import { getRedis, isRedisConfigured } from "@gatimitra/redis";
+import { checkAndRecordLimits, fullKey, hashIdentifier, isRedisConfigured } from "@gatimitra/redis";
 
 const NS = "otp:send:";
+
+type OtpKeys = { cooldown: string; w15: string; w1h: string; day: string };
+
+/** Redis keys for one phone key (last 10 digits). Exported for tests. */
+export function otpLimitKeys(key: string, now: Date = new Date()): OtpKeys {
+  const date = now.toISOString().slice(0, 10);
+  const hashed = hashIdentifier("otp-send-phone", key);
+  if (hashed) {
+    const base = `rl:otp:{${hashed}}`;
+    return {
+      cooldown: fullKey(`${base}:cd`),
+      w15: fullKey(`${base}:15m`),
+      w1h: fullKey(`${base}:1h`),
+      day: fullKey(`${base}:1d:${date}`),
+    };
+  }
+  return {
+    cooldown: fullKey(`${NS}cd:${key}`),
+    w15: fullKey(`${NS}w15:${key}`),
+    w1h: fullKey(`${NS}w1h:${key}`),
+    day: fullKey(`${NS}day:${key}:${date}`),
+  };
+}
 
 /** Defaults: stop storms without blocking a normal user resend after ~1 minute. */
 export const OTP_MIN_INTERVAL_SEC = Number(process.env.OTP_SEND_MIN_INTERVAL_SEC) || 60;
@@ -138,41 +168,31 @@ export async function checkAndRecordOtpSend(
     return checkMemory(key, Date.now(), limits);
   }
 
-  const cooldownKey = `${NS}cd:${key}`;
-  const w15Key = `${NS}w15:${key}`;
-  const w1hKey = `${NS}w1h:${key}`;
-  const dayKey = `${NS}day:${key}:${new Date().toISOString().slice(0, 10)}`;
-
   try {
-    const redis = getRedis();
-    // Cooldown: SET NX EX — succeeds only if no SMS was sent within the last minInterval.
-    const setOk = await redis.set(cooldownKey, "1", "EX", minInterval, "NX");
-    if (setOk === null) {
-      const ttl = await redis.ttl(cooldownKey).catch(() => minInterval);
-      return { allowed: false, reason: "cooldown", retryAfterSec: ttl > 0 ? ttl : minInterval };
+    const keys = otpLimitKeys(key);
+    const r = await checkAndRecordLimits(
+      {
+        cooldownKey: keys.cooldown,
+        cooldownSec: minInterval,
+        windows: [
+          { key: keys.w15, ttlSec: 15 * 60, cap: window15mCap },
+          { key: keys.w1h, ttlSec: 60 * 60, cap: window1hCap },
+          { key: keys.day, ttlSec: 24 * 3600, cap: dailyCap },
+        ],
+      },
+      "otp",
+    );
+    if (r.allowed) return { allowed: true };
+    switch (r.blockedBy) {
+      case 0:
+        return { allowed: false, reason: "cooldown", retryAfterSec: r.ttlSec > 0 ? r.ttlSec : minInterval };
+      case 1:
+        return { allowed: false, reason: "window_15m", retryAfterSec: r.ttlSec > 0 ? r.ttlSec : 15 * 60 };
+      case 2:
+        return { allowed: false, reason: "window_1h", retryAfterSec: r.ttlSec > 0 ? r.ttlSec : 60 * 60 };
+      default:
+        return { allowed: false, reason: "daily_cap", retryAfterSec: r.ttlSec > 0 ? r.ttlSec : 3600 };
     }
-
-    const w15 = await redis.incr(w15Key);
-    if (w15 === 1) await redis.expire(w15Key, 15 * 60);
-    if (w15 > window15mCap) {
-      const ttl = await redis.ttl(w15Key).catch(() => 15 * 60);
-      return { allowed: false, reason: "window_15m", retryAfterSec: ttl > 0 ? ttl : 15 * 60 };
-    }
-
-    const w1h = await redis.incr(w1hKey);
-    if (w1h === 1) await redis.expire(w1hKey, 60 * 60);
-    if (w1h > window1hCap) {
-      const ttl = await redis.ttl(w1hKey).catch(() => 60 * 60);
-      return { allowed: false, reason: "window_1h", retryAfterSec: ttl > 0 ? ttl : 60 * 60 };
-    }
-
-    const count = await redis.incr(dayKey);
-    if (count === 1) await redis.expire(dayKey, 24 * 3600);
-    if (count > dailyCap) {
-      const ttl = await redis.ttl(dayKey).catch(() => 3600);
-      return { allowed: false, reason: "daily_cap", retryAfterSec: ttl > 0 ? ttl : 3600 };
-    }
-    return { allowed: true };
   } catch {
     // Redis error → in-memory fallback (still protect billing; never unlimited SMS).
     return checkMemory(key, Date.now(), limits);

@@ -77,6 +77,7 @@ import {
   prefetchMerchantDetail,
   findMerchantSummaryInCache,
 } from "@/lib/prefetchMerchantDetail";
+import { readCompleteCachedMerchantsList } from "@/lib/merchantsListCache";
 import {
   fetchMerchantByIdWithCache,
   getMerchantMenuCachedAt,
@@ -118,7 +119,7 @@ const StoreMenuItemDetailSheet = lazy(() =>
 );
 import {
   prefetchMenuItemFullConfig,
-  prefetchMenuItemFullConfigsForMenu,
+  queueMenuItemFullConfigPrefetch,
   resolveFullConfigItemId,
   menuItemNeedsCustomization,
 } from "@/lib/menu-item-config-query";
@@ -237,6 +238,8 @@ const EMPTY_CO_PURCHASE_MAP: Record<string, OrderedTogetherPair[]> = {};
 const EMPTY_ADDRESSES: Address[] = [];
 const EMPTY_MY_ORDERS: OrderSummary[] = [];
 const EMPTY_SIMILAR_MERCHANTS: MerchantSummary[] = [];
+const SIMILAR_MERCHANTS_LIMIT = 8;
+const SIMILAR_MERCHANTS_STALE_MS = 5 * 60 * 1000;
 
 /** Stable bottom inset — seed from launch metrics so Continue doesn't jump after ~1 min. */
 const CART_DOCK_BOTTOM_INSET_SEED = initialWindowMetrics?.insets.bottom ?? 0;
@@ -749,8 +752,22 @@ export default function MerchantDetailScreen() {
     if (!merchantId || !merchant?.menu?.length) return;
     // Same frame as the first menu paint — photos must not wait on a later effect.
     void prefetchMenuItemImagesForMenu(merchant.menu);
-    prefetchMenuItemFullConfigsForMenu(queryClient, merchantId, merchant.menu);
-  }, [merchantId, merchant?.menu, queryClient]);
+  }, [merchantId, merchant?.menu]);
+
+  /**
+   * Item options are warmed for the rows the customer can actually tap: the first rows
+   * when the list paints, then rows as they scroll into view (MerchantDetailFlashList).
+   * Warming every customizable item in the catalogue cost one request each per cold open.
+   */
+  const warmMenuItemOptions = useCallback(
+    (items: MenuItem[], reason: "initial" | "visible") => {
+      if (!merchantId) return;
+      queueMenuItemFullConfigPrefetch(queryClient, merchantId, items, {
+        front: reason === "visible",
+      });
+    },
+    [merchantId, queryClient]
+  );
 
   /** List cards often carry rating before the menu payload resolves — reuse on inner page. */
   const displayMerchant = useMemo(() => {
@@ -1162,15 +1179,31 @@ export default function MerchantDetailScreen() {
       coords?.longitude,
       similarStoreType,
     ],
-    queryFn: () =>
-      merchantService.getMerchants({
+    queryFn: () => {
+      // Food/Grocery home usually fetched this pin's list moments ago. When that list is
+      // the whole eligible pool (≤ 8 stores), it is exactly what this request returns
+      // (the request sends no veg flag), so reuse it and skip the network call.
+      if (coords?.latitude != null && coords?.longitude != null) {
+        const fromList = readCompleteCachedMerchantsList(
+          queryClient,
+          coords.latitude,
+          coords.longitude,
+          false,
+          similarStoreType,
+          SIMILAR_MERCHANTS_LIMIT,
+          SIMILAR_MERCHANTS_STALE_MS
+        );
+        if (fromList) return fromList;
+      }
+      return merchantService.getMerchants({
         lat: coords?.latitude,
         lng: coords?.longitude,
-        limit: 8,
+        limit: SIMILAR_MERCHANTS_LIMIT,
         storeType: similarStoreType,
-      }),
+      });
+    },
     enabled: !!merchantId && coords != null && secondaryQueriesReady && !isDiscoveryLayout,
-    staleTime: 5 * 60 * 1000,
+    staleTime: SIMILAR_MERCHANTS_STALE_MS,
   });
 
   const filteredSimilarMerchants = useMemo(() => {
@@ -2795,6 +2828,7 @@ export default function MerchantDetailScreen() {
         merchantLogoUri={merchantLogoUri}
         merchant={pageMerchant}
         menu={merchant?.menu ?? pageMerchant?.menu}
+        onMenuItemsNearViewport={warmMenuItemOptions}
         merchantId={merchantId}
         distanceKm={distanceKm}
         storeEtaLabel={storeEtaLabel}

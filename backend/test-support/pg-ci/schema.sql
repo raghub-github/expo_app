@@ -1,7 +1,7 @@
 -- GENERATED FILE — do not edit by hand.
 -- Production schema subset for the real-PostgreSQL CI tests (no data, grants or policies).
 -- Source server version: 17.12. Regenerate: backend/scripts/ci-db/build-pg-fixture.mjs
--- Seed tables: 22; extracted tables: 90; functions: 83; types: 71.
+-- Seed tables: 26; extracted tables: 92; functions: 83; types: 71.
 -- Load order: scripts/dev-db/bootstrap.sql, this file, scripts/dev-db/post-load.sql, then pending migrations.
 
 SET client_min_messages = warning;
@@ -2868,7 +2868,7 @@ $function$;
 -- PostgreSQL database dump
 --
 
-\restrict 8Iv9BktPwXruvo59268bg7LGlGjHCZ49pvNFQR2VN3DQD59LvVzyuE1qm83h0jx
+\restrict TAMdjcMZNkxmteVWFaK0FXOAFbvVoJwlj2wQmx8rcK6VOQrMt1jUTzeiOY2Qwug
 
 
 SET statement_timeout = 0;
@@ -3445,6 +3445,57 @@ ALTER SEQUENCE public.event_outbox_id_seq OWNED BY public.event_outbox.id;
 
 
 --
+-- Name: flash_sale_redemptions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.flash_sale_redemptions (
+    id bigint NOT NULL,
+    platform_offer_id bigint NOT NULL,
+    offer_kind text DEFAULT 'FLASH_SALE'::text NOT NULL,
+    service_type text DEFAULT 'FOOD'::text NOT NULL,
+    store_id bigint,
+    item_ids jsonb DEFAULT '[]'::jsonb NOT NULL,
+    customer_id bigint NOT NULL,
+    order_id bigint,
+    order_id_text text,
+    original_item_price numeric(14,4),
+    flash_sale_price numeric(14,4),
+    subsidy_amount numeric(14,4) DEFAULT 0 NOT NULL,
+    campaign_budget_total numeric(14,4),
+    consumed_budget numeric(14,4) DEFAULT 0 NOT NULL,
+    status text DEFAULT 'reserved'::text NOT NULL,
+    idempotency_key text,
+    snapshot_json jsonb DEFAULT '{}'::jsonb NOT NULL,
+    applied_at timestamp with time zone DEFAULT now() NOT NULL,
+    consumed_at timestamp with time zone,
+    cancelled_at timestamp with time zone,
+    refunded_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT flash_sale_redemptions_status_chk CHECK ((status = ANY (ARRAY['reserved'::text, 'consumed'::text, 'cancelled'::text, 'refunded'::text, 'expired'::text])))
+);
+
+
+--
+-- Name: flash_sale_redemptions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.flash_sale_redemptions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: flash_sale_redemptions_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.flash_sale_redemptions_id_seq OWNED BY public.flash_sale_redemptions.id;
+
+
+--
 -- Name: merchant_bank_verification_payouts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3786,6 +3837,41 @@ CREATE SEQUENCE public.merchant_menus_id_seq
 --
 
 ALTER SEQUENCE public.merchant_menus_id_seq OWNED BY public.merchant_menus.id;
+
+
+--
+-- Name: merchant_offer_applicability; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.merchant_offer_applicability (
+    id bigint NOT NULL,
+    offer_id bigint NOT NULL,
+    menu_item_id bigint,
+    category_id bigint,
+    applicability_type text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    applies_to_variants boolean DEFAULT false,
+    CONSTRAINT check_applicability_scope CHECK ((((menu_item_id IS NOT NULL) AND (category_id IS NULL)) OR ((menu_item_id IS NULL) AND (category_id IS NOT NULL)) OR ((menu_item_id IS NULL) AND (category_id IS NULL) AND (applicability_type = ANY (ARRAY['ALL'::text, 'CART'::text, 'DELIVERY'::text, 'SPECIFIC_ITEMS_SET'::text, 'CATEGORY'::text])))))
+);
+
+
+--
+-- Name: merchant_offer_applicability_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.merchant_offer_applicability_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: merchant_offer_applicability_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.merchant_offer_applicability_id_seq OWNED BY public.merchant_offer_applicability.id;
 
 
 --
@@ -7663,6 +7749,13 @@ ALTER TABLE ONLY public.event_outbox ALTER COLUMN id SET DEFAULT nextval('public
 
 
 --
+-- Name: flash_sale_redemptions id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.flash_sale_redemptions ALTER COLUMN id SET DEFAULT nextval('public.flash_sale_redemptions_id_seq'::regclass);
+
+
+--
 -- Name: merchant_bank_verification_payouts id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -7702,6 +7795,13 @@ ALTER TABLE ONLY public.merchant_menu_items ALTER COLUMN id SET DEFAULT nextval(
 --
 
 ALTER TABLE ONLY public.merchant_menus ALTER COLUMN id SET DEFAULT nextval('public.merchant_menus_id_seq'::regclass);
+
+
+--
+-- Name: merchant_offer_applicability id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merchant_offer_applicability ALTER COLUMN id SET DEFAULT nextval('public.merchant_offer_applicability_id_seq'::regclass);
 
 
 --
@@ -8281,6 +8381,14 @@ ALTER TABLE ONLY public.event_outbox
 
 
 --
+-- Name: flash_sale_redemptions flash_sale_redemptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.flash_sale_redemptions
+    ADD CONSTRAINT flash_sale_redemptions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: merchant_bank_verification_payouts merchant_bank_verification_payouts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -8350,6 +8458,14 @@ ALTER TABLE ONLY public.merchant_menu_items
 
 ALTER TABLE ONLY public.merchant_menus
     ADD CONSTRAINT merchant_menus_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: merchant_offer_applicability merchant_offer_applicability_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merchant_offer_applicability
+    ADD CONSTRAINT merchant_offer_applicability_pkey PRIMARY KEY (id);
 
 
 --
@@ -9675,6 +9791,62 @@ CREATE INDEX duty_logs_timestamp_idx ON public.duty_logs USING btree ("timestamp
 
 
 --
+-- Name: flash_sale_redemptions_customer_offer_nostore_active_uidx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX flash_sale_redemptions_customer_offer_nostore_active_uidx ON public.flash_sale_redemptions USING btree (customer_id, platform_offer_id) WHERE ((status = ANY (ARRAY['reserved'::text, 'consumed'::text])) AND (store_id IS NULL));
+
+
+--
+-- Name: flash_sale_redemptions_customer_status_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX flash_sale_redemptions_customer_status_idx ON public.flash_sale_redemptions USING btree (customer_id, status);
+
+
+--
+-- Name: flash_sale_redemptions_customer_store_offer_active_uidx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX flash_sale_redemptions_customer_store_offer_active_uidx ON public.flash_sale_redemptions USING btree (customer_id, store_id, platform_offer_id) WHERE ((status = ANY (ARRAY['reserved'::text, 'consumed'::text])) AND (store_id IS NOT NULL));
+
+
+--
+-- Name: flash_sale_redemptions_customer_store_status_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX flash_sale_redemptions_customer_store_status_idx ON public.flash_sale_redemptions USING btree (customer_id, store_id, status) WHERE (store_id IS NOT NULL);
+
+
+--
+-- Name: flash_sale_redemptions_idempotency_uidx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX flash_sale_redemptions_idempotency_uidx ON public.flash_sale_redemptions USING btree (idempotency_key) WHERE ((idempotency_key IS NOT NULL) AND (length(TRIM(BOTH FROM idempotency_key)) > 0));
+
+
+--
+-- Name: flash_sale_redemptions_offer_applied_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX flash_sale_redemptions_offer_applied_idx ON public.flash_sale_redemptions USING btree (platform_offer_id, applied_at DESC);
+
+
+--
+-- Name: flash_sale_redemptions_offer_order_text_uidx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX flash_sale_redemptions_offer_order_text_uidx ON public.flash_sale_redemptions USING btree (platform_offer_id, order_id_text) WHERE ((order_id_text IS NOT NULL) AND (length(TRIM(BOTH FROM order_id_text)) > 0));
+
+
+--
+-- Name: flash_sale_redemptions_offer_order_uidx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX flash_sale_redemptions_offer_order_uidx ON public.flash_sale_redemptions USING btree (platform_offer_id, order_id) WHERE (order_id IS NOT NULL);
+
+
+--
 -- Name: idx_active_offer_lookup; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -10106,6 +10278,27 @@ CREATE UNIQUE INDEX merchant_menu_items_store_category_item_name_ci_uniq ON publ
 --
 
 CREATE INDEX merchant_menu_items_store_unlocked_active_idx ON public.merchant_menu_items USING btree (store_id) WHERE ((is_deleted = false) AND (is_locked_by_plan = false));
+
+
+--
+-- Name: merchant_offer_applicability_category_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX merchant_offer_applicability_category_id_idx ON public.merchant_offer_applicability USING btree (category_id);
+
+
+--
+-- Name: merchant_offer_applicability_menu_item_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX merchant_offer_applicability_menu_item_id_idx ON public.merchant_offer_applicability USING btree (menu_item_id);
+
+
+--
+-- Name: merchant_offer_applicability_offer_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX merchant_offer_applicability_offer_id_idx ON public.merchant_offer_applicability USING btree (offer_id);
 
 
 --
@@ -15213,6 +15406,14 @@ ALTER TABLE ONLY public.riders
 
 
 --
+-- Name: flash_sale_redemptions flash_sale_redemptions_platform_offer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.flash_sale_redemptions
+    ADD CONSTRAINT flash_sale_redemptions_platform_offer_id_fkey FOREIGN KEY (platform_offer_id) REFERENCES public.billing_platform_offers(id) ON DELETE CASCADE;
+
+
+--
 -- Name: merchant_bank_verification_payouts merchant_bank_verification_payouts_bank_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -15314,6 +15515,14 @@ ALTER TABLE ONLY public.merchant_menu_items
 
 ALTER TABLE ONLY public.merchant_menus
     ADD CONSTRAINT merchant_menus_store_id_fkey FOREIGN KEY (store_id) REFERENCES public.merchant_stores(id) ON DELETE CASCADE;
+
+
+--
+-- Name: merchant_offer_applicability merchant_offer_applicability_offer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.merchant_offer_applicability
+    ADD CONSTRAINT merchant_offer_applicability_offer_id_fkey FOREIGN KEY (offer_id) REFERENCES public.merchant_offers(id) ON DELETE CASCADE;
 
 
 --

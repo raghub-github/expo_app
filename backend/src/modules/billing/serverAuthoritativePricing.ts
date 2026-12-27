@@ -24,7 +24,7 @@ export async function rewriteCartPricesAuthoritatively(
 ): Promise<NormalizedOrderItem[]> {
   if (items.length === 0) return items;
   const sql = getSql();
-  const commission = await resolveStoreCommission(storeId);
+  const commission = await resolveStoreCommission(storeId, { authoritative: true });
   const pct = commission.percent;
   const offers = offersOverride ?? (await loadMerchantOffersForPricing(storeId));
 

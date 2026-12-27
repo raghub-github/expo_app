@@ -61,6 +61,13 @@ type MerchantsListCacheBlob = Record<string, CachedMerchantsEntry>;
 
 const memoryByKey = new Map<string, CachedMerchantsEntry>();
 
+/**
+ * When each list bucket last came back from `/v1/merchants`, and with which limit.
+ * Disk/memory seeds never write here, so a seeded list (possibly from a nearby
+ * bucket or an older session) is never mistaken for a fresh server answer.
+ */
+const networkListMeta = new Map<string, { fetchedAt: number; limit: number }>();
+
 
 
 function normalizeStoreType(storeType?: string | null): MerchantStoreTypeFilter {
@@ -417,10 +424,53 @@ export async function fetchAndCacheMerchantsList(
 
   });
 
+  networkListMeta.set(merchantsListCacheKey(lat, lng, vegOnly, st), {
+    fetchedAt: Date.now(),
+    limit: Math.min(50, limit),
+  });
+
   void writeCachedMerchantsList(lat, lng, vegOnly, items, st);
 
   return items;
 
+}
+
+/**
+ * The cached nearby list for this pin when it can answer a smaller `/v1/merchants`
+ * request (same coordinates bucket, diet and store type) without a network call.
+ *
+ * The server returns `min(limit, eligible stores)` rows, ordered over that page. A list
+ * shorter than the limit it was fetched with is the whole eligible pool, so when it also
+ * has at most `maxItems` rows, a request with `limit: maxItems` returns the same stores
+ * in the same order. A longer list is never reused: without the ranking engine the
+ * server cuts the pool by distance before sorting, so its first rows are not what a
+ * smaller request would return.
+ *
+ * Only a successful, non-invalidated entry that a network fetch wrote within
+ * `maxAgeMs` qualifies; otherwise the caller fetches as before.
+ */
+export function readCompleteCachedMerchantsList(
+  queryClient: QueryClient,
+  lat: number,
+  lng: number,
+  vegOnly: boolean,
+  storeType: MerchantStoreTypeFilter,
+  maxItems: number,
+  maxAgeMs: number,
+  now: number = Date.now()
+): MerchantSummary[] | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const st = normalizeStoreType(storeType);
+  const meta = networkListMeta.get(merchantsListCacheKey(lat, lng, vegOnly, st));
+  if (!meta || now - meta.fetchedAt > maxAgeMs) return null;
+  const state = queryClient.getQueryState<MerchantSummary[]>(
+    merchantsQueryKey(lat, lng, vegOnly, st)
+  );
+  if (!state || state.status !== "success" || state.isInvalidated) return null;
+  const items = state.data;
+  if (!Array.isArray(items)) return null;
+  if (items.length > maxItems || items.length >= meta.limit) return null;
+  return items.slice();
 }
 
 

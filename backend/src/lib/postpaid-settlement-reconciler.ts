@@ -90,7 +90,7 @@ async function pollOnce(): Promise<void> {
         if (checked > 0) {
           console.info(`[parcel-settlement-reconciler] checked ${checked}, settled ${settled}`);
         }
-      })
+      }, { fallback: "skip" })
     );
   } catch (err) {
     await recordReconcilerFailure({

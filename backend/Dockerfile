@@ -52,6 +52,11 @@ COPY packages/shared-config/package.json     ./packages/shared-config/package.js
 # --ignore-scripts skips lifecycle hooks at install time (some packages have
 # postinstalls that fail on Alpine); the build stage runs them properly.
 RUN npm ci --no-audit --no-fund --ignore-scripts
+# U-31: patch postgres.js so a connection dropped inside a transaction returns
+# CONNECTION_CLOSED instead of throwing an uncaught TypeError. Its own step (no
+# install scripts run); it fails the build on a postgres.js version it does not know.
+COPY scripts/patches/apply-postgres-js-patch.mjs ./scripts/patches/apply-postgres-js-patch.mjs
+RUN node scripts/patches/apply-postgres-js-patch.mjs
 
 # ────────────────────────────────────────────────────────────────────────
 # Stage 2 — build TS → JS for backend + the 5 shared packages it imports
@@ -132,7 +137,8 @@ RUN node_modules/.bin/esbuild packages/bill-print/src/index.ts \
 # pino-pretty, etc. Done after build (TS is a devDep but is required during
 # the build step).
 RUN npm prune --omit=dev --workspaces --include-workspace-root \
-    && rm -rf /repo/.npm /root/.npm
+    && rm -rf /repo/.npm /root/.npm \
+    && node scripts/patches/apply-postgres-js-patch.mjs --check
 
 # ────────────────────────────────────────────────────────────────────────
 # Stage 3 — minimal runtime

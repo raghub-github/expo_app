@@ -6,7 +6,7 @@ function emptyToUndefined(v: unknown) {
   return s.length === 0 ? undefined : s;
 }
 
-const EnvSchema = z.object({
+export const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(3000),
 
@@ -203,14 +203,16 @@ const EnvSchema = z.object({
   SUPABASE_JWT_SECRET_PREVIOUS: z.preprocess(emptyToUndefined, z.string().min(20).optional()),
 
   /**
-   * When true, the backend continues to run its setInterval-based reconciler
-   * (with Stage 1's distributed lock) as a belt-and-braces fallback. When
-   * false (recommended once payment-worker is deployed), the worker is the
-   * sole driver of reconcile ticks.
+   * U-03 (2026-12-25): this in-process tick is THE payment-reconcile scheduler
+   * (production: on). payment-worker's own schedule stays off unless
+   * PAYMENT_RECONCILE_SCHEDULE_ENABLED=true there; turn this off only in the
+   * same change that turns that on. Both triggers share one lock.
+   * On unless explicitly "off" / "false" / "0" / "no". (It used z.coerce.boolean(),
+   * which reads the string "false" as true, so it could never be switched off.)
    */
   RECONCILER_LEGACY_TICK_ENABLED: z.preprocess(
-    emptyToUndefined,
-    z.coerce.boolean()
+    (v) => !(v === false || ["off", "false", "0", "no"].includes(String(v ?? "").trim().toLowerCase())),
+    z.boolean()
   ).default(true),
 
   /**

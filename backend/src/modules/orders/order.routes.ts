@@ -2790,7 +2790,7 @@ export async function orderRoutes(app: FastifyInstance) {
 
       let routeCommissionPercent = 0;
       try {
-        const resolved = await resolveStoreCommission(merchantStoreId);
+        const resolved = await resolveStoreCommission(merchantStoreId, { authoritative: true });
         const pct = Number(resolved?.percent);
         if (Number.isFinite(pct) && pct >= 0 && pct < 100) routeCommissionPercent = pct;
       } catch {

@@ -16,7 +16,7 @@ export type StoreLiveStatusSnapshot = {
   rushRemainingMinutes?: number | null;
 };
 
-function patchDetail(
+export function patchDetail(
   detail: MerchantDetail | undefined,
   snapshot: StoreLiveStatusSnapshot
 ): MerchantDetail | undefined {
@@ -34,7 +34,26 @@ function patchDetail(
   };
 }
 
-/** Keep React Query + persisted menu cache aligned with GET /live-status. */
+/** True when `patchDetail` would not change any field it writes. */
+export function liveStatusFieldsEqual(a: MerchantDetail, b: MerchantDetail): boolean {
+  return (
+    a.liveStatus === b.liveStatus &&
+    a.isOpen === b.isOpen &&
+    (a.nextOpenAt ?? null) === (b.nextOpenAt ?? null) &&
+    (a.nextCloseAt ?? null) === (b.nextCloseAt ?? null) &&
+    (a.rushActive ?? false) === (b.rushActive ?? false) &&
+    (a.rushEndsAt ?? null) === (b.rushEndsAt ?? null) &&
+    (a.rushRemainingMinutes ?? null) === (b.rushRemainingMinutes ?? null)
+  );
+}
+
+/**
+ * Keep React Query + persisted menu cache aligned with GET /live-status and the realtime
+ * store-status listener. A snapshot that changes nothing is dropped: the listener calls this
+ * for every row rewrite of a store the customer has opened (schedule heartbeats), and each
+ * write re-serialised the whole persisted menu blob (up to 15 menus) on the JS thread and
+ * pushed a new menu object to the open store page.
+ */
 export function patchMerchantDetailLiveStatus(
   queryClient: QueryClient,
   merchantId: string,
@@ -43,11 +62,15 @@ export function patchMerchantDetailLiveStatus(
   const queryKey = MERCHANT_DETAIL_QUERY_KEY(merchantId);
   const current = queryClient.getQueryData<MerchantDetail>(queryKey);
   const next = patchDetail(current, snapshot);
-  if (next) queryClient.setQueryData(queryKey, next);
+  if (current && next && !liveStatusFieldsEqual(current, next)) {
+    queryClient.setQueryData(queryKey, next);
+  }
 
   const cached = readSyncMerchantMenu(merchantId);
   if (cached?.menu?.length) {
     const patched = patchDetail(cached, snapshot);
-    if (patched) void updateCachedMerchantMenu(merchantId, patched);
+    if (patched && !liveStatusFieldsEqual(cached, patched)) {
+      void updateCachedMerchantMenu(merchantId, patched);
+    }
   }
 }

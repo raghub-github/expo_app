@@ -26,6 +26,12 @@ merchant_menu_categories
 merchant_menu_items
 merchant_menu_item_images
 
+# Menu prices: store offers, platform flash sales and their use
+merchant_offers
+merchant_offer_applicability
+billing_platform_offers
+flash_sale_redemptions
+
 # Public configuration and the outbox
 user_app_category
 user_app_category_meta

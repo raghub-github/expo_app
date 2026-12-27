@@ -25,14 +25,27 @@
  * retry posts once. Such events are reported and allowed; any other error, and
  * any broken invariant, fails the test.
  *
+ * Diagnostics are also written to a file, pass or fail, so a failure is never
+ * lost with the console output: WALLET_DIAG_DIR (default
+ * <repo>/test-results/wallet-diagnostics)/wallet-<run>.json — every test's
+ * outcome and error (code, class, message), the harness summaries, the
+ * invariants re-checked for every synthetic rider after EVERY test, database
+ * counters (deadlocks, rollbacks, conflicts) over the run, pool/gate state and
+ * host load. A failed test or invariant adds a pg_stat_activity / pg_locks
+ * snapshot. scripts/test/repeat-pg-test.mjs repeats the file and keeps every log.
+ *
  * Runs only against DB_INTEGRATION_URL (local database with `gm_local_dev_marker`)
  * and only touches synthetic riders it creates and deletes. Rounds:
  * WALLET_STRESS_ROUNDS (default 12). Scaling levels: WALLET_SCALING_LEVELS
  * (comma-separated concurrent operations, default 16,32,64).
  */
-import { after, before, describe, test } from "node:test";
+import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import postgres from "postgres";
 
@@ -48,6 +61,21 @@ const SCALING_LEVELS = (process.env.WALLET_SCALING_LEVELS ?? "16,32,64")
   .split(",")
   .map((v) => Math.max(2, Math.min(400, Math.floor(Number(v)) || 0)))
   .filter((v, i, a) => v > 2 && a.indexOf(v) === i);
+
+const DIAG_DIR = (process.env.WALLET_DIAG_DIR ?? "").trim()
+  || join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "test-results", "wallet-diagnostics");
+
+function hostLoad() {
+  const m = process.memoryUsage();
+  return {
+    loadavg: os.loadavg().map((v) => Math.round(v * 100) / 100),
+    cpus: os.cpus().length,
+    freeMemMb: Math.round(os.freemem() / 2 ** 20),
+    totalMemMb: Math.round(os.totalmem() / 2 ** 20),
+    rssMb: Math.round(m.rss / 2 ** 20),
+    heapUsedMb: Math.round(m.heapUsed / 2 ** 20),
+  };
+}
 
 type Outcome = { op: string; ok: boolean; ms: number; code?: string; cls?: string; message?: string; value?: unknown };
 
@@ -98,6 +126,56 @@ describe("rider wallet concurrency on real PostgreSQL", { skip }, () => {
   const riders = { a: 0, b: 0, d: 0 };
   const ids = { plan: 0, subA: 0, subD: 0 };
   const events: import("./rider-subscription-wallet.js").WalletPostingEvent[] = [];
+  const diag = {
+    run: RUN,
+    startedAt: new Date().toISOString(),
+    finishedAt: "",
+    config: { rounds: ROUNDS, scalingLevels: SCALING_LEVELS, node: process.version, platform: process.platform },
+    host: { start: hostLoad(), end: null as ReturnType<typeof hostLoad> | null },
+    database: { start: null as Record<string, unknown> | null, end: null as Record<string, unknown> | null },
+    tests: [] as Array<Record<string, unknown>>,
+    harness: [] as Array<Record<string, unknown>>,
+    setupError: null as Record<string, unknown> | null,
+  };
+  let testStartedAt = 0;
+  /** Console line (unchanged format) and the same object in the diagnostics file. */
+  const harnessLog = (kind: string, obj: unknown) => {
+    console.log(`[wallet-harness] ${kind === "summary" ? "" : `${kind} `}${JSON.stringify(obj)}`);
+    diag.harness.push({ kind, at: new Date().toISOString(), data: obj });
+  };
+  const dbCounters = async () => {
+    const [d] = await sql`SELECT xact_commit::text, xact_rollback::text, deadlocks::text, conflicts::text, temp_files::text,
+        (SELECT count(*)::int FROM pg_stat_activity WHERE datname = current_database()) AS connections,
+        current_setting('max_connections') AS max_connections, version() AS version
+      FROM pg_stat_database WHERE datname = current_database()`;
+    return { at: new Date().toISOString(), ...d };
+  };
+  /** I1 and I2 for every synthetic rider, whatever the test did. */
+  const checkAllInvariants = async () => {
+    const problems: string[] = [];
+    for (const [k, id] of Object.entries(riders)) {
+      if (!id) continue;
+      const [bal, led] = await Promise.all([balance(id), ledgerBalance(id)]);
+      if (Math.abs(bal - led) > 0.009) problems.push(`rider ${k}: I1 balance ${bal} != ledger ${led}`);
+    }
+    const ids_ = Object.values(riders).filter(Boolean);
+    if (ids_.length) {
+      const dups = await sql`SELECT rider_id, ref, count(*)::int AS n FROM wallet_ledger
+        WHERE rider_id = ANY(${ids_}::bigint[]) AND ref IS NOT NULL GROUP BY rider_id, ref HAVING count(*) > 1`;
+      for (const d of dups) problems.push(`rider ${d.rider_id}: I2 reference ${d.ref} posted ${d.n} times`);
+    }
+    return problems;
+  };
+  const writeDiag = () => {
+    try {
+      mkdirSync(DIAG_DIR, { recursive: true });
+      const file = join(DIAG_DIR, `wallet-${RUN}.json`);
+      writeFileSync(file, JSON.stringify(diag, null, 2));
+      console.log(`[wallet-harness] diagnostics ${file}`);
+    } catch (e) {
+      console.log(`[wallet-harness] could not write diagnostics: ${String((e as Error).message ?? e)}`);
+    }
+  };
 
   const balance = async (riderId: number) =>
     Number((await sql`SELECT total_balance FROM rider_wallet WHERE rider_id = ${riderId}`)[0]?.total_balance ?? 0);
@@ -232,6 +310,7 @@ describe("rider wallet concurrency on real PostgreSQL", { skip }, () => {
     await lockConn`SELECT pg_advisory_lock(hashtext('gm-backend-pg-tests'))`;
     const marker = await sql`SELECT to_regclass('public.gm_local_dev_marker') AS m`;
     assert.ok(marker[0]?.m, "refusing: not the local development database (marker table missing)");
+    diag.database.start = await dbCounters();
     Object.assign(process.env, {
       NODE_ENV: "test",
       DATABASE_URL: URL_,
@@ -272,7 +351,53 @@ describe("rider wallet concurrency on real PostgreSQL", { skip }, () => {
     ids.subD = Number(sd.id);
   });
 
+  beforeEach(() => {
+    testStartedAt = Date.now();
+  });
+
+  afterEach(async (ctx) => {
+    // node:test passes the finished test's context (name, passed, error).
+    const t = ctx as unknown as { name: string; passed: boolean; error?: unknown };
+    const entry: Record<string, unknown> = {
+      name: t.name,
+      passed: t.passed,
+      durationMs: Date.now() - testStartedAt,
+      host: hostLoad(),
+    };
+    if (t.error) {
+      const e = t.error as { code?: unknown; cause?: unknown; message?: unknown; stack?: unknown };
+      const inner = (e?.cause ?? null) as { code?: unknown; message?: unknown } | null;
+      entry.error = {
+        ...classify(inner ?? t.error),
+        message: String(e?.message ?? t.error).slice(0, 2_000),
+        stack: String(e?.stack ?? "").split("\n").slice(0, 8).join("\n"),
+      };
+    }
+    let invariantProblems: string[] = [];
+    try {
+      invariantProblems = await checkAllInvariants();
+    } catch (err) {
+      invariantProblems = [`invariant check failed to run: ${JSON.stringify(classify(err))}`];
+    }
+    entry.invariants = invariantProblems.length ? invariantProblems : "ok";
+    // Cumulative database counters at the end of this test (deadlocks, rollbacks…);
+    // successive entries give per-test deltas (PostgreSQL flushes them within ~1–10 s).
+    entry.databaseCounters = await dbCounters().catch((err) => ({ error: classify(err) }));
+    if (!t.passed || invariantProblems.length) {
+      entry.snapshot = await snapshot().catch((err) => ({ error: classify(err) }));
+      entry.recentPostingEvents = events.slice(-20);
+    }
+    diag.tests.push(entry);
+    writeDiag();
+    assert.deepEqual(invariantProblems, [], `wallet invariants broken after "${t.name}"`);
+  });
+
   after(async () => {
+    diag.finishedAt = new Date().toISOString();
+    diag.host.end = hostLoad();
+    diag.database.end = diag.database.start ? await dbCounters().catch((err) => ({ error: classify(err) })) : null;
+    if (!diag.tests.length) diag.setupError = { note: "no test ran: the setup (before) failed or every test was skipped" };
+    writeDiag();
     try {
       W?.__setWalletPostingObserver(null);
       for (const id of Object.values(riders)) {
@@ -399,8 +524,8 @@ describe("rider wallet concurrency on real PostgreSQL", { skip }, () => {
       duplicatesDetected: events.filter((e) => e.phase === "duplicate").length,
       opMs: { p50: pct(all.map((o) => o.ms), 50), p95: pct(all.map((o) => o.ms), 95), max: Math.max(0, ...all.map((o) => o.ms)) },
     };
-    console.log(`[wallet-harness] ${JSON.stringify(summary)}`);
-    if (violations.length) console.log(`[wallet-harness] VIOLATION ${JSON.stringify(violations[0])}`);
+    harnessLog("summary", summary);
+    if (violations.length) harnessLog("VIOLATION", { count: violations.length, violations });
     assert.equal(violations.length, 0, `invariant or operation failure: ${JSON.stringify(violations[0]?.problems)}`);
     assert.equal(iso, "read committed");
     assert.equal(summary.debitCorrections, 0, "the wallet trigger applied every debit (no correction path used)");
@@ -537,14 +662,14 @@ describe("rider wallet concurrency on real PostgreSQL", { skip }, () => {
     const retried = mine.filter((e) => e.phase === "retry");
     const failed = out.filter(isDefect);
     const infra = out.filter((o) => !o.ok && !isDefect(o));
-    console.log(`[wallet-harness] deadlock-case ${JSON.stringify({
+    harnessLog("deadlock-case", {
       postings: out.length,
       failed: failed.length,
       infrastructureTimeouts: infra.length,
       retries: retried.map((e) => ({ code: e.code, attempt: e.attempt, txid: e.txid })),
       postedOnAttempt: mine.filter((e) => e.phase === "posted").map((e) => e.attempt),
-    })}`);
-    if (failed.length) console.log(`[wallet-harness] deadlock-case failures ${JSON.stringify(failed)} ${JSON.stringify(mine.filter((e) => e.phase === "failed"))}`);
+    });
+    if (failed.length) harnessLog("deadlock-case failures", { failed, failedEvents: mine.filter((e) => e.phase === "failed") });
     assert.deepEqual(failed, [], "every posting succeeded (a deadlock victim retries)");
     assert.ok(retried.every((e) => e.code === "40P01" || e.code === "40001"), "only deadlock / serialization failures are retried");
     for (const rid of [riders.a, riders.b]) {
@@ -620,7 +745,7 @@ describe("rider wallet concurrency on real PostgreSQL", { skip }, () => {
         if (refs.length) problems.push(`level ${level}: references posted twice ${JSON.stringify(refs)}`);
       }
     }
-    console.log(`[wallet-harness] scaling ${JSON.stringify({ gate: C.getDbQueryGateStats(), lockTimeoutMs: 8_000, levels: report })}`);
+    harnessLog("scaling", { gate: C.getDbQueryGateStats(), lockTimeoutMs: 8_000, levels: report, problems });
     assert.deepEqual(problems, [], "every level posts every operation once and keeps the ledger and balance equal");
   });
 });

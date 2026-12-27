@@ -1,0 +1,6095 @@
+{
+ "empty/tinyNear": {
+  "addon_total": 0,
+  "breakdown_steps": [],
+  "charges": [],
+  "convenience_fee": 0,
+  "delivery_fee": 0,
+  "delivery_fee_gross": 0,
+  "delivery_subsidy": 0,
+  "discount_total": 0,
+  "discounts": [],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 49,
+  "final_amount": 49,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "items": {
+    "discount": 0,
+    "gst": 0,
+    "original": 49,
+    "taxable_value": 49
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 49,
+   "total_discount": 0,
+   "total_tax": 0
+  },
+  "item_total": 49,
+  "items_net_after_discounts": 49,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 49,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 49,
+    "effectiveLineTotal": 49,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 0,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 0,
+  "taxes": [],
+  "taxes_by_group": {},
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "empty/hundredMid": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 5,
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    },
+    "step": "Rider tip (non-taxable)"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Rider tip (non-taxable)",
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    }
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 0,
+  "delivery_fee_gross": 0,
+  "delivery_subsidy": 0,
+  "discount_total": 0,
+  "discounts": [],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 100,
+  "final_amount": 105,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "items": {
+    "discount": 0,
+    "gst": 0,
+    "original": 100,
+    "taxable_value": 100
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 105,
+   "total_discount": 0,
+   "total_tax": 0
+  },
+  "item_total": 100,
+  "items_net_after_discounts": 100,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 100,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 100,
+    "effectiveLineTotal": 100,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 0,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 0,
+  "taxes": [],
+  "taxes_by_group": {},
+  "tip_amount": 5,
+  "tip_enabled": false
+ },
+ "empty/boundaryNight": {
+  "addon_total": 50,
+  "breakdown_steps": [],
+  "charges": [],
+  "convenience_fee": 0,
+  "delivery_fee": 0,
+  "delivery_fee_gross": 0,
+  "delivery_subsidy": 0,
+  "discount_total": 0,
+  "discounts": [],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 250,
+  "final_amount": 250,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "items": {
+    "discount": 0,
+    "gst": 0,
+    "original": 250,
+    "taxable_value": 250
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 250,
+   "total_discount": 0,
+   "total_tax": 0
+  },
+  "item_total": 200,
+  "items_net_after_discounts": 250,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 250,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 250,
+    "effectiveLineTotal": 250,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 0,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 0,
+  "taxes": [],
+  "taxes_by_group": {},
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "empty/largeFarNight": {
+  "addon_total": 30,
+  "breakdown_steps": [
+   {
+    "amount": 20,
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    },
+    "step": "Rider tip (non-taxable)"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 20,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Rider tip (non-taxable)",
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    }
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 0,
+  "delivery_fee_gross": 0,
+  "delivery_subsidy": 0,
+  "discount_total": 0,
+  "discounts": [],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 1029.5,
+  "final_amount": 1049.5,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "items": {
+    "discount": 0,
+    "gst": 0,
+    "original": 1029.5,
+    "taxable_value": 1029.5
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 1049.5,
+   "total_discount": 0,
+   "total_tax": 0
+  },
+  "item_total": 999.5,
+  "items_net_after_discounts": 1029.5,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 1029.5,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 1029.5,
+    "effectiveLineTotal": 1029.5,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 0,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 0,
+  "taxes": [],
+  "taxes_by_group": {},
+  "tip_amount": 20,
+  "tip_enabled": false
+ },
+ "empty/noDistance": {
+  "addon_total": 0,
+  "breakdown_steps": [],
+  "charges": [],
+  "convenience_fee": 0,
+  "delivery_fee": 0,
+  "delivery_fee_gross": 0,
+  "delivery_subsidy": 0,
+  "discount_total": 0,
+  "discounts": [],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 320,
+  "final_amount": 320,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "items": {
+    "discount": 0,
+    "gst": 0,
+    "original": 320,
+    "taxable_value": 320
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 320,
+   "total_discount": 0,
+   "total_tax": 0
+  },
+  "item_total": 320,
+  "items_net_after_discounts": 320,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 320,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 320,
+    "effectiveLineTotal": 320,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 0,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 0,
+  "taxes": [],
+  "taxes_by_group": {},
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "sample/tinyNear": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 27,
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "step": "0-5 km"
+   },
+   {
+    "amount": 1.47,
+    "meta": {
+     "ruleId": 3
+    },
+    "step": "Platform 3%"
+   },
+   {
+    "amount": -4.9,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 49,
+     "ruleId": 1
+    },
+    "step": "Cart 10% off"
+   },
+   {
+    "amount": 3.63,
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "taxConfigId": 1,
+     "taxGroup": null
+    },
+    "step": "GST 5%"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 27,
+    "hidden": false,
+    "kind": "charge",
+    "label": "0-5 km",
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "ruleId": 2
+   },
+   {
+    "amount": 1.47,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform 3%",
+    "meta": {
+     "ruleId": 3
+    },
+    "ruleId": 3
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 27,
+  "delivery_fee_gross": 27,
+  "delivery_subsidy": 0,
+  "discount_total": 4.9,
+  "discounts": [
+   {
+    "amount": 4.9,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Cart 10% off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 49,
+     "ruleId": 1
+    },
+    "ruleId": 1
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 49,
+  "final_amount": 76.2,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 27,
+    "taxable_value": 27
+   },
+   "items": {
+    "discount": 4.9,
+    "gst": 0,
+    "original": 49,
+    "taxable_value": 44.1
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 1.47,
+    "taxable_value": 1.47
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 76.2,
+   "total_discount": 4.9,
+   "total_tax": 3.63
+  },
+  "item_total": 49,
+  "items_net_after_discounts": 44.1,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 49,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 49,
+    "effectiveLineTotal": 49,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 1.47,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 3.63,
+  "taxes": [
+   {
+    "amount": 3.63,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5%",
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "base": 72.57,
+     "rate": 0.05,
+     "taxConfigId": 1,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 3.63
+  },
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "sample/hundredMid": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 41,
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "step": "0-5 km"
+   },
+   {
+    "amount": 3,
+    "meta": {
+     "ruleId": 3
+    },
+    "step": "Platform 3%"
+   },
+   {
+    "amount": -10,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 100,
+     "ruleId": 1
+    },
+    "step": "Cart 10% off"
+   },
+   {
+    "amount": 6.7,
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "taxConfigId": 1,
+     "taxGroup": null
+    },
+    "step": "GST 5%"
+   },
+   {
+    "amount": 5,
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    },
+    "step": "Rider tip (non-taxable)"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 41,
+    "hidden": false,
+    "kind": "charge",
+    "label": "0-5 km",
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "ruleId": 2
+   },
+   {
+    "amount": 3,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform 3%",
+    "meta": {
+     "ruleId": 3
+    },
+    "ruleId": 3
+   },
+   {
+    "amount": 5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Rider tip (non-taxable)",
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    }
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 41,
+  "delivery_fee_gross": 41,
+  "delivery_subsidy": 0,
+  "discount_total": 10,
+  "discounts": [
+   {
+    "amount": 10,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Cart 10% off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 100,
+     "ruleId": 1
+    },
+    "ruleId": 1
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 100,
+  "final_amount": 145.7,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 41,
+    "taxable_value": 41
+   },
+   "items": {
+    "discount": 10,
+    "gst": 0,
+    "original": 100,
+    "taxable_value": 90
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 3,
+    "taxable_value": 3
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 145.7,
+   "total_discount": 10,
+   "total_tax": 6.7
+  },
+  "item_total": 100,
+  "items_net_after_discounts": 90,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 100,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 100,
+    "effectiveLineTotal": 100,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 3,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 6.7,
+  "taxes": [
+   {
+    "amount": 6.7,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5%",
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "base": 134,
+     "rate": 0.05,
+     "taxConfigId": 1,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 6.7
+  },
+  "tip_amount": 5,
+  "tip_enabled": false
+ },
+ "sample/boundaryNight": {
+  "addon_total": 50,
+  "breakdown_steps": [
+   {
+    "amount": 50,
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "step": "0-5 km"
+   },
+   {
+    "amount": 7.5,
+    "meta": {
+     "ruleId": 3
+    },
+    "step": "Platform 3%"
+   },
+   {
+    "amount": -25,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 250,
+     "ruleId": 1
+    },
+    "step": "Cart 10% off"
+   },
+   {
+    "amount": 14.13,
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "taxConfigId": 1,
+     "taxGroup": null
+    },
+    "step": "GST 5%"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 50,
+    "hidden": false,
+    "kind": "charge",
+    "label": "0-5 km",
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "ruleId": 2
+   },
+   {
+    "amount": 7.5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform 3%",
+    "meta": {
+     "ruleId": 3
+    },
+    "ruleId": 3
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 50,
+  "delivery_fee_gross": 50,
+  "delivery_subsidy": 0,
+  "discount_total": 25,
+  "discounts": [
+   {
+    "amount": 25,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Cart 10% off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 250,
+     "ruleId": 1
+    },
+    "ruleId": 1
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 250,
+  "final_amount": 296.63,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 50,
+    "taxable_value": 50
+   },
+   "items": {
+    "discount": 25,
+    "gst": 0,
+    "original": 250,
+    "taxable_value": 225
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 7.5,
+    "taxable_value": 7.5
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 296.63,
+   "total_discount": 25,
+   "total_tax": 14.13
+  },
+  "item_total": 200,
+  "items_net_after_discounts": 225,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 250,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 250,
+    "effectiveLineTotal": 250,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 7.5,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 14.13,
+  "taxes": [
+   {
+    "amount": 14.13,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5%",
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "base": 282.5,
+     "rate": 0.05,
+     "taxConfigId": 1,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 14.13
+  },
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "sample/largeFarNight": {
+  "addon_total": 30,
+  "breakdown_steps": [
+   {
+    "amount": 62.5,
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "step": "0-5 km"
+   },
+   {
+    "amount": 30.885,
+    "meta": {
+     "ruleId": 3
+    },
+    "step": "Platform 3%"
+   },
+   {
+    "amount": -102.95,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 1029.5,
+     "ruleId": 1
+    },
+    "step": "Cart 10% off"
+   },
+   {
+    "amount": 51,
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "taxConfigId": 1,
+     "taxGroup": null
+    },
+    "step": "GST 5%"
+   },
+   {
+    "amount": 20,
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    },
+    "step": "Rider tip (non-taxable)"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 62.5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "0-5 km",
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "ruleId": 2
+   },
+   {
+    "amount": 30.885,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform 3%",
+    "meta": {
+     "ruleId": 3
+    },
+    "ruleId": 3
+   },
+   {
+    "amount": 20,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Rider tip (non-taxable)",
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    }
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 62.5,
+  "delivery_fee_gross": 62.5,
+  "delivery_subsidy": 0,
+  "discount_total": 102.95,
+  "discounts": [
+   {
+    "amount": 102.95,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Cart 10% off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 1029.5,
+     "ruleId": 1
+    },
+    "ruleId": 1
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 1029.5,
+  "final_amount": 1090.94,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 62.5,
+    "taxable_value": 62.5
+   },
+   "items": {
+    "discount": 102.95,
+    "gst": 0,
+    "original": 1029.5,
+    "taxable_value": 926.55
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 30.89,
+    "taxable_value": 30.89
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 1090.94,
+   "total_discount": 102.95,
+   "total_tax": 51
+  },
+  "item_total": 999.5,
+  "items_net_after_discounts": 926.55,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 1029.5,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 1029.5,
+    "effectiveLineTotal": 1029.5,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 30.89,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 51,
+  "taxes": [
+   {
+    "amount": 51,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5%",
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "base": 1019.935,
+     "rate": 0.05,
+     "taxConfigId": 1,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 51
+  },
+  "tip_amount": 20,
+  "tip_enabled": false
+ },
+ "sample/noDistance": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 9.6,
+    "meta": {
+     "ruleId": 3
+    },
+    "step": "Platform 3%"
+   },
+   {
+    "amount": -32,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 320,
+     "ruleId": 1
+    },
+    "step": "Cart 10% off"
+   },
+   {
+    "amount": 14.88,
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "taxConfigId": 1,
+     "taxGroup": null
+    },
+    "step": "GST 5%"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 9.6,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform 3%",
+    "meta": {
+     "ruleId": 3
+    },
+    "ruleId": 3
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 0,
+  "delivery_fee_gross": 0,
+  "delivery_subsidy": 0,
+  "discount_total": 32,
+  "discounts": [
+   {
+    "amount": 32,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Cart 10% off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 320,
+     "ruleId": 1
+    },
+    "ruleId": 1
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 320,
+  "final_amount": 312.48,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "items": {
+    "discount": 32,
+    "gst": 0,
+    "original": 320,
+    "taxable_value": 288
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 9.6,
+    "taxable_value": 9.6
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 312.48,
+   "total_discount": 32,
+   "total_tax": 14.88
+  },
+  "item_total": 320,
+  "items_net_after_discounts": 288,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 320,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 320,
+    "effectiveLineTotal": 320,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 9.6,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 14.88,
+  "taxes": [
+   {
+    "amount": 14.88,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5%",
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "base": 297.6,
+     "rate": 0.05,
+     "taxConfigId": 1,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 14.88
+  },
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "fees/tinyNear": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 20,
+    "meta": {
+     "ruleId": 12,
+     "slabId": 11
+    },
+    "step": "0-3 km"
+   },
+   {
+    "amount": 5,
+    "meta": {
+     "ruleId": 13
+    },
+    "step": "Platform"
+   },
+   {
+    "amount": 15,
+    "meta": {
+     "chargeSubtype": null,
+     "ruleId": 14
+    },
+    "step": "Small order"
+   },
+   {
+    "amount": 2.45,
+    "meta": {
+     "applicableBase": "ITEM_AFTER_DISCOUNT",
+     "taxConfigId": 11,
+     "taxGroup": "GST_FOOD"
+    },
+    "step": "GST food 5%"
+   },
+   {
+    "amount": 3.6,
+    "meta": {
+     "applicableBase": "DELIVERY_FEE",
+     "taxConfigId": 12,
+     "taxGroup": "GST_FEES"
+    },
+    "step": "GST delivery 18%"
+   },
+   {
+    "amount": 0.9,
+    "meta": {
+     "applicableBase": "PLATFORM_FEE",
+     "taxConfigId": 13,
+     "taxGroup": "GST_FEES"
+    },
+    "step": "GST platform 18%"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 20,
+    "hidden": false,
+    "kind": "charge",
+    "label": "0-3 km",
+    "meta": {
+     "ruleId": 12,
+     "slabId": 11
+    },
+    "ruleId": 12
+   },
+   {
+    "amount": 5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform",
+    "meta": {
+     "ruleId": 13
+    },
+    "ruleId": 13
+   },
+   {
+    "amount": 15,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Small order",
+    "meta": {
+     "chargeSubtype": null,
+     "ruleId": 14
+    },
+    "ruleId": 14
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 20,
+  "delivery_fee_gross": 20,
+  "delivery_subsidy": 0,
+  "discount_total": 0,
+  "discounts": [],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 49,
+  "final_amount": 95.95,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 3.6,
+    "original": 20,
+    "taxable_value": 20
+   },
+   "items": {
+    "discount": 0,
+    "gst": 2.45,
+    "original": 49,
+    "taxable_value": 49
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0.9,
+    "original": 5,
+    "taxable_value": 5
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 15,
+    "taxable_value": 15
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 95.95,
+   "total_discount": 0,
+   "total_tax": 6.95
+  },
+  "item_total": 49,
+  "items_net_after_discounts": 49,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 49,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 49,
+    "effectiveLineTotal": 49,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 5,
+  "ruleset_version": 1,
+  "small_order_fee": 15,
+  "surge_fee": 0,
+  "tax_total": 6.95,
+  "taxes": [
+   {
+    "amount": 2.45,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST food 5%",
+    "meta": {
+     "applicableBase": "ITEM_AFTER_DISCOUNT",
+     "base": 49,
+     "rate": 0.05,
+     "taxConfigId": 11,
+     "taxGroup": "GST_FOOD"
+    }
+   },
+   {
+    "amount": 3.6,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST delivery 18%",
+    "meta": {
+     "applicableBase": "DELIVERY_FEE",
+     "base": 20,
+     "rate": 0.18,
+     "taxConfigId": 12,
+     "taxGroup": "GST_FEES"
+    }
+   },
+   {
+    "amount": 0.9,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST platform 18%",
+    "meta": {
+     "applicableBase": "PLATFORM_FEE",
+     "base": 5,
+     "rate": 0.18,
+     "taxConfigId": 13,
+     "taxGroup": "GST_FEES"
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "GST_FEES": 4.5,
+   "GST_FOOD": 2.45
+  },
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "fees/hundredMid": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 39.2,
+    "meta": {
+     "ruleId": 12,
+     "slabId": 12
+    },
+    "step": "3-8 km"
+   },
+   {
+    "amount": 5,
+    "meta": {
+     "ruleId": 13
+    },
+    "step": "Platform"
+   },
+   {
+    "amount": 15,
+    "meta": {
+     "chargeSubtype": null,
+     "ruleId": 14
+    },
+    "step": "Small order"
+   },
+   {
+    "amount": 5,
+    "meta": {
+     "applicableBase": "ITEM_AFTER_DISCOUNT",
+     "taxConfigId": 11,
+     "taxGroup": "GST_FOOD"
+    },
+    "step": "GST food 5%"
+   },
+   {
+    "amount": 7.06,
+    "meta": {
+     "applicableBase": "DELIVERY_FEE",
+     "taxConfigId": 12,
+     "taxGroup": "GST_FEES"
+    },
+    "step": "GST delivery 18%"
+   },
+   {
+    "amount": 0.9,
+    "meta": {
+     "applicableBase": "PLATFORM_FEE",
+     "taxConfigId": 13,
+     "taxGroup": "GST_FEES"
+    },
+    "step": "GST platform 18%"
+   },
+   {
+    "amount": 5,
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    },
+    "step": "Rider tip (non-taxable)"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 39.2,
+    "hidden": false,
+    "kind": "charge",
+    "label": "3-8 km",
+    "meta": {
+     "ruleId": 12,
+     "slabId": 12
+    },
+    "ruleId": 12
+   },
+   {
+    "amount": 5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform",
+    "meta": {
+     "ruleId": 13
+    },
+    "ruleId": 13
+   },
+   {
+    "amount": 15,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Small order",
+    "meta": {
+     "chargeSubtype": null,
+     "ruleId": 14
+    },
+    "ruleId": 14
+   },
+   {
+    "amount": 5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Rider tip (non-taxable)",
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    }
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 39.2,
+  "delivery_fee_gross": 39.2,
+  "delivery_subsidy": 0,
+  "discount_total": 0,
+  "discounts": [],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 100,
+  "final_amount": 177.16,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 7.06,
+    "original": 39.2,
+    "taxable_value": 39.2
+   },
+   "items": {
+    "discount": 0,
+    "gst": 5,
+    "original": 100,
+    "taxable_value": 100
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0.9,
+    "original": 5,
+    "taxable_value": 5
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 15,
+    "taxable_value": 15
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 177.16,
+   "total_discount": 0,
+   "total_tax": 12.96
+  },
+  "item_total": 100,
+  "items_net_after_discounts": 100,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 100,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 100,
+    "effectiveLineTotal": 100,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 5,
+  "ruleset_version": 1,
+  "small_order_fee": 15,
+  "surge_fee": 0,
+  "tax_total": 12.96,
+  "taxes": [
+   {
+    "amount": 5,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST food 5%",
+    "meta": {
+     "applicableBase": "ITEM_AFTER_DISCOUNT",
+     "base": 100,
+     "rate": 0.05,
+     "taxConfigId": 11,
+     "taxGroup": "GST_FOOD"
+    }
+   },
+   {
+    "amount": 7.06,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST delivery 18%",
+    "meta": {
+     "applicableBase": "DELIVERY_FEE",
+     "base": 39.2,
+     "rate": 0.18,
+     "taxConfigId": 12,
+     "taxGroup": "GST_FEES"
+    }
+   },
+   {
+    "amount": 0.9,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST platform 18%",
+    "meta": {
+     "applicableBase": "PLATFORM_FEE",
+     "base": 5,
+     "rate": 0.18,
+     "taxConfigId": 13,
+     "taxGroup": "GST_FEES"
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "GST_FEES": 7.96,
+   "GST_FOOD": 5
+  },
+  "tip_amount": 5,
+  "tip_enabled": false
+ },
+ "fees/boundaryNight": {
+  "addon_total": 50,
+  "breakdown_steps": [
+   {
+    "amount": 50,
+    "meta": {
+     "ruleId": 12,
+     "slabId": 12
+    },
+    "step": "3-8 km"
+   },
+   {
+    "amount": 5,
+    "meta": {
+     "ruleId": 13
+    },
+    "step": "Platform"
+   },
+   {
+    "amount": 10,
+    "meta": {
+     "chargeSubtype": null,
+     "ruleId": 15
+    },
+    "step": "Late night"
+   },
+   {
+    "amount": -37.5,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 250,
+     "ruleId": 11
+    },
+    "step": "15% off above 200"
+   },
+   {
+    "amount": 10.63,
+    "meta": {
+     "applicableBase": "ITEM_AFTER_DISCOUNT",
+     "taxConfigId": 11,
+     "taxGroup": "GST_FOOD"
+    },
+    "step": "GST food 5%"
+   },
+   {
+    "amount": 9,
+    "meta": {
+     "applicableBase": "DELIVERY_FEE",
+     "taxConfigId": 12,
+     "taxGroup": "GST_FEES"
+    },
+    "step": "GST delivery 18%"
+   },
+   {
+    "amount": 0.9,
+    "meta": {
+     "applicableBase": "PLATFORM_FEE",
+     "taxConfigId": 13,
+     "taxGroup": "GST_FEES"
+    },
+    "step": "GST platform 18%"
+   },
+   {
+    "amount": 1.8,
+    "meta": {
+     "applicableBase": "SURGE_FEE",
+     "taxConfigId": 14,
+     "taxGroup": "GST_FEES"
+    },
+    "step": "GST surge 18%"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 50,
+    "hidden": false,
+    "kind": "charge",
+    "label": "3-8 km",
+    "meta": {
+     "ruleId": 12,
+     "slabId": 12
+    },
+    "ruleId": 12
+   },
+   {
+    "amount": 5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform",
+    "meta": {
+     "ruleId": 13
+    },
+    "ruleId": 13
+   },
+   {
+    "amount": 10,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Late night",
+    "meta": {
+     "chargeSubtype": null,
+     "ruleId": 15
+    },
+    "ruleId": 15
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 50,
+  "delivery_fee_gross": 50,
+  "delivery_subsidy": 0,
+  "discount_total": 37.5,
+  "discounts": [
+   {
+    "amount": 37.5,
+    "hidden": false,
+    "kind": "discount",
+    "label": "15% off above 200",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 250,
+     "ruleId": 11
+    },
+    "ruleId": 11
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 250,
+  "final_amount": 299.83,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 9,
+    "original": 50,
+    "taxable_value": 50
+   },
+   "items": {
+    "discount": 37.5,
+    "gst": 10.63,
+    "original": 250,
+    "taxable_value": 212.5
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0.9,
+    "original": 5,
+    "taxable_value": 5
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 1.8,
+    "original": 10,
+    "taxable_value": 10
+   }
+  },
+  "gst_totals": {
+   "final_payable": 299.83,
+   "total_discount": 37.5,
+   "total_tax": 22.33
+  },
+  "item_total": 200,
+  "items_net_after_discounts": 212.5,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 250,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 250,
+    "effectiveLineTotal": 250,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 5,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 10,
+  "tax_total": 22.33,
+  "taxes": [
+   {
+    "amount": 10.63,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST food 5%",
+    "meta": {
+     "applicableBase": "ITEM_AFTER_DISCOUNT",
+     "base": 212.5,
+     "rate": 0.05,
+     "taxConfigId": 11,
+     "taxGroup": "GST_FOOD"
+    }
+   },
+   {
+    "amount": 9,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST delivery 18%",
+    "meta": {
+     "applicableBase": "DELIVERY_FEE",
+     "base": 50,
+     "rate": 0.18,
+     "taxConfigId": 12,
+     "taxGroup": "GST_FEES"
+    }
+   },
+   {
+    "amount": 0.9,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST platform 18%",
+    "meta": {
+     "applicableBase": "PLATFORM_FEE",
+     "base": 5,
+     "rate": 0.18,
+     "taxConfigId": 13,
+     "taxGroup": "GST_FEES"
+    }
+   },
+   {
+    "amount": 1.8,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST surge 18%",
+    "meta": {
+     "applicableBase": "SURGE_FEE",
+     "base": 10,
+     "rate": 0.18,
+     "taxConfigId": 14,
+     "taxGroup": "GST_FEES"
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "GST_FEES": 11.7,
+   "GST_FOOD": 10.63
+  },
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "fees/largeFarNight": {
+  "addon_total": 30,
+  "breakdown_steps": [
+   {
+    "amount": 65,
+    "meta": {
+     "ruleId": 12,
+     "slabId": 12
+    },
+    "step": "3-8 km"
+   },
+   {
+    "amount": 5,
+    "meta": {
+     "ruleId": 13
+    },
+    "step": "Platform"
+   },
+   {
+    "amount": 10,
+    "meta": {
+     "chargeSubtype": null,
+     "ruleId": 15
+    },
+    "step": "Late night"
+   },
+   {
+    "amount": 8,
+    "meta": {
+     "chargeSubtype": null,
+     "ruleId": 16
+    },
+    "step": "Long distance"
+   },
+   {
+    "amount": -154.425,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 1029.5,
+     "ruleId": 11
+    },
+    "step": "15% off above 200"
+   },
+   {
+    "amount": 43.75,
+    "meta": {
+     "applicableBase": "ITEM_AFTER_DISCOUNT",
+     "taxConfigId": 11,
+     "taxGroup": "GST_FOOD"
+    },
+    "step": "GST food 5%"
+   },
+   {
+    "amount": 11.7,
+    "meta": {
+     "applicableBase": "DELIVERY_FEE",
+     "taxConfigId": 12,
+     "taxGroup": "GST_FEES"
+    },
+    "step": "GST delivery 18%"
+   },
+   {
+    "amount": 0.9,
+    "meta": {
+     "applicableBase": "PLATFORM_FEE",
+     "taxConfigId": 13,
+     "taxGroup": "GST_FEES"
+    },
+    "step": "GST platform 18%"
+   },
+   {
+    "amount": 1.8,
+    "meta": {
+     "applicableBase": "SURGE_FEE",
+     "taxConfigId": 14,
+     "taxGroup": "GST_FEES"
+    },
+    "step": "GST surge 18%"
+   },
+   {
+    "amount": 20,
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    },
+    "step": "Rider tip (non-taxable)"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 65,
+    "hidden": false,
+    "kind": "charge",
+    "label": "3-8 km",
+    "meta": {
+     "ruleId": 12,
+     "slabId": 12
+    },
+    "ruleId": 12
+   },
+   {
+    "amount": 5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform",
+    "meta": {
+     "ruleId": 13
+    },
+    "ruleId": 13
+   },
+   {
+    "amount": 10,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Late night",
+    "meta": {
+     "chargeSubtype": null,
+     "ruleId": 15
+    },
+    "ruleId": 15
+   },
+   {
+    "amount": 8,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Long distance",
+    "meta": {
+     "chargeSubtype": null,
+     "ruleId": 16
+    },
+    "ruleId": 16
+   },
+   {
+    "amount": 20,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Rider tip (non-taxable)",
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    }
+   }
+  ],
+  "convenience_fee": 8,
+  "delivery_fee": 65,
+  "delivery_fee_gross": 65,
+  "delivery_subsidy": 0,
+  "discount_total": 154.43,
+  "discounts": [
+   {
+    "amount": 154.425,
+    "hidden": false,
+    "kind": "discount",
+    "label": "15% off above 200",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 1029.5,
+     "ruleId": 11
+    },
+    "ruleId": 11
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 1029.5,
+  "final_amount": 1041.23,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 8,
+    "taxable_value": 8
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 11.7,
+    "original": 65,
+    "taxable_value": 65
+   },
+   "items": {
+    "discount": 154.42,
+    "gst": 43.75,
+    "original": 1029.5,
+    "taxable_value": 875.08
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0.9,
+    "original": 5,
+    "taxable_value": 5
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 1.8,
+    "original": 10,
+    "taxable_value": 10
+   }
+  },
+  "gst_totals": {
+   "final_payable": 1041.23,
+   "total_discount": 154.43,
+   "total_tax": 58.15
+  },
+  "item_total": 999.5,
+  "items_net_after_discounts": 875.08,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 1029.5,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 1029.5,
+    "effectiveLineTotal": 1029.5,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 5,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 10,
+  "tax_total": 58.15,
+  "taxes": [
+   {
+    "amount": 43.75,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST food 5%",
+    "meta": {
+     "applicableBase": "ITEM_AFTER_DISCOUNT",
+     "base": 875.075,
+     "rate": 0.05,
+     "taxConfigId": 11,
+     "taxGroup": "GST_FOOD"
+    }
+   },
+   {
+    "amount": 11.7,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST delivery 18%",
+    "meta": {
+     "applicableBase": "DELIVERY_FEE",
+     "base": 65,
+     "rate": 0.18,
+     "taxConfigId": 12,
+     "taxGroup": "GST_FEES"
+    }
+   },
+   {
+    "amount": 0.9,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST platform 18%",
+    "meta": {
+     "applicableBase": "PLATFORM_FEE",
+     "base": 5,
+     "rate": 0.18,
+     "taxConfigId": 13,
+     "taxGroup": "GST_FEES"
+    }
+   },
+   {
+    "amount": 1.8,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST surge 18%",
+    "meta": {
+     "applicableBase": "SURGE_FEE",
+     "base": 10,
+     "rate": 0.18,
+     "taxConfigId": 14,
+     "taxGroup": "GST_FEES"
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "GST_FEES": 14.4,
+   "GST_FOOD": 43.75
+  },
+  "tip_amount": 20,
+  "tip_enabled": false
+ },
+ "fees/noDistance": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 5,
+    "meta": {
+     "ruleId": 13
+    },
+    "step": "Platform"
+   },
+   {
+    "amount": -48,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 320,
+     "ruleId": 11
+    },
+    "step": "15% off above 200"
+   },
+   {
+    "amount": 13.6,
+    "meta": {
+     "applicableBase": "ITEM_AFTER_DISCOUNT",
+     "taxConfigId": 11,
+     "taxGroup": "GST_FOOD"
+    },
+    "step": "GST food 5%"
+   },
+   {
+    "amount": 0.9,
+    "meta": {
+     "applicableBase": "PLATFORM_FEE",
+     "taxConfigId": 13,
+     "taxGroup": "GST_FEES"
+    },
+    "step": "GST platform 18%"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform",
+    "meta": {
+     "ruleId": 13
+    },
+    "ruleId": 13
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 0,
+  "delivery_fee_gross": 0,
+  "delivery_subsidy": 0,
+  "discount_total": 48,
+  "discounts": [
+   {
+    "amount": 48,
+    "hidden": false,
+    "kind": "discount",
+    "label": "15% off above 200",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 320,
+     "ruleId": 11
+    },
+    "ruleId": 11
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 320,
+  "final_amount": 291.5,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "items": {
+    "discount": 48,
+    "gst": 13.6,
+    "original": 320,
+    "taxable_value": 272
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0.9,
+    "original": 5,
+    "taxable_value": 5
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 291.5,
+   "total_discount": 48,
+   "total_tax": 14.5
+  },
+  "item_total": 320,
+  "items_net_after_discounts": 272,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 320,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 320,
+    "effectiveLineTotal": 320,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 5,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 14.5,
+  "taxes": [
+   {
+    "amount": 13.6,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST food 5%",
+    "meta": {
+     "applicableBase": "ITEM_AFTER_DISCOUNT",
+     "base": 272,
+     "rate": 0.05,
+     "taxConfigId": 11,
+     "taxGroup": "GST_FOOD"
+    }
+   },
+   {
+    "amount": 0.9,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST platform 18%",
+    "meta": {
+     "applicableBase": "PLATFORM_FEE",
+     "base": 5,
+     "rate": 0.18,
+     "taxConfigId": 13,
+     "taxGroup": "GST_FEES"
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "GST_FEES": 0.9,
+   "GST_FOOD": 13.6
+  },
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "packaging/tinyNear": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 10,
+    "meta": {
+     "ruleId": 22,
+     "slabId": 21
+    },
+    "step": "Small cart"
+   },
+   {
+    "amount": 29,
+    "meta": {
+     "ruleId": 23
+    },
+    "step": "Delivery"
+   },
+   {
+    "amount": -30,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 49,
+     "ruleId": 21
+    },
+    "step": "₹30 off"
+   },
+   {
+    "amount": 2.45,
+    "meta": {
+     "applicableBase": "ITEM_SUBTOTAL",
+     "taxConfigId": 21,
+     "taxGroup": null
+    },
+    "step": "GST 5% items"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 10,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Small cart",
+    "meta": {
+     "ruleId": 22,
+     "slabId": 21
+    },
+    "ruleId": 22
+   },
+   {
+    "amount": 29,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Delivery",
+    "meta": {
+     "ruleId": 23
+    },
+    "ruleId": 23
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 29,
+  "delivery_fee_gross": 29,
+  "delivery_subsidy": 0,
+  "discount_total": 30,
+  "discounts": [
+   {
+    "amount": 30,
+    "hidden": false,
+    "kind": "discount",
+    "label": "₹30 off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 49,
+     "ruleId": 21
+    },
+    "ruleId": 21
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 49,
+  "final_amount": 60.45,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 29,
+    "taxable_value": 29
+   },
+   "items": {
+    "discount": 30,
+    "gst": 2.45,
+    "original": 49,
+    "taxable_value": 19
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 10,
+    "taxable_value": 10
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 60.45,
+   "total_discount": 30,
+   "total_tax": 2.45
+  },
+  "item_total": 49,
+  "items_net_after_discounts": 19,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 49,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 49,
+    "effectiveLineTotal": 49,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 10,
+  "platform_fee": 0,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 2.45,
+  "taxes": [
+   {
+    "amount": 2.45,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5% items",
+    "meta": {
+     "applicableBase": "ITEM_SUBTOTAL",
+     "base": 49,
+     "rate": 0.05,
+     "taxConfigId": 21,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 2.45
+  },
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "packaging/hundredMid": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 10,
+    "meta": {
+     "ruleId": 22,
+     "slabId": 21
+    },
+    "step": "Small cart"
+   },
+   {
+    "amount": 29,
+    "meta": {
+     "ruleId": 23
+    },
+    "step": "Delivery"
+   },
+   {
+    "amount": -30,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 100,
+     "ruleId": 21
+    },
+    "step": "₹30 off"
+   },
+   {
+    "amount": 5,
+    "meta": {
+     "applicableBase": "ITEM_SUBTOTAL",
+     "taxConfigId": 21,
+     "taxGroup": null
+    },
+    "step": "GST 5% items"
+   },
+   {
+    "amount": 5,
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    },
+    "step": "Rider tip (non-taxable)"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 10,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Small cart",
+    "meta": {
+     "ruleId": 22,
+     "slabId": 21
+    },
+    "ruleId": 22
+   },
+   {
+    "amount": 29,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Delivery",
+    "meta": {
+     "ruleId": 23
+    },
+    "ruleId": 23
+   },
+   {
+    "amount": 5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Rider tip (non-taxable)",
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    }
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 29,
+  "delivery_fee_gross": 29,
+  "delivery_subsidy": 0,
+  "discount_total": 30,
+  "discounts": [
+   {
+    "amount": 30,
+    "hidden": false,
+    "kind": "discount",
+    "label": "₹30 off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 100,
+     "ruleId": 21
+    },
+    "ruleId": 21
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 100,
+  "final_amount": 119,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 29,
+    "taxable_value": 29
+   },
+   "items": {
+    "discount": 30,
+    "gst": 5,
+    "original": 100,
+    "taxable_value": 70
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 10,
+    "taxable_value": 10
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 119,
+   "total_discount": 30,
+   "total_tax": 5
+  },
+  "item_total": 100,
+  "items_net_after_discounts": 70,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 100,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 100,
+    "effectiveLineTotal": 100,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 10,
+  "platform_fee": 0,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 5,
+  "taxes": [
+   {
+    "amount": 5,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5% items",
+    "meta": {
+     "applicableBase": "ITEM_SUBTOTAL",
+     "base": 100,
+     "rate": 0.05,
+     "taxConfigId": 21,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 5
+  },
+  "tip_amount": 5,
+  "tip_enabled": false
+ },
+ "packaging/boundaryNight": {
+  "addon_total": 50,
+  "breakdown_steps": [
+   {
+    "amount": 14,
+    "meta": {
+     "ruleId": 22,
+     "slabId": 21
+    },
+    "step": "Small cart"
+   },
+   {
+    "amount": 29,
+    "meta": {
+     "ruleId": 23
+    },
+    "step": "Delivery"
+   },
+   {
+    "amount": -30,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 250,
+     "ruleId": 21
+    },
+    "step": "₹30 off"
+   },
+   {
+    "amount": 12.5,
+    "meta": {
+     "applicableBase": "ITEM_SUBTOTAL",
+     "taxConfigId": 21,
+     "taxGroup": null
+    },
+    "step": "GST 5% items"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 14,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Small cart",
+    "meta": {
+     "ruleId": 22,
+     "slabId": 21
+    },
+    "ruleId": 22
+   },
+   {
+    "amount": 29,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Delivery",
+    "meta": {
+     "ruleId": 23
+    },
+    "ruleId": 23
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 29,
+  "delivery_fee_gross": 29,
+  "delivery_subsidy": 0,
+  "discount_total": 30,
+  "discounts": [
+   {
+    "amount": 30,
+    "hidden": false,
+    "kind": "discount",
+    "label": "₹30 off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 250,
+     "ruleId": 21
+    },
+    "ruleId": 21
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 250,
+  "final_amount": 275.5,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 29,
+    "taxable_value": 29
+   },
+   "items": {
+    "discount": 30,
+    "gst": 12.5,
+    "original": 250,
+    "taxable_value": 220
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 14,
+    "taxable_value": 14
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 275.5,
+   "total_discount": 30,
+   "total_tax": 12.5
+  },
+  "item_total": 200,
+  "items_net_after_discounts": 220,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 250,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 250,
+    "effectiveLineTotal": 250,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 14,
+  "platform_fee": 0,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 12.5,
+  "taxes": [
+   {
+    "amount": 12.5,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5% items",
+    "meta": {
+     "applicableBase": "ITEM_SUBTOTAL",
+     "base": 250,
+     "rate": 0.05,
+     "taxConfigId": 21,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 12.5
+  },
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "packaging/largeFarNight": {
+  "addon_total": 30,
+  "breakdown_steps": [
+   {
+    "amount": 23,
+    "meta": {
+     "ruleId": 22,
+     "slabId": 22
+    },
+    "step": "Large cart"
+   },
+   {
+    "amount": 29,
+    "meta": {
+     "ruleId": 23
+    },
+    "step": "Delivery"
+   },
+   {
+    "amount": -30,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 1029.5,
+     "ruleId": 21
+    },
+    "step": "₹30 off"
+   },
+   {
+    "amount": 51.48,
+    "meta": {
+     "applicableBase": "ITEM_SUBTOTAL",
+     "taxConfigId": 21,
+     "taxGroup": null
+    },
+    "step": "GST 5% items"
+   },
+   {
+    "amount": 20,
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    },
+    "step": "Rider tip (non-taxable)"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 23,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Large cart",
+    "meta": {
+     "ruleId": 22,
+     "slabId": 22
+    },
+    "ruleId": 22
+   },
+   {
+    "amount": 29,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Delivery",
+    "meta": {
+     "ruleId": 23
+    },
+    "ruleId": 23
+   },
+   {
+    "amount": 20,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Rider tip (non-taxable)",
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    }
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 29,
+  "delivery_fee_gross": 29,
+  "delivery_subsidy": 0,
+  "discount_total": 30,
+  "discounts": [
+   {
+    "amount": 30,
+    "hidden": false,
+    "kind": "discount",
+    "label": "₹30 off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 1029.5,
+     "ruleId": 21
+    },
+    "ruleId": 21
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 1029.5,
+  "final_amount": 1122.98,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 29,
+    "taxable_value": 29
+   },
+   "items": {
+    "discount": 30,
+    "gst": 51.48,
+    "original": 1029.5,
+    "taxable_value": 999.5
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 23,
+    "taxable_value": 23
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 1122.98,
+   "total_discount": 30,
+   "total_tax": 51.48
+  },
+  "item_total": 999.5,
+  "items_net_after_discounts": 999.5,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 1029.5,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 1029.5,
+    "effectiveLineTotal": 1029.5,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 23,
+  "platform_fee": 0,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 51.48,
+  "taxes": [
+   {
+    "amount": 51.48,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5% items",
+    "meta": {
+     "applicableBase": "ITEM_SUBTOTAL",
+     "base": 1029.5,
+     "rate": 0.05,
+     "taxConfigId": 21,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 51.48
+  },
+  "tip_amount": 20,
+  "tip_enabled": false
+ },
+ "packaging/noDistance": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 20,
+    "meta": {
+     "ruleId": 22,
+     "slabId": 22
+    },
+    "step": "Large cart"
+   },
+   {
+    "amount": 29,
+    "meta": {
+     "ruleId": 23
+    },
+    "step": "Delivery"
+   },
+   {
+    "amount": -30,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 320,
+     "ruleId": 21
+    },
+    "step": "₹30 off"
+   },
+   {
+    "amount": 16,
+    "meta": {
+     "applicableBase": "ITEM_SUBTOTAL",
+     "taxConfigId": 21,
+     "taxGroup": null
+    },
+    "step": "GST 5% items"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 20,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Large cart",
+    "meta": {
+     "ruleId": 22,
+     "slabId": 22
+    },
+    "ruleId": 22
+   },
+   {
+    "amount": 29,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Delivery",
+    "meta": {
+     "ruleId": 23
+    },
+    "ruleId": 23
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 29,
+  "delivery_fee_gross": 29,
+  "delivery_subsidy": 0,
+  "discount_total": 30,
+  "discounts": [
+   {
+    "amount": 30,
+    "hidden": false,
+    "kind": "discount",
+    "label": "₹30 off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 320,
+     "ruleId": 21
+    },
+    "ruleId": 21
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 320,
+  "final_amount": 355,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 29,
+    "taxable_value": 29
+   },
+   "items": {
+    "discount": 30,
+    "gst": 16,
+    "original": 320,
+    "taxable_value": 290
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 20,
+    "taxable_value": 20
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 355,
+   "total_discount": 30,
+   "total_tax": 16
+  },
+  "item_total": 320,
+  "items_net_after_discounts": 290,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 320,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 320,
+    "effectiveLineTotal": 320,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 20,
+  "platform_fee": 0,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 16,
+  "taxes": [
+   {
+    "amount": 16,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5% items",
+    "meta": {
+     "applicableBase": "ITEM_SUBTOTAL",
+     "base": 320,
+     "rate": 0.05,
+     "taxConfigId": 21,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 16
+  },
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "couponFixed/tinyNear": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 27,
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "step": "0-5 km"
+   },
+   {
+    "amount": 1.47,
+    "meta": {
+     "ruleId": 3
+    },
+    "step": "Platform 3%"
+   },
+   {
+    "amount": -4.9,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 49,
+     "ruleId": 1
+    },
+    "step": "Cart 10% off"
+   },
+   {
+    "amount": -40,
+    "meta": {
+     "couponId": 901
+    },
+    "step": "Coupon GOLDEN40"
+   },
+   {
+    "amount": 1.63,
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "taxConfigId": 1,
+     "taxGroup": null
+    },
+    "step": "GST 5%"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 27,
+    "hidden": false,
+    "kind": "charge",
+    "label": "0-5 km",
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "ruleId": 2
+   },
+   {
+    "amount": 1.47,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform 3%",
+    "meta": {
+     "ruleId": 3
+    },
+    "ruleId": 3
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 27,
+  "delivery_fee_gross": 27,
+  "delivery_subsidy": 0,
+  "discount_total": 44.9,
+  "discounts": [
+   {
+    "amount": 4.9,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Cart 10% off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 49,
+     "ruleId": 1
+    },
+    "ruleId": 1
+   },
+   {
+    "amount": 40,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Coupon GOLDEN40",
+    "meta": {
+     "code": "GOLDEN40",
+     "couponId": 901,
+     "couponType": null
+    }
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 49,
+  "final_amount": 34.2,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 27,
+    "taxable_value": 27
+   },
+   "items": {
+    "discount": 44.9,
+    "gst": 0,
+    "original": 49,
+    "taxable_value": 4.1
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 1.47,
+    "taxable_value": 1.47
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 34.2,
+   "total_discount": 44.9,
+   "total_tax": 1.63
+  },
+  "item_total": 49,
+  "items_net_after_discounts": 4.1,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 49,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 49,
+    "effectiveLineTotal": 49,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 1.47,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 1.63,
+  "taxes": [
+   {
+    "amount": 1.63,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5%",
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "base": 32.57,
+     "rate": 0.05,
+     "taxConfigId": 1,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 1.63
+  },
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "couponFixed/hundredMid": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 41,
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "step": "0-5 km"
+   },
+   {
+    "amount": 3,
+    "meta": {
+     "ruleId": 3
+    },
+    "step": "Platform 3%"
+   },
+   {
+    "amount": -10,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 100,
+     "ruleId": 1
+    },
+    "step": "Cart 10% off"
+   },
+   {
+    "amount": -40,
+    "meta": {
+     "couponId": 901
+    },
+    "step": "Coupon GOLDEN40"
+   },
+   {
+    "amount": 4.7,
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "taxConfigId": 1,
+     "taxGroup": null
+    },
+    "step": "GST 5%"
+   },
+   {
+    "amount": 5,
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    },
+    "step": "Rider tip (non-taxable)"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 41,
+    "hidden": false,
+    "kind": "charge",
+    "label": "0-5 km",
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "ruleId": 2
+   },
+   {
+    "amount": 3,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform 3%",
+    "meta": {
+     "ruleId": 3
+    },
+    "ruleId": 3
+   },
+   {
+    "amount": 5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Rider tip (non-taxable)",
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    }
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 41,
+  "delivery_fee_gross": 41,
+  "delivery_subsidy": 0,
+  "discount_total": 50,
+  "discounts": [
+   {
+    "amount": 10,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Cart 10% off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 100,
+     "ruleId": 1
+    },
+    "ruleId": 1
+   },
+   {
+    "amount": 40,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Coupon GOLDEN40",
+    "meta": {
+     "code": "GOLDEN40",
+     "couponId": 901,
+     "couponType": null
+    }
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 100,
+  "final_amount": 103.7,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 41,
+    "taxable_value": 41
+   },
+   "items": {
+    "discount": 50,
+    "gst": 0,
+    "original": 100,
+    "taxable_value": 50
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 3,
+    "taxable_value": 3
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 103.7,
+   "total_discount": 50,
+   "total_tax": 4.7
+  },
+  "item_total": 100,
+  "items_net_after_discounts": 50,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 100,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 100,
+    "effectiveLineTotal": 100,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 3,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 4.7,
+  "taxes": [
+   {
+    "amount": 4.7,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5%",
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "base": 94,
+     "rate": 0.05,
+     "taxConfigId": 1,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 4.7
+  },
+  "tip_amount": 5,
+  "tip_enabled": false
+ },
+ "couponFixed/boundaryNight": {
+  "addon_total": 50,
+  "breakdown_steps": [
+   {
+    "amount": 50,
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "step": "0-5 km"
+   },
+   {
+    "amount": 7.5,
+    "meta": {
+     "ruleId": 3
+    },
+    "step": "Platform 3%"
+   },
+   {
+    "amount": -25,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 250,
+     "ruleId": 1
+    },
+    "step": "Cart 10% off"
+   },
+   {
+    "amount": -40,
+    "meta": {
+     "couponId": 901
+    },
+    "step": "Coupon GOLDEN40"
+   },
+   {
+    "amount": 12.13,
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "taxConfigId": 1,
+     "taxGroup": null
+    },
+    "step": "GST 5%"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 50,
+    "hidden": false,
+    "kind": "charge",
+    "label": "0-5 km",
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "ruleId": 2
+   },
+   {
+    "amount": 7.5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform 3%",
+    "meta": {
+     "ruleId": 3
+    },
+    "ruleId": 3
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 50,
+  "delivery_fee_gross": 50,
+  "delivery_subsidy": 0,
+  "discount_total": 65,
+  "discounts": [
+   {
+    "amount": 25,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Cart 10% off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 250,
+     "ruleId": 1
+    },
+    "ruleId": 1
+   },
+   {
+    "amount": 40,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Coupon GOLDEN40",
+    "meta": {
+     "code": "GOLDEN40",
+     "couponId": 901,
+     "couponType": null
+    }
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 250,
+  "final_amount": 254.63,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 50,
+    "taxable_value": 50
+   },
+   "items": {
+    "discount": 65,
+    "gst": 0,
+    "original": 250,
+    "taxable_value": 185
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 7.5,
+    "taxable_value": 7.5
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 254.63,
+   "total_discount": 65,
+   "total_tax": 12.13
+  },
+  "item_total": 200,
+  "items_net_after_discounts": 185,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 250,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 250,
+    "effectiveLineTotal": 250,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 7.5,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 12.13,
+  "taxes": [
+   {
+    "amount": 12.13,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5%",
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "base": 242.5,
+     "rate": 0.05,
+     "taxConfigId": 1,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 12.13
+  },
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "couponFixed/largeFarNight": {
+  "addon_total": 30,
+  "breakdown_steps": [
+   {
+    "amount": 62.5,
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "step": "0-5 km"
+   },
+   {
+    "amount": 30.885,
+    "meta": {
+     "ruleId": 3
+    },
+    "step": "Platform 3%"
+   },
+   {
+    "amount": -102.95,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 1029.5,
+     "ruleId": 1
+    },
+    "step": "Cart 10% off"
+   },
+   {
+    "amount": -40,
+    "meta": {
+     "couponId": 901
+    },
+    "step": "Coupon GOLDEN40"
+   },
+   {
+    "amount": 49,
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "taxConfigId": 1,
+     "taxGroup": null
+    },
+    "step": "GST 5%"
+   },
+   {
+    "amount": 20,
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    },
+    "step": "Rider tip (non-taxable)"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 62.5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "0-5 km",
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "ruleId": 2
+   },
+   {
+    "amount": 30.885,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform 3%",
+    "meta": {
+     "ruleId": 3
+    },
+    "ruleId": 3
+   },
+   {
+    "amount": 20,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Rider tip (non-taxable)",
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    }
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 62.5,
+  "delivery_fee_gross": 62.5,
+  "delivery_subsidy": 0,
+  "discount_total": 142.95,
+  "discounts": [
+   {
+    "amount": 102.95,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Cart 10% off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 1029.5,
+     "ruleId": 1
+    },
+    "ruleId": 1
+   },
+   {
+    "amount": 40,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Coupon GOLDEN40",
+    "meta": {
+     "code": "GOLDEN40",
+     "couponId": 901,
+     "couponType": null
+    }
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 1029.5,
+  "final_amount": 1048.94,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 62.5,
+    "taxable_value": 62.5
+   },
+   "items": {
+    "discount": 142.95,
+    "gst": 0,
+    "original": 1029.5,
+    "taxable_value": 886.55
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 30.89,
+    "taxable_value": 30.89
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 1048.94,
+   "total_discount": 142.95,
+   "total_tax": 49
+  },
+  "item_total": 999.5,
+  "items_net_after_discounts": 886.55,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 1029.5,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 1029.5,
+    "effectiveLineTotal": 1029.5,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 30.89,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 49,
+  "taxes": [
+   {
+    "amount": 49,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5%",
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "base": 979.935,
+     "rate": 0.05,
+     "taxConfigId": 1,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 49
+  },
+  "tip_amount": 20,
+  "tip_enabled": false
+ },
+ "couponFixed/noDistance": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 9.6,
+    "meta": {
+     "ruleId": 3
+    },
+    "step": "Platform 3%"
+   },
+   {
+    "amount": -32,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 320,
+     "ruleId": 1
+    },
+    "step": "Cart 10% off"
+   },
+   {
+    "amount": -40,
+    "meta": {
+     "couponId": 901
+    },
+    "step": "Coupon GOLDEN40"
+   },
+   {
+    "amount": 12.88,
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "taxConfigId": 1,
+     "taxGroup": null
+    },
+    "step": "GST 5%"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 9.6,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform 3%",
+    "meta": {
+     "ruleId": 3
+    },
+    "ruleId": 3
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 0,
+  "delivery_fee_gross": 0,
+  "delivery_subsidy": 0,
+  "discount_total": 72,
+  "discounts": [
+   {
+    "amount": 32,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Cart 10% off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 320,
+     "ruleId": 1
+    },
+    "ruleId": 1
+   },
+   {
+    "amount": 40,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Coupon GOLDEN40",
+    "meta": {
+     "code": "GOLDEN40",
+     "couponId": 901,
+     "couponType": null
+    }
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 320,
+  "final_amount": 270.48,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "items": {
+    "discount": 72,
+    "gst": 0,
+    "original": 320,
+    "taxable_value": 248
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 9.6,
+    "taxable_value": 9.6
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 270.48,
+   "total_discount": 72,
+   "total_tax": 12.88
+  },
+  "item_total": 320,
+  "items_net_after_discounts": 248,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 320,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 320,
+    "effectiveLineTotal": 320,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 9.6,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 12.88,
+  "taxes": [
+   {
+    "amount": 12.88,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5%",
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "base": 257.6,
+     "rate": 0.05,
+     "taxConfigId": 1,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 12.88
+  },
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "couponPercent/tinyNear": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 27,
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "step": "0-5 km"
+   },
+   {
+    "amount": 1.47,
+    "meta": {
+     "ruleId": 3
+    },
+    "step": "Platform 3%"
+   },
+   {
+    "amount": -4.9,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 49,
+     "ruleId": 1
+    },
+    "step": "Cart 10% off"
+   },
+   {
+    "amount": -9.8,
+    "meta": {
+     "couponId": 902
+    },
+    "step": "Coupon GOLDEN20"
+   },
+   {
+    "amount": 3.14,
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "taxConfigId": 1,
+     "taxGroup": null
+    },
+    "step": "GST 5%"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 27,
+    "hidden": false,
+    "kind": "charge",
+    "label": "0-5 km",
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "ruleId": 2
+   },
+   {
+    "amount": 1.47,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform 3%",
+    "meta": {
+     "ruleId": 3
+    },
+    "ruleId": 3
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 27,
+  "delivery_fee_gross": 27,
+  "delivery_subsidy": 0,
+  "discount_total": 14.7,
+  "discounts": [
+   {
+    "amount": 4.9,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Cart 10% off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 49,
+     "ruleId": 1
+    },
+    "ruleId": 1
+   },
+   {
+    "amount": 9.8,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Coupon GOLDEN20",
+    "meta": {
+     "code": "GOLDEN20",
+     "couponId": 902,
+     "couponType": null
+    }
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 49,
+  "final_amount": 65.91,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 27,
+    "taxable_value": 27
+   },
+   "items": {
+    "discount": 14.7,
+    "gst": 0,
+    "original": 49,
+    "taxable_value": 34.3
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 1.47,
+    "taxable_value": 1.47
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 65.91,
+   "total_discount": 14.7,
+   "total_tax": 3.14
+  },
+  "item_total": 49,
+  "items_net_after_discounts": 34.3,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 49,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 49,
+    "effectiveLineTotal": 49,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 1.47,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 3.14,
+  "taxes": [
+   {
+    "amount": 3.14,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5%",
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "base": 62.769999999999996,
+     "rate": 0.05,
+     "taxConfigId": 1,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 3.14
+  },
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "couponPercent/hundredMid": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 41,
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "step": "0-5 km"
+   },
+   {
+    "amount": 3,
+    "meta": {
+     "ruleId": 3
+    },
+    "step": "Platform 3%"
+   },
+   {
+    "amount": -10,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 100,
+     "ruleId": 1
+    },
+    "step": "Cart 10% off"
+   },
+   {
+    "amount": -20,
+    "meta": {
+     "couponId": 902
+    },
+    "step": "Coupon GOLDEN20"
+   },
+   {
+    "amount": 5.7,
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "taxConfigId": 1,
+     "taxGroup": null
+    },
+    "step": "GST 5%"
+   },
+   {
+    "amount": 5,
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    },
+    "step": "Rider tip (non-taxable)"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 41,
+    "hidden": false,
+    "kind": "charge",
+    "label": "0-5 km",
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "ruleId": 2
+   },
+   {
+    "amount": 3,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform 3%",
+    "meta": {
+     "ruleId": 3
+    },
+    "ruleId": 3
+   },
+   {
+    "amount": 5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Rider tip (non-taxable)",
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    }
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 41,
+  "delivery_fee_gross": 41,
+  "delivery_subsidy": 0,
+  "discount_total": 30,
+  "discounts": [
+   {
+    "amount": 10,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Cart 10% off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 100,
+     "ruleId": 1
+    },
+    "ruleId": 1
+   },
+   {
+    "amount": 20,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Coupon GOLDEN20",
+    "meta": {
+     "code": "GOLDEN20",
+     "couponId": 902,
+     "couponType": null
+    }
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 100,
+  "final_amount": 124.7,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 41,
+    "taxable_value": 41
+   },
+   "items": {
+    "discount": 30,
+    "gst": 0,
+    "original": 100,
+    "taxable_value": 70
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 3,
+    "taxable_value": 3
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 124.7,
+   "total_discount": 30,
+   "total_tax": 5.7
+  },
+  "item_total": 100,
+  "items_net_after_discounts": 70,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 100,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 100,
+    "effectiveLineTotal": 100,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 3,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 5.7,
+  "taxes": [
+   {
+    "amount": 5.7,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5%",
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "base": 114,
+     "rate": 0.05,
+     "taxConfigId": 1,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 5.7
+  },
+  "tip_amount": 5,
+  "tip_enabled": false
+ },
+ "couponPercent/boundaryNight": {
+  "addon_total": 50,
+  "breakdown_steps": [
+   {
+    "amount": 50,
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "step": "0-5 km"
+   },
+   {
+    "amount": 7.5,
+    "meta": {
+     "ruleId": 3
+    },
+    "step": "Platform 3%"
+   },
+   {
+    "amount": -25,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 250,
+     "ruleId": 1
+    },
+    "step": "Cart 10% off"
+   },
+   {
+    "amount": -50,
+    "meta": {
+     "couponId": 902
+    },
+    "step": "Coupon GOLDEN20"
+   },
+   {
+    "amount": 11.63,
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "taxConfigId": 1,
+     "taxGroup": null
+    },
+    "step": "GST 5%"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 50,
+    "hidden": false,
+    "kind": "charge",
+    "label": "0-5 km",
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "ruleId": 2
+   },
+   {
+    "amount": 7.5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform 3%",
+    "meta": {
+     "ruleId": 3
+    },
+    "ruleId": 3
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 50,
+  "delivery_fee_gross": 50,
+  "delivery_subsidy": 0,
+  "discount_total": 75,
+  "discounts": [
+   {
+    "amount": 25,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Cart 10% off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 250,
+     "ruleId": 1
+    },
+    "ruleId": 1
+   },
+   {
+    "amount": 50,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Coupon GOLDEN20",
+    "meta": {
+     "code": "GOLDEN20",
+     "couponId": 902,
+     "couponType": null
+    }
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 250,
+  "final_amount": 244.13,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 50,
+    "taxable_value": 50
+   },
+   "items": {
+    "discount": 75,
+    "gst": 0,
+    "original": 250,
+    "taxable_value": 175
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 7.5,
+    "taxable_value": 7.5
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 244.13,
+   "total_discount": 75,
+   "total_tax": 11.63
+  },
+  "item_total": 200,
+  "items_net_after_discounts": 175,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 250,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 250,
+    "effectiveLineTotal": 250,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 7.5,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 11.63,
+  "taxes": [
+   {
+    "amount": 11.63,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5%",
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "base": 232.5,
+     "rate": 0.05,
+     "taxConfigId": 1,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 11.63
+  },
+  "tip_amount": 0,
+  "tip_enabled": false
+ },
+ "couponPercent/largeFarNight": {
+  "addon_total": 30,
+  "breakdown_steps": [
+   {
+    "amount": 62.5,
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "step": "0-5 km"
+   },
+   {
+    "amount": 30.885,
+    "meta": {
+     "ruleId": 3
+    },
+    "step": "Platform 3%"
+   },
+   {
+    "amount": -102.95,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 1029.5,
+     "ruleId": 1
+    },
+    "step": "Cart 10% off"
+   },
+   {
+    "amount": -60,
+    "meta": {
+     "couponId": 902
+    },
+    "step": "Coupon GOLDEN20"
+   },
+   {
+    "amount": 48,
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "taxConfigId": 1,
+     "taxGroup": null
+    },
+    "step": "GST 5%"
+   },
+   {
+    "amount": 20,
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    },
+    "step": "Rider tip (non-taxable)"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 62.5,
+    "hidden": false,
+    "kind": "charge",
+    "label": "0-5 km",
+    "meta": {
+     "ruleId": 2,
+     "slabId": 1
+    },
+    "ruleId": 2
+   },
+   {
+    "amount": 30.885,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform 3%",
+    "meta": {
+     "ruleId": 3
+    },
+    "ruleId": 3
+   },
+   {
+    "amount": 20,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Rider tip (non-taxable)",
+    "meta": {
+     "nonTaxable": true,
+     "source": "checkout_tipAmount"
+    }
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 62.5,
+  "delivery_fee_gross": 62.5,
+  "delivery_subsidy": 0,
+  "discount_total": 162.95,
+  "discounts": [
+   {
+    "amount": 102.95,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Cart 10% off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 1029.5,
+     "ruleId": 1
+    },
+    "ruleId": 1
+   },
+   {
+    "amount": 60,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Coupon GOLDEN20",
+    "meta": {
+     "code": "GOLDEN20",
+     "couponId": 902,
+     "couponType": null
+    }
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 1029.5,
+  "final_amount": 1027.94,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 62.5,
+    "taxable_value": 62.5
+   },
+   "items": {
+    "discount": 162.95,
+    "gst": 0,
+    "original": 1029.5,
+    "taxable_value": 866.55
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 30.89,
+    "taxable_value": 30.89
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 1027.94,
+   "total_discount": 162.95,
+   "total_tax": 48
+  },
+  "item_total": 999.5,
+  "items_net_after_discounts": 866.55,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 1029.5,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 1029.5,
+    "effectiveLineTotal": 1029.5,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 30.89,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 48,
+  "taxes": [
+   {
+    "amount": 48,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5%",
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "base": 959.935,
+     "rate": 0.05,
+     "taxConfigId": 1,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 48
+  },
+  "tip_amount": 20,
+  "tip_enabled": false
+ },
+ "couponPercent/noDistance": {
+  "addon_total": 0,
+  "breakdown_steps": [
+   {
+    "amount": 9.6,
+    "meta": {
+     "ruleId": 3
+    },
+    "step": "Platform 3%"
+   },
+   {
+    "amount": -32,
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 320,
+     "ruleId": 1
+    },
+    "step": "Cart 10% off"
+   },
+   {
+    "amount": -60,
+    "meta": {
+     "couponId": 902
+    },
+    "step": "Coupon GOLDEN20"
+   },
+   {
+    "amount": 11.88,
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "taxConfigId": 1,
+     "taxGroup": null
+    },
+    "step": "GST 5%"
+   }
+  ],
+  "charges": [
+   {
+    "amount": 9.6,
+    "hidden": false,
+    "kind": "charge",
+    "label": "Platform 3%",
+    "meta": {
+     "ruleId": 3
+    },
+    "ruleId": 3
+   }
+  ],
+  "convenience_fee": 0,
+  "delivery_fee": 0,
+  "delivery_fee_gross": 0,
+  "delivery_subsidy": 0,
+  "discount_total": 92,
+  "discounts": [
+   {
+    "amount": 32,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Cart 10% off",
+    "meta": {
+     "chargeSubtype": null,
+     "discountAppliesOn": "ITEMS_TOTAL",
+     "eligibleBase": 320,
+     "ruleId": 1
+    },
+    "ruleId": 1
+   },
+   {
+    "amount": 60,
+    "hidden": false,
+    "kind": "discount",
+    "label": "Coupon GOLDEN20",
+    "meta": {
+     "code": "GOLDEN20",
+     "couponId": 902,
+     "couponType": null
+    }
+   }
+  ],
+  "donation_amount": 0,
+  "donation_enabled": false,
+  "eligible_subtotal": 320,
+  "final_amount": 249.48,
+  "gst_components": {
+   "convenience": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "delivery": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "items": {
+    "discount": 92,
+    "gst": 0,
+    "original": 320,
+    "taxable_value": 228
+   },
+   "packaging": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "platform": {
+    "discount": 0,
+    "gst": 0,
+    "original": 9.6,
+    "taxable_value": 9.6
+   },
+   "small_order": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "subscription": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   },
+   "surge": {
+    "discount": 0,
+    "gst": 0,
+    "original": 0,
+    "taxable_value": 0
+   }
+  },
+  "gst_totals": {
+   "final_payable": 249.48,
+   "total_discount": 92,
+   "total_tax": 11.88
+  },
+  "item_total": 320,
+  "items_net_after_discounts": 228,
+  "misc_fee": 0,
+  "order_line_eligibility": [
+   {
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "lineTotal": 320,
+    "menuItemId": "1",
+    "quantity": 1
+   }
+  ],
+  "order_line_pricing": [
+   {
+    "appliedOfferDiscountFlat": null,
+    "appliedOfferDiscountPct": null,
+    "appliedOfferId": null,
+    "appliedOfferLabel": null,
+    "appliedOfferType": null,
+    "boostAlreadyInPrice": false,
+    "canonical_pricing": null,
+    "catalogLineTotal": 320,
+    "effectiveLineTotal": 320,
+    "ineligibilityReason": null,
+    "isDiscountEligible": true,
+    "menuItemId": "1",
+    "offerDiscountAmount": 0,
+    "quantity": 1
+   }
+  ],
+  "packaging_fee": 0,
+  "platform_fee": 9.6,
+  "ruleset_version": 1,
+  "small_order_fee": 0,
+  "surge_fee": 0,
+  "tax_total": 11.88,
+  "taxes": [
+   {
+    "amount": 11.88,
+    "hidden": false,
+    "kind": "tax",
+    "label": "GST 5%",
+    "meta": {
+     "applicableBase": "GRAND_BEFORE_TAX",
+     "base": 237.6,
+     "rate": 0.05,
+     "taxConfigId": 1,
+     "taxGroup": null
+    }
+   }
+  ],
+  "taxes_by_group": {
+   "other": 11.88
+  },
+  "tip_amount": 0,
+  "tip_enabled": false
+ }
+}

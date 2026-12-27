@@ -227,7 +227,7 @@ import {
 import { offersService } from "@/services/offers.service";
 import {
   prefetchMenuItemFullConfig,
-  prefetchMenuItemFullConfigsForMenu,
+  queueMenuItemFullConfigPrefetch,
   resolveFullConfigItemId,
 } from "@/lib/menu-item-config-query";
 import { useScreenChromeStore } from "@/store/screenChromeStore";
@@ -2149,11 +2149,6 @@ function CheckoutScreen() {
     }));
     return buildItemOfferDisplayMap(offers, catalog);
   }, [storeOffersData?.merchant_offers, merchant?.menu]);
-
-  useEffect(() => {
-    if (!merchantId || !merchant?.menu?.length) return;
-    prefetchMenuItemFullConfigsForMenu(queryClient, merchantId, merchant.menu);
-  }, [merchantId, merchant?.menu, queryClient]);
 
   useEffect(() => {
     if (!merchantId || !merchant?.menu?.length || items.length === 0) return;
@@ -6837,6 +6832,13 @@ function CheckoutScreen() {
 
   const completeYourMealItems =
     mealUpsellTabs.find((t) => t.id === activeMealUpsellTabId)?.items ?? [];
+
+  // The options sheet opens here only for cart lines (warmed above) and these upsell
+  // items, so warm just those rather than every customizable item in the menu.
+  useEffect(() => {
+    if (!merchantId || completeYourMealItems.length === 0) return;
+    queueMenuItemFullConfigPrefetch(queryClient, merchantId, completeYourMealItems);
+  }, [merchantId, completeYourMealItems, queryClient]);
 
   const handleUpsellItemPress = useCallback(
     (m: (typeof completeYourMealItems)[number]) => {

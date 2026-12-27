@@ -6,7 +6,8 @@ import {
   type MerchantDetail,
 } from "@/services/merchant.service";
 import { prefetchMenuItemImagesForMenu } from "@/lib/prefetchMenuItemImages";
-import { fastGetString, fastSetString, hydrateFastKvFromAsyncStorage } from "@/lib/fastKv";
+import { fastGetString, fastRemove, fastSetString, hydrateFastKvFromAsyncStorage } from "@/lib/fastKv";
+import { getActiveCustomerScopeId } from "@/lib/customerScope";
 
 /** Version-based SWR — no time-based expiry. */
 export const MERCHANT_DETAIL_STALE_MS = Number.POSITIVE_INFINITY;
@@ -18,12 +19,35 @@ export const MERCHANT_DETAIL_QUERY_KEY = (merchantId: string) =>
 type CachedMerchantMenuEntry = {
   detail: MerchantDetail;
   cachedAt: number;
+  /**
+   * Customer the menu was fetched for ("" = signed out). A signed-in menu
+   * carries that customer's own prices (flash sales they already used) and
+   * ratings, so it is only handed back to the same owner.
+   */
+  owner?: string;
 };
 
 type MerchantMenuCacheBlob = Record<string, CachedMerchantMenuEntry>;
 
 const MAX_CACHED_STORES = 15;
 const memoryByStoreId = new Map<string, CachedMerchantMenuEntry>();
+
+function currentOwner(): string {
+  return getActiveCustomerScopeId() ?? "";
+}
+
+/**
+ * Owner to capture before a menu request and pass to writeCachedMerchantMenu:
+ * a response that arrives after logout or an account switch is not cached.
+ */
+export function menuCacheOwner(): string {
+  return currentOwner();
+}
+
+/** Entries without an owner come from builds before stamping: not attributable, not used. */
+function usable(entry: CachedMerchantMenuEntry | undefined): entry is CachedMerchantMenuEntry {
+  return !!entry?.detail && typeof entry.owner === "string" && entry.owner === currentOwner();
+}
 
 function parseBlob(raw: string | null | undefined): MerchantMenuCacheBlob {
   if (!raw) return {};
@@ -39,26 +63,32 @@ function parseBlob(raw: string | null | undefined): MerchantMenuCacheBlob {
 function hydrateMemoryFromFastKvSync(): void {
   const blob = parseBlob(fastGetString(STORAGE_KEYS.MERCHANT_MENU_CACHE));
   for (const [storeId, entry] of Object.entries(blob)) {
-    if (!entry?.detail || memoryByStoreId.has(storeId)) continue;
+    if (!usable(entry) || usable(memoryByStoreId.get(storeId))) continue;
     memoryByStoreId.set(storeId, entry);
   }
 }
 
 hydrateMemoryFromFastKvSync();
 
+/** The in-memory entry, only when it belongs to the current customer (or signed-out session). */
+function ownedMemory(merchantId: string): CachedMerchantMenuEntry | undefined {
+  const entry = memoryByStoreId.get(merchantId);
+  return usable(entry) ? entry : undefined;
+}
+
 export function hasMemoryMerchantMenu(merchantId: string): boolean {
-  return (memoryByStoreId.get(merchantId)?.detail?.menu?.length ?? 0) > 0;
+  return (ownedMemory(merchantId)?.detail?.menu?.length ?? 0) > 0;
 }
 
 export function readSyncMerchantMenu(merchantId: string): MerchantDetail | undefined {
-  if (!memoryByStoreId.has(merchantId)) {
+  if (!ownedMemory(merchantId)) {
     hydrateMemoryFromFastKvSync();
   }
-  return memoryByStoreId.get(merchantId)?.detail;
+  return ownedMemory(merchantId)?.detail;
 }
 
 export function getMerchantMenuCachedAt(merchantId: string): number | undefined {
-  return memoryByStoreId.get(merchantId)?.cachedAt;
+  return ownedMemory(merchantId)?.cachedAt;
 }
 
 async function readPersistedBlob(): Promise<MerchantMenuCacheBlob> {
@@ -92,7 +122,7 @@ function trimBlobToMaxStores(blob: MerchantMenuCacheBlob): MerchantMenuCacheBlob
 }
 
 function rememberInMemory(merchantId: string, detail: MerchantDetail): void {
-  memoryByStoreId.set(merchantId, { detail, cachedAt: Date.now() });
+  memoryByStoreId.set(merchantId, { detail, cachedAt: Date.now(), owner: currentOwner() });
 }
 
 /** Warm in-memory store menus from disk at app launch (disk only when memory empty). */
@@ -101,7 +131,7 @@ export async function hydrateMerchantMenuMemoryFromStorage(): Promise<void> {
   hydrateMemoryFromFastKvSync();
   const blob = await readPersistedBlob();
   for (const [storeId, entry] of Object.entries(blob)) {
-    if (!entry?.detail || memoryByStoreId.has(storeId)) continue;
+    if (!usable(entry) || usable(memoryByStoreId.get(storeId))) continue;
     memoryByStoreId.set(storeId, entry);
     if (entry.detail.menu?.length) {
       void prefetchMenuItemImagesForMenu(entry.detail.menu);
@@ -113,20 +143,43 @@ void hydrateMerchantMenuMemoryFromStorage();
 
 export async function writeCachedMerchantMenu(
   merchantId: string,
-  detail: MerchantDetail
+  detail: MerchantDetail,
+  fetchedFor?: string
 ): Promise<void> {
+  const owner = currentOwner();
+  if (fetchedFor !== undefined && fetchedFor !== owner) return;
   rememberInMemory(merchantId, detail);
 
   const blob = await readPersistedBlob();
-  blob[merchantId] = { detail, cachedAt: Date.now() };
+  // Another customer's menus are not kept next to this one's.
+  for (const [storeId, entry] of Object.entries(blob)) {
+    if (entry?.owner !== owner) delete blob[storeId];
+  }
+  blob[merchantId] = { detail, cachedAt: Date.now(), owner };
   await writePersistedBlob(trimBlobToMaxStores(blob));
+}
+
+/** Logout / account switch (clearCustomerScopedState): drop every cached menu. */
+export async function clearCachedMerchantMenus(): Promise<void> {
+  memoryByStoreId.clear();
+  try {
+    fastRemove(STORAGE_KEYS.MERCHANT_MENU_CACHE);
+  } catch {
+    /* non-blocking */
+  }
+  try {
+    await AsyncStorage.removeItem(STORAGE_KEYS.MERCHANT_MENU_CACHE);
+  } catch {
+    /* non-blocking */
+  }
 }
 
 export async function updateCachedMerchantMenu(
   merchantId: string,
-  detail: MerchantDetail
+  detail: MerchantDetail,
+  fetchedFor?: string
 ): Promise<void> {
-  await writeCachedMerchantMenu(merchantId, detail);
+  await writeCachedMerchantMenu(merchantId, detail, fetchedFor);
 }
 
 export function seedMerchantMenuQueryIfCached(
@@ -154,7 +207,7 @@ export async function hydrateMerchantMenuQuery(
     return queryClient.getQueryData<MerchantDetail>(MERCHANT_DETAIL_QUERY_KEY(merchantId));
   }
 
-  if (memoryByStoreId.has(merchantId)) {
+  if (ownedMemory(merchantId)) {
     return readSyncMerchantMenu(merchantId);
   }
 
@@ -165,7 +218,7 @@ export async function hydrateMerchantMenuQuery(
 
   const blob = await readPersistedBlob();
   const entry = blob[merchantId];
-  if (!entry?.detail) return undefined;
+  if (!usable(entry)) return undefined;
 
   memoryByStoreId.set(merchantId, entry);
   queryClient.setQueryData(MERCHANT_DETAIL_QUERY_KEY(merchantId), entry.detail);
@@ -179,17 +232,18 @@ export async function fetchMerchantByIdWithCache(
   merchantId: string,
   searchInMenu?: string
 ): Promise<MerchantDetail> {
+  const fetchedFor = currentOwner();
   const detail = await merchantService.getMerchantById(merchantId, searchInMenu);
   if (!detail) {
     const cached = readSyncMerchantMenu(merchantId);
     if (cached) return cached;
     throw new Error("Merchant menu unavailable");
   }
-  if (!searchInMenu?.trim()) {
+  if (!searchInMenu?.trim() && fetchedFor === currentOwner()) {
     // Memory + React Query must resolve immediately — never await disk I/O before
     // returning (that kept menu_loading skeletons up after the network already answered).
     rememberInMemory(merchantId, detail);
-    void writeCachedMerchantMenu(merchantId, detail);
+    void writeCachedMerchantMenu(merchantId, detail, fetchedFor);
     void prefetchMenuItemImagesForMenu(detail.menu ?? []);
   }
   return detail;

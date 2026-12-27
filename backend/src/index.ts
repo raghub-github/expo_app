@@ -53,7 +53,11 @@ import { runRideSearchTimeoutTick } from "./services/ride-search-timeout.js";
 import { runParcelSearchTimeoutTick } from "./services/parcel-search-timeout.js";
 import { runRiderTrackingWatchdogTick } from "./lib/rider-tracking-watchdog.service.js";
 import { runOrderDispatchWaveTick } from "./lib/order-dispatch-tick.js";
-import { withLock, closeRedis } from "@gatimitra/redis";
+import { withLock, closeRedis, setRedisObserver, startInvalidationListener, redisHealth, pingRedis } from "@gatimitra/redis";
+import { startCacheVersionPoller } from "./lib/cache-versions.js";
+import { registerCommissionVersionListener } from "./modules/commission/commission.cache.js";
+import { timingSafeEqual } from "node:crypto";
+import { runAllPaymentReconcilersLocked } from "./lib/payment/reconcile-all.js";
 import { incrCounter, renderPrometheus } from "@gatimitra/logger";
 import { merchantMenuRoutes } from "./modules/merchant-menu/merchant-menu.routes.js";
 import { pushRoutes } from "./modules/push/push.routes.js";
@@ -71,14 +75,6 @@ import { dbSlotRequest } from "./plugins/db-slot-request.js";
 import { requestLogger } from "./plugins/requestLogger.js";
 import { responseCompression } from "./plugins/responseCompression.js";
 import { getDb } from "./db/client.js";
-import { reconcilePendingPayments } from "./modules/orders/order.placement.service.js";
-import { reconcileOnboardingPayments } from "./lib/rider-onboarding-payment.service.js";
-import { reconcileMerchantSubscriptionPayments } from "./lib/merchant-subscription-payment-reconcile.service.js";
-import { reconcileRideFarePayments } from "./lib/ride-fare-payment-reconcile.service.js";
-import { reconcileParcelFarePayments } from "./lib/parcel-fare-payment-reconcile.service.js";
-import { reconcileAnchoredPayments } from "./lib/payment/anchored-payment-recovery.js";
-import { reconcileWalletTopups } from "./lib/wallet-topup-payment.service.js";
-import { reconcileMerchantOnboardingPayments } from "./lib/merchant-onboarding-payment-reconcile.service.js";
 import { runCompetitorSnapshotsTick } from "./services/merchant-competitor-snapshots-tick.js";
 import { runMerchantRankingMetricsRefresh } from "./modules/store-ranking/metrics-refresh.js";
 import { runOrderSideEffectsReconcile } from "./lib/order-side-effects-reconciler.js";
@@ -507,6 +503,31 @@ app.post<{ Params: { reviewId: string } }>(
     }
   }
 );
+
+/** Constant-time compare of the X-Internal-Secret header against the configured secrets. */
+function internalSecretMatches(header: unknown): boolean {
+  const given = Buffer.from(String(header ?? ""), "utf8");
+  if (given.length === 0) return false;
+  for (const secret of [process.env.INTERNAL_API_TOKEN, process.env.BACKEND_SCHEDULE_TICK_SECRET]) {
+    const want = Buffer.from(String(secret ?? "").trim(), "utf8");
+    if (want.length > 0 && want.length === given.length && timingSafeEqual(want, given)) return true;
+  }
+  return false;
+}
+
+// Internal: Redis connection state for worker/ops health checks. Reads the
+// existing connections' state (no new connection per probe); `?ping=1` adds one
+// bounded PING on the command connection. Never returns keys, values or URLs.
+app.get("/v1/internal/redis-health", async (req, reply) => {
+  if (!internalSecretMatches(req.headers["x-internal-secret"])) {
+    return reply.code(401).send({ error: "unauthorized" });
+  }
+  const wantPing = String((req.query as { ping?: string } | undefined)?.ping ?? "") === "1";
+  const health = redisHealth();
+  const pingMs = wantPing ? await pingRedis() : undefined;
+  reply.header("cache-control", "no-store");
+  return reply.send({ ...health, ...(wantPing ? { pingMs } : {}) });
+});
 
 // Internal: manually trigger the merchant subscription lifecycle tick.
 // Runs the same reminders + renewals + expired notices the 10-min interval
@@ -1305,6 +1326,36 @@ app.get("/metrics", async (_req, reply) => {
   return renderPrometheus();
 });
 
+/**
+ * Redis observability: key FAMILIES only (first key segment), never full keys,
+ * so label cardinality stays small.
+ */
+setRedisObserver({
+  command: ({ op, outcome }) =>
+    incrCounter("redis_commands_total", "Redis commands by operation and outcome", 1, { op, outcome }),
+  cache: ({ family, result }) =>
+    incrCounter("redis_cache_requests_total", "Cache lookups by key family and result", 1, { family, result }),
+  lock: ({ family, outcome }) =>
+    incrCounter("redis_lock_acquire_total", "Lock acquisitions by key family and outcome", 1, { family, outcome }),
+  breaker: ({ to }) =>
+    incrCounter("redis_breaker_transitions_total", "Redis circuit breaker state changes", 1, { to }),
+  published: ({ family, ok }) =>
+    incrCounter("redis_pubsub_published_total", "Pub/Sub publishes by channel family", 1, { family, ok: String(ok) }),
+});
+
+/**
+ * Ticks that may run under the in-process mutex while Redis is unavailable
+ * (REDIS_LOCK_FALLBACK=local, the default). Only idempotent work that tolerates
+ * a rare duplicate run during a rolling deploy opts in: store schedule
+ * evaluation, ranking metrics refresh, prevent-services expiry and rider
+ * location housekeeping. Money and dispatch ticks keep skipping while Redis is
+ * down (their correctness relies on the cross-instance lock).
+ */
+const LOCAL_FALLBACK = { fallback: "local" } as const;
+// Money and dispatch ticks: never run without Redis, in any mode — even a
+// mis-set REDIS_OPTIONAL=true cannot make every instance run them at once.
+const NO_LOCAL_FALLBACK = { fallback: "skip" } as const;
+
 // Count every HTTP request by route + status. Lightweight, no histograms.
 app.addHook("onResponse", async (req, reply) => {
   const route = req.routeOptions?.url ?? "unknown";
@@ -1446,7 +1497,7 @@ try {
   } else {
   const scheduleIntervalMs = 30_000;
   const runScheduleTickLocked = () =>
-    withLock("tick:store-schedule", 40_000, () => runStoreScheduleTick(app.log))
+    withLock("tick:store-schedule", 40_000, () => runStoreScheduleTick(app.log), LOCAL_FALLBACK)
       .then((result) => {
         incrCounter(
           "tick_runs_total",
@@ -1525,7 +1576,7 @@ try {
   // 15 min is plenty; Redis-locked so only one replica runs. Feeds the (dark) ranking engine.
   const rankingMetricsIntervalMs = 15 * 60_000;
   const runRankingMetricsLocked = () =>
-    withLock("tick:ranking-metrics", 5 * 60_000, () => runMerchantRankingMetricsRefresh())
+    withLock("tick:ranking-metrics", 5 * 60_000, () => runMerchantRankingMetricsRefresh(), LOCAL_FALLBACK)
       .then((result) => {
         incrCounter(
           "tick_runs_total",
@@ -1689,7 +1740,7 @@ try {
         "./modules/prevent-services/index.js"
       );
       return expireDuePreventServiceRules();
-    })
+    }, LOCAL_FALLBACK)
       .then((result) => {
         incrCounter(
           "tick_runs_total",
@@ -1709,7 +1760,7 @@ try {
 
   const orderDispatchWaveIntervalMs = 10_000;
   const runDispatchWaveTickLocked = () =>
-    withLock("tick:order-dispatch-waves", 20_000, () => runOrderDispatchWaveTick(app.log))
+    withLock("tick:order-dispatch-waves", 20_000, () => runOrderDispatchWaveTick(app.log), NO_LOCAL_FALLBACK)
       .then((result) => {
         incrCounter(
           "tick_runs_total",
@@ -1726,39 +1777,28 @@ try {
   app.log.info({ intervalMs: orderDispatchWaveIntervalMs }, "order dispatch wave tick started");
 
   {
-    // Payment reconciler — driven by services/payment-worker via BullMQ
-    // when RECONCILER_LEGACY_TICK_ENABLED=false (recommended in production).
+    // Payment reconciler — this tick is the one scheduler (U-03, 2026-12-25).
+    // payment-worker schedules only with PAYMENT_RECONCILE_SCHEDULE_ENABLED=true,
+    // to be set together with RECONCILER_LEGACY_TICK_ENABLED=false.
+    if (!env.RECONCILER_LEGACY_TICK_ENABLED) {
+      app.log.warn(
+        "payment reconcile tick disabled in this process: payment-worker must run with PAYMENT_RECONCILE_SCHEDULE_ENABLED=true, or nothing reconciles pending payments",
+      );
+    }
     if (env.RECONCILER_LEGACY_TICK_ENABLED) {
       const paymentReconcilerIntervalMs = env.PAYMENT_RECONCILER_INTERVAL_SEC * 1000;
-      const paymentLockTtlMs = Math.max(paymentReconcilerIntervalMs * 2, 60_000);
+      // Same lock as POST /v1/internal/payments/reconcile (payment-worker), so the
+      // two schedulers never sweep at the same time.
       const runPaymentReconcilerLocked = () =>
-        withLock("tick:payment-reconciler", paymentLockTtlMs, async () => {
-          // Each sweep is isolated so one flow's failure never blocks the others.
-          await reconcilePendingPayments(getDb()).catch((err) =>
-            app.log.error({ err }, "reconcile_customer_pending")
-          );
-          await reconcileOnboardingPayments(getDb()).catch((err) =>
-            app.log.error({ err }, "reconcile_onboarding")
-          );
-          await reconcileMerchantSubscriptionPayments().catch((err) =>
-            app.log.error({ err }, "reconcile_merchant_subscription")
-          );
-          await reconcileRideFarePayments().catch((err) =>
-            app.log.error({ err }, "reconcile_ride_fare")
-          );
-          await reconcileParcelFarePayments().catch((err) =>
-            app.log.error({ err }, "reconcile_parcel_fare")
-          );
-          await reconcileAnchoredPayments().catch((err) =>
-            app.log.error({ err }, "reconcile_anchored_payments")
-          );
-          await reconcileWalletTopups().catch((err) =>
-            app.log.error({ err }, "reconcile_wallet_topups")
-          );
-          await reconcileMerchantOnboardingPayments().catch((err) =>
-            app.log.error({ err }, "reconcile_merchant_onboarding")
-          );
-        })
+        runAllPaymentReconcilersLocked(app.log, env.PAYMENT_RECONCILER_INTERVAL_SEC)
+          .then((run) => {
+            incrCounter(
+              "tick_runs_total",
+              "Polling tick outcomes by lock state",
+              1,
+              { tick: "payment_reconciler", outcome: run.ran ? "ran" : "skipped" },
+            );
+          })
           .catch((err) => app.log.error({ err }, "pending_payment_reconciler"));
       void runPaymentReconcilerLocked();
       pendingPaymentReconcilerInterval = setInterval(() => { void runPaymentReconcilerLocked(); }, paymentReconcilerIntervalMs);
@@ -1826,7 +1866,7 @@ try {
           "./modules/rider/rider-subscription.service.js"
         );
         return processRiderSubscriptionRenewals();
-      })
+      }, NO_LOCAL_FALLBACK)
         .then((result) => {
           incrCounter(
             "tick_runs_total",
@@ -1855,7 +1895,7 @@ try {
           "./modules/merchant-partner/merchant-subscription-lifecycle.js"
         );
         return runMerchantSubscriptionLifecycleTick();
-      })
+      }, NO_LOCAL_FALLBACK)
         .then((result) => {
           incrCounter(
             "tick_runs_total",
@@ -1880,7 +1920,7 @@ try {
           "./lib/rider-location-maintenance.js"
         );
         return runRiderLocationMaintenanceTick();
-      })
+      }, LOCAL_FALLBACK)
         .then((result) => {
           if (result) {
             app.log.info(result, "rider_location_maintenance_tick");
@@ -1901,13 +1941,23 @@ try {
   // Domain event handlers are not pollers — keep them on in local dev.
   registerDomainEventHandlers();
 
+  // Apply other instances' cache invalidations to this instance's L1 (getOrLoad).
+  // Shares the one subscriber connection; retries in the background if Redis is down.
+  if (process.env.REDIS_URL?.trim()) startInvalidationListener();
+
+  // DB-backed cache versions (migration 0661): commission changes made by any
+  // app (dashboard, partner site, SQL) drop this instance's commission entries
+  // within one poll (CACHE_VERSION_POLL_MS, default 5 s). No Redis needed.
+  registerCommissionVersionListener();
+  startCacheVersionPoller(["commission"], app.log);
+
   // Referral queue: SKIP LOCKED, limit 25. Stays on when DISABLE_BACKGROUND_JOBS
   // so local wallet credits are not stuck behind the heavy-tick kill switch.
   const runReferralQueueTickLocked = () =>
     withLock("tick:referral-reward-queue", 25_000, async () => {
       const { processReferralRewardJobs } = await import("./modules/referral/referral.queue.js");
       return processReferralRewardJobs({ limit: 25 });
-    })
+    }, NO_LOCAL_FALLBACK)
       .then((result) => {
         incrCounter(
           "tick_runs_total",
@@ -1925,7 +1975,7 @@ try {
     withLock("tick:referral-reconcile", 120_000, async () => {
       const { runReferralReconciliation } = await import("./modules/referral/referral.queue.js");
       return runReferralReconciliation();
-    })
+    }, NO_LOCAL_FALLBACK)
       .then((result) => {
         incrCounter(
           "tick_runs_total",

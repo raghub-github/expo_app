@@ -6,6 +6,7 @@ import {
   normalizeFundingShares,
   type ComponentFundingMode,
 } from "./rideWaitingCharge.js";
+import { businessClock } from "../../../lib/business-time.js";
 
 export type NightCalcType = "FIXED" | "PER_KM" | "PERCENTAGE";
 
@@ -47,7 +48,7 @@ export function isWithinNightWindow(at: Date, startTime: string, endTime: string
   const start = parseHhMm(startTime);
   const end = parseHhMm(endTime);
   if (start == null || end == null) return false;
-  const minutes = at.getHours() * 60 + at.getMinutes();
+  const minutes = businessClock(at).minuteOfDay; // local business time, not the server's zone
   if (start === end) return true; // 24h window
   if (start < end) return minutes >= start && minutes < end;
   // Overnight e.g. 22:00 → 06:00

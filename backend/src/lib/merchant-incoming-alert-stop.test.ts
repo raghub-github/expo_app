@@ -1,10 +1,19 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 
 import {
   MERCHANT_ALERT_STOP_DEADLINE_MS,
   awaitAlertStopWithin,
 } from "./merchant-incoming-alert-stop.js";
+
+// The code under test unrefs its timers (they must never hold a server process
+// open). A test process has nothing else keeping its event loop alive, so on
+// some Node versions (CI: 22.24) the loop drains while a test still awaits such
+// a timer and node:test cancels it ("Promise resolution is still pending but the
+// event loop has already resolved"). Hold the loop open for this file's tests,
+// as a server's listening socket does.
+const keepAlive = setInterval(() => undefined, 60_000);
+after(() => clearInterval(keepAlive));
 
 /**
  * The accept/reject routes await the cross-device stop so the acting phone's

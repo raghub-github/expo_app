@@ -52,6 +52,7 @@ import {
 } from "@/constants/search";
 import { useAppAssetSource } from "@/components/AppAssetImage";
 import { CX } from "@/lib/appAssetKeys";
+import { geoQueryBucket } from "@/lib/geoQueryBucket";
 import { merchantService, type MerchantSummary } from "@/services/merchant.service";
 import { useDietaryPreferenceStore } from "@/store/dietaryPreferenceStore";
 
@@ -198,8 +199,7 @@ export default function SearchScreen() {
     queryKey: [
       "food-search-suggest",
       debouncedSuggestQ,
-      coords?.latitude,
-      coords?.longitude,
+      geoQueryBucket(coords?.latitude, coords?.longitude),
       searchStoreType,
     ],
     queryFn: ({ signal }) =>

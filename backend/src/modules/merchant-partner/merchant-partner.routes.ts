@@ -44,6 +44,7 @@ import { loadMerchantMarketInsights } from "../../lib/merchant-store-competitors
 import { registerMerchantSubscriptionRoutes } from "./merchant-subscription.routes.js";
 import { registerMerchantLicenseDocumentRoutes } from "./merchant-license-documents.routes.js";
 import { invalidateOfferPricing } from "../pricing/offer-invalidation.js";
+import { businessClock, startOfLocalDayOffset } from "../../lib/business-time.js";
 import {
   ONBOARDING_BENEFITS_TASK_KEY,
   completeOnboardingTask,
@@ -6540,13 +6541,18 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
           `;
           if (storeRows.length === 0) return reply.code(404).send({ error: "store_not_found" });
 
+          // The last 7 local (Asia/Kolkata) days, today included — the same days the
+          // rows are grouped by, whatever the server's own zone is.
+          const weekNow = new Date();
+          const weekFromIso = startOfLocalDayOffset(weekNow, -6).toISOString();
+          const weekToIso = startOfLocalDayOffset(weekNow, 1).toISOString();
           const rows = await sql`
             SELECT DATE(created_at AT TIME ZONE 'Asia/Kolkata')::text AS day,
                    COUNT(*)::int AS orders_count
             FROM orders_food
             WHERE merchant_store_id = ${storeId}
-              AND created_at >= (CURRENT_DATE - INTERVAL '6 days')::timestamptz
-              AND created_at < (CURRENT_DATE + INTERVAL '1 day')::timestamptz
+              AND created_at >= ${weekFromIso}::timestamptz
+              AND created_at < ${weekToIso}::timestamptz
             GROUP BY DATE(created_at AT TIME ZONE 'Asia/Kolkata')
             ORDER BY day ASC
           `;
@@ -6557,14 +6563,11 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
           const days: Array<{ date: string; label: string; orders_count: number }> = [];
           const dayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
           for (let i = 6; i >= 0; i--) {
-            const d = new Date();
-            d.setDate(d.getDate() - i);
-            const y = d.getFullYear();
-            const m = String(d.getMonth() + 1).padStart(2, "0");
-            const day = String(d.getDate()).padStart(2, "0");
-            const dateStr = `${y}-${m}-${day}`;
-            const dayName = dayLabels[d.getDay()];
-            const shortDate = `${d.getDate()} ${m}`;
+            const c = businessClock(startOfLocalDayOffset(weekNow, -i));
+            const m = String(c.month).padStart(2, "0");
+            const dateStr = c.ymd;
+            const dayName = dayLabels[c.weekday];
+            const shortDate = `${c.day} ${m}`;
             days.push({
               date: dateStr,
               label: `${dayName} ${shortDate}`,
@@ -8326,7 +8329,7 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
             DELETE FROM merchant_store_holidays
             WHERE store_id = ${storeId}
               AND holiday_type = 'scheduled_off'
-              AND holiday_date >= CURRENT_DATE
+              AND holiday_date >= (now() AT TIME ZONE 'Asia/Kolkata')::date
           `;
           await sql`
             INSERT INTO merchant_store_notifications (store_id, type, title, body, read, action_url)

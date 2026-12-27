@@ -256,6 +256,24 @@ export function flashSaleItemsFromOffer(o: PlatformOfferRow): FlashSaleItemConfi
   return parseFlashSaleItems(o.conditions);
 }
 
+/**
+ * What the menu overlay (overlayFlashSaleOnMenuRows) reads from the active
+ * flash sales of a store: offer id, item -> flash price, and the per-order
+ * flash quantity cap. Budgets and use counts are left out: they only decide
+ * whether an offer is active, which the loader has already applied.
+ */
+export function flashSaleMenuSignature(offers: PlatformOfferRow[]): unknown[] {
+  return offers
+    .map((o) => [
+      o.id,
+      flashSaleItemsFromOffer(o)
+        .map((it) => [String(it.menuItemId), Number(it.flashPrice)] as [string, number])
+        .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1])),
+      resolveMaxFlashQuantity(o.conditions),
+    ] as [number, Array<[string, number]>, number])
+    .sort((a, b) => a[0] - b[0]);
+}
+
 export function applyFlashSaleSaveDefaults<T extends Record<string, unknown>>(input: T): T {
   const kind = String(input.offer_kind ?? input.offerKind ?? "").toUpperCase();
   if (kind !== FLASH_SALE_KIND) return input;

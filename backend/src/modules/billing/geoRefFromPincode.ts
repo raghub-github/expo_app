@@ -60,9 +60,13 @@ export function expandStateNameCandidates(raw: string | null | undefined): strin
   return [sn];
 }
 
+/** Set when a lookup swallowed a database error, so the result may be incomplete. */
+export type GeoLookupDiag = { degraded: boolean };
+
 /** Resolve a states.id from a full name or RTO code. Best-effort; never throws. */
 export async function resolveStateIdByNameOrCode(
-  raw: string | null | undefined
+  raw: string | null | undefined,
+  diag?: GeoLookupDiag
 ): Promise<string | null> {
   const candidates = expandStateNameCandidates(raw);
   if (candidates.length === 0) return null;
@@ -81,6 +85,7 @@ export async function resolveStateIdByNameOrCode(
       }
     } catch {
       /* best-effort */
+      if (diag) diag.degraded = true;
     }
   }
   return null;
@@ -110,12 +115,13 @@ function sanitizeGeoText(v: string | null | undefined): string | null {
 export async function resolveDropGeoRefsFromPincode(
   pincode: string | null,
   stateName?: string | null,
+  diag?: GeoLookupDiag,
 ): Promise<DropGeoRefByLevel | null> {
   const pc = sanitizeGeoText(pincode);
   if (!pc) {
     // No usable pincode. Try state-only fallback so state-bound offers / eligibility
     // still work when the only signal is a state name or RTO code (e.g. "HR").
-    const stateId = await resolveStateIdByNameOrCode(stateName);
+    const stateId = await resolveStateIdByNameOrCode(stateName, diag);
     return stateId ? ({ state: stateId } as DropGeoRefByLevel) : null;
   }
 
@@ -183,6 +189,7 @@ export async function resolveDropGeoRefsFromPincode(
         if (stateIdFromPrefix) break;
       } catch {
         // best-effort — try next variant (including after transient DB blips)
+        if (diag) diag.degraded = true;
       }
     }
     void stateMatchedBy;
@@ -242,9 +249,10 @@ export async function resolveDropGeoRefsFromPincode(
   let stateId: string | null = x?.state_id ?? null;
   if (stateId == null) {
     try {
-      stateId = await resolveStateIdByNameOrCode(stateName);
+      stateId = await resolveStateIdByNameOrCode(stateName, diag);
     } catch {
       // ignore — state fallback is best-effort
+      if (diag) diag.degraded = true;
     }
   }
   if (stateId == null && stateIdFromPrefix != null) {

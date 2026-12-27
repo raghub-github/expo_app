@@ -1,7 +1,6 @@
 # Redis — Implementation Roadmap (R0 – R14)
 
-**Status: proposal. Nothing in this roadmap has been implemented, and no task starts before the owner approves the
-plan.** Every task follows the engineering cycle in `REDIS_TEST_PLAN.md` §1 and ends as its own reviewable checkpoint.
+**Status: approved by the owner on 2026-12-20. Progress and deviations are tracked in `REDIS_PROGRESS.md`.** Every task follows the engineering cycle in `REDIS_TEST_PLAN.md` §1 and ends as its own reviewable checkpoint.
 
 ## 0. How to read this
 

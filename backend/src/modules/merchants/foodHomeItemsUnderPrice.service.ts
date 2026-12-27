@@ -2,10 +2,10 @@ import { getSql } from "../../db/client.js";
 import { customerPriceFromBase } from "../commission/pricing.js";
 import { resolveStoreCommission } from "../commission/commission.resolver.js";
 import { resolveItemPricing } from "../pricing/canonicalItemPricing.js";
-import { loadMerchantOffersForPricing } from "../pricing/loadMerchantOffersForPricing.js";
+import { loadMerchantOffersForPricingByStore } from "../pricing/loadMerchantOffersForPricing.js";
 import type { MerchantOfferRow, PlatformOfferRow } from "../billing/types.js";
 import { overlayFlashSaleOnMenuRows } from "../billing/flashSaleApply.js";
-import { loadActiveFoodFlashSalesForStore } from "../billing/flashSaleRedemption.service.js";
+import { loadActiveFoodFlashSalesForStores } from "../billing/flashSaleRedemption.service.js";
 import { toAbsoluteClientMediaUrl } from "../../utils/publicAttachmentUrl.js";
 import { foodTypeIsListedAsVeg } from "../../lib/food-order-veg.js";
 import { listStores } from "./merchant.service.js";
@@ -218,22 +218,28 @@ function mapItemRow(
   };
 }
 
-async function flashOfferCacheForStores(
+/**
+ * Price inputs for every store in the result rows, loaded together: active FOOD
+ * flash sales (one statement, plus for a signed-in customer one usage read and
+ * one stale-reservation pass across the stores) and merchant offers (two
+ * statements). They used to be loaded per store — the flash query, identical for
+ * every store, once per store, and the offers one store after another.
+ * A failed flash load shows no flash price, as before (checkout prices again).
+ */
+async function priceInputsForStores(
   storePks: number[],
   customerId?: number | null
-): Promise<Map<number, PlatformOfferRow[]>> {
+): Promise<{ flash: Map<number, PlatformOfferRow[]>; offers: Map<number, MerchantOfferRow[]> }> {
   const unique = [...new Set(storePks.filter((id) => id > 0))];
-  const map = new Map<number, PlatformOfferRow[]>();
-  await Promise.all(
-    unique.map(async (storePk) => {
-      try {
-        map.set(storePk, await loadActiveFoodFlashSalesForStore(storePk, customerId));
-      } catch {
-        map.set(storePk, []);
-      }
-    })
-  );
-  return map;
+  let flash = new Map<number, PlatformOfferRow[]>();
+  try {
+    flash = await loadActiveFoodFlashSalesForStores(unique, customerId);
+  } catch {
+    flash = new Map();
+  }
+  // After the flash load, not beside it: one connection at a time per request (DB-01).
+  const offers = await loadMerchantOffersForPricingByStore(unique);
+  return { flash, offers };
 }
 
 export async function listFoodItemsUnderPrice(params: {
@@ -300,8 +306,7 @@ export async function listFoodItemsUnderPrice(params: {
   `;
 
   const commissionMap = await commissionPercentByStorePk(rows.map((r) => r.store_pk));
-  const offerCache = new Map<number, MerchantOfferRow[]>();
-  const flashCache = await flashOfferCacheForStores(
+  const { flash: flashCache, offers: offerCache } = await priceInputsForStores(
     rows.map((r) => normalizeStorePk(r.store_pk)),
     params.customerId
   );
@@ -309,9 +314,6 @@ export async function listFoodItemsUnderPrice(params: {
   for (const row of rows) {
     const storePk = normalizeStorePk(row.store_pk);
     const percent = commissionMap.get(storePk) ?? DEFAULT_COMMISSION_PERCENT;
-    if (!offerCache.has(storePk)) {
-      offerCache.set(storePk, await loadMerchantOffersForPricing(storePk));
-    }
     if (!matchesCustomerMerchantListStoreType(row.store_type, "FOOD")) continue;
     const mapped = mapItemRow(
       row,
@@ -426,8 +428,7 @@ export async function listFoodItemsUnderPriceGrouped(params: {
   `;
 
   const commissionMap = await commissionPercentByStorePk(rows.map((r) => r.store_pk));
-  const offerCache = new Map<number, MerchantOfferRow[]>();
-  const flashCache = await flashOfferCacheForStores(
+  const { flash: flashCache, offers: offerCache } = await priceInputsForStores(
     rows.map((r) => normalizeStorePk(r.store_pk)),
     params.customerId
   );
@@ -439,9 +440,6 @@ export async function listFoodItemsUnderPriceGrouped(params: {
     if (bucket.length >= itemsPerStore) continue;
     const storePk = normalizeStorePk(row.store_pk);
     const percent = commissionMap.get(storePk) ?? DEFAULT_COMMISSION_PERCENT;
-    if (!offerCache.has(storePk)) {
-      offerCache.set(storePk, await loadMerchantOffersForPricing(storePk));
-    }
     const mapped = mapItemRow(
       row,
       percent,

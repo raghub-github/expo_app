@@ -85,3 +85,8 @@ Thumbs.db
 
 # NOTE: google-services.json is intentionally NOT ignored here — the merchant Android
 # build needs it for FCM (app.config.js wires it via android.googleServicesFile).
+
+# --- Local-only, never uploaded to EAS: owner-private audits and dumps, agent worktrees, test output ---
+/private/
+/.claude/
+/test-results/

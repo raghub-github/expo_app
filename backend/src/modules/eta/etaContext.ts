@@ -1,3 +1,4 @@
+import { businessClock } from "../../lib/business-time.js";
 /**
  * Soft-context resolvers for the ETA engine.
  *
@@ -73,7 +74,7 @@ export function resolvePeakWindow(opts?: {
 }): PeakWindow {
   if (opts?.festivalActive) return "FESTIVAL_PEAK";
   const t = opts?.now ?? new Date();
-  const istHour = new Date(t.getTime() + 5.5 * 60 * 60 * 1000).getUTCHours();
+  const istHour = businessClock(t).hour;
   if (istHour >= 12 && istHour < 14) return "LUNCH_RUSH";
   if (istHour >= 19 && istHour < 22) return "DINNER_RUSH";
   return "NORMAL";
