@@ -144,6 +144,8 @@ banners for the nearby stores. That was 12.33 statements per call, and Home make
 **Kill switches and configuration.**
 - `offer_config_versions.enabled` (database, default `false`): turn on with
   `UPDATE public.offer_config_versions SET enabled = true WHERE scope = 'featured';`, and off with `false`.
+  **Keep it off in production** until this section's real-PostgreSQL suite, with the switch test and sabotage
+  cases 2-4, has run in CI (§7, Q8). Today it skips there.
 - `FEATURED_OFFERS_CACHE=off` turns sharing off in the backend (the triggers still record while the switch is on).
 - `FEATURED_OFFERS_REDIS=true` enables Redis L2 (requires `REDIS_CACHE_ENABLED`).
 
@@ -474,15 +476,48 @@ Every query on `merchant_menu_items`, variants, add-ons, photos, offers and rati
 | 13 | Switch: no sharing while `offer_config_versions.enabled` is false | reader ignores `enabled` | 52076519091 | **caught**: `featured-offers.cache.test.ts` "featured offers version: single flight, memo window, kill switch, missing table, errors" ("switched off: nothing shared") |
 | 14 | Switch: grocery candidates use the previous read by default | default → nearest first | 52076557662 | **caught**: `groceryHomeMenuCategories.pg.test.ts` "candidate read: the previous unordered read by default, nearest first only with GROCERY_CATEGORIES_NEAREST_FIRST=true" ("default: no distance order") |
 
-**Not caught in CI (cases 1-4).** The W4-03 and W5-02 real-PostgreSQL suites skip in CI. The frozen CI baseline
-lacks the item options tables (`merchant_menu_item_variants`, `_customizations`, `_addons`) and the geography and
-coupon tables (`states`, `regions`, `divisions`, `districts`, `post_offices`, `pincodes`, `pincode_post_offices`,
-`geo_platform_offer_bindings`, `billing_discounts`, `geo_billing_discount_bindings`). Both suites passed locally
-before Docker went down (6/6 and 8/8). Adding those tables to the CI baseline means changing shared CI files after a
-read-only production catalog check. That is the coordinator's area, so it is proposed as task **CI-B1** (§8).
-Until it is done, these four safeguards have local evidence only. The same applies to the `AND v.enabled` condition
-in the 0667 trigger: its guard is the new switch test in `featured-offers.pg.test.ts`, which has not run anywhere
-yet (§9).
+**Not caught in CI (cases 1-4).** The W4-03 and W5-02 real-PostgreSQL suites skip in CI, because the frozen CI
+baseline lacks their tables. Both suites passed locally before Docker went down (6/6 and 8/8).
+
+**CI-B1: what existing migrations can add.**
+- *Rule:* the coordinator ran a read-only catalog of production for these objects (structure only, kept out of the
+  repository). The rule for the CI schema is that it comes from version-controlled sources only, and no further
+  production-derived schema goes into the repository.
+- *Item options tables:*
+  - `merchant_menu_item_customizations`: the definition in `0010_merchant_domain_complete.sql` matches production
+    column for column (names, types, nullability, defaults), with the same primary key, unique key, cascading
+    foreign key and indexes.
+  - `merchant_menu_item_addons`: 0010, then 0237 and 0603, match production. The one exception is production's
+    non-negative price check, which comes from 0120.
+  - `merchant_menu_item_variants`: production's table has an older shape than 0010's. It has three more columns
+    (`item_id`, and `price_mode` and `image_url` from 0103), its `variant_id`, `menu_item_id` and `variant_price`
+    are nullable, and `variant_id` has no unique key. 0010 (then 0237, 0238, 0603) would give a stricter table.
+    Neither the code nor the test reads the columns that differ.
+  - **0010 cannot run on the CI baseline.** It indexes `merchant_parents.status`, a column production does not have.
+    Experiment run 52086568123 (throwaway branch, deleted) stops in "Load schema" with
+    `ERROR: column "status" does not exist`.
+  - No other migration creates `merchant_menu_item_variants`:
+    - 0103, 0115 and 0119 only alter it, so they fail while it is missing. 0115 also creates the other two tables,
+      but for that reason it cannot run either.
+    - The copies of 0010 in the dashboard, cxsite and partnersite folders are identical.
+    - `dashboard/schema.sql` and `partnersite/drizzle/schema.sql` are not migrations, and their headers say they are
+      not meant to be run. They define the variants table as 0010 does.
+    - 0120 cannot run either: it alters `merchant_menu_combos`, which CI does not have.
+  - The suite stays skipped. This is owner question **CI-B1a** (§9).
+- *Featured offers tables:*
+  - No migration in any folder creates `states`, `regions`, `districts`, `divisions`, `post_offices` or `pincodes`
+    (an India Post import).
+  - `pincode_post_offices` and the `geo_pricing_level` type are created only by dashboard 0170, which assumes those
+    six tables exist. `billing_discounts` is created only by dashboard 0160.
+  - The suite stays skipped. This is owner question **CI-B1b** (§9).
+- *No CI tooling change was needed,* because nothing could be added. The baseline loader still reads
+  `backend/drizzle` only.
+- *What stays unproven in CI:*
+  - sabotage cases 1-4;
+  - the new 0667 switch test, which also guards the trigger's `AND v.enabled` condition.
+  - Their only evidence is local runs from before Docker went down; the switch test has not run anywhere.
+  - **The 0667 switch must not be turned on in production until the featured offers suite, with its switch test and
+    sabotage cases 2-4, has run in CI.**
 
 **Final verification.** The branch head after the rebase onto `main` (`a1f25777`) and the kill-switch commit
 (`b6b4246f`):
@@ -551,7 +586,9 @@ also changes nothing after it is applied until its switch is turned on. Both are
 | R-5a (new) | Store-status version table (as 0666, for `merchant_stores` visibility and status columns) | not started | prerequisite for R-5 |
 | W14-01 | Query plans, synthetic catalogue | done locally (no index justified) | §6 |
 | W14-02 (new) | `search_dishes_nearby`: trigram prefilter before `similarity()` (function rewrite and parity tests) | not started | §6: 204 ms at 18,000 items in the box; about 4 ms at production size |
-| CI-B1 (new) | CI baseline: add the item options, geography and coupon tables (§7) through migrations listed in `baseline-migrations.txt`, after a read-only production catalog check | not started (coordinator: shared CI files, production access) | §7; until then W4-03 and W5-02 have no real-PostgreSQL CI evidence and sabotages 1-4 are not caught in CI |
+| CI-B1 (new) | CI baseline: add the item options, geography and coupon tables (§7) from existing migrations, after a read-only production catalog check | done: the catalog was compared; no existing migration can add these tables (§7) | §7; W4-03 and W5-02 still have no real-PostgreSQL CI evidence; sabotages 1-4 are not caught in CI |
+| CI-B1a (new) | Item options tables in CI from the three `CREATE TABLE` blocks of 0010, copied verbatim | owner question Q7 | then unskip `menu-full-config.pg.test.ts` and re-run sabotage case 1 |
+| CI-B1b (new) | India Post geography tables in CI from a test-only definition | owner question Q8 | then compare and add the existing migrations for the other objects (dashboard 0160 and 0170, backend 0187, 0193 and 0496), unskip `featured-offers.pg.test.ts`, re-run sabotage cases 2-4 and the 0667 switch test |
 | W14-03 (new) | Cold commission resolution: 3 statements per store on items-under-price | not started (billing/commission owners) | §6 |
 
 
@@ -576,12 +613,21 @@ also changes nothing after it is applied until its switch is turned on. Both are
 6. **Grocery chips with more than 80 grocery stores.** Today the chips read any 80 grocery stores, so with more
    than 80 on the platform, nearby stores can be left out of the chips. Should they read the 80 nearest instead?
    If yes, set `GROCERY_CATEGORIES_NEAREST_FIRST=true`. Up to 80 stores the answer is the same either way.
+7. **CI-B1a, item options tables in CI.** The migration that creates the three item options tables (0010) also
+   indexes a column production does not have, so CI cannot run it. May CI create these three tables from 0010's own
+   `CREATE TABLE` blocks, copied verbatim into a test-only file? The e2e fixture on `ci/wave3-test-infra` already does
+   this, and the source is the migration, not production. Without this, the W4-03 database tests do not run in CI.
+8. **CI-B1b, geography tables in CI.** May CI define the India Post geography tables (states, regions, districts,
+   divisions, post_offices, pincodes) with a test-only definition, since no migration creates them? Without this,
+   the home offers database tests do not run in CI, and the 0667 switch should stay off in production.
 
 **Limitations:**
 - **Performance numbers are local.** No production numbers exist. The B-04 element counts were measured in CI.
+- **Not run in CI:** the W4-03 and W5-02 real-PostgreSQL suites, sabotage cases 1-4 and the 0667 switch test (§7,
+  Q7, Q8). Do not turn the 0667 switch on in production until they have run.
 - **Docker Desktop went down** after the W14-01 "before" run. Because of that:
   - the sabotage runs whose guard is a real-PostgreSQL test were run in CI instead (§7). Four of them (W4-03, W5-02)
-    are guarded by suites that CI cannot run yet (CI-B1);
+    are guarded by suites that CI cannot run yet (CI-B1a, CI-B1b);
   - the new 0667 switch test in `featured-offers.pg.test.ts` has not run anywhere. The migration itself is applied,
     rolled back and re-applied in CI;
   - the B-04 "before" counts for the food list, the concurrent lists and the flat endpoint were measured in CI.
@@ -598,7 +644,7 @@ before its migrations, and 0667 can be applied before anyone decides on Q3.
 | Switch | Where | Default | Effect when changed |
 |---|---|---|---|
 | `MENU_FULL_CONFIG_COMMISSION` | backend env | `display` (previous behaviour) | `menu`: item options use the menu's own commission (Q2) |
-| `offer_config_versions.enabled` | database row, scope `featured` (0667) | `false`: triggers record nothing, take no lock, nothing shared | `true`: offer writes move the version (writers queue, Q3) and the carousel shares its location parts |
+| `offer_config_versions.enabled` | database row, scope `featured` (0667) | `false`: triggers record nothing, take no lock, nothing shared | `true`: offer writes move the version (writers queue, Q3) and the carousel shares its location parts. Not before the featured offers suite has run in CI (Q8) |
 | `GROCERY_CATEGORIES_NEAREST_FIRST` | backend env | off (previous candidate read) | `true`: the nearest 80 grocery stores are read (Q6) |
 | `MENU_FULL_CONFIG_CACHE` | backend env | on (shared only with 0666) | `off`: each request loads its own item |
 | `MENU_FULL_CONFIG_REDIS` | backend env | off | `true` with `REDIS_CACHE_ENABLED`: Redis L2 |
