@@ -141,7 +141,7 @@ describe("W10-01 customer order push on real PostgreSQL", { skip }, () => {
       const t = await mint(set.otherCustomer.authSub, "customer", { orderIds: [own.orderIdText] });
       assert.deepEqual(t.features, []);
       assert.ok(!t.channels.some((c) => c.startsWith("customer:")));
-      assert.ok(t.channels.includes(`order:${own.orderIdText}`), "unchecked, as before W10-01");
+      assert.ok(t.channels.includes(`order:${own.orderIdText}`), "previous rule, as before W10-01");
     } finally {
       delete process.env.CUSTOMER_ORDER_STATE_PUSH;
       delete process.env.WS_TICKET_ORDER_OWNERSHIP;

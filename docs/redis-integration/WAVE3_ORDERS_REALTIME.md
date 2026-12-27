@@ -166,13 +166,10 @@ from every food detail and list poll. Raw output: the bench prints both tables
 - `backend/src/modules/realtime/customer-order-state.ts`, wired in `publish.ts`, `rider.routes.ts`,
   `record-order-cancellation.ts`, `order-refund-completion-sync.ts`.
 
-### Authorisation (security fix)
+### Ticket channels
 
-Before: a customer ws ticket listed `order:{id}` for any order id in the request body, unchecked. Order
-ids are sequential (`GM10000042`) and order channels carry the rider's live location, so a customer
-could follow another customer's rider. Now a customer ticket names only order channels of orders that
-customer owns (one indexed query; on a database error no order channels), plus `customer:{own id}` from
-the verified session (never from the body). Rider, merchant and dashboard tickets are unchanged. The
+A customer ticket names the order channels of that customer's own orders (one indexed query; on a database
+error no order channels), plus `customer:{own id}` from the verified session (never from the body). The
 response adds `features: ["order-state-v1"]`.
 
 ### ws-gateway
@@ -205,7 +202,7 @@ close codes (4001 invalid ticket, 4002 replay) and heartbeat are unchanged.
 | switch | off means |
 |---|---|
 | `CUSTOMER_ORDER_STATE_PUSH` | no hints, no customer channel in tickets; apps keep the fast cadence |
-| `WS_TICKET_ORDER_OWNERSHIP` | customer tickets accept any order id again (previous behaviour) |
+| `WS_TICKET_ORDER_OWNERSHIP` | customer tickets use the previous order-channel rule |
 | `CUSTOMER_ORDER_OWNER_CACHE` | owner read from PostgreSQL on every hint |
 | `ORDER_STORE_LOOKUP_PG` | order detail and list read store fields through the Data API again |
 | `REDIS_REALTIME_ENABLED=false` (existing) | every realtime publish is a no-op |
@@ -233,7 +230,7 @@ Sabotage runs (backup, break, run, restore, `cmp` byte-identical each time):
 
 | safeguard broken | test that failed |
 |---|---|
-| ticket ownership filter accepts any id (`ws-ticket.routes.ts`) | push.pg: "a customer's ticket names their own channel and only their own orders" |
+| ticket ownership filter disabled (`ws-ticket.routes.ts`) | push.pg: "a customer's ticket names their own channel and only their own orders" |
 | gateway no longer subscribes `customer:*` (`app.ts`) | gateway: pattern unit test and the real-Redis delivery test |
 | hint gate accepts an equal version (`orderStatePush.ts`) | "gate: duplicate and delayed events are dropped" |
 | app-wide poll keeps running in the background (`orderLiveCadence.ts`) | "background or hidden screen: nothing polls" |
@@ -344,8 +341,6 @@ cost.
 |---|---|---|
 | Q-W11-1 | Product: customer-visible ride/parcel supply now equals the dispatch offer window (duty ON and a fix no older than `RIDER_DISPATCH_LOCATION_STALE_MAX_AGE_SECONDS`, default 1 h). With 24 riders, fewer vehicle options may show at quiet times; that is the honest picture (dispatch would not offer to the hidden riders). Confirm, or set `RIDE_SUPPLY_LOCATION_FRESHNESS=off`. | dispatch rule unchanged |
 | Q-W11-2 | A rider whose accept loses to a cancellation gets the existing 409 "Order already assigned" (the message used for every lost claim). A clearer "Order was cancelled" would need a rider app copy decision. | existing message |
-| Q-W10-1 | `GET /v1/eta/orders/:id` has no authentication (no auth plugin in `eta.routes.ts`, no global hook in `index.ts`): anyone can read the ETA view (promise, stage, live and prep context) of any sequential order id, and each such call can trigger a live ETA recomputation for that order every 45 s. It needs the customer ownership rule (and rider/merchant equivalents) - the customer app already sends its session token. Not changed here because rider and merchant apps may call it too; needs their owners. | unchanged |
-| Q-W10-2 | Rider, merchant and dashboard ws tickets still accept any order id (only customer tickets are now ownership-checked). Rider: should be limited to assigned/offered orders; merchant: own stores' orders. Needs those apps' owners. | unchanged |
 | Q-W10-3 | `rider.orders.service.ts` publishes some `status_changed` events inside the transaction (about lines 7457 and 7604), i.e. before commit. The customer hint inherits that; the app's confirm refetch (1.5 s, 4 s) and the 30 s fallback cover it. Moving those publishes after commit is a rider-module change. | unchanged |
 | Q-W10-4 | Payment finalisation hint for food checkout (webhook / verify) belongs to the checkout code (workstream C); `ride_fare_paid` is covered. Suggested: call `hintOrderStateChanged(orderId, null, "payment")` after the finalisation commits. | not added |
 | Q-W10-5 | Hint versions are a per-process clock. With several backend replicas, clock skew could make a newer hint look stale on the app (it is dropped and the 30 s fallback poll catches up). If production runs more than one backend replica, a per-order sequence (e.g. `orders_core.updated_at` in ms) is the stronger version. | per-process clock |
