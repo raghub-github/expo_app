@@ -21,12 +21,12 @@
 #  - 0466 (tax base and tax group labels for waiting, night, toll and service
 #    fees): it also alters service_payout_rules, which the baseline lacks;
 #  - the coupon tables (owner question CI-B1b). 0160 creates billing_discounts and
-#    0163 alters it, but production's table also has coupon_config, and
-#    billing_discount_usages exists, both from 0486/0496, which need the
+#    0163 alters it, but the code also reads billing_discounts.coupon_config and
+#    billing_discount_usages, which only 0486/0496 create, and those need the
 #    geo_pricing_level type of dashboard 0170. The workflow drops the partial
-#    table after this list (a table production never had: 0667's trigger on
-#    coupon_config fails on it), so 0186 (billing_discounts only) is not listed.
-#    The coupon cases are skipped with that reason.
+#    table after this list (0667's trigger on coupon_config fails on it), so 0186
+#    (billing_discounts only) is not listed. The coupon cases are skipped with
+#    that reason.
 dashboard/drizzle/0160_billing_rule_engine.sql
 dashboard/drizzle/0161_billing_packaging_slabs.sql
 dashboard/drizzle/0163_billing_service_scope.sql

@@ -46,9 +46,10 @@ another folder (`migration-list.test.mjs` runs first in CI).
 
 A table whose production shape no version-controlled migration can build here
 is left out rather than built partially. Today that is `billing_discounts`
-(created by dashboard 0160, but production's `coupon_config` and
-`billing_discount_usages` come from 0486/0496, which need dashboard 0170's
-`geo_pricing_level`): the workflow drops it right after the baseline list.
+(created by dashboard 0160, but the `coupon_config` column and
+`billing_discount_usages` that the code reads come from 0486/0496, which need
+dashboard 0170's `geo_pricing_level`): the workflow drops it right after the
+baseline list.
 
 `scripts/ci-db/build-pg-fixture.mjs` still exists for private comparison
 against a local copy; by default it writes to a temporary file, never to this
