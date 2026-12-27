@@ -262,6 +262,10 @@ jobs:
             echo "baseline migration $m"
             docker exec -i "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -q -o /dev/null < "$m"
           done
+          # Coupon tables stay out (owner question CI-B1b; baseline-migrations.txt): 0160
+          # creates billing_discounts without production's coupon_config (0486/0496 need
+          # geo_pricing_level, dashboard 0170). No CASCADE: nothing else may depend on it.
+          docker exec "$PG_CONTAINER" psql -U gatimitra -d gatimitra -v ON_ERROR_STOP=1 -qc "DROP TABLE public.billing_discounts"
           docker exec "$PG_CONTAINER" psql -U gatimitra -d gatimitra -Atc \
             "select 'server ' || current_setting('server_version') || ', public tables ' || count(*) from pg_tables where schemaname = 'public'"
 

@@ -15,12 +15,18 @@
 # billing_delivery_slabs, billing_packaging_slabs, billing_delivery_rate_cards,
 # billing_tax_configs, merchant_billing_overrides. They were created by the
 # dashboard's own migrations, then altered by both folders (the backend copies of
-# 0177, 0179, 0181 and 0186 are used; the dashboard copies are identical apart from
-# one comment). Structure only: the seed migrations (0167, 0178, 0180, 0231, 0417,
-# 0418, 0464, 0467, 0521, 0573, 0574, 0600, 0644) are left out.
-# 0160 also creates billing_discounts, but without production's coupon_config
-# column: that comes only from 0486/0496, which need the geo_pricing_level type
-# (dashboard 0170, owner question CI-B1b). The coupon cases stay skipped.
+# 0177, 0179 and 0181 are used; the dashboard copies are identical apart from one
+# comment). Structure only: the seed migrations (0167, 0178, 0180, 0231, 0417,
+# 0418, 0464, 0467, 0521, 0573, 0574, 0600, 0644) are left out. Also left out:
+#  - 0466 (tax base and tax group labels for waiting, night, toll and service
+#    fees): it also alters service_payout_rules, which the baseline lacks;
+#  - the coupon tables (owner question CI-B1b). 0160 creates billing_discounts and
+#    0163 alters it, but production's table also has coupon_config, and
+#    billing_discount_usages exists, both from 0486/0496, which need the
+#    geo_pricing_level type of dashboard 0170. The workflow drops the partial
+#    table after this list (a table production never had: 0667's trigger on
+#    coupon_config fails on it), so 0186 (billing_discounts only) is not listed.
+#    The coupon cases are skipped with that reason.
 dashboard/drizzle/0160_billing_rule_engine.sql
 dashboard/drizzle/0161_billing_packaging_slabs.sql
 dashboard/drizzle/0163_billing_service_scope.sql
@@ -30,7 +36,6 @@ dashboard/drizzle/0169_billing_pricing_rules_priority_unique.sql
 0177_customer_billing_engine.sql
 0179_billing_rule_type_rider_tip.sql
 0181_billing_charge_order_key.sql
-0186_billing_discounts_audience_per_user.sql
 0230_subscription_gst.sql
 #
 # Financial rule engine tables (gm_rule_master, gm_rule_execution_log, …), read by

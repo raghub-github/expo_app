@@ -28,7 +28,7 @@ let couponSkip: string | false = skip;
 const NEEDED_TABLES = [
   "billing_ruleset_version", "billing_pricing_rules", "billing_pricing_rule_conditions", "billing_delivery_slabs",
   "billing_packaging_slabs", "billing_delivery_rate_cards", "billing_tax_configs", "billing_platform_offers",
-  "billing_discounts", "merchant_billing_overrides", "merchant_offers", "merchant_offer_applicability",
+  "merchant_billing_overrides", "merchant_offers", "merchant_offer_applicability",
   "merchant_menu_items", "merchant_stores", "merchant_parents",
 ];
 if (URL_) {
@@ -40,11 +40,12 @@ if (URL_) {
       if (!r?.r) missing.push(t);
     }
     if (missing.length) skip = `schema lacks ${missing.join(", ")} (frozen CI baseline)`;
-    const [c] = await probe`SELECT 1 AS ok FROM information_schema.columns
-      WHERE table_schema = 'public' AND table_name = 'billing_discounts' AND column_name = 'coupon_config'`;
+    const [c] = await probe`SELECT to_regclass('public.billing_discounts') AS t, EXISTS (SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'billing_discounts' AND column_name = 'coupon_config') AS col`;
     couponSkip = skip
-      || (c ? false : "billing_discounts.coupon_config is not in this schema: it comes from backend 0496 (dashboard 0486), "
-        + "which also needs the geo_pricing_level type of dashboard 0170, not in the CI baseline (owner question CI-B1b)");
+      || (c?.col ? false : `${c?.t ? "billing_discounts.coupon_config" : "billing_discounts"} is not in this schema `
+        + "(the CI schema leaves the coupon tables out, owner question CI-B1b): production's coupon_config comes from "
+        + "backend 0496 (dashboard 0486), which needs the geo_pricing_level type of dashboard 0170");
   } finally {
     await probe.end({ timeout: 2 });
   }
@@ -233,15 +234,17 @@ describe("billing configuration snapshot on real PostgreSQL", { skip }, () => {
     const [rc] = await sql`INSERT INTO billing_delivery_rate_cards (name, service_type, base_fare, per_km_rate, surge_multiplier, priority, is_active)
       VALUES (${`${RUN} card`}, ${ST}, 15, 6, 1, 900001, TRUE) RETURNING id`;
     ids.rateCard = Number(rc!.id);
-    const [cp] = await sql`INSERT INTO billing_discounts (code, discount_type, value_numeric, is_active, service_type)
-      VALUES (${`${RUN.toUpperCase()}CODE`}, 'FIXED', 20, TRUE, 'FOOD') RETURNING id`;
-    ids.coupon = Number(cp!.id);
+    if (!couponSkip) {
+      const [cp] = await sql`INSERT INTO billing_discounts (code, discount_type, value_numeric, is_active, service_type)
+        VALUES (${`${RUN.toUpperCase()}CODE`}, 'FIXED', 20, TRUE, 'FOOD') RETURNING id`;
+      ids.coupon = Number(cp!.id);
+    }
   });
 
   after(async () => {
     if (!sql) return;
     const del = (q: Promise<unknown>) => q.catch(() => undefined);
-    await del(sql`DELETE FROM billing_discounts WHERE id = ${ids.coupon}`);
+    if (ids.coupon) await del(sql`DELETE FROM billing_discounts WHERE id = ${ids.coupon}`);
     await del(sql`DELETE FROM billing_delivery_rate_cards WHERE id = ${ids.rateCard}`);
     await del(sql`DELETE FROM billing_packaging_slabs WHERE id = ${ids.packSlab}`);
     await del(sql`DELETE FROM billing_delivery_slabs WHERE id = ${ids.slab}`);

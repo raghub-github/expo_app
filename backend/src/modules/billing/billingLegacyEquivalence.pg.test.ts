@@ -78,11 +78,12 @@ if (URL_) {
       if (!r?.r) missing.push(t);
     }
     if (missing.length) skip = `schema lacks ${missing.join(", ")}`;
-    const [c] = await probe`SELECT 1 AS ok FROM information_schema.columns
-      WHERE table_schema = 'public' AND table_name = 'billing_discounts' AND column_name = 'coupon_config'`;
+    const [c] = await probe`SELECT to_regclass('public.billing_discounts') AS t, EXISTS (SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'billing_discounts' AND column_name = 'coupon_config') AS col`;
     couponSkip = skip
-      || (c ? false : "billing_discounts.coupon_config is not in this schema: it comes from backend 0496 (dashboard 0486), "
-        + "which also needs the geo_pricing_level type of dashboard 0170, not in the CI baseline (owner question CI-B1b)");
+      || (c?.col ? false : `${c?.t ? "billing_discounts.coupon_config" : "billing_discounts"} is not in this schema `
+        + "(the CI schema leaves the coupon tables out, owner question CI-B1b): production's coupon_config comes from "
+        + "backend 0496 (dashboard 0486), which needs the geo_pricing_level type of dashboard 0170");
   } finally {
     await probe.end({ timeout: 2 });
   }

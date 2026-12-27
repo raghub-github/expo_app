@@ -44,6 +44,12 @@ folder is accepted. `migration-list.mjs` resolves a list for the workflow and
 stops the job, naming the entry, when a file is missing, listed twice or in
 another folder (`migration-list.test.mjs` runs first in CI).
 
+A table whose production shape no version-controlled migration can build here
+is left out rather than built partially. Today that is `billing_discounts`
+(created by dashboard 0160, but production's `coupon_config` and
+`billing_discount_usages` come from 0486/0496, which need dashboard 0170's
+`geo_pricing_level`): the workflow drops it right after the baseline list.
+
 `scripts/ci-db/build-pg-fixture.mjs` still exists for private comparison
 against a local copy; by default it writes to a temporary file, never to this
 folder.
