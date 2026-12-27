@@ -4,9 +4,9 @@ Date: 2026-12-23, release status updated 2026-12-27 (§0). Branch `feat/redis-wa
 financial PRs #374 and #377. Details live in the linked documents; private security specifics stay in the private audit, outside
 this repository.
 
-**Status in one line (2026-12-27):** #377, #374, #373, #378 and #376 are merged and deployed (§0). Migrations 0664
-and 0665 are applied (2026-12-22); 0661, 0662 and 0663 are **not** applied, and the deployed code keeps the previous
-behaviour without them. No production Redis data, Redis configuration, credentials or environment variables were
+**Status in one line (2026-12-27):** #377, #374, #373, #378, #376, #379, #381, #384 and #382 are merged, and every
+one that deploys is deployed (§0). Migrations 0664 and 0665 are applied (2026-12-22); 0661, 0662, 0663, 0666 and 0667
+are **not** applied, and the deployed code keeps the previous behaviour without them. No production Redis data, Redis configuration, credentials or environment variables were
 changed; production rows were touched only by read-only counts (no personal data). No staging environment exists, so
 no staging results are claimed.
 
@@ -21,6 +21,20 @@ no staging results are claimed.
 | #373 documents | 2026-12-27 04:28 | `2d5ec9f8` | none (documents) | — |
 | #378 verified TLS for every Redis client | 2026-12-27 04:28 | `a5686fb5` | backend, five workers, dashboard, partner site, website | success |
 | #376 Redis waves 0–8 (contains #375) | 2026-12-27 06:51 | `a1f25777` | backend, five workers | success |
+| #379 smaller mobile build uploads | 2026-12-27 07:39 | `4cceda10` | none (build configuration) | — |
+| #381 release record | 2026-12-27 07:45 | `cee8890d` | none (documents) | — |
+| #384 order channels limited to the caller's own orders | 2026-12-27 09:23 | `78e4198a` | backend | success |
+| #382 discovery and catalogue (menu and offer config versions, fewer Matrix calls, batch routes) | 2026-12-27 09:42 | `0aa805a3` | backend | success |
+
+#382 ships migrations 0666 and 0667 as files only; neither is applied, and without them the deployed code keeps
+main's behaviour (§5). Its switches also default to main's behaviour: `MENU_FULL_CONFIG_COMMISSION=display`,
+`GROCERY_CATEGORIES_NEAREST_FIRST` off, and offer config versioning off until 0667 exists and is enabled. The two new
+batch routes (`/v1/merchants/:id/menu/full-configs` and `/v1/offers/featured/batch`) use the same access rule as the
+single-item routes they batch.
+
+#384 checks every order channel request against the caller's own orders (customer: own orders; rider: assigned or
+currently offered; merchant: stores under the caller's parent merchant). Each rule has a switch that defaults on, and a
+failed lookup refuses the request.
 
 #375 was closed: every commit of it shipped in #376. `financial-rule-worker` is not started by any deploy and stays
 stopped (U-08, U-34).
@@ -36,12 +50,19 @@ commit `ed718ab6` for a synthetic test literal that was removed in `40d4f3fa`.
 
 **Checks after each deploy** (public endpoints, read-only database aggregates, Redis `INFO` counters only):
 `/v1/health` ok, and the website, rider, partner, control and treasury sites answer as before. Redis was unchanged
-across the #378 and #376 deploys (11 clients, about 11.7 MB, 3434–3435 keys, 0 rejected connections, about 3.3
-commands per second). No renewal charge was due after the #377 and #376 deploys; duplicate renewal-reference groups,
+across the #378, #376 and #382 deploys (11 clients, about 11.7–11.8 MB, 3434–3435 keys, 0 rejected connections,
+about 3.3 commands per second). After #384, a request for an order channel without a login is refused (401). After
+#382, both batch routes answer and an unknown route still returns 404. No renewal charge was due after the #377 and #376 deploys; duplicate renewal-reference groups,
 all time: 0. Pending customer payments past their confirmation window: 0. Reconciliation has one scheduler: the
 backend tick stays on, and payment-worker's own schedule is off unless `PAYMENT_RECONCILE_SCHEDULE_ENABLED=true` (U-03).
 
-**Rollback:** redeploy the previous images. For #376: backend and workers at `a5686fb5`. For #378: backend and dashboard
+**Database statistics (inconclusive):** two `pg_stat_statements` snapshots one quiet hour apart after #376 showed the
+geo offer lookup running less often (about 103 → 42 calls per hour) but with a higher mean time (about 5 → 21 ms),
+while the connection type-fetch query nearly doubled (118 → 223 per hour). At low traffic the pool's 20-second idle
+timeout makes most requests open a new connection, which pays cold plans; that explains the change, but it is not
+proven either way. It needs a repeat measurement at comparable traffic before any conclusion.
+
+**Rollback:** redeploy the previous images. For #382: backend at `78e4198a`. For #384: backend at `cee8890d`. For #376: backend and workers at `a5686fb5`. For #378: backend and dashboard
 at `601ea06f`, partner site and website at `1d2e14f7`, workers at `b0fe84f6`. For #374: backend at `fa8e9218`,
 dashboard at `1d2e14f7`. For #377: backend at `1d2e14f7`. No migration was applied with these releases, so no database rollback
 is involved.
@@ -88,6 +109,10 @@ rows B-04, discovery ranks 7 and 11–14 and the result cache of rank 5 (`HOME_D
 | #376 | `feat/redis-wave2` → `main` | everything else above (contains #374 and #378) | merged and deployed 2026-12-27 |
 | #377 | `fix/rider-wallet-locked-postings` → `main` | rider wallet fixes for `main` (same wallet code as #376) | merged and deployed 2026-12-26 |
 | #378 | `fix/redis-tls-verified` → `main` | verified Redis TLS (contained in #376) | merged and deployed 2026-12-27 |
+| #379 | `build/eas-upload-scope` → `main` | smaller mobile build uploads; local signing keys never uploaded | merged 2026-12-27 |
+| #381 | `docs/release-record-2026-12-27` → `main` | release record | merged 2026-12-27 |
+| #384 | `fix/order-channel-access` → `main` | order channels limited to the caller's own orders | merged and deployed 2026-12-27 |
+| #382 | `wave3/b-discovery` → `main` | item options, featured offers and grocery categories behind version checks (0666, 0667 not applied); Matrix only for gated rows; batch routes | merged and deployed 2026-12-27 |
 
 `feat/redis-wave2` has 63 commits after #375 with this report (`git log origin/feat/redis-foundation..origin/feat/redis-wave2`),
 including the two #374 commits and two merges.
@@ -108,10 +133,12 @@ The rider and merchant apps are unchanged.
 | 0663 `rider_subscription_renewal_ref_unique` | unique index on renewal references (backstop; the code is safe without it) | same | **not applied** (approval) |
 | 0664 `event_outbox_disposition` | delivered / suppressed with reason, time and actor; guard trigger | same | applied 2026-12-22; suppression of the 52 events **not run** |
 | 0665 `search_functions_missing_columns` | both location-search functions recreated without removed columns | same | applied 2026-12-22 |
+| 0666 `store_menu_config_versions` | version counter for each store's item-options configuration (#382) | in CI | **not applied** (approval); deployed code runs without it |
+| 0667 `offer_config_versions` | version counter for offer configuration, with an `enabled` flag that ships false (#382) | in CI | **not applied** (approval) |
 
 All are additive and idempotent, set lock and statement timeouts, ship RLS and revokes where they add tables or
 functions, and have rollback files. The code detects missing tables and keeps the previous behaviour, so it can be
-deployed before or after 0661–0663.
+deployed before or after 0661–0663, 0666 and 0667.
 
 ## 6. Test results
 
