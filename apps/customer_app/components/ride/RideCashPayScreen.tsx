@@ -14,6 +14,7 @@ import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import type { OrderDetail } from "@/services/order.service";
+import { RideFareStatusCheck, type RideFareStatusCheckState } from "@/components/ride/RideFareStatusCheck";
 import { GatiMitraColors } from "@/constants/gatimitra";
 import { HEADER_PADDING_TOP, resolveBottomSafeInset } from "@/constants/layout";
 import {
@@ -26,11 +27,13 @@ import {
 type Props = {
   order: OrderDetail;
   onBack: () => void;
+  /** Manual "Check payment status" (bounded automatic checking, see lib/orderLiveCadence). */
+  statusCheck?: RideFareStatusCheckState;
 };
 
 const MINT_DARK = GatiMitraColors.deepMintStart;
 
-export function RideCashPayScreen({ order, onBack }: Props) {
+export function RideCashPayScreen({ order, onBack, statusCheck }: Props) {
   const insets = useSafeAreaInsets();
   const deliveredBill = useMemo(() => parseRideDeliveredBill(order), [order]);
   const fareBreakdown = useMemo(() => buildRidePaymentFareBreakdown(order), [order]);
@@ -122,6 +125,8 @@ export function RideCashPayScreen({ order, onBack }: Props) {
             </AppText>
           </View>
         </View>
+
+        {statusCheck ? <RideFareStatusCheck {...statusCheck} variant="cash" /> : null}
       </ScrollView>
     </View>
   );

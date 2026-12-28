@@ -6,7 +6,7 @@
  *  - `useTicketRealtime` subscribes to Supabase realtime on the same
  *    "ticket_<id>" channel the agent dashboard publishes via INSERT/UPDATE on
  *    `unified_ticket_messages` + `unified_tickets`. Debounced refetch (~180ms).
- *  - Background polling fallback every 4s when realtime is unavailable.
+ *  - Polling: every 4s while realtime is not subscribed, 30s safety net while it is (D-4).
  *  - Composer: text + image/PDF attachment via ImagePicker / DocumentPicker.
  *  - Inline CSAT (emoji rating) when ticket is RESOLVED/CLOSED — same UX as merchant app.
  *  - Internal notes never reach this screen — the backend filters them out.
@@ -32,6 +32,7 @@ import {
   type TicketAttachment,
 } from "@/services/customerSupport.service";
 import { useTicketRealtime } from "@/hooks/useTicketRealtime";
+import { supportTicketPollMs } from "@/lib/screenPollCadence";
 import { useKeyboardBottomInset } from "@/hooks/useKeyboardBottomInset";
 import { useAuthStore } from "@/store/authStore";
 import { useCustomerSupportReadStore } from "@/store/customerSupportReadStore";
@@ -48,7 +49,6 @@ const MINE_BUBBLE_TEXT = "#14532D";
 const MINE_BUBBLE_TIME = "#166534";
 const TEXT = "#1C1C1C";
 const MUTED = "#828282";
-const FALLBACK_POLL_MS = 4_000;
 const MAX_CHAT_ATTACHMENTS = 10;
 
 type PendingAttachment = {
@@ -227,23 +227,26 @@ export default function TicketDetailScreen() {
     }, [])
   );
 
-  const { data, isLoading, error, refetch } = useQuery<TicketDetailResponse>({
-    queryKey: ["customer-support-ticket", ticketIdNum],
-    queryFn: () => customerSupportService.getTicket(ticketIdNum!),
-    enabled: ticketIdNum != null,
-    refetchInterval: FALLBACK_POLL_MS,
-    refetchOnWindowFocus: true,
-    staleTime: 0,
-  });
-
+  // D-4: realtime first so the poll can slow down while it is delivering.
+  const refetchTicketRef = useRef<() => unknown>(() => undefined);
   const { postgresLive } = useTicketRealtime({
     ticketNumericId: ticketIdNum,
     enabled: ticketIdNum != null && Boolean(authToken),
     authToken,
     onStale: () => {
-      void refetch();
+      void refetchTicketRef.current();
     },
   });
+
+  const { data, isLoading, error, refetch } = useQuery<TicketDetailResponse>({
+    queryKey: ["customer-support-ticket", ticketIdNum],
+    queryFn: () => customerSupportService.getTicket(ticketIdNum!),
+    enabled: ticketIdNum != null,
+    refetchInterval: supportTicketPollMs(postgresLive),
+    refetchOnWindowFocus: true,
+    staleTime: 0,
+  });
+  refetchTicketRef.current = refetch;
 
   const ticket = data?.ticket;
   const messages = data?.messages ?? [];

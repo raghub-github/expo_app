@@ -101,6 +101,7 @@ import { useAppInBackground } from "@/hooks/useAppInBackground";
 import {
   liveOrderKind,
   orderDetailPollMs,
+  rideFareAutoCheckRemainingMs,
   orderEtaPollMs,
   orderTrackingPollMs,
 } from "@/lib/orderLiveCadence";
@@ -112,6 +113,13 @@ const CARD = "#FFFFFF";
 const BORDER = "#EBEBEB";
 const TEXT = "#1C1C1C";
 const MUTED = "#828282";
+
+/** Finished ride whose fare is still open (online QR / in-app, or cash handed to the rider). */
+function isRideFarePendingOrder(data: OrderDetail | null | undefined): boolean {
+  if (!data || !isPersonRideOrder(data)) return false;
+  if (normalizeCustomerOrderStatus(data.status) !== "DELIVERED") return false;
+  return shouldShowRideFarePaymentPendingScreen(data) || shouldShowRideCashPayScreen(data);
+}
 
 function getCompactAddressLine(address: string | null | undefined) {
   const raw = (address ?? "").trim();
@@ -218,8 +226,10 @@ export default function OrderDetailsScreen() {
   const [receiptDownloading, setReceiptDownloading] = useState(false);
   const [holdFoodLiveTracking, setHoldFoodLiveTracking] = useState(false);
   const frozenFoodLiveOrderRef = useRef<OrderDetail | null>(null);
+  /** Start of the current finished-ride fare-check window (bounded poll, see orderLiveCadence). */
+  const [rideFareWindowStartMs, setRideFareWindowStartMs] = useState(() => Date.now());
 
-  const { data: order, isLoading } = useQuery({
+  const { data: order, isLoading, refetch: refetchOrder } = useQuery({
     queryKey: ["order", orderId],
     queryFn: async () => {
       const detail = await orderService.getOrder(orderId);
@@ -247,16 +257,14 @@ export default function OrderDetailsScreen() {
       // also checks the rider's QR with Razorpay on each poll, and the rider's
       // cash confirmation must flip this screen too (it used to stop at DELIVERED,
       // leaving the passenger on "Pay cash" after the rider had confirmed it).
-      // That money path keeps its 3 s cadence whether or not push is healthy.
-      const rideFarePending =
-        !!data &&
-        isPersonRideOrder(data) &&
-        status === "DELIVERED" &&
-        (shouldShowRideFarePaymentPendingScreen(data) || shouldShowRideCashPayScreen(data));
+      // That money path polls whether or not push is healthy, on a bounded
+      // schedule (3 s → 10 s → 30 s → stop after 30 min) that restarts on
+      // focus, app resume or "Check payment status".
       return orderDetailPollMs({
         kind: !data ? "food" : isPersonRideOrder(data) ? "ride" : isParcelOrder(data) ? "parcel" : liveOrderKind(data.orderType),
         terminal: !status || isTerminalOrderStatus(status),
-        rideFarePending,
+        rideFarePending: isRideFarePendingOrder(data),
+        rideFareWindowElapsedMs: Date.now() - rideFareWindowStartMs,
         pushHealthy: orderPushHealthy,
         appActive,
         screenFocused,
@@ -268,6 +276,37 @@ export default function OrderDetailsScreen() {
 
   const orderStatus = normalizeCustomerOrderStatus(order?.status);
   const isInProgress = !!order && !isTerminalOrderStatus(orderStatus);
+
+  // Finished ride, fare still open: restart the bounded check window whenever the
+  // screen becomes visible with the fare pending, and show the manual check once
+  // automatic checking has stopped.
+  const rideFarePendingVisible = isRideFarePendingOrder(order) && appActive && screenFocused;
+  const [rideFareAutoPaused, setRideFareAutoPaused] = useState(false);
+  const [rideFareChecking, setRideFareChecking] = useState(false);
+  useEffect(() => {
+    if (rideFarePendingVisible) setRideFareWindowStartMs(Date.now());
+  }, [rideFarePendingVisible]);
+  useEffect(() => {
+    if (!rideFarePendingVisible) return;
+    const remaining = rideFareAutoCheckRemainingMs(Date.now() - rideFareWindowStartMs);
+    setRideFareAutoPaused(remaining <= 0);
+    if (remaining <= 0) return;
+    const timer = setTimeout(() => setRideFareAutoPaused(true), remaining);
+    return () => clearTimeout(timer);
+  }, [rideFarePendingVisible, rideFareWindowStartMs]);
+  const checkRideFareNow = useCallback(async () => {
+    setRideFareWindowStartMs(Date.now());
+    setRideFareChecking(true);
+    try {
+      await refetchOrder();
+    } finally {
+      setRideFareChecking(false);
+    }
+  }, [refetchOrder]);
+  const rideFareStatusCheck = useMemo(
+    () => ({ onCheck: checkRideFareNow, checking: rideFareChecking, autoPaused: rideFareAutoPaused }),
+    [checkRideFareNow, rideFareChecking, rideFareAutoPaused]
+  );
   const foodLiveOrder =
     holdFoodLiveTracking && frozenFoodLiveOrderRef.current
       ? frozenFoodLiveOrderRef.current
@@ -895,7 +934,11 @@ export default function OrderDetailsScreen() {
             fallback={openedFromRideHome ? RIDE_HOME_FALLBACK : HOME_TAB_FALLBACK}
             preferFallback
           />
-          <RideFarePaymentPendingScreen order={order} onBack={handleRideGoHome} />
+          <RideFarePaymentPendingScreen
+            order={order}
+            onBack={handleRideGoHome}
+            statusCheck={rideFareStatusCheck}
+          />
         </>
       );
     }
@@ -906,7 +949,7 @@ export default function OrderDetailsScreen() {
             fallback={openedFromRideHome ? RIDE_HOME_FALLBACK : HOME_TAB_FALLBACK}
             preferFallback
           />
-          <RideCashPayScreen order={order} onBack={handleRideGoHome} />
+          <RideCashPayScreen order={order} onBack={handleRideGoHome} statusCheck={rideFareStatusCheck} />
         </>
       );
     }

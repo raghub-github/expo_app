@@ -9,6 +9,9 @@ import {
   orderDetailPollMs,
   orderEtaPollMs,
   orderTrackingPollMs,
+  RIDE_FARE_POLL_WINDOW_MS,
+  rideFareAutoCheckRemainingMs,
+  rideFarePendingPollMs,
   rootStatusPollMs,
 } from "./orderLiveCadence";
 
@@ -85,4 +88,53 @@ test("my-orders list: 8 s while push is down, 30 s while healthy, off without li
   assert.equal(myOrdersListPollMs({ appActive: true, hasLiveOrders: true, pushHealthy: true }), LIVE_CADENCE.pushFallbackMs);
   assert.equal(myOrdersListPollMs({ appActive: true, hasLiveOrders: false, pushHealthy: false }), false);
   assert.equal(myOrdersListPollMs({ appActive: false, hasLiveOrders: true, pushHealthy: false }), false);
+});
+
+const MIN = 60_000;
+
+test("ride fare pending: bounded schedule 3 s → 10 s → 30 s → stop after 30 min", () => {
+  assert.equal(rideFarePendingPollMs(0), 3_000);
+  assert.equal(rideFarePendingPollMs(3 * MIN - 1), 3_000);
+  assert.equal(rideFarePendingPollMs(3 * MIN), 10_000);
+  assert.equal(rideFarePendingPollMs(10 * MIN - 1), 10_000);
+  assert.equal(rideFarePendingPollMs(10 * MIN), 30_000);
+  assert.equal(rideFarePendingPollMs(30 * MIN - 1), 30_000);
+  assert.equal(rideFarePendingPollMs(30 * MIN), false);
+  assert.equal(rideFarePendingPollMs(6 * 60 * MIN), false);
+  assert.equal(RIDE_FARE_POLL_WINDOW_MS, 30 * MIN);
+});
+
+test("ride fare pending: missing / negative / NaN elapsed means a fresh window (fastest step)", () => {
+  assert.equal(rideFarePendingPollMs(undefined), 3_000);
+  assert.equal(rideFarePendingPollMs(null), 3_000);
+  assert.equal(rideFarePendingPollMs(-5_000), 3_000);
+  assert.equal(rideFarePendingPollMs(Number.NaN), 3_000);
+});
+
+test("ride fare pending: the order screen follows the window and still stops when hidden", () => {
+  const base = { kind: "ride" as const, terminal: true, rideFarePending: true };
+  for (const pushHealthy of [true, false]) {
+    assert.equal(orderDetailPollMs({ ...base, pushHealthy, ...visible, rideFareWindowElapsedMs: 0 }), 3_000);
+    assert.equal(orderDetailPollMs({ ...base, pushHealthy, ...visible, rideFareWindowElapsedMs: 5 * MIN }), 10_000);
+    assert.equal(orderDetailPollMs({ ...base, pushHealthy, ...visible, rideFareWindowElapsedMs: 20 * MIN }), 30_000);
+    // The old behaviour polled every 3 s forever; now the poll stops.
+    assert.equal(orderDetailPollMs({ ...base, pushHealthy, ...visible, rideFareWindowElapsedMs: 31 * MIN }), false);
+    assert.equal(
+      orderDetailPollMs({ ...base, pushHealthy, appActive: false, screenFocused: true, rideFareWindowElapsedMs: 0 }),
+      false,
+    );
+  }
+  // A paid / non-ride order never uses the fare schedule.
+  assert.equal(
+    orderDetailPollMs({ kind: "food", pushHealthy: false, ...visible, terminal: true, rideFarePending: true, rideFareWindowElapsedMs: 0 }),
+    false,
+  );
+});
+
+test("ride fare pending: time left before automatic checking stops", () => {
+  assert.equal(rideFareAutoCheckRemainingMs(0), 30 * MIN);
+  assert.equal(rideFareAutoCheckRemainingMs(29 * MIN), MIN);
+  assert.equal(rideFareAutoCheckRemainingMs(30 * MIN), 0);
+  assert.equal(rideFareAutoCheckRemainingMs(45 * MIN), 0);
+  assert.equal(rideFareAutoCheckRemainingMs(undefined), 30 * MIN);
 });

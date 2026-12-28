@@ -30,6 +30,8 @@ import { Image } from "expo-image";
 import * as Location from "expo-location";
 import * as Contacts from "expo-contacts";
 import { useRouter, useFocusEffect } from "expo-router";
+import { useIsFocused } from "@react-navigation/native";
+import { checkoutRulesetPollMs } from "@/lib/screenPollCadence";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { resolveTabBarBottomInset } from "@/constants/layout";
@@ -1234,6 +1236,7 @@ export default function CheckoutRoute() {
 
 function CheckoutScreen() {
   const router = useRouter();
+  const checkoutScreenFocused = useIsFocused();
   const { variant: checkoutVariant, onSheetClose } = useCheckoutPresentation();
   const isCheckoutSheet = checkoutVariant === "sheet";
   const isDiscoveryDark = useDiscoveryLayout();
@@ -3367,7 +3370,8 @@ function CheckoutScreen() {
   /**
    * Super Admin enable/disable bumps ruleset version in the database.
    * The bill query key does not include that version, so poll it and refetch
-   * the open checkout as soon as it changes.
+   * the open checkout as soon as it changes. D-2: only while checkout is the
+   * visible screen of a foreground app; returning to checkout re-checks once.
    */
   const liveRulesetVersion = useQuery({
     queryKey: ["billing-ruleset-version"],
@@ -3378,10 +3382,28 @@ function CheckoutScreen() {
     staleTime: 30_000,
     gcTime: 60_000,
     // Admin ruleset bumps are rare; keep idle checkout quiet so calculate wins.
-    refetchInterval: paymentInProgress ? false : 60_000,
+    refetchInterval: checkoutRulesetPollMs({
+      paymentInProgress,
+      screenFocused: checkoutScreenFocused,
+    }),
     refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
     retry: 1,
   });
+  const refetchRulesetVersionRef = useRef(liveRulesetVersion.refetch);
+  refetchRulesetVersionRef.current = liveRulesetVersion.refetch;
+  const rulesetQueryEnabled = canRequestBilling && billingItemsHaveResolvableIds && !paymentInProgress;
+  const rulesetFocusSeenRef = useRef(false);
+  useEffect(() => {
+    // Back on checkout after another screen covered it: re-check once (D-2).
+    if (!checkoutScreenFocused) return;
+    if (!rulesetFocusSeenRef.current) {
+      rulesetFocusSeenRef.current = true;
+      return;
+    }
+    if (rulesetQueryEnabled && liveRulesetVersion.isStale) void refetchRulesetVersionRef.current();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only on focus changes
+  }, [checkoutScreenFocused]);
 
   const rulesetSeenRef = useRef<number | null>(null);
   const rulesetRefreshAttempts = useRef(0);
