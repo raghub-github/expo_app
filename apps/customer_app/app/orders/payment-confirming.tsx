@@ -11,7 +11,10 @@ import { GatiMitraColors } from "@/constants/gatimitra";
 import { presentCheckoutPaymentFailure } from "@/store/checkoutPaymentFailureStore";
 import {
   clearPendingCheckoutPayment,
+  clearPendingCheckoutPaymentIfMatches,
+  pendingStatusRetryDelayMs,
   shouldResumePendingCheckoutConfirming,
+  shouldRetryPendingStatus,
 } from "@/lib/pendingCheckoutPayment";
 import { leavePaymentOverlayToCheckout } from "@/lib/restoreCheckoutSurface";
 
@@ -40,7 +43,11 @@ export default function PaymentConfirmingScreen() {
     queryFn: () => orderService.getPendingOrderStatus(pendingId!),
     enabled: Boolean(pendingId),
     refetchInterval: 2500,
-    retry: true,
+    // D-1: keep asking through network errors, 401 (token refresh), 408, 429
+    // and 5xx because the payment may already be captured; stop only on a
+    // definitive 403/404 so the not-found branch below can run.
+    retry: shouldRetryPendingStatus,
+    retryDelay: pendingStatusRetryDelayMs,
   });
   const handledTerminalRef = useRef(false);
 
@@ -48,8 +55,10 @@ export default function PaymentConfirmingScreen() {
     if (handledTerminalRef.current) return;
 
     if (statusQuery.isError) {
+      // Only a definitive 403/404 reaches here (see `retry`). Drop the saved
+      // pointer only if it is this pending order, never a newer one.
       handledTerminalRef.current = true;
-      void clearPendingCheckoutPayment();
+      if (pendingId) void clearPendingCheckoutPaymentIfMatches(pendingId);
       router.replace("/(tabs)");
       return;
     }
@@ -94,6 +103,7 @@ export default function PaymentConfirmingScreen() {
     deliveryEtaLabel,
     merchantName,
     methodRaw,
+    pendingId,
     router,
     statusQuery.data,
     statusQuery.isError,

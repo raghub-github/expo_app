@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import useSWR from "swr";
-import { BarChart3, ShieldCheck, CheckCircle2, XCircle, Clock, AlertTriangle } from "lucide-react";
+import { ShieldCheck, CheckCircle2, XCircle, Clock, AlertTriangle } from "lucide-react";
+import { VerificationIntroBanner } from "../VerificationIntroBanner";
 
 type Totals = {
   total: number;
@@ -113,15 +114,11 @@ export default function VerificationAnalyticsPage() {
 
   return (
     <div className="p-6">
-      <div className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-teal-700">
-        <BarChart3 className="h-3.5 w-3.5" /> Verification analytics
+      <div>
+        <VerificationIntroBanner>
+          Cashfree + manual verification counts across riders and merchants. Use the filters to drill into a subject, doc kind, or provider. Each row of the breakdown table is one (subject, doc) pair — click through to Policy Center to flip its mode.
+        </VerificationIntroBanner>
       </div>
-      <h1 className="text-2xl font-semibold text-slate-900">Report</h1>
-      <p className="mt-1 max-w-3xl text-sm text-slate-500">
-        Cashfree + manual verification counts across riders and merchants. Use the filters to
-        drill into a subject, doc kind, or provider. Each row of the breakdown table is one
-        (subject, doc) pair — click through to Policy Center to flip its mode.
-      </p>
 
       {/* Filter bar */}
       <div className="mt-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">

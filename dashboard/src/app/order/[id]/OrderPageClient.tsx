@@ -9,7 +9,7 @@ import PersonRideOrderDetailClient from "./person-ride/PersonRideOrderDetailClie
 import ParcelOrderDetailClient from "./parcel/ParcelOrderDetailClient";
 
 const ORDER_PAGE_SHELL =
-  "orders-typo flex h-dvh max-h-dvh flex-col overflow-hidden overscroll-none";
+  "orders-typo flex h-full max-h-full flex-col overflow-hidden overscroll-none";
 const ORDER_PAGE_MAIN =
   "flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-none pb-3 pt-0 sm:pb-4 lg:overflow-hidden";
 const ORDER_PAGE_MAIN_NOT_FOUND = "flex min-h-0 flex-1 flex-col overflow-y-auto";

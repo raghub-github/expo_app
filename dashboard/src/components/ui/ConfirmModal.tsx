@@ -71,7 +71,7 @@ export function ConfirmModal({
       >
       <button
         type="button"
-        className="absolute inset-0 bg-slate-900/35 backdrop-blur-md"
+        className="absolute inset-0 bg-slate-900/35 backdrop-blur-md disabled:cursor-default"
         aria-label={closeOnBackdrop ? "Close dialog" : undefined}
         tabIndex={closeOnBackdrop ? 0 : -1}
         disabled={confirmBusy || !closeOnBackdrop}

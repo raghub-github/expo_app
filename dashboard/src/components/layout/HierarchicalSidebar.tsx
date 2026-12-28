@@ -21,6 +21,7 @@ import { useLeftSidebarMobile } from "@/context/LeftSidebarMobileContext";
 import { useLogout } from "@/hooks/queries/useAuthQuery";
 import { getUserInitials } from "@/lib/user-avatar";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
+import { BrandWriteWipe } from "@/components/brand/BrandWriteWipe";
 import { useCurrentRoute } from "@/context/CurrentRouteContext";
 import { TICKETS_QUEUE_HOME_PATH, isTicketsQueueWorkspacePath } from "@/lib/tickets/ticket-path-utils";
 import {
@@ -324,32 +325,12 @@ export function HierarchicalSidebar({
               onClick={(e) => handleModuleNavClick(e, "/dashboard")}
               title="GatiMitra"
             >
-              <span
-                className="flex size-10 shrink-0 items-center justify-center rounded-[12px] ring-1 ring-white/10"
-                style={{ background: SIDEBAR_BG }}
-              >
-                <Image
-                  src="/onlylogo.png"
-                  alt="GatiMitra"
-                  width={32}
-                  height={32}
-                  className="size-8 object-contain"
-                  priority
-                />
-              </span>
-              <span
-                className={`min-w-0 flex flex-col overflow-hidden transition-[opacity,margin] duration-[220ms] ease-in-out ${
+              <BrandWriteWipe
+                textHidden={!isOpen}
+                textClassName={`min-w-0 flex flex-col overflow-hidden transition-[opacity,margin] duration-[220ms] ease-in-out ${
                   isOpen ? "ml-3 opacity-100" : "pointer-events-none ml-0 w-0 opacity-0 max-lg:pointer-events-auto max-lg:ml-3 max-lg:w-auto max-lg:opacity-100"
                 }`}
-                aria-hidden={!isOpen}
-              >
-                <span className="truncate text-[15px] font-semibold leading-tight tracking-wide text-white whitespace-nowrap">
-                  GatiMitra
-                </span>
-                <span className="mt-0.5 truncate text-[10px] font-medium leading-tight tracking-[0.06em] uppercase text-slate-400 whitespace-nowrap">
-                  Control Dashboard
-                </span>
-              </span>
+              />
             </Link>
             {/* Mobile close only — no header chevron on desktop */}
             <button

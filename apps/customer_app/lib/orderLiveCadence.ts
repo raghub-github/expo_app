@@ -7,14 +7,16 @@
  * pre-W10-01 value (unchanged behaviour). Nothing polls while the app is in the background or the
  * screen is not the visible one; resuming triggers a reconciliation fetch instead.
  *
- * Money paths keep their cadence regardless of push (owner decision pending, U-30): the finished
- * ride whose fare is still open polls every 3 s.
+ * Money paths keep their cadence regardless of push: the finished ride whose fare is still open
+ * polls on a bounded schedule (rideFarePendingPollMs: 3 s → 10 s → 30 s → stop after 30 min) that
+ * restarts whenever the customer returns to the screen or taps "Check payment status".
  */
 
 export const LIVE_CADENCE = {
   /** Pre-W10-01 values (also used whenever push is not healthy). */
   foodDetailMs: 4_000,
   rideParcelDetailMs: 5_000,
+  /** First step of RIDE_FARE_POLL_STEPS (kept for callers that read the fastest cadence). */
   rideFarePendingMs: 3_000,
   trackingSocketDownMs: 5_000,
   screenEtaMs: 30_000,
@@ -41,15 +43,53 @@ export type DetailCadenceInput = LiveVisibility & {
   kind: LiveOrderKind;
   /** Terminal order (delivered / cancelled / failed). */
   terminal: boolean;
-  /** Finished ride whose fare is still open (QR or cash): money path, cadence unchanged. */
+  /** Finished ride whose fare is still open (QR or cash): money path, bounded schedule. */
   rideFarePending: boolean;
+  /**
+   * Time since the current fare-check window started (fare became pending, screen focused,
+   * app resumed, or a manual check). Missing = 0, i.e. the fastest step.
+   */
+  rideFareWindowElapsedMs?: number;
   pushHealthy: boolean;
 };
+
+/**
+ * Finished ride with the fare still open. The server checks the rider's QR with Razorpay on
+ * each poll and the rider's cash confirmation must flip the screen, so the first minutes poll
+ * fast; after that the cadence backs off and stops, leaving a manual "Check payment status".
+ * It used to poll every 3 s for as long as the screen stayed open.
+ */
+export const RIDE_FARE_POLL_STEPS: ReadonlyArray<{ untilMs: number; everyMs: number }> = [
+  { untilMs: 3 * 60_000, everyMs: 3_000 },
+  { untilMs: 10 * 60_000, everyMs: 10_000 },
+  { untilMs: 30 * 60_000, everyMs: 30_000 },
+];
+
+/** After this long without a restart the fare poll stops (manual check only). */
+export const RIDE_FARE_POLL_WINDOW_MS = RIDE_FARE_POLL_STEPS[RIDE_FARE_POLL_STEPS.length - 1].untilMs;
+
+function clampElapsed(ms: number | null | undefined): number {
+  return typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? ms : 0;
+}
+
+/** Fare-pending poll interval for a window that started `windowElapsedMs` ago; `false` = stopped. */
+export function rideFarePendingPollMs(windowElapsedMs: number | null | undefined): number | false {
+  const elapsed = clampElapsed(windowElapsedMs);
+  for (const step of RIDE_FARE_POLL_STEPS) {
+    if (elapsed < step.untilMs) return step.everyMs;
+  }
+  return false;
+}
+
+/** Milliseconds until automatic fare checking stops (0 = already stopped). */
+export function rideFareAutoCheckRemainingMs(windowElapsedMs: number | null | undefined): number {
+  return Math.max(0, RIDE_FARE_POLL_WINDOW_MS - clampElapsed(windowElapsedMs));
+}
 
 /** Order detail on the order screen. `false` = no polling. */
 export function orderDetailPollMs(input: DetailCadenceInput): number | false {
   if (!input.appActive || !input.screenFocused) return false;
-  if (input.kind === "ride" && input.rideFarePending) return LIVE_CADENCE.rideFarePendingMs;
+  if (input.kind === "ride" && input.rideFarePending) return rideFarePendingPollMs(input.rideFareWindowElapsedMs);
   if (input.terminal) return false;
   if (input.pushHealthy) return LIVE_CADENCE.pushFallbackMs;
   return input.kind === "food" ? LIVE_CADENCE.foodDetailMs : LIVE_CADENCE.rideParcelDetailMs;

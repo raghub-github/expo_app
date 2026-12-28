@@ -16,6 +16,7 @@
  */
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { getActiveCustomerScopeId } from "@/lib/customerScope";
 
 const STORAGE_KEY = "@gatimitra/pending_checkout_payment_v1";
 /** Backend pending rows expire around 5 minutes; keep a small buffer. */
@@ -72,8 +73,32 @@ export type PendingCheckoutPayment = {
    * success callback received, or wallet-only finalize started.
    */
   paymentAttemptInitiated?: boolean;
+  /**
+   * Customer id that saved the pointer (D-3). Missing on rows written by older
+   * builds; those are still honoured because the server 404s another
+   * account's pending id and the row expires after PENDING_CHECKOUT_MAX_AGE_MS.
+   */
+  ownerId?: string;
   savedAt: number;
 };
+
+/**
+ * D-3: may the signed-in customer use this saved pointer?
+ * - stamped and the stamp matches the signed-in customer → use it;
+ * - stamped but nobody / someone else is signed in → ignore it, but do NOT
+ *   delete it: it may be the only local trace of that customer's captured
+ *   payment, and they may sign back in within the window;
+ * - unstamped (written before stamping existed) → use it (legacy behaviour).
+ */
+export function pendingPointerOwnerDecision(
+  pointerOwnerId: string | null | undefined,
+  activeCustomerId: string | null | undefined
+): "use" | "ignore" {
+  const owner = typeof pointerOwnerId === "string" ? pointerOwnerId.trim() : "";
+  if (!owner) return "use";
+  const active = typeof activeCustomerId === "string" ? activeCustomerId.trim() : "";
+  return active && active === owner ? "use" : "ignore";
+}
 
 export function shouldResumePendingCheckoutConfirming(
   paymentState: string | null | undefined
@@ -108,6 +133,36 @@ export function canResumeConfirmingAfterColdStart(
   return false;
 }
 
+function httpStatusOf(error: unknown): number | null {
+  if (!error || typeof error !== "object") return null;
+  const rec = error as { status?: unknown; response?: { status?: unknown } };
+  const status = typeof rec.status === "number" ? rec.status : rec.response?.status;
+  return typeof status === "number" && Number.isFinite(status) ? status : null;
+}
+
+/**
+ * D-1: a pending-status error is definitive only when the server says this
+ * pending order does not exist for the signed-in customer (404) or is
+ * forbidden (403). Anything else (no network, timeout, a 401 while the token
+ * refreshes, 408, 429, 5xx) may be hiding a captured payment, so the caller
+ * keeps the saved pointer and keeps asking.
+ */
+export function isDefinitivePendingStatusError(error: unknown): boolean {
+  const status = httpStatusOf(error);
+  return status === 403 || status === 404;
+}
+
+/** React Query `retry` for the payment-confirming poll (D-1). */
+export function shouldRetryPendingStatus(_failureCount: number, error: unknown): boolean {
+  return !isDefinitivePendingStatusError(error);
+}
+
+/** Backoff between those retries: 1.5 s, 3 s, 6 s, then every 10 s. */
+export function pendingStatusRetryDelayMs(attempt: number): number {
+  const n = Number.isFinite(attempt) && attempt > 0 ? Math.floor(attempt) : 0;
+  return Math.min(1_500 * 2 ** n, 10_000);
+}
+
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === "string" && v.trim().length > 0;
 }
@@ -132,12 +187,13 @@ export function parsePendingCheckoutPayment(
       : undefined,
     paymentUiOpened: rec.paymentUiOpened === true,
     paymentAttemptInitiated: rec.paymentAttemptInitiated === true,
+    ownerId: isNonEmptyString(rec.ownerId) ? rec.ownerId.trim() : undefined,
     savedAt,
   };
 }
 
 export async function persistPendingCheckoutPayment(
-  input: Omit<PendingCheckoutPayment, "savedAt"> & { savedAt?: number }
+  input: Omit<PendingCheckoutPayment, "savedAt" | "ownerId"> & { savedAt?: number }
 ): Promise<void> {
   const pendingId = input.pendingId?.trim();
   if (!pendingId) return;
@@ -150,6 +206,7 @@ export async function persistPendingCheckoutPayment(
     deliveryEtaLabel: input.deliveryEtaLabel?.trim() || undefined,
     paymentUiOpened: input.paymentUiOpened === true,
     paymentAttemptInitiated: input.paymentAttemptInitiated === true,
+    ownerId: getActiveCustomerScopeId() ?? undefined,
     savedAt: input.savedAt ?? Date.now(),
   };
   try {
@@ -170,10 +227,39 @@ export async function peekPendingCheckoutPayment(
       await AsyncStorage.removeItem(STORAGE_KEY);
       return null;
     }
+    // D-3: another account's pointer is invisible here but kept on disk.
+    if (pendingPointerOwnerDecision(parsed.ownerId, getActiveCustomerScopeId()) !== "use") {
+      return null;
+    }
     return parsed;
   } catch (error) {
     if (__DEV__) console.warn("[pending-checkout] peek failed", error);
     return null;
+  }
+}
+
+/**
+ * Clear the saved pointer only when it is the given pending order (D-1): a
+ * definitive "not found" for one pending id must never wipe a different,
+ * newer pointer that may track a captured payment.
+ */
+export async function clearPendingCheckoutPaymentIfMatches(pendingId: string): Promise<void> {
+  const target = pendingId.trim();
+  if (!target) return;
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    let rec: Record<string, unknown> | null = null;
+    try {
+      rec = JSON.parse(raw) as Record<string, unknown> | null;
+    } catch {
+      return; // corrupt row: not this pending order (peek drops it)
+    }
+    const stored = rec && typeof rec.pendingId === "string" ? rec.pendingId.trim() : "";
+    if (stored !== target) return;
+    await AsyncStorage.removeItem(STORAGE_KEY);
+  } catch (error) {
+    if (__DEV__) console.warn("[pending-checkout] conditional clear failed", error);
   }
 }
 

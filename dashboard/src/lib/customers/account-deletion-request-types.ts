@@ -18,4 +18,7 @@ export type AccountDeletionRequestRow = {
   customerMobile: string | null;
   accountStatus: string | null;
   customersPk: number | null;
+  /** Default or last-used saved address, falling back to the profile address. */
+  address: string | null;
+  orderCount: number;
 };

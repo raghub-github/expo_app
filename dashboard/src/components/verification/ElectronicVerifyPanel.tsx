@@ -149,6 +149,10 @@ export function ElectronicVerifyPanel(props: {
     confidence?: number | null;
   }) => void;
   className?: string;
+  /** Start with the form expanded (host already has its own trigger button). */
+  defaultOpen?: boolean;
+  /** Called when the form's X is clicked. */
+  onClose?: () => void;
 }) {
   const {
     subjectType,
@@ -160,8 +164,10 @@ export function ElectronicVerifyPanel(props: {
     hasPendingReview,
     onOpenPendingReview,
     imageKey,
+    defaultOpen = false,
+    onClose,
   } = props;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<EvOutcome | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -409,7 +415,10 @@ export function ElectronicVerifyPanel(props: {
             </div>
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={() => {
+                setOpen(false);
+                onClose?.();
+              }}
               className="text-indigo-300 hover:text-indigo-500"
               aria-label="Close"
             >

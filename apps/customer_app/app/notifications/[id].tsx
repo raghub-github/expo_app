@@ -33,6 +33,7 @@ import {
 import { getConfig } from "@/config/env";
 import { STORAGE_KEYS } from "@/constants";
 import { getItem } from "@/utils/storage";
+import { inboxPageForDetail } from "@/lib/notificationInboxSnapshot";
 import {
   addDismissedNotificationIds,
   readDismissedNotificationIds,
@@ -133,8 +134,13 @@ export default function NotificationDetailScreen() {
         return;
       }
       try {
-        const [page, dismissed] = await Promise.all([
-          loadInbox(apiConfig, { limit: 100 }),
+        // D-5: reuse the page the list just loaded (same customer, < 1 min old);
+        // a push tap or a stale / missing page still loads the inbox.
+        const remembered = inboxPageForDetail<InboxItem>(notificationId);
+        const [pageItems, dismissed] = await Promise.all([
+          remembered
+            ? Promise.resolve(remembered)
+            : loadInbox(apiConfig, { limit: 100 }).then((page) => page.items),
           readDismissedNotificationIds(),
         ]);
         if (cancelled) return;
@@ -142,12 +148,12 @@ export default function NotificationDetailScreen() {
           setItem(null);
           return;
         }
-        const found = page.items.find((n) => n.notification_id === notificationId) ?? null;
+        const found = pageItems.find((n) => n.notification_id === notificationId) ?? null;
         setItem(found);
-        setAllItems(page.items);
+        setAllItems(pageItems);
         if (found) {
           // Soft-hide duplicate campaign/order rows so inbox stays one entry.
-          const siblings = siblingNotificationIds(page.items, found).filter(
+          const siblings = siblingNotificationIds(pageItems, found).filter(
             (id) => id !== found.notification_id && !dismissed.has(id)
           );
           if (siblings.length > 0) {

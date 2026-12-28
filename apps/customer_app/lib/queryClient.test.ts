@@ -18,3 +18,12 @@ test("queries keep one retry for non-network failures only", () => {
   assert.equal(retry(1, { status: 500 }), false);
   assert.equal(retry(0, { status: 503 }), false);
 });
+
+/**
+ * D-6: onlineManager follows NetInfo, but nothing may pause offline: queries still run
+ * and fail into their error state, and writes (payments, orders) are never held.
+ */
+test("queries and mutations never pause for the network (networkMode always)", () => {
+  assert.equal(queryClient.getDefaultOptions().queries?.networkMode, "always");
+  assert.equal(queryClient.getDefaultOptions().mutations?.networkMode, "always");
+});

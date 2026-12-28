@@ -102,6 +102,28 @@ export async function signOutIfSessionDead(
   return true;
 }
 
+/**
+ * The request's session cookies can never authenticate again, so retrying is
+ * pointless: the refresh token is gone or spent, Auth has no such session, or
+ * the access token was not signed by this project.
+ *
+ * Only meaningful once the request has no verified cookie user. A parallel
+ * refresh loser can also land here while the winner's new cookies are already in
+ * the browser, so the client re-checks before logging out (redirect-to-login.ts).
+ */
+export function isUnrecoverableSessionError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  if (isTransientAuthError(err) || isRateLimitError(err)) return false;
+  const { code } = authErrorParts(err);
+  return (
+    code === "INVALID_SESSION_TOKEN" ||
+    code === "session_not_found" ||
+    code === "session_expired" ||
+    isInvalidRefreshToken(err) ||
+    isAuthSessionMissingError(err)
+  );
+}
+
 /** True when an API error code means the browser session is dead (hard logout). */
 export function isHardSessionDeathCode(code: string | undefined | null): boolean {
   const c = String(code ?? "").toUpperCase();

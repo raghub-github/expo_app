@@ -12,6 +12,34 @@
   --font-mono: var(--font-geist-mono);
 }
 
+/* Pointer on every clickable control. Base layer, so cursor-* utilities still override it. */
+@layer base {
+  button,
+  select,
+  summary,
+  input:is([type="checkbox"], [type="radio"], [type="file"], [type="submit"], [type="button"], [type="date"]),
+  [role="button"],
+  [role="switch"],
+  [role="tab"],
+  [role="option"],
+  [role="combobox"]:not(input),
+  [role^="menuitem"] {
+    cursor: pointer;
+  }
+}
+
+/* Not-allowed on disabled controls. Unlayered so it beats a plain `cursor-pointer` class;
+   an explicit `disabled:cursor-*` class opts out. */
+:is(button, select, input, textarea):disabled:not([class*="disabled:cursor-"]),
+:is([role="button"], [role="switch"], [role="tab"], [role="option"], [role^="menuitem"])[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+/* pointer-events: none hides the cursor; native disabled buttons ignore clicks anyway. */
+button:disabled[class*="disabled:pointer-events-none"] {
+  pointer-events: auto;
+}
+
 /* Tickets dashboard typography: Lora for copy, Poppins for digits/IDs */
 .tickets-typo {
   font-family: var(--font-tickets-text), Georgia, "Times New Roman", serif;
@@ -306,6 +334,51 @@ select option {
   }
   to {
     opacity: 1;
+  }
+}
+
+.brand-logo-frame {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: none;
+}
+
+.brand-logo-image {
+  box-shadow: none;
+  filter: none;
+  animation: none;
+  transform: none;
+}
+
+.brand-wipe {
+  pointer-events: none;
+  position: absolute;
+  inset: 4px -8px;
+  background: linear-gradient(
+    100deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.08) 38%,
+    rgba(255, 255, 255, 0.55) 50%,
+    rgba(255, 255, 255, 0.08) 62%,
+    transparent 100%
+  );
+  animation: brand-wipe-sweep 0.7s ease-out forwards;
+}
+
+@keyframes brand-wipe-sweep {
+  from {
+    transform: translateX(-120%);
+    opacity: 0.2;
+  }
+  to {
+    transform: translateX(120%);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brand-wipe {
+    animation: none;
+    display: none;
   }
 }
 
@@ -706,7 +779,7 @@ select option {
   to { transform: translateX(-50%); }
 }
 .am-marquee-track {
-  animation: am-marquee 72s linear infinite;
+  animation: am-marquee 140s linear infinite;
   will-change: transform;
 }
 

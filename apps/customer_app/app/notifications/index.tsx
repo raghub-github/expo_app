@@ -36,6 +36,7 @@ import {
 import { getConfig } from "@/config/env";
 import { STORAGE_KEYS } from "@/constants";
 import { getItem } from "@/utils/storage";
+import { rememberInboxPage } from "@/lib/notificationInboxSnapshot";
 import {
   addDismissedNotificationIds,
   readDismissedNotificationIds,
@@ -306,6 +307,8 @@ export default function NotificationsScreen() {
         loadInbox(apiConfig, { limit: 100 }),
         readDismissedNotificationIds(),
       ]);
+      // D-5: the detail screen reuses this page instead of downloading it again.
+      rememberInboxPage(page.items);
       for (const id of dismissedIds.current) dismissed.add(id);
       dismissedIds.current = dismissed;
       const visible = page.items.filter((n) => !dismissed.has(n.notification_id));
