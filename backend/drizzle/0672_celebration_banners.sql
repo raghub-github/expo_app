@@ -1,6 +1,9 @@
 -- Festival celebration banners shown to dashboard system users. Customer apps do not read these tables.
 -- Server-only tables: RLS on, no anon/authenticated policies.
--- Idempotent. Rollback: 0660_celebration_banners_rollback.sql
+-- Idempotent. Rollback: 0672_celebration_banners_rollback.sql
+-- Same schema as dashboard/drizzle/0658_celebration_banners.sql. First written as backend 0660 on the
+-- dashboard celebrations branch; renumbered because 0660-0664 were already taken on main. Production got
+-- these tables through the dashboard copies on 2026-12-24 (see GATIMITRA_MIGRATION_RECONCILIATION.md).
 
 SET lock_timeout = '5s';
 SET statement_timeout = '30s';

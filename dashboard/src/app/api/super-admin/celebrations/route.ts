@@ -107,6 +107,10 @@ export async function POST(request: NextRequest) {
     const messageText = error instanceof Error ? error.message : "Could not save celebration.";
     const status = /Pick |not found/i.test(messageText) ? 400 : 500;
     if (status === 500) console.error("[POST /api/super-admin/celebrations]", error);
-    return NextResponse.json({ success: false, error: messageText }, { status });
+    // Only validation messages reach the browser; a server error never shows its raw text.
+    return NextResponse.json(
+      { success: false, error: status === 500 ? "Could not save celebration." : messageText },
+      { status }
+    );
   }
 }

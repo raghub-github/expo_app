@@ -1,4 +1,4 @@
--- Add banner colors if 0660 already created the table without them.
+-- Add banner colors if 0672 already created the table without them.
 ALTER TABLE public.celebration_banners
   ADD COLUMN IF NOT EXISTS bg_color text NOT NULL DEFAULT '#3ECF8E';
 

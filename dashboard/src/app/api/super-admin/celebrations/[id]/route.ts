@@ -75,6 +75,15 @@ export async function PATCH(
         { status: 400 }
       );
     }
+    if (startsAt && Number.isNaN(Date.parse(startsAt))) {
+      return NextResponse.json({ success: false, error: "Choose a valid start time." }, { status: 400 });
+    }
+    if (endsAt && Number.isNaN(Date.parse(endsAt))) {
+      return NextResponse.json({ success: false, error: "Choose a valid end time." }, { status: 400 });
+    }
+    if (startsAt && endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) {
+      return NextResponse.json({ success: false, error: "End time must be after start time." }, { status: 400 });
+    }
     try {
       await updateCelebrationBannerDetails(id, {
         festivalName,
@@ -102,7 +111,10 @@ export async function PATCH(
             ? 400
             : 500;
       if (status === 500) console.error("[PATCH /api/super-admin/celebrations]", error);
-      return NextResponse.json({ success: false, error: errorMessage }, { status });
+      return NextResponse.json(
+        { success: false, error: status === 500 ? "Could not update celebration." : errorMessage },
+        { status }
+      );
     }
   }
   if ((hasMessage || hasSchedule) && !hasMessage) {
@@ -167,7 +179,10 @@ export async function PATCH(
           ? 400
           : 500;
     if (status === 500) console.error("[PATCH /api/super-admin/celebrations]", error);
-    return NextResponse.json({ success: false, error: errorMessage }, { status });
+    return NextResponse.json(
+      { success: false, error: status === 500 ? "Could not update celebration." : errorMessage },
+      { status }
+    );
   }
 }
 
@@ -189,6 +204,9 @@ export async function DELETE(
     const message = error instanceof Error ? error.message : "Could not remove celebration.";
     const status = message === "Celebration not found." ? 404 : 500;
     if (status === 500) console.error("[DELETE /api/super-admin/celebrations]", error);
-    return NextResponse.json({ success: false, error: message }, { status });
+    return NextResponse.json(
+      { success: false, error: status === 500 ? "Could not remove celebration." : message },
+      { status }
+    );
   }
 }

@@ -1,4 +1,4 @@
--- Same schema as backend/drizzle/0660_celebration_banners.sql
+-- Same schema as backend/drizzle/0672_celebration_banners.sql
 -- Festival celebration banners shown to dashboard system users as a top green strip.
 
 SET lock_timeout = '5s';
