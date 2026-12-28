@@ -72,3 +72,5 @@ dashboard/drizzle/0169_billing_pricing_rules_priority_unique.sql
 # Released to production 2026-12-22 (approved), moved from pending-migrations.txt.
 0664_event_outbox_disposition.sql
 0665_search_functions_missing_columns.sql
+# Applied in production 2026-12-28 (approved), moved from pending-migrations.txt.
+0677_event_outbox_disposition_audit.sql

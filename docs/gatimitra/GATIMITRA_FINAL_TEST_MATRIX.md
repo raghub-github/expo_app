@@ -21,6 +21,10 @@ Only runs that happened are listed. Local runs were on Windows. Docker is unavai
 | Outbox #395 sabotage (8) | restore without settings; no RESTORE audit; restore keeping `published_at`; audit deletable; rollback without refusal; `anon` not revoked; no SUPPRESS audit; restore allowing a payload change | every one caught, files restored byte-identical | local |
 | Preview APK native classes | dex scan of `d276a292` | native Razorpay bridge present | local, APK deleted |
 | Preview APK `9065bfe2` (main `68b0364b`) | zip integrity; dex/manifest scan; bundle marker strings; secret-pattern scan | native bridge + `CheckoutActivity` present; #391 and #392 strings present; API host `api.gatimitra.com` (production); no secret values (only the public anon JWT) | local, APK deleted |
+| Main after #395 (`f74fab5d`) | `ci` 52408822592; `pg-integration` 52408822518 (the 10 restore tests and 8 suppression tests on real PostgreSQL 17.6; other blocks 0 failures, skips are the long-standing schema-gap ones) | pass | GitHub Actions |
+| 0677 production apply, rehearsal | same transaction wrapper on a local in-memory PostgreSQL with 0664 only: check, apply (committed, every verification true), second apply refused | pass | local (PGlite) |
+| Suppression, rehearsal | same wrapper on a local in-memory PostgreSQL with 0664 + 0677 and 52 synthetic events (same id fingerprint): check, apply (52 suppressed, 52 audit rows from one transaction, content fingerprint unchanged), second apply refused | pass | local (PGlite) |
+| 0677 and suppression in production | pre-checks and verification inside each transaction; afterwards the read-only verification queries of `OUTBOX_REMEDIATION.md` step 4 | all as expected (`OUTBOX_REMEDIATION.md` execution record) | production, owner-approved |
 | Production health | API, ws, website, rider web 200; admin and partner sites redirect to login | healthy | public GET |
 
 ## Not run / not verified
