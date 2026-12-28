@@ -32,6 +32,12 @@ export const queryClient = new QueryClient({
       },
       retryDelay: () => 1_500,
       throwOnError: false,
+      /**
+       * D-6: onlineManager now follows NetInfo (lib/reactQueryOnline.ts) so stale screens
+       * refetch on reconnect. "always" keeps everything else as it was: an offline fetch
+       * still runs and fails into the screen's error state instead of pausing on "loading".
+       */
+      networkMode: "always",
     },
     mutations: {
       /**
@@ -43,6 +49,8 @@ export const queryClient = new QueryClient({
        */
       retry: false,
       throwOnError: false,
+      /** D-6: a write (payment, order, chat) is never held waiting for the network. */
+      networkMode: "always",
     },
   },
 });

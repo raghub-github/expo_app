@@ -14,8 +14,15 @@ mock.module("@react-native-async-storage/async-storage", {
   },
 });
 
+// customerScope → fastKv imports react-native (Platform); web = in-memory KV in tests.
+mock.module("react-native", { namedExports: { Platform: { OS: "web" } } });
+
 async function load() {
   return import("./pendingCheckoutPayment");
+}
+
+async function scope() {
+  return import("./customerScope");
 }
 
 test("parsePendingCheckoutPayment rejects corrupt / expired payloads", async () => {
@@ -106,4 +113,91 @@ test("persist + peek round-trips paymentAttemptInitiated", async () => {
   });
   const peeked = await peekPendingCheckoutPayment();
   assert.equal(peeked?.paymentAttemptInitiated, true);
+});
+
+test("D-3: persist stamps the signed-in customer; peek hides another account's pointer but keeps it", async () => {
+  store = {};
+  const { persistPendingCheckoutPayment, peekPendingCheckoutPayment } = await load();
+  const { setActiveCustomerScopeId } = await scope();
+  setActiveCustomerScopeId("cust-A");
+  await persistPendingCheckoutPayment({ pendingId: "pend_A", paymentAttemptInitiated: true });
+  const saved = JSON.parse(store["@gatimitra/pending_checkout_payment_v1"]);
+  assert.equal(saved.ownerId, "cust-A");
+  assert.equal((await peekPendingCheckoutPayment())?.pendingId, "pend_A");
+
+  setActiveCustomerScopeId("cust-B");
+  assert.equal(await peekPendingCheckoutPayment(), null);
+  // Not deleted: customer A may sign back in while their payment is still settling.
+  assert.ok(store["@gatimitra/pending_checkout_payment_v1"]);
+
+  setActiveCustomerScopeId(null);
+  assert.equal(await peekPendingCheckoutPayment(), null);
+  assert.ok(store["@gatimitra/pending_checkout_payment_v1"]);
+
+  setActiveCustomerScopeId("cust-A");
+  assert.equal((await peekPendingCheckoutPayment())?.pendingId, "pend_A");
+  setActiveCustomerScopeId(null);
+});
+
+test("D-3: a pointer written before stamping (no ownerId) is still honoured", async () => {
+  store = {};
+  const { peekPendingCheckoutPayment } = await load();
+  const { setActiveCustomerScopeId } = await scope();
+  setActiveCustomerScopeId("cust-A");
+  store["@gatimitra/pending_checkout_payment_v1"] = JSON.stringify({
+    pendingId: "pend_legacy",
+    paymentAttemptInitiated: true,
+    savedAt: Date.now(),
+  });
+  assert.equal((await peekPendingCheckoutPayment())?.pendingId, "pend_legacy");
+  setActiveCustomerScopeId(null);
+});
+
+test("D-3: owner decision table", async () => {
+  const { pendingPointerOwnerDecision } = await load();
+  assert.equal(pendingPointerOwnerDecision("cust-A", "cust-A"), "use");
+  assert.equal(pendingPointerOwnerDecision("cust-A", "cust-B"), "ignore");
+  assert.equal(pendingPointerOwnerDecision("cust-A", null), "ignore");
+  assert.equal(pendingPointerOwnerDecision("cust-A", ""), "ignore");
+  assert.equal(pendingPointerOwnerDecision(undefined, "cust-A"), "use");
+  assert.equal(pendingPointerOwnerDecision("  ", null), "use");
+});
+
+test("D-1: only 403/404 are definitive; network, 401, 408, 429 and 5xx keep polling", async () => {
+  const { isDefinitivePendingStatusError, shouldRetryPendingStatus, pendingStatusRetryDelayMs } = await load();
+  const err = (status?: number) => Object.assign(new Error("x"), { status });
+  assert.equal(isDefinitivePendingStatusError(err(404)), true);
+  assert.equal(isDefinitivePendingStatusError(err(403)), true);
+  assert.equal(isDefinitivePendingStatusError({ response: { status: 404 } }), true);
+  for (const status of [undefined, 401, 408, 429, 500, 502, 503, 504]) {
+    assert.equal(isDefinitivePendingStatusError(err(status)), false, `status ${status}`);
+    assert.equal(shouldRetryPendingStatus(50, err(status)), true, `retry ${status}`);
+  }
+  assert.equal(isDefinitivePendingStatusError(null), false);
+  assert.equal(isDefinitivePendingStatusError("boom"), false);
+  assert.equal(shouldRetryPendingStatus(0, err(404)), false);
+  assert.equal(shouldRetryPendingStatus(0, err(403)), false);
+  assert.equal(pendingStatusRetryDelayMs(0), 1_500);
+  assert.equal(pendingStatusRetryDelayMs(1), 3_000);
+  assert.equal(pendingStatusRetryDelayMs(2), 6_000);
+  assert.equal(pendingStatusRetryDelayMs(3), 10_000);
+  assert.equal(pendingStatusRetryDelayMs(40), 10_000);
+  assert.equal(pendingStatusRetryDelayMs(Number.NaN), 1_500);
+});
+
+test("D-1: a definitive not-found clears only that pending order's pointer", async () => {
+  store = {};
+  const { persistPendingCheckoutPayment, clearPendingCheckoutPaymentIfMatches } = await load();
+  await persistPendingCheckoutPayment({ pendingId: "pend_new", paymentAttemptInitiated: true });
+  await clearPendingCheckoutPaymentIfMatches("pend_old");
+  assert.ok(store["@gatimitra/pending_checkout_payment_v1"], "a newer pointer must survive");
+  await clearPendingCheckoutPaymentIfMatches("  ");
+  assert.ok(store["@gatimitra/pending_checkout_payment_v1"]);
+  await clearPendingCheckoutPaymentIfMatches("pend_new");
+  assert.equal(store["@gatimitra/pending_checkout_payment_v1"], undefined);
+  // Nothing stored / corrupt row: no throw.
+  await clearPendingCheckoutPaymentIfMatches("pend_new");
+  store["@gatimitra/pending_checkout_payment_v1"] = "{not json";
+  await clearPendingCheckoutPaymentIfMatches("pend_new");
+  assert.equal(store["@gatimitra/pending_checkout_payment_v1"], "{not json");
 });

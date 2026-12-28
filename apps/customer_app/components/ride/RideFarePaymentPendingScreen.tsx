@@ -15,6 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { GatiMitraColors } from "@/constants/gatimitra";
 import { resolveTabBarBottomInset, resolveTopSafeInset, STATUS_BAR_TO_HEADER_GAP } from "@/constants/layout";
 import type { OrderDetail } from "@/services/order.service";
+import { RideFareStatusCheck, type RideFareStatusCheckState } from "@/components/ride/RideFareStatusCheck";
 import { orderService } from "@/services/order.service";
 import {
   formatRideFare,
@@ -42,6 +43,8 @@ const PENDING_HERO_DELAY_MS = 3 * 60 * 1000;
 type Props = {
   order: OrderDetail;
   onBack: () => void;
+  /** Manual "Check payment status" (bounded automatic checking, see lib/orderLiveCadence). */
+  statusCheck?: RideFareStatusCheckState;
 };
 
 function getDeliveredAtIso(order: OrderDetail): string | null {
@@ -86,7 +89,7 @@ function useWaitingHeroPhase(deliveredAtIso: string | null): { show: boolean; cl
   return phase;
 }
 
-export function RideFarePaymentPendingScreen({ order, onBack }: Props) {
+export function RideFarePaymentPendingScreen({ order, onBack, statusCheck }: Props) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const deliveredBill = parseRideDeliveredBill(order);
@@ -348,6 +351,8 @@ export function RideFarePaymentPendingScreen({ order, onBack }: Props) {
             until this fare is cleared.
           </AppText>
         </View>
+
+        {statusCheck ? <RideFareStatusCheck {...statusCheck} variant="online" /> : null}
       </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: bottomPad }]}>

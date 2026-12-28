@@ -28,7 +28,9 @@ import {
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider, initialWindowMetrics, useSafeAreaInsets } from "react-native-safe-area-context";
 import { AdjustedSafeAreaInsets } from "@/components/AdjustedSafeAreaInsets";
-import { QueryClientProvider, focusManager, useQueryClient } from "@tanstack/react-query";
+import { QueryClientProvider, focusManager, onlineManager, useQueryClient } from "@tanstack/react-query";
+import { wireReactQueryOnlineManagerToNetInfo } from "@/lib/reactQueryOnline";
+import { routerOpensRestaurantLink } from "@/lib/deepLinkRouting";
 import { queryClient } from "@/lib/queryClient";
 import { useAuthStore } from "@/store/authStore";
 import { useCartStore } from "@/store/cartStore";
@@ -91,6 +93,8 @@ import { resumePendingAddressShare, storePendingAddressShareToken, peekPendingAd
 import {
   canResumeConfirmingAfterColdStart,
   clearPendingCheckoutPayment,
+  clearPendingCheckoutPaymentIfMatches,
+  isDefinitivePendingStatusError,
   peekPendingCheckoutPayment,
 } from "@/lib/pendingCheckoutPayment";
 import { orderService } from "@/services/order.service";
@@ -1008,8 +1012,14 @@ function OrderRealtimeSync() {
   return null;
 }
 
-/** Lets React Query refetch on app foreground (required on React Native). */
+/**
+ * Lets React Query refetch on app foreground (required on React Native), and on
+ * reconnect (D-6: onlineManager ← NetInfo; nothing pauses, see lib/reactQueryOnline).
+ */
 function ReactQueryFocusSync() {
+  useEffect(() => {
+    wireReactQueryOnlineManagerToNetInfo(onlineManager);
+  }, []);
   useEffect(() => {
     const unsubscribe = subscribeConfirmedAppState({
       onSuspend: () => focusManager.setFocused(false),
@@ -1173,6 +1183,9 @@ function AddressShareLinkCapture() {
           if (initialHandledRef.current) return;
           initialHandledRef.current = true;
         }
+        // D-7: +native-intent already opened this store page (cold and warm
+        // links); pushing it again put the same store on the stack twice.
+        if (routerOpensRestaurantLink(url)) return;
         router.push(`/home/merchant/${encodeURIComponent(restaurantSlug)}`);
       }
     };
@@ -1242,9 +1255,14 @@ function PendingCheckoutPaymentResume() {
           await clearPendingCheckoutPayment();
           return;
         }
-      } catch {
-        // 404 / network: stale local token without a live payment — drop it.
-        await clearPendingCheckoutPayment();
+      } catch (error) {
+        // D-1: only a definitive 403/404 means there is no live payment behind
+        // this pointer. A network error, 401 or 5xx at cold start may hide a
+        // captured payment, so the pointer (and its idempotency key) is kept
+        // for the next launch / checkout and expires on its own.
+        if (isDefinitivePendingStatusError(error)) {
+          await clearPendingCheckoutPaymentIfMatches(pending.pendingId);
+        }
         return;
       }
 
