@@ -95,3 +95,36 @@ suites and CI; `974194f6` = Wave 3 commission versioning; `3d10b5bc` = Wave 4 me
 | W17-02 | 17 | financial-rule-worker | role, production impact, safe-start fixes | U-08 | Tested | code review + read-only production counts; real PostgreSQL 4/4; 2 sabotages caught | 66b7dcee | Awaiting decision (U-06, U-08) | stale notifications if started without the fix | do not start; previous image |
 | W17-03 | 17 | rider app, merchant app, customer app | API compatibility of this program: response shapes unchanged; `menu/delta` `requiresFullSync` already handled by installed customer builds; rider subscription endpoints keep their response shapes (the new `duplicate` field is internal); merchant menu writes unchanged (0662 triggers only maintain `updated_at`) | — | Verified | customer app suite 435/435 on this branch; code review | — | Not applicable | rider and merchant apps not re-tested on devices (U-13) | — |
 | W18-01 | 18 | release | release package (PRs, docs, deployment plan, rollback, final report) | all above | Implemented | `REDIS_FINAL_REPORT.md`, `REDIS_DEPLOYMENT_PLAN.md`, this register | — | Releases deployed 2026-12-26/27 (`REDIS_FINAL_REPORT.md` §0); migration steps remain | — | `ROLLBACK_PLAN` |
+
+## Update 2026-12-28 (master recovery pass)
+
+All 71 IDs above are kept unchanged; this section only adds status notes and new items. Full detail: `docs/gatimitra/GATIMITRA_MASTER_COMPLETION_REPORT.md`.
+
+### Status notes on existing IDs
+
+| ID | Note |
+|---|---|
+| W9-01 | Deployed (unchanged). Runtime evidence: none. No OTP-limiter keys were in production Redis on 2026-12-28 (no OTP sends in the previous 24 h). A single OTP request on an owner-controlled phone would show it. **NOT VERIFIED at runtime** |
+| W9-02 | Still Blocked (U-11). The web guard endpoint answers 503 `otp_guard_not_configured` without its secret, as designed while unconfigured |
+| W10-01 / D-01 | The finished-ride fare poll is now bounded on the client (PR #392). The money-path cadence note (U-30) is resolved there |
+| E-01 / E-02 | The preview build `d276a292` contains the native Razorpay bridge (dex scan). A new build is needed after #391/#392 |
+| A-02 | The 52-event set was re-verified unchanged (same id fingerprint). Per-event review done. The hold reason (order 26) is resolved: it was a Razorpay **test-mode** payment. Suppression is still **awaiting approval** |
+
+### New items
+
+| ID | Item | Status | Evidence |
+|---|---|---|---|
+| M-01 | Reconcile `feat/dashboard-celebrations-analytics-ui` (migration renumbering, error hygiene, validation, tests) | Tested; PR #390 PENDING APPROVAL | dashboard 122/122, CI 9/9 |
+| M-02 | Android customer payments only through native Razorpay + checkout diagnostics | Tested; PR #391 PENDING APPROVAL | 498/498, sabotage, export |
+| M-03 | Finished-ride fare poll bounded + manual "Check payment status" | Tested; PR #392 | 512/512, sabotage ×2 |
+| M-04 | D-1 payment-confirming retry policy + safe pointer clearing | Tested; PR #392 | sabotage ×2 |
+| M-05 | D-2 checkout ruleset poll only while visible | Tested; PR #392 | sabotage |
+| M-06 | D-3 owner stamp on the pending-payment pointer | Tested; PR #392 | sabotage |
+| M-07 | D-4 support ticket poll 30 s while realtime is live | Tested; PR #392 | sabotage; realtime delivery path checked read-only |
+| M-08 | D-5 notification detail reuses the list page | Tested; PR #392 | sabotage |
+| M-09 | D-6 React Query online state from NetInfo, nothing pauses | Tested; PR #392 | sabotage ×2 |
+| M-10 | D-7 restaurant links opened once | Tested; PR #392 | sabotage; tied to `+native-intent` by test |
+| M-11 | Resized store/menu images: signed redirects, correct cache lifetime | Tested; PR #393 | 5/5, sabotage ×3; production defect measured |
+| M-12 | Order 26 refund (₹314.34) investigation | Verified (read-only): test-mode payment, no money owed | private findings |
+| M-13 | Realtime publication write analysis | Verified (read-only) | `GATIMITRA_PERFORMANCE_BEFORE_AFTER.md` §3 |
+| M-14 | Device verification of M-02…M-11 | NOT VERIFIED | needs a build + physical device |
