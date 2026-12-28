@@ -10,10 +10,10 @@ Classes: **Already merged** · **Ready to merge** · **Needs rebase and fixes** 
 |---|---|
 | Already merged (0 commits ahead) | 275 of the 292 pre-existing remote branches |
 | Superseded by main (ahead only by patch-equivalent commits, or by a squash-merged PR) | 13 |
-| Ready to merge (open PR, CI green, reviewed) | 4 new PRs: #390, #391, #392, #393 (see below); #393 CI still running at the time of writing |
+| Ready to merge (open PR, CI green, reviewed) | none left: #390–#393 were merged on 2026-12-28 in the owner-approved order (see below) |
 | Needs rebase and fixes | 0 (the one that needed it, `feat/dashboard-celebrations-analytics-ui`, was reconciled into #390) |
 | Intentionally abandoned (diagnostic scripts, never meant for main) | 3 |
-| Waiting for an owner decision | merge approval for #390–#393 |
+| Waiting for an owner decision | #395 (audited outbox suppression; migration 0677 not applied) |
 
 ## Branches with work not in main
 
@@ -33,10 +33,11 @@ Classes: **Already merged** · **Ready to merge** · **Needs rebase and fixes** 
 
 | PR | Branch | Scope | State |
 |---|---|---|---|
-| #390 | `feat/dashboard-celebrations-reconcile` | dashboard celebrations + hourly analytics export, reconciled | CI 9/9 green; **merge needs approval** |
-| #391 | `fix/customer-razorpay-native-only` | Android customer payments only through the native Razorpay SDK; checkout diagnostics | CI green; needs a customer build + device check after merge |
-| #392 | `fix/customer-defects-d1-d7` | bounded finished-ride fare checks + D-1…D-7 | CI green; needs a customer build + device check |
-| #393 | `fix/image-derivative-redirect` | resized store/menu images: signed redirects, correct cache lifetime | backend; CI running at the time of writing |
-| (this) | `docs/gatimitra-master-2026-12-28` | the GATIMITRA_* reports | docs only |
+| #390 | `feat/dashboard-celebrations-reconcile` | dashboard celebrations + hourly analytics export, reconciled | **MERGED** `68b0364b` (2026-12-28 17:10 UTC); backend + dashboard deployed; no migration run |
+| #391 | `fix/customer-razorpay-native-only` | Android customer payments only through the native Razorpay SDK; checkout diagnostics | **MERGED** `0b2bd299` (16:57 UTC); in preview build `9065bfe2`; device check NOT VERIFIED |
+| #392 | `fix/customer-defects-d1-d7` | bounded finished-ride fare checks + D-1…D-7 | **MERGED** `329b4272` (17:08 UTC) after merging main in (test-list conflict with #391 resolved, 518/518); in preview build `9065bfe2`; device check NOT VERIFIED |
+| #393 | `fix/image-derivative-redirect` | resized store/menu images: signed redirects, correct cache lifetime | **MERGED** `709a45dc` (16:46 UTC); **DEPLOYED** (backend-deploy success); measured after deploy |
+| #394 | `docs/gatimitra-master-2026-12-28` | the GATIMITRA_* reports | docs only |
+| #395 | `feat/outbox-reversible-suppression` | audited, reversible outbox suppression (migration 0677, restore script, tests) | CI 9/9; **PENDING APPROVAL** (merge, then separately applying 0677 and running any script) |
 
-No open PR existed before #390. Recommended merge order: #393 (backend, independent) → #391 → #392 (both customer app; no file overlap) → #390 (dashboard) → this docs PR. One customer build after #391 and #392 are both in main.
+No open PR existed before #390. Merge order used (owner-approved 2026-12-28): #393 → #391 → #392 → #390 → #394. One internal customer preview build was made after #391 and #392 were in main.

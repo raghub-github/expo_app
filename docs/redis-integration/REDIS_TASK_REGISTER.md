@@ -107,16 +107,16 @@ All 71 IDs above are kept unchanged; this section only adds status notes and new
 | W9-01 | Deployed (unchanged). Runtime evidence: none. No OTP-limiter keys were in production Redis on 2026-12-28 (no OTP sends in the previous 24 h). A single OTP request on an owner-controlled phone would show it. **NOT VERIFIED at runtime** |
 | W9-02 | Still Blocked (U-11). The web guard endpoint answers 503 `otp_guard_not_configured` without its secret, as designed while unconfigured |
 | W10-01 / D-01 | The finished-ride fare poll is now bounded on the client (PR #392). The money-path cadence note (U-30) is resolved there |
-| E-01 / E-02 | The preview build `d276a292` contains the native Razorpay bridge (dex scan). A new build is needed after #391/#392 |
-| A-02 | The 52-event set was re-verified unchanged (same id fingerprint). Per-event review done. The hold reason (order 26) is resolved: it was a Razorpay **test-mode** payment. Suppression is still **awaiting approval** |
+| E-01 / E-02 | The preview build `d276a292` contains the native Razorpay bridge (dex scan). New internal preview build `9065bfe2` made from main `68b0364b` after #391/#392 merged (2026-12-28). Device check NOT VERIFIED |
+| A-02 | The 52-event set was re-verified unchanged (same id fingerprint, 2026-12-28 17:05 UTC). The hold reason (order 26) is resolved: it was a Razorpay **test-mode** payment. The owner did **not** approve suppression (2026-12-28) and asked first for an evidence pack, a dry run, and a reversible audited procedure. All three are prepared: the pack and dry run privately, the procedure in #395 (migration 0677 not applied). No record changed |
 
 ### New items
 
 | ID | Item | Status | Evidence |
 |---|---|---|---|
-| M-01 | Reconcile `feat/dashboard-celebrations-analytics-ui` (migration renumbering, error hygiene, validation, tests) | Tested; PR #390 PENDING APPROVAL | dashboard 122/122, CI 9/9 |
-| M-02 | Android customer payments only through native Razorpay + checkout diagnostics | Tested; PR #391 PENDING APPROVAL | 498/498, sabotage, export |
-| M-03 | Finished-ride fare poll bounded + manual "Check payment status" | Tested; PR #392 | 512/512, sabotage ×2 |
+| M-01 | Reconcile `feat/dashboard-celebrations-analytics-ui` (migration renumbering, error hygiene, validation, tests) | **Merged + deployed** (#390, `68b0364b`, 2026-12-28); no migration run | dashboard 122/122, CI 9/9; prod schema unchanged; APIs 401 without a session |
+| M-02 | Android customer payments only through native Razorpay + checkout diagnostics | **Merged** (#391, `0b2bd299`); in preview build `9065bfe2`; device NOT VERIFIED | 498/498, sabotage, export; main 518/518 |
+| M-03 | Finished-ride fare poll bounded + manual "Check payment status" | **Merged** (#392, `329b4272`); in preview build; device NOT VERIFIED | 512/512 → 518/518 with #391, sabotage ×2 |
 | M-04 | D-1 payment-confirming retry policy + safe pointer clearing | Tested; PR #392 | sabotage ×2 |
 | M-05 | D-2 checkout ruleset poll only while visible | Tested; PR #392 | sabotage |
 | M-06 | D-3 owner stamp on the pending-payment pointer | Tested; PR #392 | sabotage |
@@ -124,7 +124,13 @@ All 71 IDs above are kept unchanged; this section only adds status notes and new
 | M-08 | D-5 notification detail reuses the list page | Tested; PR #392 | sabotage |
 | M-09 | D-6 React Query online state from NetInfo, nothing pauses | Tested; PR #392 | sabotage ×2 |
 | M-10 | D-7 restaurant links opened once | Tested; PR #392 | sabotage; tied to `+native-intent` by test |
-| M-11 | Resized store/menu images: signed redirects, correct cache lifetime | Tested; PR #393 | 5/5, sabotage ×3; production defect measured |
+| M-11 | Resized store/menu images: signed redirects, correct cache lifetime | **Merged + deployed** (#393, `709a45dc`) | after deploy: 5/5 banners 302 → 200 WebP, 7.7–15 KB, exactly 240 px wide (were 400 or full original) |
 | M-12 | Order 26 refund (₹314.34) investigation | Verified (read-only): test-mode payment, no money owed | private findings |
 | M-13 | Realtime publication write analysis | Verified (read-only) | `GATIMITRA_PERFORMANCE_BEFORE_AFTER.md` §3 |
-| M-14 | Device verification of M-02…M-11 | NOT VERIFIED | needs a build + physical device |
+| M-14 | Device verification of M-02…M-11 | NOT VERIFIED | build `9065bfe2` exists; no device attached (2026-12-28) |
+| M-15 | 52-notice evidence pack + dry run (owner request) | Done (read-only); private | all 52 event and order ids; delivery would send no push for any; live payments refunded; no record changed |
+| M-16 | Reversible, audited suppression (migration 0677, restore script) | Tested; PR #395 PENDING APPROVAL; 0677 NOT applied | 18/18 local, CI real PostgreSQL 17.6 pass, 8 sabotages caught |
+| M-17 | Order 74: GatiCash payment ₹210.07, refund ₹105.04 | Open (owner) | found read-only while gathering M-15 |
+| M-18 | 17 merchant-wallet ORDER_ADJUSTMENT debits on deleted orders | Open (owner) | found read-only while gathering M-15 |
+| M-19 | Customer "refund initiated" push never fires (`financial_rule.executed` payload carries no order id) | Open (product decision) | producer in migration 0247 + all 52 payloads |
+| M-20 | Public image domain for resized images (R2 base is the private endpoint; signed 5-min redirects today) | Open (owner infrastructure decision) | measured after #393 |

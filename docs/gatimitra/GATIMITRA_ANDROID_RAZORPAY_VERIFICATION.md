@@ -26,12 +26,12 @@ Conclusion: release builds already contain the native SDK, and real customer pay
 | Item | Status |
 |---|---|
 | Native-only policy + diagnostics | IMPLEMENTED, TESTED |
-| Merged to main | PENDING APPROVAL (#391) |
-| New EAS build from final main | NOT VERIFIED (after merge) |
-| Physical-device run | NOT VERIFIED |
+| Merged to main | **MERGED** (#391 → `0b2bd299`, 2026-12-28 16:57 UTC; `ci` on main passed) |
+| New EAS build from final main | preview build `9065bfe2` from `68b0364b` (contains #391 and #392); APK checks below |
+| Physical-device run | **NOT VERIFIED**: no device attached (`adb devices` empty, 2026-12-28) |
 
 ## Device checklist (needs a build from main after #391 and #392)
-1. Open checkout and pay by UPI intent: the Razorpay native sheet opens (Android activity, not our modal WebView). Use a **test-mode** build/key, or a real payment only with the owner's approval.
+1. Open checkout and choose UPI: the Razorpay native sheet opens (Android `CheckoutActivity`, not our modal WebView). **The preview build `9065bfe2` talks to the production backend**, so a completed payment would be real money, which is **not authorised**. On that build, open the sheet and back out only. A completed test-mode payment needs a build pointed at a test backend.
 2. Card and netbanking: same sheet.
 3. Back out of the sheet: "payment cancelled", no charge, the cart is kept.
 4. Kill the app during payment, reopen: "Confirming payment" resumes only after a genuine attempt (unchanged).

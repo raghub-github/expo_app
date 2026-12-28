@@ -9,18 +9,29 @@ Each row is labelled:
 
 ## 1. Store images (customer app)
 
-The customer app asks the image proxy for display-sized WebP (`w=240&q=72&f=webp` for a card). Measured on 2026-12-28 against production with 5 store banners:
+The customer app asks the image proxy for display-sized WebP (`w=240&q=72&f=webp` for a card). Same 5 production store banners, measured before and after #393 was deployed (2026-12-28, GET only, one test connection; times include the redirect):
 
-| | Before (production today) | After PR #393 |
-|---|---|---|
-| Original download | 55 KB, 164 KB, 252 KB, 293 KB (JPEG), 1.9 MB (PNG); 0.7–11 s on the test connection | unchanged (originals are not used by cards) |
-| Sized request, first time | falls back to the **full original** | unchanged on a cold miss (the resize is cached for next time) |
-| Sized request, derivative exists | **HTTP 400** (unsigned URL on R2's private endpoint): the image does not load | signed redirect → WebP derivative (expected a few KB to tens of KB) |
-| Cache-Control on the derivative redirect | `public, max-age=604800, immutable` (on a broken target) | `private, max-age=300` for signed targets; 7-day immutable only for a real public domain |
+| Banner | Original (bytes, pixels) | Before #393: sized request | After #393: sized request (bytes, pixels, total time) |
+|---|---|---|---|
+| 1 | 252,225 B JPEG, 1314×1080 | 1st: the **full original** (252,225 B); 2nd: HTTP 400 | 13,294 B WebP, **240×198**, 0.9 s |
+| 2 | 293,151 B JPEG, 1536×1024 | 1st: the **full original** (293,151 B); 2nd: HTTP 400 | 13,528 B WebP, **240×160**, 0.7 s |
+| 3 | 1,924,155 B PNG, 1254×1254 | HTTP 400 (unsigned link on R2's private endpoint) | 7,678 B WebP, **240×240**, 0.9 s |
+| 4 | 55,452 B JPEG, 479×479 | HTTP 400 | 10,728 B WebP, **240×240**, 1.1 s |
+| 5 | 163,902 B JPEG, 1129×1600 | HTTP 400 | 15,260 B WebP, **240×340**, 0.7 s |
 
-**Status:** before = measured (prod, read-only); after = **NOT VERIFIED** until #393 is deployed. Re-measure with the scratchpad script `prod-image-bytes.mjs`.
+- Before: a first request with no resized copy yet fell back to the full original. Once the copy existed, every request got 400, so the card showed nothing.
+- The thumbnails are genuinely resized, not originals: each one is exactly 240 px wide (read from the WebP header) with the original aspect ratio.
+- Sizes: 8–15 KB against 55 KB–1.9 MB originals (5–250× smaller).
+- Headers after #393:
+  - proxy 302 `Cache-Control: private, max-age=300`, because the redirect carries a signed link that expires;
+  - the object response from R2 carries no `Cache-Control`.
+- The previous `public, max-age=604800, immutable` on a broken target is gone.
+- The app's `expo-image` disk cache keys on the proxy URL, so a repeat view does not download again.
+- Origin of the 302: the configured public base is R2's private S3 endpoint. Its redirects are now signed (verified: signed = true, status 200). A real public image domain would allow 7-day immutable CDN caching. That is an owner infrastructure decision.
 
-**Device metrics** (time to first visible store image, cache-hit ratio, decode time, frame drops): **NOT VERIFIED**. They need a build and a physical device with a profiler (Android Studio / Perfetto). None were collected.
+**Status:** before and after = measured (prod, read-only). Scripts (scratchpad): `prod-image-bytes.mjs`, `prod-image-dims.mjs`, `prod-derivative-host.mjs`.
+
+**Device metrics** (time to first visible store image, cache-hit ratio, decode time, frame drops): **NOT VERIFIED**. They need a physical device with a profiler (Android Studio / Perfetto). No device was attached on 2026-12-28 (`adb devices` empty).
 
 Already in the app before this work (code read): `expo-image` with disk cache; sized URLs snapped to a width ladder (64…1080) with DPR capped at 2 and lowered on 2G/3G; FlashList on the store lists.
 
