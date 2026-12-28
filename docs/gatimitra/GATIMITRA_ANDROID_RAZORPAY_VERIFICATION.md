@@ -27,7 +27,7 @@ Conclusion: release builds already contain the native SDK, and real customer pay
 |---|---|
 | Native-only policy + diagnostics | IMPLEMENTED, TESTED |
 | Merged to main | **MERGED** (#391 → `0b2bd299`, 2026-12-28 16:57 UTC; `ci` on main passed) |
-| New EAS build from final main | preview build `9065bfe2` from `68b0364b` (contains #391 and #392); APK checks below |
+| New EAS build from final main | preview build `9065bfe2` from `68b0364b`, FINISHED 18:01 UTC. APK dex scan: native bridge and Razorpay `CheckoutActivity` present; manifest declares `CheckoutActivity`; bundle contains #391's unsupported-build message and diagnostics. APK deleted afterwards. **VERIFIED (static scan)** |
 | Physical-device run | **NOT VERIFIED**: no device attached (`adb devices` empty, 2026-12-28) |
 
 ## Device checklist (needs a build from main after #391 and #392)

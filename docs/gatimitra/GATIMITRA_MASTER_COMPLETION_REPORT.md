@@ -36,7 +36,7 @@ Nothing was migrated, refunded, suppressed or distributed. Evidence for each mer
 | 11 | Benchmarks | Measured and derived numbers only (`GATIMITRA_PERFORMANCE_BEFORE_AFTER.md`). No load test, no capacity claim | partial |
 | 12 | Merge | #393, #391, #392, #390 merged in the approved order; CI on main passed after each (one run superseded by concurrency, covered by the next) | **MERGED**; #394 last; #395 PENDING APPROVAL |
 | 13 | Deploy | backend-deploy ×2 and dashboard-deploy succeeded; health verified after each; no migration ran | **DEPLOYED** |
-| 14 | Android builds & device tests | Internal preview build `9065bfe2` from `68b0364b` (production backend; no distribution). No device attached | build: see deployment status; device NOT VERIFIED |
+| 14 | Android builds & device tests | Internal preview build `9065bfe2` from `68b0364b` (production backend; no distribution). No device attached | build **FINISHED** and statically verified (native Razorpay present, #391/#392 in the bundle, no secrets); device NOT VERIFIED |
 
 ## Key findings
 1. **Resized store images were broken in production; fixed and deployed (#393).**

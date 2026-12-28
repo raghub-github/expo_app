@@ -1,6 +1,6 @@
 # GatiMitra — Production Deployment Status
 
-Snapshot: 2026-12-28 ~17:40 UTC. Main = `68b0364b`.
+Snapshot: 2026-12-28 ~18:30 UTC. Main = `68b0364b`.
 
 Sources:
 - GitHub Actions runs (the run id is given for each item);
@@ -41,13 +41,20 @@ No merge produced a regression or a migration conflict.
 | Partner site, customer website | `b9b41bd1` (2026-12-27) | none |
 | Coredash (treasury) | `0456091e` (2026-12-01) | none |
 | Rider web | `1d2e14f7` (2026-12-19) | none |
-| Customer app (Android) | Preview build from `68b0364b`: see below. Play Store build unchanged | distribution needs separate approval |
+| Customer app (Android) | Internal preview build `9065bfe2` from `68b0364b` (finished, checked, not distributed). Play Store build unchanged | distribution needs separate approval |
 | Rider app, merchant app | unchanged in this work | none |
 
 ## Customer preview APK (owner-approved: one internal build)
 
 - EAS build `9065bfe2`, profile `preview` (internal distribution, APK), from main `68b0364b`. Started after #391 and #392 were merged and their checks passed.
 - **Backend environment: production.** The profile sets the API to `https://api.gatimitra.com` and uses the production Supabase project. Any payment completed in this build would be a real payment, and **none is authorised**. Payment checks on it stop at opening the native Razorpay sheet and cancelling it; a cancelled sheet charges nothing. A test-mode payment needs a build pointed at a test backend.
+- **Result:** FINISHED 2026-12-28 18:01 UTC; version 1.0.1 (18), the same version code as the previous preview build `d276a292`; APK 222,007,091 bytes; zip integrity OK.
+- **APK checks** (downloaded to an isolated folder, then deleted):
+  - native Razorpay bridge present in dex: `GmRazorpayModule`, `GmNativePackage`, `GmRazorpayCheckout`, Razorpay `Checkout` and `CheckoutActivity`;
+  - the manifest declares `CheckoutActivity`;
+  - the JS bundle contains #391's unsupported-build message and `payment_checkout` diagnostics, and #392's "Check payment status" button;
+  - the bundle targets `api.gatimitra.com`;
+  - secret scan: no secret values. The only embedded JWT is the public `anon` key. The one name match, `DATABASE_URL_RESOURCE_NAME`, is an SDK identifier in the dex string table, not a value. No database URL is present.
 - Not published to any store, not distributed.
 
 ## Database migrations

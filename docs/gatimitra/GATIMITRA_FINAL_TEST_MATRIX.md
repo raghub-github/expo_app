@@ -20,6 +20,7 @@ Only runs that happened are listed. Local runs were on Windows. Docker is unavai
 | Outbox audit/restore (#395) | `outbox-disposition.pg.test.ts` 8 + new `outbox-disposition-restore.pg.test.ts` 10 on in-memory PostgreSQL (PGlite 0.6.4, Supabase-style default grants) after CI's apply → rollback → re-apply → apply-again sequence | **18/18** locally; in CI on real PostgreSQL 17.6 (pg-integration and full suite) all 10 new tests and the 8 existing pass, and 0677 applies, rolls back, re-applies and re-applies idempotently; #395 CI 9/9 | local + GitHub Actions |
 | Outbox #395 sabotage (8) | restore without settings; no RESTORE audit; restore keeping `published_at`; audit deletable; rollback without refusal; `anon` not revoked; no SUPPRESS audit; restore allowing a payload change | every one caught, files restored byte-identical | local |
 | Preview APK native classes | dex scan of `d276a292` | native Razorpay bridge present | local, APK deleted |
+| Preview APK `9065bfe2` (main `68b0364b`) | zip integrity; dex/manifest scan; bundle marker strings; secret-pattern scan | native bridge + `CheckoutActivity` present; #391 and #392 strings present; API host `api.gatimitra.com` (production); no secret values (only the public anon JWT) | local, APK deleted |
 | Production health | API, ws, website, rider web 200; admin and partner sites redirect to login | healthy | public GET |
 
 ## Not run / not verified
