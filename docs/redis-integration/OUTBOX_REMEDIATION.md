@@ -1,12 +1,20 @@
 # Outbox remediation: suppress the 52 old cancellation notices
 
-Status: **prepared, not executed. Suppression is NOT approved (owner, 2026-12-28).**
-The owner asked first for an event-by-event evidence pack, a dry run of the
-exact records, and a reversible, audited procedure. All three are prepared
-(evidence pack and dry run kept privately; reversible procedure = migration
-0677 + `scripts/ops/outbox-restore-legacy-cancel-notices.sql`, below). Nothing
-has been applied to production. Running any of it in production needs a
-separate owner approval (production migration plus a production data change).
+Status: **executed in production on 2026-12-28, with the owner's approval** (each
+step approved separately; record below):
+
+- PR #395 (disposition audit and audited restore) merged as `f74fab5d` at 23:30 UTC.
+- Migration 0677 applied in production at 23:40 UTC.
+- Suppression script run at 23:44 UTC: the 52 events are `SUPPRESSED`, each with
+  one SUPPRESS audit row, all written in one transaction. Nothing was delivered,
+  deleted or edited.
+
+Before approving, the owner asked for an event-by-event evidence pack, a dry run
+of the exact records, and a reversible, audited procedure. All three were
+provided (the evidence pack and dry run privately). Undoing the suppression needs
+a new owner approval (the audited restore, below). The money questions found
+while gathering the evidence are tracked separately and are still open (task
+register M-17, M-18, M-19); suppressing the notices does not settle them.
 
 ## What and why
 
@@ -33,7 +41,7 @@ never be sent later.
   updated (so it cannot be re-queued) or deleted.
 - The rollback of 0664 refuses to run while suppressed rows exist.
 
-## Audit and reversal (migration 0677, not applied in production)
+## Audit and reversal (migration 0677, applied in production 2026-12-28)
 
 - `event_outbox_disposition_audit`: append-only (UPDATE, DELETE and TRUNCATE
   refused), one row per SUPPRESS or RESTORE with event id, old/new disposition
@@ -130,11 +138,32 @@ outbox rows by hand.
    SELECT action, count(*) FROM event_outbox_disposition_audit GROUP BY 1;  -- SUPPRESS | 52
    ```
 
+## Execution record (production, 2026-12-28, UTC)
+
+Steps 2 and 3 each ran the repository file unchanged inside one transaction that
+first re-checked its preconditions and, before committing, verified the result;
+a failed check would have rolled everything back. Each was rehearsed first on a
+local in-memory PostgreSQL in the same starting state (including a second run,
+which refused and changed nothing). The owner approved each step separately. The
+ops-channel maintenance note listed under Prerequisites was not posted.
+
+| Step | Time | Result |
+|---|---|---|
+| 1. Pre-check (read-only) | ≈ 23:31, and again inside steps 2 and 3 | 52 events, ids md5 `37cc3aaf4f903b335fa8aea49fc3ade9`: unchanged since 2026-12-21 |
+| 2. Migration 0677 | committed 23:40:12 (≈ 2.5 s) | Before: the live guard was exactly 0664's, no 0677 object existed, no other session held a lock on `event_outbox`. After: audit table (RLS on, no `anon` / `authenticated` privileges), audit trigger and append-only triggers enabled, guard = 0677's; 0 rows backfilled (nothing was suppressed yet); the 52 events unchanged |
+| 3. Suppression | committed 23:44:24 (≈ 2.4 s) | 52 rows `SUPPRESSED`, actor `ops: outbox-suppress-legacy-cancel-notices.sql (owner-approved)`; topic, payload, creation time, attempts and last error unchanged (per-row fingerprint compared inside the transaction); 52 SUPPRESS audit rows from the same transaction |
+| 4. Verify (read-only, the queries above) | 23:44 | `SUPPRESSED \| 52`; 0 undelivered; suppressed ids md5 `37cc3aaf4f903b335fa8aea49fc3ade9`; audit `SUPPRESS \| 52`, one transaction |
+
+The API health check answered OK (database connected) after each step. As
+described under Mechanism, a suppressed row carries `published_at` (equal to its
+`disposition_at`) only so that no worker or relay picks it up; it is
+`disposition = 'SUPPRESSED'` that records it was not delivered.
+
 ## Undo
 
-- Before step 3: roll back 0677 with
-  `drizzle/0677_event_outbox_disposition_audit_rollback.sql` (no data touched;
-  refuses if any audit row exists).
+- Before step 3 (no longer possible): roll back 0677 with
+  `drizzle/0677_event_outbox_disposition_audit_rollback.sql`. It refuses while
+  any audit row exists, so after step 3 it refuses.
 - After step 3: run the audited restore (owner approval required):
 
   ```bash
@@ -185,5 +214,7 @@ Sabotage, each caught by the intended test and the file restored byte-identical:
 restore without the two settings; no RESTORE audit row; restore keeping
 `published_at`; audit rows deletable; rollback without its refusal; `anon` not
 revoked; no SUPPRESS audit row (the suppression script then aborts); restore
-allowing a payload change. CI runs both files on real PostgreSQL 17.6 after the
-pending migrations (0677 added to `pending-migrations.txt`).
+allowing a payload change. CI runs both files on real PostgreSQL 17.6; on main
+after the merge (`f74fab5d`, pg-integration) all 10 restore tests and the 8
+suppression tests passed. Now that 0677 is in production, its line moved from
+`pending-migrations.txt` to `baseline-migrations.txt` (2026-12-28), as 0664's did.

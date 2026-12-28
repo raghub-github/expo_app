@@ -1,6 +1,6 @@
 # GatiMitra — Production Deployment Status
 
-Snapshot: 2026-12-28 ~18:30 UTC. Main = `68b0364b`.
+Snapshot: 2026-12-28 ~23:50 UTC. Main = `f74fab5d` (#395) before this update.
 
 Sources:
 - GitHub Actions runs (the run id is given for each item);
@@ -15,27 +15,28 @@ Sources:
 | 2 | #391 Android native-only Razorpay | 16:57 | `0b2bd299` | `ci` 52342227478 success | none: customer app only; reaches users only through an app build |
 | 3 | #392 D-1…D-7 + bounded fare poll | 17:08 | `329b4272` | `ci` 52344200746 was cancelled by the workflow's own concurrency rule when #390 landed. The next run on `68b0364b` contains #392 and passed | none: customer app only |
 | 4 | #390 dashboard celebrations reconcile | 17:10 | `68b0364b` | `ci` 52344491167 success; `pg-integration` 52344491010 success | backend-deploy 52344491191 **success** (17:14); dashboard-deploy 52344491218 **success** (17:25). **No migration was run** |
-| 5 | #394 (these reports) | — | — | — | docs only |
+| 5 | #394 (these reports) | 18:23 | `0942e8bd` | `ci` 52357338898 success | docs only |
+| 6 | #395 audited outbox suppression (merge approved separately) | 23:30 | `f74fab5d` | `ci` 52408822592 success; `pg-integration` 52408822518 success (the 10 restore tests and 8 suppression tests on PostgreSQL 17.6) | backend-deploy 52408822686 **success** (23:35); no runtime change; no migration ran with it |
 
 No merge produced a regression or a migration conflict.
 
 ## Health after each deployment
 
-| Check | After #393 (16:57) | After #390 (17:34) |
-|---|---|---|
-| API `/v1/health` | 200, database connected, uptime 163 s (new container) | 200, database connected, uptime 1,231 s (the container deployed at 17:14) |
-| ws `/healthz` | `{"ok":true,"redis":true}` | same |
-| Customer website | 200 | 200 |
-| Control / partner / treasury | 307 / 307 / 303 to login | same |
-| Rider web | 200 | 200 |
-| Celebrations APIs without a session | — | 401 `SESSION_REQUIRED` on all four, including POST |
-| Celebrations schema in production (read-only comparison, before and after) | — | unchanged; matches the reconciled migration files |
+| Check | After #393 (16:57) | After #390 (17:34) | After #395 (23:35) and the outbox steps (23:40, 23:44) |
+|---|---|---|---|
+| API `/v1/health` | 200, database connected, uptime 163 s (new container) | 200, database connected, uptime 1,231 s (the container deployed at 17:14) | 200, database connected, uptime 71 s (new container); 200 again after each outbox step |
+| ws `/healthz` | `{"ok":true,"redis":true}` | same | same |
+| Customer website | 200 | 200 | 200 |
+| Control / partner / treasury | 307 / 307 / 303 to login | same | same |
+| Rider web | 200 | 200 | 200 |
+| Celebrations APIs without a session | — | 401 `SESSION_REQUIRED` on all four, including POST | — |
+| Celebrations schema in production (read-only comparison, before and after) | — | unchanged; matches the reconciled migration files | — |
 
 ## Current state per component
 
 | Component | Deployed commit | Pending |
 |---|---|---|
-| Backend API | `68b0364b` (backend-deploy, 17:14 UTC) | #395 (docs, ops scripts and a migration only: no runtime change) |
+| Backend API | `f74fab5d` (backend-deploy, 23:35 UTC; same runtime code as `68b0364b`) | none |
 | Workers (eta, notification, outbox-relay, payment, ws-gateway) | `c482e3fc` (workers-deploy, 2026-12-27); no worker code changed since | none. **financial-rule-worker not running** (kept stopped) |
 | Dashboard (control) | `68b0364b` (dashboard-deploy, 17:25 UTC) | none |
 | Partner site, customer website | `b9b41bd1` (2026-12-27) | none |
@@ -60,11 +61,12 @@ No merge produced a regression or a migration conflict.
 ## Database migrations
 - **No migration was run** by any merge or deploy: no workflow runs migrations.
 - Celebration objects already existed in production. #390's files (backend 0672–0676, dashboard 0658–0662) match the production catalog exactly (checked read-only before and after the merge). **Do not run** them against production.
-- Still **not applied**: backend 0661, 0662, 0663, 0666, 0667, 0670, 0671 (each needs approval), and 0677 (#395, needs approval).
+- **0677 applied** in production on 2026-12-28 at 23:40 UTC with the owner's approval (#395; run by hand, not by a workflow): one transaction with pre-checks and verification before commit, rehearsed locally first. Record: `docs/redis-integration/OUTBOX_REMEDIATION.md`.
+- Still **not applied**: backend 0661, 0662, 0663, 0666, 0667, 0670, 0671 (each needs approval).
 
 ## Production data and finance
-- **No refund, payment, outbox change or other production write was made.** Every production query was read-only.
-- The 52 undelivered outbox notices are unchanged: same set and id fingerprint, no disposition. **Suppression is not approved.** An evidence pack and dry run were prepared privately for the owner. The reversible, audited procedure is in #395, not applied.
+- **No refund or payment was made.** The only production writes were the two owner-approved outbox steps (0677 and the suppression); every other production query was read-only.
+- The 52 undelivered outbox notices were **suppressed** on 2026-12-28 at 23:44 UTC with the owner's approval, after the evidence pack and dry run (private) and the reversible, audited procedure (#395). Verified read-only: 52 `SUPPRESSED`, 0 undelivered, same id fingerprint, 52 SUPPRESS audit rows from one transaction. Undo: the audited restore script (needs approval). The money questions found on the way (M-17, M-18, M-19) are still open.
 
 ## Image configuration (from #393)
 - Production's public base for resized images points at R2's **private S3 API endpoint**, not a public bucket domain. #393 detects this and signs the redirect, so images load (measured: 302 → 200 `image/webp`).
@@ -74,3 +76,4 @@ No merge produced a regression or a migration conflict.
 - Backend: redeploy `c482e3fc` (before #393), or `709a45dc` (before #390).
 - Dashboard: redeploy `b9b41bd1` (before #390).
 - Customer app: no production rollout happened.
+- Outbox suppression: `backend/scripts/ops/outbox-restore-legacy-cancel-notices.sql` (owner approval; audited). The #395 deploy changed no runtime code, so it needs no rollback.

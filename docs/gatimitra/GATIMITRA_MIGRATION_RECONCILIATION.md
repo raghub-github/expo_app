@@ -82,4 +82,5 @@ previous behaviour. Applying any of them in production needs owner approval, a
 before-and-after catalog check, and the order in `docs/redis-integration/REDIS_FINAL_REPORT.md` §11.
 
 The numbers 0668 and 0669 are unused in `backend/drizzle/`. The next free backend number
-after this integration is 0677.
+after this integration was 0677; #395 then used it (applied in production 2026-12-28, owner-
+approved), so the next free number is 0678.

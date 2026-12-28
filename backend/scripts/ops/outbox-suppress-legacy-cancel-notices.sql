@@ -1,8 +1,10 @@
 -- Outbox remediation: suppress the 52 undelivered LEGACY_CANCEL_BEFORE_ACCEPT
 -- notices (financial_rule.executed, rule 3, created 2026-08-01 … 2026-12-12).
 --
--- NOT EXECUTED. Needs the owner's approval to run in production, and
--- migrations 0664 and 0677 applied first. Procedure, checks and verification:
+-- EXECUTED in production on 2026-12-28 at 23:44 UTC, with the owner's approval
+-- (52 events suppressed, 52 SUPPRESS audit rows, one transaction). Running it
+-- again changes nothing: the target set no longer matches. Needs migrations
+-- 0664 and 0677. Procedure, checks, verification and the execution record:
 -- docs/redis-integration/OUTBOX_REMEDIATION.md.
 --
 -- Owner decision (2026-12-21): do not deliver these notices. This marks them

@@ -10,14 +10,14 @@ Status words:
 - **PENDING APPROVAL**;
 - **NOT VERIFIED**.
 
-All production database and Redis access in this pass was read-only: SQL in read-only transactions; Redis `INFO`, `SCAN` and `TTL`; HTTP GET.
+All production database and Redis access in this pass was read-only (SQL in read-only transactions; Redis `INFO`, `SCAN` and `TTL`; HTTP GET), except two owner-approved writes on 2026-12-28: migration 0677 (23:40 UTC) and the suppression of the 52 outbox notices (23:44 UTC).
 
 On 2026-12-28 the owner approved the merge sequence #393 → #391 → #392 → #390 → #394 and one internal customer preview build:
 - #390–#393 were merged in that order;
 - #393 and #390 were deployed by their normal workflows;
 - one preview APK was built.
 
-Nothing was migrated, refunded, suppressed or distributed. Evidence for each merge: `GATIMITRA_PRODUCTION_DEPLOYMENT_STATUS.md`.
+Later the same day the owner approved, one step at a time, merging #395, applying its migration 0677 in production, and suppressing the 52 outbox notices; all three were done and verified (record: `OUTBOX_REMEDIATION.md`). Nothing was refunded or distributed, and no other migration ran. Evidence for each merge: `GATIMITRA_PRODUCTION_DEPLOYMENT_STATUS.md`.
 
 ## Results by phase
 
@@ -30,12 +30,12 @@ Nothing was migrated, refunded, suppressed or distributed. Evidence for each mer
 | 5 | Navigation, rendering, API latency | Polling cut on four screens; reconnect refetch; duplicate store-page push fixed (#392) | **MERGED**; DEVICE NOT VERIFIED |
 | 6 | Customer outstanding defects | D-1…D-7 and the finished-ride fare poll (#392) | **MERGED** (main 518/518); DEVICE NOT VERIFIED |
 | 7 | Backend/DB/realtime | Realtime cost analysed per published table. The code lever (`STORE_SCHEDULE_CONDITIONAL_WRITES`) waits on Q-SS-2. A project-level change needs approval. Redis is well within its plan | Verified (read-only); no change made |
-| 8 | Financial & operational blockers | Order 26: Razorpay **test-mode** payment, so no money owed. 52 outbox events: owner did **not** approve suppression; evidence pack and dry run prepared privately; reversible audited procedure in #395 (0677 not applied). OTP limiter deployed but no runtime evidence. financial-rule-worker still stopped | Verified (read-only); #395 PENDING APPROVAL; OTP NOT VERIFIED |
+| 8 | Financial & operational blockers | Order 26: Razorpay **test-mode** payment, so no money owed. 52 outbox events: after the evidence pack and dry run (private) and the reversible audited procedure (#395), the owner approved each step; #395 merged, 0677 applied and the 52 suppressed with one audit row each (2026-12-28 23:44 UTC). Money questions found on the way: M-17, M-18, M-19 (open). OTP limiter deployed but no runtime evidence. financial-rule-worker still stopped | Outbox: **MERGED**, 0677 applied, suppression done and verified; OTP NOT VERIFIED |
 | 9 | Rider & merchant regression | No code changed in those apps. The rider "accept lost to cancellation" message waits on Q-W11-2 | NOT VERIFIED (device) |
 | 10 | Dashboard & websites | #390 reviewed and deployed: celebrations APIs answer 401 without a session; hourly export scoped by analytics access; parameterised queries; no raw HTML. All sites healthy after both deploys | **DEPLOYED**; signed-in browser check NOT VERIFIED |
 | 11 | Benchmarks | Measured and derived numbers only (`GATIMITRA_PERFORMANCE_BEFORE_AFTER.md`). No load test, no capacity claim | partial |
-| 12 | Merge | #393, #391, #392, #390 merged in the approved order; CI on main passed after each (one run superseded by concurrency, covered by the next) | **MERGED**; #394 last; #395 PENDING APPROVAL |
-| 13 | Deploy | backend-deploy ×2 and dashboard-deploy succeeded; health verified after each; no migration ran | **DEPLOYED** |
+| 12 | Merge | #393, #391, #392, #390 merged in the approved order; CI on main passed after each (one run superseded by concurrency, covered by the next) | **MERGED**; #394 last; #395 merged afterwards (`f74fab5d`, owner-approved) |
+| 13 | Deploy | backend-deploy ×3 (the third after #395: no runtime change) and dashboard-deploy succeeded; health verified after each. Migrations: only 0677, applied separately with the owner's approval | **DEPLOYED** |
 | 14 | Android builds & device tests | Internal preview build `9065bfe2` from `68b0364b` (production backend; no distribution). No device attached | build **FINISHED** and statically verified (native Razorpay present, #391/#392 in the bundle, no secrets); device NOT VERIFIED |
 
 ## Key findings
@@ -64,7 +64,7 @@ Nothing was migrated, refunded, suppressed or distributed. Evidence for each mer
 - No device attached (`adb devices` empty, 2026-12-28): every DEVICE VERIFIED item.
 - Owner answers: Q-SS-1, Q-SS-2, Q-W11-1, Q-W11-2, Q-W10-5 (U-35); web OTP guard configuration (U-11).
 - Approvals:
-  - #395: merging it, then separately applying 0677 and running any suppress or restore script;
+  - undoing the outbox suppression (the restore script), if ever wanted;
   - the pending backend migrations;
   - any Supabase project change;
   - distribution of any build;

@@ -13,7 +13,7 @@ Classes: **Already merged** · **Ready to merge** · **Needs rebase and fixes** 
 | Ready to merge (open PR, CI green, reviewed) | none left: #390–#393 were merged on 2026-12-28 in the owner-approved order (see below) |
 | Needs rebase and fixes | 0 (the one that needed it, `feat/dashboard-celebrations-analytics-ui`, was reconciled into #390) |
 | Intentionally abandoned (diagnostic scripts, never meant for main) | 3 |
-| Waiting for an owner decision | #395 (audited outbox suppression; migration 0677 not applied) |
+| Waiting for an owner decision | none: #395 was merged on 2026-12-28 with the owner's approval |
 
 ## Branches with work not in main
 
@@ -37,7 +37,7 @@ Classes: **Already merged** · **Ready to merge** · **Needs rebase and fixes** 
 | #391 | `fix/customer-razorpay-native-only` | Android customer payments only through the native Razorpay SDK; checkout diagnostics | **MERGED** `0b2bd299` (16:57 UTC); in preview build `9065bfe2`; device check NOT VERIFIED |
 | #392 | `fix/customer-defects-d1-d7` | bounded finished-ride fare checks + D-1…D-7 | **MERGED** `329b4272` (17:08 UTC) after merging main in (test-list conflict with #391 resolved, 518/518); in preview build `9065bfe2`; device check NOT VERIFIED |
 | #393 | `fix/image-derivative-redirect` | resized store/menu images: signed redirects, correct cache lifetime | **MERGED** `709a45dc` (16:46 UTC); **DEPLOYED** (backend-deploy success); measured after deploy |
-| #394 | `docs/gatimitra-master-2026-12-28` | the GATIMITRA_* reports | docs only |
-| #395 | `feat/outbox-reversible-suppression` | audited, reversible outbox suppression (migration 0677, restore script, tests) | CI 9/9; **PENDING APPROVAL** (merge, then separately applying 0677 and running any script) |
+| #394 | `docs/gatimitra-master-2026-12-28` | the GATIMITRA_* reports | **MERGED** `0942e8bd` (18:23 UTC); docs only |
+| #395 | `feat/outbox-reversible-suppression` | audited, reversible outbox suppression (migration 0677, restore script, tests) | **MERGED** `f74fab5d` (23:30 UTC, owner-approved); main CI, pg-integration and backend-deploy green; then, each separately approved, migration 0677 applied in production (23:40 UTC) and the 52 notices suppressed (23:44 UTC); restore script not run |
 
 No open PR existed before #390. Merge order used (owner-approved 2026-12-28): #393 → #391 → #392 → #390 → #394. One internal customer preview build was made after #391 and #392 were in main.
