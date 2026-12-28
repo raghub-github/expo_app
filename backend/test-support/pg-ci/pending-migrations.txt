@@ -10,3 +10,4 @@
 0667_offer_config_versions.sql
 0670_billing_config_cache_versions.sql
 0671_otp_send_ledger.sql
+0677_event_outbox_disposition_audit.sql

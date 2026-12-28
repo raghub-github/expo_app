@@ -1,7 +1,12 @@
 # Outbox remediation: suppress the 52 old cancellation notices
 
-Status: **prepared, not executed; on hold since the 2026-12-25 revalidation (one related refund failed, see below).** Running it in production needs the owner's
-approval (production migration plus a production data change).
+Status: **prepared, not executed. Suppression is NOT approved (owner, 2026-12-28).**
+The owner asked first for an event-by-event evidence pack, a dry run of the
+exact records, and a reversible, audited procedure. All three are prepared
+(evidence pack and dry run kept privately; reversible procedure = migration
+0677 + `scripts/ops/outbox-restore-legacy-cancel-notices.sql`, below). Nothing
+has been applied to production. Running any of it in production needs a
+separate owner approval (production migration plus a production data change).
 
 ## What and why
 
@@ -27,6 +32,28 @@ never be sent later.
   creation time, attempt count or last error. After that it can never be
   updated (so it cannot be re-queued) or deleted.
 - The rollback of 0664 refuses to run while suppressed rows exist.
+
+## Audit and reversal (migration 0677, not applied in production)
+
+- `event_outbox_disposition_audit`: append-only (UPDATE, DELETE and TRUNCATE
+  refused), one row per SUPPRESS or RESTORE with event id, old/new disposition
+  and `published_at`, reason, actor, database user, transaction id and time.
+  RLS on; no access for `anon` or `authenticated`.
+- An AFTER UPDATE trigger on `event_outbox` writes the audit row in the same
+  transaction as the change, so neither a suppression nor a restore can commit
+  without its audit row. Rows suppressed before 0677 get a backfilled SUPPRESS
+  row.
+- The guard gains exactly one new path, an audited RESTORE: a suppressed row
+  may return to its exact pre-suppression state (disposition, reason, time,
+  actor and `published_at` all NULL; topic, payload, creation time, attempts
+  and last error unchanged) only inside a transaction that has set both
+  `gm.outbox_restore_reason` and `gm.outbox_restore_actor`. Any other change,
+  and any delete, is still refused.
+- The suppression script now requires 0677 and checks that it wrote one
+  SUPPRESS audit row per event; the restore script checks one RESTORE row per
+  event. Both abort with no change unless the set is exactly the expected ids.
+- The rollback of 0677 refuses while audit rows exist, and otherwise puts the
+  0664 guard back unchanged.
 
 ## Revalidation, 2026-12-25 (read-only, production)
 
@@ -71,15 +98,18 @@ outbox rows by hand.
 
    Any other answer: stop and re-classify (something changed since 2026-12-21).
 
-2. **Apply migration 0664** (from `backend/`):
+2. **Migration 0664** is already applied in production (released
+   2026-12-22). **Apply migration 0677** (from `backend/`, owner approval
+   required):
 
    ```bash
-   node scripts/db/apply-sql-file.mjs --file drizzle/0664_event_outbox_disposition.sql \
+   node scripts/db/apply-sql-file.mjs --file drizzle/0677_event_outbox_disposition_audit.sql \
      --env-file .env.prod-access.local --yes
    ```
 
-   Then check that the 4 `disposition*` columns and the
-   `event_outbox_disposition_guard` trigger exist.
+   Then check that `event_outbox_disposition_audit` exists (RLS on, no client
+   grants) and that both triggers `event_outbox_disposition_guard` and
+   `event_outbox_disposition_audit` exist on `event_outbox`.
 
 3. **Suppress** (one transaction; aborts and changes nothing unless the set is
    exactly the same 52 ids):
@@ -97,15 +127,33 @@ outbox rows by hand.
    SELECT count(*) FROM event_outbox WHERE published_at IS NULL;   -- 0
    SELECT md5(string_agg(id::text, ',' ORDER BY id)) FROM event_outbox
    WHERE disposition = 'SUPPRESSED';                     -- 37cc3aaf4f903b335fa8aea49fc3ade9
+   SELECT action, count(*) FROM event_outbox_disposition_audit GROUP BY 1;  -- SUPPRESS | 52
    ```
 
 ## Undo
 
-- Before step 3: roll back 0664 with
-  `drizzle/0664_event_outbox_disposition_rollback.sql` (no data touched).
-- After step 3, suppression is deliberately permanent: the guard refuses
-  changes and the rollback refuses to run. Reversing it would need a new,
-  reviewed migration and a new owner decision; it is not expected.
+- Before step 3: roll back 0677 with
+  `drizzle/0677_event_outbox_disposition_audit_rollback.sql` (no data touched;
+  refuses if any audit row exists).
+- After step 3: run the audited restore (owner approval required):
+
+  ```bash
+  node scripts/db/apply-sql-file.mjs --file scripts/ops/outbox-restore-legacy-cancel-notices.sql \
+    --env-file .env.prod-access.local --yes
+  ```
+
+  One transaction; aborts with no change unless exactly the same 52 ids are
+  SUPPRESSED by the suppression script. Each event returns to undelivered with
+  no disposition, and gets a RESTORE audit row; the SUPPRESS row stays. Verify:
+
+  ```sql
+  SELECT count(*) FROM event_outbox WHERE disposition = 'SUPPRESSED';          -- 0
+  SELECT action, count(*) FROM event_outbox_disposition_audit GROUP BY 1;      -- SUPPRESS 52, RESTORE 52
+  ```
+
+  A restored event is undelivered again, but the financial-rule worker does not
+  send events older than `FIN_RULE_MAX_EVENT_AGE_HOURS` (default 24 h), and for
+  these events the backend handler sends no push (see the table above).
 
 ## Evidence
 
@@ -119,3 +167,23 @@ rollback refuses while suppressed rows exist. Sabotage runs: removing the
 re-queue guard fails 1 test; checking the count but not the ids fails 2.
 0664 applied, rolled back and re-applied locally, and applied and rolled back
 on the production-shaped fixture database.
+
+0677 (2026-12-28): `backend/src/modules/outbox/outbox-disposition-restore.pg.test.ts`
+(10 tests) plus the existing 8, run locally on an in-memory PostgreSQL (PGlite
+0.6.4, Supabase-style default grants to `anon`/`authenticated`) after CI's
+apply → rollback → re-apply → apply-again sequence: 18/18. Covered: restore
+refused while nothing is suppressed; one SUPPRESS audit row per event from one
+transaction; restore refused without both settings, with a blank reason, or
+with any other change (payload, history, `published_at` or reason kept,
+re-labelling, delete); restore with a different set aborts with no change; the
+restore returns every column to its original value with one RESTORE audit row
+each, and the settings do not outlive the transaction; the cycle repeats with
+the full audit kept; the audit table refuses UPDATE, DELETE and TRUNCATE; no
+client access and RLS on; the worker does not send restored months-old events
+under its default age cutoff; the 0677 rollback refuses while audit rows exist.
+Sabotage, each caught by the intended test and the file restored byte-identical:
+restore without the two settings; no RESTORE audit row; restore keeping
+`published_at`; audit rows deletable; rollback without its refusal; `anon` not
+revoked; no SUPPRESS audit row (the suppression script then aborts); restore
+allowing a payload change. CI runs both files on real PostgreSQL 17.6 after the
+pending migrations (0677 added to `pending-migrations.txt`).
