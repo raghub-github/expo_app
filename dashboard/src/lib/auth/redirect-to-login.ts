@@ -234,6 +234,37 @@ export function installDashboardAuthFetchGuard(): void {
   };
 }
 
+const SESSION_RECHECK_DELAY_MS = 1200;
+let sessionRecheckInFlight: Promise<"alive" | "dead" | "unknown"> | null = null;
+
+/**
+ * SESSION_INVALID describes the cookies that request carried. Another tab or
+ * request may have just refreshed them, so ask again with the current cookies.
+ * Single-flight: a page's parallel 401s share one probe.
+ */
+function recheckSession(nativeFetch: typeof fetch): Promise<"alive" | "dead" | "unknown"> {
+  sessionRecheckInFlight ??= (async () => {
+    try {
+      await new Promise((r) => setTimeout(r, SESSION_RECHECK_DELAY_MS));
+      const res = await nativeFetch("/api/auth/session-status", {
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!res.ok && res.status !== 401) return "unknown";
+      const body = (await res.json()) as { authenticated?: boolean; code?: string } | null;
+      if (body?.authenticated === true) return "alive";
+      return body?.code === "SESSION_REQUIRED" || isHardSessionDeathCode(body?.code)
+        ? "dead"
+        : "unknown";
+    } catch {
+      return "unknown";
+    } finally {
+      sessionRecheckInFlight = null;
+    }
+  })();
+  return sessionRecheckInFlight;
+}
+
 async function inspectApiAuthFetch(
   nativeFetch: typeof fetch,
   input: RequestInfo | URL,
@@ -293,6 +324,25 @@ async function inspectApiAuthFetch(
     // Bare 403 without a dead-session code is usually RBAC, not auth death.
     if (response.status === 403 && !isHardSessionDeathCode(code)) {
       return response;
+    }
+
+    if (code === "SESSION_INVALID") {
+      const verdict = await recheckSession(nativeFetch);
+      if (verdict !== "dead") {
+        const method = (
+          init?.method ?? (input instanceof Request ? input.method : "GET")
+        ).toUpperCase();
+        if (verdict === "alive" && method === "GET") return await nativeFetch(input, init);
+        // Callers log out on SESSION_INVALID themselves; hand them a retryable error.
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: "Service temporarily unavailable",
+            code: "SERVICE_UNAVAILABLE",
+          }),
+          { status: 503, headers: { "Content-Type": "application/json" } }
+        );
+      }
     }
 
     if (isAuthProbe) {

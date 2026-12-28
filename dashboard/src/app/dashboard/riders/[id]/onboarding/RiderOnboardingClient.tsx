@@ -1209,8 +1209,8 @@ export default function RiderOnboardingClient({ riderId: riderIdProp }: { riderI
     setApproveDoc(doc);
   };
 
-  const handleConfirmApprove = async () => {
-    const doc = approveDoc;
+  const handleConfirmApprove = async (docOverride?: Document) => {
+    const doc = docOverride ?? approveDoc;
     if (!doc) return;
 
     try {
@@ -1410,14 +1410,13 @@ export default function RiderOnboardingClient({ riderId: riderIdProp }: { riderI
     }
   };
 
-  const handleApproveFromEvReview = () => {
-    if (evReviewDocId == null) return;
+  const handleApproveFromEvReview = async () => {
+    if (evReviewDocId == null || approveBusy) return;
     const pending = pendingEvByDocId[evReviewDocId];
     const doc = riderData?.documents.find((d) => d.id === evReviewDocId);
     if (!doc || !isManualUploadMethod(doc.verificationMethod)) return;
-    // Keep pending details; close review and ask for final confirm.
-    setEvReviewDocId(null);
-    setApproveDoc({
+    // The review modal is already the confirmation. Do not open a second dialog.
+    await handleConfirmApprove({
       ...doc,
       docNumber: pending?.numberUsed || doc.docNumber,
     });
@@ -2847,7 +2846,7 @@ function DocumentCard({
   allVersions,
   allowEmptyElectronicVerify = false,
 }: DocumentCardProps) {
-  const [evModalOpen, setEvModalOpen] = useState(false);
+  const [evFormOpen, setEvFormOpen] = useState(false);
   const [previewBroken, setPreviewBroken] = useState(false);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const hasMultipleVersions = allVersions.length > 1;
@@ -2920,6 +2919,14 @@ function DocumentCard({
     Boolean(EV_KIND_BY_DOC_TYPE[docType]) &&
     (allowEmptyElectronicVerify || Boolean(document)) &&
     Boolean(onElectronicVerified);
+  const openElectronicVerify = () => {
+    if (pendingElectronicReview && onOpenPendingElectronicReview) {
+      onOpenPendingElectronicReview();
+      return;
+    }
+    setEvFormOpen(true);
+  };
+  const evButtonLabel = pendingElectronicReview ? "Review fetched details" : "Verify electronically";
 
   return (
     <div className="space-y-3">
@@ -3085,6 +3092,42 @@ function DocumentCard({
           !isSelfieDoc;
         if (electronicOnly) return null;
 
+        // Form replaces the actions inside Document Detail — never a second stacked modal.
+        const evKind = EV_KIND_BY_DOC_TYPE[docType];
+        if (evFormOpen && canEv && evKind) {
+          return (
+            <ElectronicVerifyPanel
+              className=""
+              defaultOpen
+              onClose={() => setEvFormOpen(false)}
+              subjectType="rider"
+              subjectId={riderId}
+              docKind={evKind}
+              verified={Boolean(document?.verified)}
+              hasPendingReview={!!pendingElectronicReview}
+              onOpenPendingReview={onOpenPendingElectronicReview}
+              imageKey={document?.r2Key}
+              prefill={{
+                number:
+                  document?.docNumber?.trim() && document.docNumber.trim() !== "?"
+                    ? document.docNumber
+                    : evKind === "pan"
+                      ? riderPanNumber ?? null
+                      : evKind === "aadhaar"
+                        ? riderAadhaarNumber ?? null
+                        : null,
+                name: null,
+                dob: document?.extractedDob || riderDob || null,
+                ifsc: null,
+              }}
+              onVerified={(data, meta) => {
+                onElectronicVerified?.(data, meta);
+                setEvFormOpen(false);
+              }}
+            />
+          );
+        }
+
         return (
           <div className="rounded-lg border border-slate-200 px-3 py-2.5">
             <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-400">
@@ -3173,10 +3216,10 @@ function DocumentCard({
                   <button
                     type="button"
                     disabled={isLoading}
-                    onClick={() => setEvModalOpen(true)}
+                    onClick={openElectronicVerify}
                     className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-3 py-2 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
                   >
-                    Verify electronically
+                    {evButtonLabel}
                   </button>
                 ) : null}
               </div>
@@ -3234,11 +3277,11 @@ function DocumentCard({
                 {canEv && !document.verified ? (
                   <button
                     type="button"
-                    onClick={() => setEvModalOpen(true)}
+                    onClick={openElectronicVerify}
                     disabled={isLoading || isDisabled}
                     className="col-span-2 inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50 sm:col-span-1 lg:col-span-1"
                   >
-                    Verify electronically
+                    {evButtonLabel}
                   </button>
                 ) : null}
               </div>
@@ -3250,60 +3293,6 @@ function DocumentCard({
               <p className="text-center text-xs text-slate-500">No actions available.</p>
             )}
 
-            {evModalOpen && canEv && EV_KIND_BY_DOC_TYPE[docType] ? (
-              <ModalPortal>
-                <div className="fixed inset-0 z-[160] flex items-center justify-center p-4">
-                  <button
-                    type="button"
-                    className="absolute inset-0 bg-slate-900/35 backdrop-blur-md"
-                    aria-label="Close"
-                    onClick={() => setEvModalOpen(false)}
-                  />
-                  <div className="relative z-[161] max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
-                    <div className="mb-3 flex items-start justify-between gap-2">
-                      <div>
-                        <h4 className="text-base font-semibold text-[#0A2342]">
-                          Verify electronically
-                        </h4>
-                        <p className="mt-0.5 text-xs text-slate-500">
-                          Same Cashfree check as the rider app. Does not require a photo upload.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setEvModalOpen(false)}
-                        className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
-                        aria-label="Close"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    </div>
-                    <ElectronicVerifyPanel
-                      subjectType="rider"
-                      subjectId={riderId}
-                      docKind={EV_KIND_BY_DOC_TYPE[docType]}
-                      verified={Boolean(document?.verified)}
-                      hasPendingReview={!!pendingElectronicReview}
-                      onOpenPendingReview={onOpenPendingElectronicReview}
-                      imageKey={document?.r2Key}
-                      prefill={{
-                        number:
-                          document?.docNumber?.trim() && document.docNumber.trim() !== "?"
-                            ? document.docNumber
-                            : riderAadhaarNumber ?? null,
-                        name: null,
-                        dob: document?.extractedDob || riderDob || null,
-                        ifsc: null,
-                      }}
-                      onVerified={(data, meta) => {
-                        onElectronicVerified?.(data, meta);
-                        setEvModalOpen(false);
-                      }}
-                    />
-                  </div>
-                </div>
-              </ModalPortal>
-            ) : null}
           </div>
         );
       })()}

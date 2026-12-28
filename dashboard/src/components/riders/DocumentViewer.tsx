@@ -225,11 +225,6 @@ export function DocumentViewer({
           )}
         </div>
 
-        <div
-          className="absolute inset-0 -z-10 cursor-pointer"
-          onClick={onClose}
-          aria-hidden="true"
-        />
       </div>
     </ModalPortal>
   );

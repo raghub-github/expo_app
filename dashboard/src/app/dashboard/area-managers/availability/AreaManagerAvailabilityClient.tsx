@@ -347,30 +347,17 @@ export function AreaManagerAvailabilityClient() {
     void runSearch(activeCenterRef.current.lat, activeCenterRef.current.lng, rk);
   };
 
-  return (
-    <div className="space-y-5 w-full max-w-full">
-      <div className="flex justify-end">
-        {hasSearched && activeCenterRef.current ? (
-          <button
-            type="button"
-            onClick={() => {
-              const c = activeCenterRef.current;
-              if (!c) return;
-              void runSearch(c.lat, c.lng, c.radiusKm, { silent: true });
-            }}
-            className="inline-flex items-center gap-1.5 self-start rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
-        ) : null}
-      </div>
+  const fieldClass =
+    "h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none";
 
-      {/* Search panel */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="grid gap-3 lg:grid-cols-12">
-          <div className="relative lg:col-span-5">
-            <label className="mb-1 block text-xs font-medium text-slate-600">Location</label>
+  return (
+    <div className="w-full max-w-full space-y-4">
+      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <div className="grid items-end gap-3 lg:grid-cols-[minmax(0,1.7fr)_128px_128px_108px_auto]">
+          <div className="relative min-w-0">
+            <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.04em] text-slate-500">
+              Location
+            </label>
             <div className="relative">
               <MapPin className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
@@ -388,17 +375,17 @@ export function AreaManagerAvailabilityClient() {
                     void onSubmitSearch();
                   }
                 }}
-                placeholder="Search place (Mapbox Places)…"
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-sm text-slate-900 outline-none focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-100"
+                placeholder="Search place"
+                className={`${fieldClass} pl-9`}
               />
             </div>
             {suggestOpen && suggestions.length > 0 ? (
-              <ul className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+              <ul className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg">
                 {suggestions.map((s) => (
                   <li key={s.id}>
                     <button
                       type="button"
-                      className="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-blue-50"
+                      className="w-full cursor-pointer px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => pickSuggestion(s)}
                     >
@@ -409,49 +396,53 @@ export function AreaManagerAvailabilityClient() {
               </ul>
             ) : null}
             {!mapboxToken ? (
-              <p className="mt-1 text-[11px] text-amber-600">
-                Mapbox token missing — use lat/lng or set NEXT_PUBLIC_MAPBOX_TOKEN.
+              <p className="mt-1 text-[11px] text-amber-700">
+                Mapbox token missing — use latitude and longitude.
               </p>
             ) : null}
           </div>
 
-          <div className="grid grid-cols-2 gap-3 lg:col-span-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Latitude</label>
-              <input
-                type="number"
-                step="any"
-                value={latInput}
-                onChange={(e) => {
-                  setLatInput(e.target.value);
-                  setCenterLabel(null);
-                }}
-                placeholder="e.g. 28.61"
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-100"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">Longitude</label>
-              <input
-                type="number"
-                step="any"
-                value={lngInput}
-                onChange={(e) => {
-                  setLngInput(e.target.value);
-                  setCenterLabel(null);
-                }}
-                placeholder="e.g. 77.20"
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-100"
-              />
-            </div>
+          <div>
+            <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.04em] text-slate-500">
+              Latitude
+            </label>
+            <input
+              type="number"
+              step="any"
+              value={latInput}
+              onChange={(e) => {
+                setLatInput(e.target.value);
+                setCenterLabel(null);
+              }}
+              placeholder="28.61"
+              className={fieldClass}
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.04em] text-slate-500">
+              Longitude
+            </label>
+            <input
+              type="number"
+              step="any"
+              value={lngInput}
+              onChange={(e) => {
+                setLngInput(e.target.value);
+                setCenterLabel(null);
+              }}
+              placeholder="77.20"
+              className={fieldClass}
+            />
           </div>
 
-          <div className="lg:col-span-2">
-            <label className="mb-1 block text-xs font-medium text-slate-600">Radius</label>
+          <div>
+            <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.04em] text-slate-500">
+              Radius
+            </label>
             <select
               value={radiusKm}
               onChange={(e) => setRadiusKm(Number(e.target.value))}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-100"
+              className={`${fieldClass} cursor-pointer`}
             >
               {RADIUS_OPTIONS.map((r) => (
                 <option key={r} value={r}>
@@ -461,76 +452,86 @@ export function AreaManagerAvailabilityClient() {
             </select>
           </div>
 
-          <div className="flex items-end lg:col-span-2">
-            <button
-              type="button"
-              onClick={() => void onSubmitSearch()}
-              disabled={loading}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-60"
-            >
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
-              Search
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => void onSubmitSearch()}
+            disabled={loading}
+            className="inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-md bg-[#121212] px-4 text-sm font-semibold text-white hover:bg-black disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+            Search
+          </button>
         </div>
         {error ? (
-          <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+          <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
             {error}
           </div>
         ) : null}
       </div>
 
       {!hasSearched && !loading ? (
-        <div className="rounded-xl border border-dashed border-slate-200 bg-white px-6 py-16 text-center shadow-sm">
-          <Bike className="mx-auto h-10 w-10 text-slate-300" />
-          <p className="mt-3 text-sm font-medium text-slate-700">Search a location to see rider coverage</p>
-          <p className="mt-1 text-xs text-slate-500">
-            Use place autocomplete or paste coordinates, pick a radius, then Search.
+        <div className="flex min-h-[460px] flex-col items-center justify-center rounded-xl border border-slate-200 bg-white px-6 text-center shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-500">
+            <Bike className="h-5 w-5" />
+          </span>
+          <p className="mt-4 text-[15px] font-semibold text-slate-900">Search a location to see rider coverage</p>
+          <p className="mt-1 max-w-md text-sm text-slate-500">
+            Pick a place or enter coordinates, choose a radius, then Search.
           </p>
         </div>
       ) : null}
 
       {hasSearched && data ? (
         <>
-          {/* Active search context */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 shadow-sm">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 text-sm">
-              <div>
-                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+          <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:flex-row sm:items-center sm:justify-between">
+            <div className="grid min-w-0 flex-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-[minmax(0,1.8fr)_minmax(0,0.7fr)_minmax(0,0.7fr)_minmax(0,0.7fr)_minmax(0,0.7fr)]">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.04em] text-slate-400">
                   Search Location
                 </p>
-                <p className="mt-0.5 font-medium text-slate-800 truncate" title={centerLabel || undefined}>
+                <p className="mt-0.5 break-words font-medium text-slate-800" title={centerLabel || undefined}>
                   {centerLabel || `${data.center.lat.toFixed(5)}, ${data.center.lng.toFixed(5)}`}
                 </p>
               </div>
               <div>
-                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.04em] text-slate-400">
                   Latitude
                 </p>
                 <p className="mt-0.5 font-mono text-slate-800">{data.center.lat.toFixed(5)}</p>
               </div>
               <div>
-                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.04em] text-slate-400">
                   Longitude
                 </p>
                 <p className="mt-0.5 font-mono text-slate-800">{data.center.lng.toFixed(5)}</p>
               </div>
               <div>
-                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.04em] text-slate-400">
                   Search Radius
                 </p>
                 <p className="mt-0.5 font-medium text-slate-800">{data.radiusKm} km</p>
               </div>
               <div>
-                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.04em] text-slate-400">
                   Matching Riders
                 </p>
                 <p className="mt-0.5 font-semibold text-slate-900">{data.kpis.total}</p>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                const c = activeCenterRef.current;
+                if (!c) return;
+                void runSearch(c.lat, c.lng, c.radiusKm, { silent: true });
+              }}
+              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
           </div>
 
-          {/* KPIs — only riders inside selected radius */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
             <KpiCard
               label="Total Riders Found"
@@ -580,13 +581,13 @@ export function AreaManagerAvailabilityClient() {
                 />
               ) : (
                 <div className="flex h-[380px] items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-500">
-                  Map unavailable — set NEXT_PUBLIC_MAPBOX_TOKEN
+                  Map unavailable
                 </div>
               )}
             </div>
 
             <aside className="xl:col-span-4">
-              <div className="sticky top-4 space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="sticky top-4 space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                 <h3 className="text-sm font-semibold text-slate-900">Search insights</h3>
                 <InsightRow
                   label="Nearest rider"
@@ -612,19 +613,19 @@ export function AreaManagerAvailabilityClient() {
                       : "—"
                   }
                 />
-                <div className="rounded-lg border border-blue-100 bg-blue-50/60 p-3">
-                  <p className="text-xs font-medium text-blue-800">Recommended radius</p>
-                  <p className="mt-1 text-lg font-semibold text-blue-900">
+                <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
+                  <p className="text-xs font-medium text-slate-600">Recommended radius</p>
+                  <p className="mt-1 text-lg font-semibold text-slate-900">
                     {data.insights.recommendedRadiusKm} km
                   </p>
-                  <p className="mt-1 text-[11px] text-blue-700/80">
-                    Smallest radius with at least 3 available riders (or next step up).
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Smallest radius with at least 3 available riders.
                   </p>
                   {data.insights.recommendedRadiusKm !== data.radiusKm ? (
                     <button
                       type="button"
                       onClick={applyRecommendedRadius}
-                      className="mt-2 text-xs font-semibold text-blue-700 underline-offset-2 hover:underline"
+                      className="mt-2 cursor-pointer text-xs font-semibold text-slate-800 underline-offset-2 hover:underline"
                     >
                       Apply recommended radius
                     </button>
@@ -647,7 +648,7 @@ export function AreaManagerAvailabilityClient() {
             </aside>
           </div>
 
-          <div className="w-full rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
               <h3 className="text-sm font-semibold text-slate-900">
                 Riders in radius{" "}
@@ -656,7 +657,7 @@ export function AreaManagerAvailabilityClient() {
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+                className="h-8 cursor-pointer rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-700"
               >
                 <option value="ALL">All statuses</option>
                 <option value="ONLINE">Available</option>
@@ -683,7 +684,7 @@ export function AreaManagerAvailabilityClient() {
                         <button
                           type="button"
                           onClick={() => toggleSort(key)}
-                          className="inline-flex items-center gap-1 hover:text-slate-800"
+                          className="inline-flex cursor-pointer items-center gap-1 hover:text-slate-800"
                         >
                           {label}
                           <ArrowUpDown className="h-3 w-3 opacity-50" />
@@ -743,7 +744,7 @@ export function AreaManagerAvailabilityClient() {
 
       {loading && !data ? (
         <div className="flex items-center justify-center py-16">
-          <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
+          <Loader2 className="h-8 w-8 animate-spin text-slate-700" />
         </div>
       ) : null}
     </div>
@@ -762,13 +763,13 @@ function KpiCard({
   valueClass?: string;
 }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+    <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
       <div className="flex items-start justify-between gap-2">
         <div>
           <p className="text-xs font-medium text-slate-500">{label}</p>
-          <p className={`mt-1 text-2xl font-semibold tracking-tight ${valueClass}`}>{value}</p>
+          <p className={`mt-1 text-xl font-semibold tracking-tight ${valueClass}`}>{value}</p>
         </div>
-        {icon}
+        <span className="flex h-8 w-8 items-center justify-center rounded-md bg-slate-50">{icon}</span>
       </div>
     </div>
   );

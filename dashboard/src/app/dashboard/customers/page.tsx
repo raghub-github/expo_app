@@ -157,7 +157,7 @@ function CustomersPageContent() {
   const showSearchResults = !!search;
 
   return (
-    <div className="space-y-6 w-full max-w-full overflow-x-hidden">
+    <div className="space-y-4 w-full max-w-full overflow-x-hidden">
       {/* Dashboard View - Only show when not searching */}
       {showDashboard && (
         <>
@@ -166,7 +166,7 @@ function CustomersPageContent() {
 
           {/* Top Summary Cards - Always show */}
           <div>
-            <h2 className="text-lg font-semibold text-gray-900 mb-4">Summary</h2>
+            <h2 className="mb-2 text-sm font-semibold text-slate-900">Summary</h2>
             <SummaryCards
               allUsers={stats?.allUsers || 0}
               foodUsers={stats?.foodUsers || 0}
@@ -178,7 +178,7 @@ function CustomersPageContent() {
 
           {/* User Category Cards - Always show */}
           <div>
-            <h2 className="text-lg font-semibold text-gray-900 mb-4">User Categories</h2>
+            <h2 className="mb-2 text-sm font-semibold text-slate-900">User Categories</h2>
             <UserCategoryCards
               newUsers={stats?.newUsers || 0}
               oldUsers={stats?.oldUsers || 0}

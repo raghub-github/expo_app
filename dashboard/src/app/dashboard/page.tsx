@@ -6,6 +6,8 @@ import { AlertCircle, MapPin, Shield } from "lucide-react";
 import dynamic from "next/dynamic";
 import { StaticHomeMapImage } from "@/components/map/StaticHomeMapImage";
 import { ChunkLoadErrorBoundary } from "@/components/ChunkLoadErrorBoundary";
+import { HomeGreeting } from "@/components/dashboard/HomeGreeting";
+import { CelebrationCreateSheet } from "@/components/dashboard/CelebrationCreateSheet";
 import { useLogout } from "@/hooks/queries/useAuthQuery";
 import { usePermissionsQuery } from "@/hooks/queries/usePermissionsQuery";
 import { queryKeys } from "@/lib/queryKeys";
@@ -156,6 +158,9 @@ export default function DashboardHome() {
   }, []);
 
   const isSuperAdmin = hasMounted && (userPerms?.isSuperAdmin ?? false);
+  const [celebrationOpen, setCelebrationOpen] = useState(false);
+  /** Add service point + home map mode change are Super Admin only. */
+  const canManageServicePoints = isSuperAdmin;
   const needsAccountSetup = hasMounted && !!userPerms && !userPerms.exists;
 
   const handleRetry = () => {
@@ -227,8 +232,8 @@ export default function DashboardHome() {
         </div>
       )}
 
-      <div className="grid h-[calc(100dvh-7.5rem)] min-h-[360px] grid-cols-1 gap-4 lg:grid-cols-3 lg:gap-5">
-        <div className="min-h-[240px] lg:col-span-2 lg:min-h-0">
+      <div className="grid h-[calc(100dvh-7.5rem)] min-h-[360px] grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(22.5rem,26rem)] lg:gap-5">
+        <div className="min-h-[240px] lg:min-h-0">
           {!settingsReady ? (
             homeMapQuery.isError ? (
               <div className="relative flex h-full min-h-[240px] w-full flex-col items-center justify-center gap-3 p-6 text-center">
@@ -276,33 +281,34 @@ export default function DashboardHome() {
 
         <div
           className={cn(
-            "flex flex-col space-y-4 rounded-2xl p-4 sm:p-5 lg:min-h-0 lg:overflow-y-auto",
+            "flex flex-col space-y-4 rounded-2xl p-4 sm:p-5 lg:min-h-0 lg:overflow-x-visible lg:overflow-y-auto",
             showLiveMap ? "" : "bg-transparent"
           )}
           style={showLiveMap ? { background: "#F3F7FA" } : undefined}
         >
-          <div
-            className={cn(
-              "rounded-2xl bg-white p-5",
-              showLiveMap
-                ? "border border-[#121212]/08 shadow-[0_2px_12px_rgba(18,18,18,0.04)]"
-                : "border-0 shadow-none"
-            )}
-          >
-            <div className="mb-4 flex items-start justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-[10px] bg-[#121212]">
-                  <MapPin className="h-5 w-5 text-white" strokeWidth={1.75} />
+          <HomeGreeting />
+          {canManageServicePoints && (
+            <div
+              className={cn(
+                "rounded-2xl bg-white p-5",
+                showLiveMap
+                  ? "border border-[#121212]/08 shadow-[0_2px_12px_rgba(18,18,18,0.04)]"
+                  : "border-0 shadow-none"
+              )}
+            >
+              <div className="mb-4 flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-[10px] bg-[#121212]">
+                    <MapPin className="h-5 w-5 text-white" strokeWidth={1.75} />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-[15px] font-semibold tracking-wide text-[#121212]">
+                      Service Points
+                    </h3>
+                    <p className="text-xs font-medium text-[#121212]/45">Active locations</p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <h3 className="text-[15px] font-semibold tracking-wide text-[#121212]">
-                    Service Points
-                  </h3>
-                  <p className="text-xs font-medium text-[#121212]/45">Active locations</p>
-                </div>
-              </div>
 
-              {isSuperAdmin && (
                 <div className="flex shrink-0 flex-col items-end gap-1">
                   <button
                     type="button"
@@ -353,24 +359,24 @@ export default function DashboardHome() {
                           : "Live"}
                   </span>
                 </div>
+              </div>
+              <p className="text-2xl font-bold tracking-tight text-[#121212]">India</p>
+              <p className="mt-1 text-sm text-[#121212]/55">GatiMitra service coverage</p>
+
+              {setModeMutation.isError && (
+                <p className="mt-3 text-xs text-red-600">
+                  {(setModeMutation.error as Error)?.message ?? "Could not save mode"}
+                </p>
+              )}
+              {showStaticMap && !staticProxyUrl && (
+                <p className="mt-3 text-xs text-amber-700">
+                  No image uploaded — upload one under Super Admin → App Images → Home Map.
+                </p>
               )}
             </div>
-            <p className="text-2xl font-bold tracking-tight text-[#121212]">India</p>
-            <p className="mt-1 text-sm text-[#121212]/55">GatiMitra service coverage</p>
+          )}
 
-            {isSuperAdmin && setModeMutation.isError && (
-              <p className="mt-3 text-xs text-red-600">
-                {(setModeMutation.error as Error)?.message ?? "Could not save mode"}
-              </p>
-            )}
-            {isSuperAdmin && showStaticMap && !staticProxyUrl && (
-              <p className="mt-3 text-xs text-amber-700">
-                No image uploaded — upload one under Super Admin → App Images → Home Map.
-              </p>
-            )}
-          </div>
-
-          {isSuperAdmin && settingsReady && (
+          {canManageServicePoints && settingsReady && (
             <div className="rounded-2xl border border-[#121212]/10 bg-[#121212] p-5 text-white shadow-[0_4px_16px_rgba(18,18,18,0.12)]">
               <div className="mb-2 flex items-center gap-2">
                 <Shield className="h-4 w-4 text-white/80" strokeWidth={1.75} />
@@ -383,6 +389,16 @@ export default function DashboardHome() {
               </p>
             </div>
           )}
+
+          {canManageServicePoints && settingsReady && (
+            <button
+              type="button"
+              onClick={() => setCelebrationOpen(true)}
+              className="inline-flex h-10 w-full cursor-pointer items-center justify-center rounded-md bg-[#121212] px-4 text-sm font-semibold text-white hover:bg-black"
+            >
+              Add Festival Celebration
+            </button>
+          )}
         </div>
       </div>
 
@@ -390,6 +406,9 @@ export default function DashboardHome() {
       {isSuperAdmin && showLiveMap && (
         <LiveServicePointForm onSuccess={handleServicePointCreated} />
       )}
+      {isSuperAdmin ? (
+        <CelebrationCreateSheet open={celebrationOpen} onClose={() => setCelebrationOpen(false)} />
+      ) : null}
     </div>
   );
 }

@@ -132,12 +132,7 @@ export function PanSkipInlineControl({
       {confirmOpen ? (
         <ModalPortal>
           <div className="fixed inset-0 z-[160] flex items-center justify-center p-4">
-            <button
-              type="button"
-              className="absolute inset-0 bg-slate-900/35 backdrop-blur-md"
-              aria-label="Cancel"
-              onClick={() => !busy && setConfirmOpen(false)}
-            />
+            <div className="absolute inset-0 bg-slate-900/35 backdrop-blur-md" aria-hidden />
             <div className="relative z-[161] w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl">
               <div className="border-b border-gray-100 bg-gradient-to-r from-amber-50 to-white px-5 py-4">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-700/80">
