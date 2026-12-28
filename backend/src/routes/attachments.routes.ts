@@ -16,6 +16,7 @@
  * and never a request that melts the event loop.
  */
 import type { FastifyInstance } from "fastify";
+import { planDerivativeRedirect } from "../lib/r2-derivative-redirect.js";
 import {
   getR2SignedUrl,
   getObjectByKey,
@@ -41,7 +42,6 @@ const MAX_WIDTH = WIDTH_LADDER[WIDTH_LADDER.length - 1];
 const QUALITY_LADDER = [60, 72, 82] as const;
 const DEFAULT_QUALITY = 72;
 const ORIGINAL_MAX_BYTES = 15 * 1024 * 1024; // cap the original we pull into sharp
-const DERIVATIVE_CACHE_CONTROL = "public, max-age=604800, immutable"; // 7d; keys change on re-upload
 // Cold (cache-miss) resizes are CPU/RAM heavy. Cap concurrency; over the cap we
 // degrade gracefully to the original instead of queueing/OOMing.
 const MAX_CONCURRENT_COLD_RESIZE = 6;
@@ -111,15 +111,26 @@ async function loadSharp(): Promise<SharpFactory | null> {
   return sharpModule;
 }
 
-/** Stable public URL when a public bucket domain is configured, else a signed URL. */
-async function derivativeRedirectUrl(key: string): Promise<string> {
+let warnedUnusablePublicBase = false;
+
+/**
+ * Redirect target + cache policy for a derivative. A permanent public URL only when the
+ * configured base really serves objects without a signature; R2's S3 API endpoint does not
+ * (unsigned GET → 400 InvalidArgument), so it, a malformed base or no base → signed URL with a
+ * cache lifetime inside the signature's validity.
+ */
+async function derivativeRedirect(
+  key: string,
+  log?: { warn: (obj: unknown, msg: string) => void },
+): Promise<{ url: string; cacheControl: string }> {
   const pub = getEnv().R2_PUBLIC_BASE_URL;
-  if (pub) {
-    const base = pub.replace(/\/+$/, "");
-    const encoded = key.split("/").map(encodeURIComponent).join("/");
-    return `${base}/${encoded}`;
+  const plan = planDerivativeRedirect(pub, key);
+  if (plan.kind === "public") return { url: plan.url, cacheControl: plan.cacheControl };
+  if (pub && !warnedUnusablePublicBase) {
+    warnedUnusablePublicBase = true;
+    log?.warn({}, "attachments/proxy: R2_PUBLIC_BASE_URL is not a public bucket domain; serving signed derivative URLs");
   }
-  return signedUrlCached(key);
+  return { url: await signedUrlCached(key), cacheControl: plan.cacheControl };
 }
 
 function derivativeKeyFor(originalKey: string, width: number, quality: number, fmt: "webp" | "jpeg"): string {
@@ -218,8 +229,8 @@ export async function attachmentsRoutes(app: FastifyInstance) {
       try {
         // 1) Already generated? Cheap HEAD → redirect.
         if (await objectExists(derivativeKey)) {
-          const url = await derivativeRedirectUrl(derivativeKey);
-          return reply.header("Cache-Control", DERIVATIVE_CACHE_CONTROL).redirect(url, 302);
+          const target = await derivativeRedirect(derivativeKey, req.log);
+          return reply.header("Cache-Control", target.cacheControl).redirect(target.url, 302);
         }
 
         // 2) Cold miss — start sharp, but wait briefly for the small file.
@@ -246,8 +257,8 @@ export async function attachmentsRoutes(app: FastifyInstance) {
             }),
           ]);
           if (ready && (await objectExists(derivativeKey))) {
-            const url = await derivativeRedirectUrl(derivativeKey);
-            return reply.header("Cache-Control", DERIVATIVE_CACHE_CONTROL).redirect(url, 302);
+            const target = await derivativeRedirect(derivativeKey, req.log);
+            return reply.header("Cache-Control", target.cacheControl).redirect(target.url, 302);
           }
         }
         return fallbackToOriginal();
