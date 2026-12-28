@@ -36,9 +36,15 @@
  *
  * Tier 2 — In-app WebView (react-native-webview + inline HTML shell)
  *   • Runs Razorpay's checkout.js from CDN inside a full-screen react-native-webview
- *   • ONLY when the native module is genuinely absent (Expo Go). A gateway error
- *     is never a reason to switch to the web checkout (8d442d39 did that, which
- *     is why customers saw the web payment page instead of the Android sheet).
+ *   • ONLY in Expo Go (development). A gateway error is never a reason to switch
+ *     to the web checkout (8d442d39 did that, which is why customers saw the web
+ *     payment page instead of the Android sheet). An installed Android build
+ *     without the native module shows "update the app" instead
+ *     (lib/razorpayCheckoutPolicy.ts), so the WebView can never become the
+ *     normal Android payment path.
+ *   • Abnormal outcomes (module missing, sheet not launchable, gateway failure,
+ *     WebView opened) are recorded as short diagnostics in the app health queue,
+ *     with no payment tokens, ids, amounts or contact details.
  *
  * ────────────────────────────────────────────────────────────────────────
  * WHY LAZY DYNAMIC IMPORT
@@ -86,6 +92,15 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import Constants from "expo-constants";
 import { openUpiApp, upiAppDisplayName } from "@/lib/openUpiApp";
 import { classifyNativeCheckoutResult, type NativeCheckoutOutcome } from "@/lib/razorpayNativeOutcome";
+import {
+  CHECKOUT_DIAGNOSTIC_SOURCE,
+  checkoutDiagnosticMessage,
+  missingBridgePolicy,
+  UNSUPPORTED_BUILD_MESSAGE,
+  type CheckoutBridgeKind,
+  type CheckoutDiagnostic,
+} from "@/lib/razorpayCheckoutPolicy";
+import { jsErrorQueue } from "@/lib/jsErrorQueueStore";
 
 /* -------------------------------------------------------------------- */
 /* Public types (same shape as before — checkout/index.tsx unchanged)   */
@@ -858,6 +873,24 @@ export function RazorpayCheckoutModal({
     if (onUpiAppOpened) onUpiAppOpened();
   };
 
+  /** Best-effort: never throws, never blocks the payment. */
+  const recordDiagnostic = (d: Omit<CheckoutDiagnostic, "platform" | "isExpoGo" | "method"> & { isExpoGo: boolean }) => {
+    try {
+      const message = checkoutDiagnosticMessage({
+        ...d,
+        platform: Platform.OS,
+        method: checkoutMethod?.method ?? null,
+      });
+      if (__DEV__) {
+        // eslint-disable-next-line no-console
+        console.warn("[payment] " + message);
+      }
+      void jsErrorQueue.enqueue({ timestamp: Date.now(), source: CHECKOUT_DIAGNOSTIC_SOURCE, message });
+    } catch {
+      // diagnostics must never affect checkout
+    }
+  };
+
   const orderKey = orderParams?.orderId ?? null;
   const checkoutMethodKey = `${checkoutMethod?.method ?? ""}:${checkoutMethod?.upiApp ?? ""}:${checkoutMethod?.wallet ?? ""}:${checkoutMethod?.upiFlow ?? ""}`;
   const launchGenRef = useRef(0);
@@ -888,6 +921,8 @@ export function RazorpayCheckoutModal({
     setNativeSheetOpen(false);
 
     const isExpoGo = Constants.appOwnership === "expo";
+    let bridgeKindRef: CheckoutBridgeKind = "none";
+    let nativeAttempts = 0;
 
     (async () => {
       await new Promise((r) => setTimeout(r, 60));
@@ -905,11 +940,35 @@ export function RazorpayCheckoutModal({
           failOrCancel();
           return;
         }
+        recordDiagnostic({ stage: "webview_opened", isExpoGo, bridge: bridgeKindRef });
         setWebviewMethod(method);
         inFlightRef.current = false;
         setWaitingUpiLaunch(false);
         setTier("webview");
         // Parent Magicpin status sheet can dismiss — payment UI is on screen.
+        onNativeSheetOpening?.();
+      };
+
+      /**
+       * No native checkout in this binary. Expo Go keeps the development WebView;
+       * an installed Android build asks the customer to update instead of paying
+       * through a web page (nothing has been charged at this point).
+       */
+      const onBridgeMissing = async () => {
+        if (missingBridgePolicy({ platform: Platform.OS, isExpoGo }) === "webview") {
+          await goWebview(checkoutMethod ?? null);
+          return;
+        }
+        recordDiagnostic({ stage: "unsupported_build", isExpoGo, bridge: bridgeKindRef });
+        inFlightRef.current = false;
+        setWaitingUpiLaunch(false);
+        if (nativeOnly) {
+          completedRef.current = true;
+          failOrCancel();
+          return;
+        }
+        setWebviewError(UNSUPPORTED_BUILD_MESSAGE);
+        setTier("webview");
         onNativeSheetOpening?.();
       };
 
@@ -950,9 +1009,11 @@ export function RazorpayCheckoutModal({
       const bridge = resolveNativeCheckoutBridge();
       if (!bridge) {
         // The native Razorpay module is genuinely not in this binary.
-        await goWebview(checkoutMethod ?? null);
+        recordDiagnostic({ stage: "bridge_missing", isExpoGo, bridge: "none" });
+        await onBridgeMissing();
         return;
       }
+      bridgeKindRef = bridge.kind;
 
       let primaryOptions: Record<string, unknown>;
       try {
@@ -981,6 +1042,7 @@ export function RazorpayCheckoutModal({
           onNativeSheetOpening?.();
           startServerConfirmPoll();
         }
+        nativeAttempts += 1;
         try {
           return classifyNativeCheckoutResult(await bridge.open(options));
         } catch (e) {
@@ -1016,8 +1078,36 @@ export function RazorpayCheckoutModal({
       }
 
       if (outcome === "bridge_missing") {
-        await goWebview(checkoutMethod ?? null);
+        recordDiagnostic({ stage: "bridge_missing", isExpoGo, bridge: bridgeKindRef, attempts: nativeAttempts });
+        await onBridgeMissing();
         return;
+      }
+      if (outcome.kind === "unavailable") {
+        recordDiagnostic({
+          stage: "native_unavailable",
+          isExpoGo,
+          bridge: bridgeKindRef,
+          reason: outcome.reason,
+          attempts: nativeAttempts,
+        });
+      } else if (outcome.kind === "no_method") {
+        recordDiagnostic({ stage: "native_no_method", isExpoGo, bridge: bridgeKindRef, attempts: nativeAttempts });
+      } else if (outcome.kind === "failed") {
+        recordDiagnostic({
+          stage: "native_failed",
+          isExpoGo,
+          bridge: bridgeKindRef,
+          code: outcome.code,
+          reason: outcome.reason,
+          attempts: nativeAttempts,
+        });
+      } else if (outcome.kind === "confirm_with_server") {
+        recordDiagnostic({
+          stage: "native_confirm_with_server",
+          isExpoGo,
+          bridge: bridgeKindRef,
+          attempts: nativeAttempts,
+        });
       }
       inFlightRef.current = false;
       // The fast-confirm poll may already have finished this attempt.
