@@ -71,7 +71,11 @@
 # Rider dispatch sessions, waves and the assignment audit timeline: the ride detail
 # (GET /v1/rides/:id) reads order_rider_dispatch_assignment_audit. 0277 needs
 # order_dispatch_sessions (0276); 0285 widens the audit event CHECK to production's
-# list and adds the assignment limit tables. Column lists checked against production.
+# list and adds the assignment limit tables. The dispatch started by a booking also
+# reads the pickup radius (0275) and appends to dispatch_events (0495). Column lists
+# checked against production.
+0275_rider_dispatch_pickup_radius.sql
 0276_rider_dispatch_waves.sql
 0277_food_rider_accept_flow_and_assignment_audit.sql
 0285_service_assignment_limits.sql
+0495_dispatch_events.sql
