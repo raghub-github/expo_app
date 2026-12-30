@@ -68,6 +68,7 @@ type Job = {
   id: string;
   kind: 'AUTO_ACCEPT' | 'MANUAL_REPRINT' | 'TEST_PRINT';
   status: string;
+  statusReason: string | null;
   tickets: Ticket[];
   ticketsDone: Ticket[];
   pendingTickets: Ticket[];
@@ -94,6 +95,15 @@ const STATUS_LABEL: Record<string, string> = {
   COMPLETED: 'Printed',
 };
 const KIND_LABEL: Record<string, string> = { AUTO_ACCEPT: 'Auto', MANUAL_REPRINT: 'Reprint', TEST_PRINT: 'Test' };
+/** Print-dialog printers (browser / phone system dialog): the software cannot see paper, power or errors. */
+const DIALOG_TRANSPORTS = ['BROWSER', 'SYSTEM_DIALOG'];
+const printerStatusText = (p: { connectionType: string; status: string }) =>
+  DIALOG_TRANSPORTS.includes(p.connectionType) ? 'print dialog — printer status not visible' : p.status.toLowerCase();
+/** Status words; a KOT past its automatic print window says so instead of "needs approval". */
+const statusText = (j: Job) =>
+  j.status === 'WAITING_FOR_APPROVAL' && j.statusReason === 'AUTO_PRINT_WINDOW_PASSED'
+    ? 'Not printed automatically (over 30 min old)'
+    : STATUS_LABEL[j.status] ?? j.status;
 const ERROR_TEXT: Record<string, string> = {
   owner_or_manager_required: 'Only the owner or a manager can do this.',
   reprint_not_allowed: 'You are not allowed to reprint. Ask the owner or a manager.',
@@ -286,6 +296,11 @@ export default function PrintingClient() {
   const attention = jobs.filter((j) => ATTENTION.includes(j.status));
   const q = ov?.queue;
   const noPrinter = ov?.settings.defaultPrinterId == null;
+  // D4: orders accepted here, by auto-accept or on another device print on the default printer only
+  // if its device is allowed to ("Always allow"), since nobody is there to approve them.
+  const defaultPrinter = ov?.printers.find((p) => p.isDefault) ?? null;
+  const defaultHost = defaultPrinter ? ov?.devices.find((d) => d.id === defaultPrinter.hostDeviceId) ?? null : null;
+  const needsAuthorisation = !!defaultHost && !defaultHost.revoked && !defaultHost.remotePrintAllowed;
 
   return (
     <MXLayoutWhite restaurantName="Printers" restaurantId={storeId || ''}>
@@ -325,12 +340,35 @@ export default function PrintingClient() {
                   Each accepted order prints a <b>Manager KOT</b> (with amounts) and then a <b>Kitchen KOT</b> (no amounts) on the default printer.
                   Accepting orders never waits for the printer.
                 </p>
+                <p className="text-xs text-gray-500">
+                  KOTs print only while the printer device has its printing open: this page open in a browser tab on the printer computer, or the
+                  GatiMitra merchant app open on screen on the printer phone. Nothing prints while they are closed; waiting KOTs print when one is
+                  opened again.
+                </p>
                 {readOnly ? <Banner tone="info">Read-only: only the store&apos;s owner, managers and staff can change printing.</Banner> : null}
                 {noPrinter || (q && q.waitingForPrinter > 0) ? (
                   <Banner tone="warn">
                     <b>{noPrinter ? 'No printer connected.' : 'KOTs are waiting for a printer.'}</b>{' '}
-                    {q && q.waitingForPrinter > 0 ? `${q.waitingForPrinter} KOT(s) waiting. ` : ''}Orders are still accepted. Connect a printer and waiting KOTs
-                    will print.
+                    {q && q.waitingForPrinter > 0 ? `${q.waitingForPrinter} KOT(s) waiting. ` : ''}Orders are still accepted. Connect a printer: KOTs from
+                    the last 30 minutes then print by themselves; older ones wait under Needs attention for you to print them.
+                  </Banner>
+                ) : null}
+                {needsAuthorisation && defaultHost && defaultPrinter ? (
+                  <Banner tone="warn">
+                    <b>Automatic KOTs need this printer allowed.</b> Orders accepted on this website, by auto-accept or on another device wait for
+                    approval before printing on {defaultPrinter.displayName}.
+                    {isManager ? (
+                      <span className="ml-2 inline-block">
+                        <Btn
+                          small
+                          busy={busy === `rp-dev-${defaultHost.id}`}
+                          onClick={() => act(`rp-dev-${defaultHost.id}`, () => call('POST', `devices/${defaultHost.id}/remote-print`))}
+                          label={`Always allow ${defaultHost.deviceName ?? 'the printer device'}`}
+                        />
+                      </span>
+                    ) : (
+                      ' Ask the owner or a manager to allow it.'
+                    )}
                   </Banner>
                 ) : null}
                 {q && q.needsAttention + q.waitingForApproval + q.waitingForDevice > 0 ? (
@@ -409,7 +447,7 @@ export default function PrintingClient() {
                             {p.isDefault ? <span className="ml-2 rounded bg-indigo-50 px-1.5 py-0.5 text-xs text-indigo-700">Default</span> : null}
                           </p>
                           <p className="text-xs text-gray-500">
-                            {p.paperWidthMm}mm · on {p.hostDeviceName ?? p.hostPlatform} ({p.hostOnline ? 'online' : 'offline'}) · {p.status.toLowerCase()}
+                            {p.paperWidthMm}mm · on {p.hostDeviceName ?? p.hostPlatform} ({p.hostOnline ? 'online' : 'offline'}) · {printerStatusText(p)}
                           </p>
                         </div>
                         {isManager ? (
@@ -498,7 +536,10 @@ export default function PrintingClient() {
                           <JobLine j={j} />
                           {!readOnly ? (
                             <div className="flex flex-wrap gap-2">
-                              {j.status === 'WAITING_FOR_APPROVAL' && isManager ? (
+                              {j.status === 'WAITING_FOR_APPROVAL' && j.statusReason === 'AUTO_PRINT_WINDOW_PASSED' && isManager ? (
+                                <Btn small busy={busy === `ap-${j.id}`} onClick={() => act(`ap-${j.id}`, () => call('POST', `jobs/${j.id}/approve`, { mode: 'ONCE' }))} label="Print now" />
+                              ) : null}
+                              {j.status === 'WAITING_FOR_APPROVAL' && j.statusReason !== 'AUTO_PRINT_WINDOW_PASSED' && isManager ? (
                                 <>
                                   <Btn small busy={busy === `ap-${j.id}`} onClick={() => act(`ap-${j.id}`, () => call('POST', `jobs/${j.id}/approve`, { mode: 'ONCE' }))} label="Print once" />
                                   <Btn small busy={busy === `ap-${j.id}`} onClick={() => act(`ap-${j.id}`, () => call('POST', `jobs/${j.id}/approve`, { mode: 'ALWAYS' }))} label="Always allow" />
@@ -614,7 +655,7 @@ function JobLine({ j }: { j: Job }) {
         {j.kotNumber ? `KOT ${j.kotNumber}` : j.publicOrderId ?? `Job ${j.id}`} · {KIND_LABEL[j.kind] ?? j.kind}
       </p>
       <p className="text-xs text-gray-500">
-        {STATUS_LABEL[j.status] ?? j.status}
+        {statusText(j)}
         {j.ticketsDone.length && j.ticketsDone.length < j.tickets.length ? ` (${j.ticketsDone.join(', ')} done)` : ''}
         {j.printerName ? ` · ${j.printerName}` : ''} · {new Date(j.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
       </p>
