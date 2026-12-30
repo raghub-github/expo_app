@@ -43,6 +43,24 @@ export {
   safeReport,
 } from "./runner";
 export { runDocumentJob } from "./documentRunner";
+export {
+  PRINTER_PROFILE_PRESETS,
+  base64ToBytes,
+  bytesToBase64,
+  cellDots,
+  confirmFromStatus,
+  defaultPrinterProfile,
+  escPosStatusToPrinterStatus,
+  isAllowedPrinterHost,
+  isAllowedPrinterPort,
+  isEscPosStatusByte,
+  mapTransportErrorCode,
+  normalisePrinterProfile,
+  parseEscPosStatus,
+  parseUsbPrinterPortStatus,
+  profileToEscPosCaps,
+} from "./nativeSupport";
+export type { EscPosStatus, EscPosStatusRaw, PrinterProfile, PrinterProfilePreset } from "./nativeSupport";
 export type { DocumentPrintResult, DocumentPrinter, DocumentRunnerDeps } from "./documentRunner";
 export type {
   ClaimedJob,
