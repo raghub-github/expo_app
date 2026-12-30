@@ -17,7 +17,8 @@ type Props = {
 };
 
 export function formatPendingRiderHeadline(nearbyCount: number, message?: string): string {
-  if (message?.trim()) return message.trim();
+  const text = typeof message === "string" ? message.trim() : "";
+  if (text) return text;
   if (nearbyCount <= 0) return "Looking for nearby riders, assigning one soon";
   if (nearbyCount === 1) return "1 rider nearby, assigning one soon";
   return `${nearbyCount} riders nearby, assigning one soon`;

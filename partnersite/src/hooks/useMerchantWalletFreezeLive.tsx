@@ -16,6 +16,7 @@ import {
 } from '@/lib/partner-dashboard-cache';
 import { usePartnerSelectedStore } from '@/lib/partner-selected-store';
 import { setPartnerWalletFreezeOverlay } from '@/lib/merchant-wallet-freeze-overlay';
+import { fetchPartnerApi } from '@/lib/partner-fetch';
 import type { WalletSummary } from '@/hooks/useMerchantApi';
 
 /** Backup poll — realtime is primary. Keep slow to avoid log/network spam. */
@@ -105,7 +106,7 @@ export function MerchantWalletFreezeLive() {
     const pollOnce = async () => {
       if (cancelled || document.visibilityState === 'hidden') return;
       try {
-        const res = await fetch(
+        const res = await fetchPartnerApi(
           `/api/merchant/wallet/freeze-status?storeId=${encodeURIComponent(storeId)}`,
           { credentials: 'include' },
         );

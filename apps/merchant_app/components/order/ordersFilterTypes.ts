@@ -46,7 +46,10 @@ export function orderMatchesSheetFilters(order: OrderRecord, f: OrdersFilters): 
       if (t === "bulk") return order.isBulkOrder === true;
       if (t === "veg_only") {
         return isOrderVegOnly(
-          order.lineItems.map((it) => ({ name: it.name, vegNonveg: it.vegNonveg })),
+          (Array.isArray(order.lineItems) ? order.lineItems : []).map((it) => ({
+            name: it.name,
+            vegNonveg: it.vegNonveg,
+          })),
           order.vegNonVeg
         );
       }

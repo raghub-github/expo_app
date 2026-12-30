@@ -9616,7 +9616,13 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
         if (storeRows.length === 0) return reply.code(404).send({ error: "store_not_found" });
 
         const settingsRows = await sql`
-          SELECT show_floating_orders, platform_delivery, self_delivery, thermal_printer_width_mm
+          SELECT
+            show_floating_orders,
+            platform_delivery,
+            self_delivery,
+            thermal_printer_width_mm,
+            auto_accept_orders,
+            auto_accept_time_seconds
           FROM merchant_store_settings
           WHERE store_id = ${storeId}
           LIMIT 1
@@ -9628,12 +9634,19 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
                 platform_delivery?: boolean;
                 self_delivery?: boolean;
                 thermal_printer_width_mm?: number | null;
+                auto_accept_orders?: boolean | null;
+                auto_accept_time_seconds?: number | null;
               }
             | undefined) ?? null;
         const showFloating = row?.show_floating_orders !== false;
         const platformDelivery = row?.platform_delivery !== false;
         const selfDelivery = row?.self_delivery === true;
         const thermalPrinterWidthMm = row?.thermal_printer_width_mm === 58 ? 58 : 80;
+        const autoAcceptOrders = row?.auto_accept_orders === true;
+        const autoAcceptTimeSeconds = Math.max(
+          0,
+          Math.min(600, Math.floor(Number(row?.auto_accept_time_seconds ?? 30) || 0))
+        );
 
         return reply.send({
           store_id: storeId,
@@ -9641,6 +9654,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
           platform_delivery: platformDelivery,
           self_delivery: selfDelivery,
           thermal_printer_width_mm: thermalPrinterWidthMm,
+          auto_accept_orders: autoAcceptOrders,
+          auto_accept_time_seconds: autoAcceptTimeSeconds,
         });
       });
 
@@ -9652,6 +9667,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
           platform_delivery?: boolean;
           self_delivery?: boolean;
           thermal_printer_width_mm?: 58 | 80;
+          auto_accept_orders?: boolean;
+          auto_accept_time_seconds?: number;
         };
       }>(
         "/stores/:storeId/settings",
@@ -9676,22 +9693,44 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
             platform_delivery?: boolean;
             self_delivery?: boolean;
             thermal_printer_width_mm?: 58 | 80;
+            auto_accept_orders?: boolean;
+            auto_accept_time_seconds?: number;
           };
           const hasFloating = typeof body.show_floating_orders === "boolean";
           const hasPlatform = typeof body.platform_delivery === "boolean";
           const hasSelf = typeof body.self_delivery === "boolean";
           const hasThermal =
             body.thermal_printer_width_mm === 58 || body.thermal_printer_width_mm === 80;
-          if (!hasFloating && !hasPlatform && !hasSelf && !hasThermal) {
+          const hasAutoAccept = typeof body.auto_accept_orders === "boolean";
+          const hasAutoAcceptDelay =
+            typeof body.auto_accept_time_seconds === "number" &&
+            Number.isFinite(body.auto_accept_time_seconds) &&
+            body.auto_accept_time_seconds >= 0 &&
+            body.auto_accept_time_seconds <= 600;
+          if (
+            !hasFloating &&
+            !hasPlatform &&
+            !hasSelf &&
+            !hasThermal &&
+            !hasAutoAccept &&
+            !hasAutoAcceptDelay
+          ) {
             return reply.code(400).send({
               error: "invalid_body",
               message:
-                "At least one of show_floating_orders, platform_delivery, self_delivery or thermal_printer_width_mm is required",
+                "At least one store setting field is required",
             });
           }
 
           const existingRows = await sql`
-            SELECT id, show_floating_orders, platform_delivery, self_delivery, thermal_printer_width_mm
+            SELECT
+              id,
+              show_floating_orders,
+              platform_delivery,
+              self_delivery,
+              thermal_printer_width_mm,
+              auto_accept_orders,
+              auto_accept_time_seconds
             FROM merchant_store_settings
             WHERE store_id = ${storeId}
             LIMIT 1
@@ -9703,6 +9742,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
                 platform_delivery: boolean | null;
                 self_delivery: boolean | null;
                 thermal_printer_width_mm: number | null;
+                auto_accept_orders: boolean | null;
+                auto_accept_time_seconds: number | null;
               }
             | undefined;
 
@@ -9711,11 +9752,20 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
           const oldPlatform = existing?.platform_delivery !== false;
           const oldSelf = existing?.self_delivery === true;
           const oldThermal = existing?.thermal_printer_width_mm === 58 ? 58 : 80;
+          const oldAutoAccept = existing?.auto_accept_orders === true;
+          const oldAutoAcceptDelay = Math.max(
+            0,
+            Math.min(600, Math.floor(Number(existing?.auto_accept_time_seconds ?? 30) || 0))
+          );
 
           const nextShowFloating = hasFloating ? body.show_floating_orders === true : oldShowFloating;
           const nextPlatform = hasPlatform ? body.platform_delivery === true : oldPlatform;
           const nextSelf = hasSelf ? body.self_delivery === true : oldSelf;
           const nextThermal = hasThermal ? body.thermal_printer_width_mm! : oldThermal;
+          const nextAutoAccept = hasAutoAccept ? body.auto_accept_orders === true : oldAutoAccept;
+          const nextAutoAcceptDelay = hasAutoAcceptDelay
+            ? Math.floor(body.auto_accept_time_seconds!)
+            : oldAutoAcceptDelay;
 
           if (!existing) {
             await sql`
@@ -9724,9 +9774,19 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
                 show_floating_orders,
                 platform_delivery,
                 self_delivery,
-                thermal_printer_width_mm
+                thermal_printer_width_mm,
+                auto_accept_orders,
+                auto_accept_time_seconds
               )
-              VALUES (${storeId}, ${nextShowFloating}, ${nextPlatform}, ${nextSelf}, ${nextThermal})
+              VALUES (
+                ${storeId},
+                ${nextShowFloating},
+                ${nextPlatform},
+                ${nextSelf},
+                ${nextThermal},
+                ${nextAutoAccept},
+                ${nextAutoAcceptDelay}
+              )
             `;
           } else {
             await sql`
@@ -9736,9 +9796,18 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
                 platform_delivery = ${nextPlatform},
                 self_delivery = ${nextSelf},
                 thermal_printer_width_mm = ${nextThermal},
+                auto_accept_orders = ${nextAutoAccept},
+                auto_accept_time_seconds = ${nextAutoAcceptDelay},
                 updated_at = NOW()
               WHERE id = ${existing.id}
             `;
+          }
+
+          if (nextAutoAccept) {
+            const { syncOrderAutoAcceptForStore } = await import(
+              "../../services/order-auto-accept.js"
+            );
+            void syncOrderAutoAcceptForStore(storeId, req.log);
           }
 
           const parentRow = await getParentForAudit(sql, parentId);
@@ -9755,12 +9824,16 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
               platform_delivery: oldPlatform,
               self_delivery: oldSelf,
               thermal_printer_width_mm: oldThermal,
+              auto_accept_orders: oldAutoAccept,
+              auto_accept_time_seconds: oldAutoAcceptDelay,
             },
             {
               show_floating_orders: nextShowFloating,
               platform_delivery: nextPlatform,
               self_delivery: nextSelf,
               thermal_printer_width_mm: nextThermal,
+              auto_accept_orders: nextAutoAccept,
+              auto_accept_time_seconds: nextAutoAcceptDelay,
             },
             { section: "store_settings", route: "PATCH /merchant-partner/stores/:storeId/settings" }
           );
@@ -9772,6 +9845,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
             platform_delivery: nextPlatform,
             self_delivery: nextSelf,
             thermal_printer_width_mm: nextThermal,
+            auto_accept_orders: nextAutoAccept,
+            auto_accept_time_seconds: nextAutoAcceptDelay,
           });
         }
       );
@@ -9874,8 +9949,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
           const { syncOrderAcceptanceTimeoutForStore } = await import(
             "../../services/order-acceptance-timeout.js"
           );
-          const { cancelled } = await syncOrderAcceptanceTimeoutForStore(storeId, req.log);
-          return reply.send({ cancelled, store_id: storeId });
+          const { cancelled, auto_accepted } = await syncOrderAcceptanceTimeoutForStore(storeId, req.log);
+          return reply.send({ cancelled, auto_accepted, store_id: storeId });
         }
       );
 

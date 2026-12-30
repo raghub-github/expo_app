@@ -103,7 +103,7 @@ export function isOrderVegOnly(
   ) {
     return false;
   }
-  if (lineItems.length === 0) return false;
+  if (!Array.isArray(lineItems) || lineItems.length === 0) return false;
 
   const kinds = lineItems.map((it) => resolveItemVegType(it.vegNonveg, it.name));
   if (kinds.some((k) => k === "non_veg" || k === "egg")) return false;

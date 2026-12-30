@@ -24,7 +24,7 @@ export function SettingsSidebarRail({
     <aside
       aria-label="Store settings navigation"
       className={`mx-settings-sidebar-rail fixed bottom-0 right-0 top-[var(--mx-partner-topbar-h)] z-40 hidden min-h-0 flex-col overflow-hidden border-l border-[#e8e8e8] bg-[#f5f5f5] transition-[width] duration-[220ms] ease-out lg:flex ${
-        collapsed ? 'lg:w-16' : 'lg:w-56'
+        collapsed ? 'lg:w-16' : 'lg:w-60'
       }`}
     >
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto hide-scrollbar">
@@ -61,5 +61,5 @@ export function SettingsSidebarRail({
 }
 
 export function settingsRailMainPaddingClass(collapsed: boolean): string {
-  return collapsed ? 'lg:pr-16' : 'lg:pr-56'
+  return collapsed ? 'lg:pr-16' : 'lg:pr-60'
 }

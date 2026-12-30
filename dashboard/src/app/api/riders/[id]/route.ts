@@ -5,7 +5,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { getRiderWithDocuments, getRiderById, syncRiderOnboardingState, checkOnboardingPaymentCompleted, isRiderEligibleForApprovalQueue } from "@/lib/db/operations/riders";
+import { getRiderWithDocuments, getRiderById, syncRiderOnboardingState, checkOnboardingPaymentCompleted, isRiderEligibleForApprovalQueue, healRiderNameFromVerifiedAadhaar } from "@/lib/db/operations/riders";
 import { expandRiderDocumentsForDashboard } from "@/lib/rider-document-display";
 import { resolveAttachmentProxyUrl } from "@/lib/attachments/resolve-attachment-proxy-url";
 import { isBogusAttachmentProxyKey } from "@/lib/r2-proxy-url";
@@ -28,6 +28,7 @@ import { loadWalletActiveFloor } from "@/lib/rider-negative-wallet-blocks";
 import { isWalletAtOrBelowFloor } from "@gatimitra/financial-rules";
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 /**
  * GET /api/riders/[id]
@@ -99,6 +100,13 @@ export async function GET(
     // Auto-activate when all required docs are verified and payment is completed
     if (riderData.rider.status !== "ACTIVE" && riderData.rider.status !== "BLOCKED" && riderData.rider.status !== "BANNED") {
       await syncRiderOnboardingState(riderId);
+      await healRiderNameFromVerifiedAadhaar(riderId);
+      const refreshedRider = await getRiderById(riderId);
+      if (refreshedRider) {
+        riderData = { ...riderData, rider: refreshedRider };
+      }
+    } else if (!String(riderData.rider.name || "").trim()) {
+      await healRiderNameFromVerifiedAadhaar(riderId);
       const refreshedRider = await getRiderById(riderId);
       if (refreshedRider) {
         riderData = { ...riderData, rider: refreshedRider };
@@ -473,7 +481,7 @@ export async function GET(
         recentWithdrawals,
         onboardingPayments: onboardingPaymentsList,
       },
-    });
+    }, { headers: { "Cache-Control": "private, no-store, max-age=0, must-revalidate" } });
   } catch (error) {
     console.error("[GET /api/riders/[id]] Error:", error);
     const raw = error instanceof Error ? error.message : "Unknown error";

@@ -116,6 +116,10 @@ const DOC_DATE_KEYS = [
   "fssai_expiry_date",
   "trade_license_expiry_date",
   "shop_establishment_expiry_date",
+  "drug_license_expiry_date",
+  "udyam_expiry_date",
+  "pharmacist_certificate_expiry_date",
+  "pharmacy_council_registration_expiry_date",
   "other_expiry_date",
 ] as const;
 

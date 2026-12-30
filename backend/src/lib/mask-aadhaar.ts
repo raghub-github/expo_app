@@ -85,6 +85,7 @@ function unwrapAadhaarDetails(
     details.document,
     details.data,
     details.verified_data,
+    details.user_details,
     (details.document as Record<string, unknown> | undefined)?.aadhaar,
   ];
   for (const c of nestedCandidates) {

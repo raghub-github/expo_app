@@ -7,6 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useDashboardAccessQuery } from "@/hooks/queries/useDashboardAccessQuery";
 import { usePermissionsQuery } from "@/hooks/queries/usePermissionsQuery";
 import { invalidateRiderSummary } from "@/lib/cache-invalidation";
+import { notifyPendingOnboardingChanged } from "@/lib/riders/pending-onboarding-refresh";
 import { useRiderDashboardOptional } from "@/context/RiderDashboardContext";
 import { DocumentViewer } from "@/components/riders/DocumentViewer";
 import { DocumentEditModal } from "@/components/riders/DocumentEditModal";
@@ -718,7 +719,7 @@ export default function RiderOnboardingClient({ riderId: riderIdProp }: { riderI
       setLoading(true);
       setPageError(null);
 
-      const response = await fetch(`/api/riders/${riderId}`);
+      const response = await fetch(`/api/riders/${riderId}`, { cache: "no-store" });
       const text = await response.text();
       let result: { success?: boolean; data?: RiderData; error?: string };
       try {
@@ -783,7 +784,7 @@ export default function RiderOnboardingClient({ riderId: riderIdProp }: { riderI
   // Silent refetch without full-page loading ? use after approve/reject/edit so UI doesn?t flash
   const refetchRiderDataInBackground = useCallback(async () => {
     try {
-      const response = await fetch(`/api/riders/${riderId}`);
+      const response = await fetch(`/api/riders/${riderId}`, { cache: "no-store" });
       const text = await response.text();
       let result: { success?: boolean; data?: RiderData; error?: string };
       try {
@@ -795,6 +796,7 @@ export default function RiderOnboardingClient({ riderId: riderIdProp }: { riderI
         setRiderData(result.data);
         syncDashboardStateFromRiderRef.current?.(result.data?.rider ?? null);
         setPageError(null);
+        notifyPendingOnboardingChanged();
       }
     } catch {
       // Don?t set error state on background refetch ? user already saw success
@@ -815,6 +817,29 @@ export default function RiderOnboardingClient({ riderId: riderIdProp }: { riderI
     fetchRiderData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [riderId]); // Only depend on riderId to prevent infinite loops - fetchRiderData is stable now
+
+  // If docs + payment are done but status is still not ACTIVE, sync once from the server.
+  // GET /api/riders/[id] recomputes activation, so the page does not need a manual reload.
+  const activationSyncKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!riderData || loading) return;
+    const status = String(riderData.rider.status || "");
+    const stage = String(riderData.rider.onboardingStage || "");
+    const key = `${riderData.rider.id}:${status}:${stage}`;
+    if (status === "ACTIVE" || status === "BLOCKED" || status === "BANNED") {
+      if (activationSyncKeyRef.current !== key) {
+        activationSyncKeyRef.current = key;
+        notifyPendingOnboardingChanged();
+      }
+      return;
+    }
+    const paymentCompleted = (riderData.onboardingPayments ?? []).some(
+      (payment) => String(payment.status || "").toLowerCase() === "completed",
+    );
+    if (!paymentCompleted || activationSyncKeyRef.current === key) return;
+    activationSyncKeyRef.current = key;
+    void refetchRiderDataInBackground();
+  }, [riderData, loading, refetchRiderDataInBackground]);
 
   if ((permissionsError || dashboardAccessError) && !hasCachedPermissions && !hasCachedDashboardAccess) {
     const msg = permissionsError instanceof Error ? permissionsError.message : dashboardAccessError instanceof Error ? dashboardAccessError.message : "Failed to load access.";
@@ -1310,6 +1335,7 @@ export default function RiderOnboardingClient({ riderId: riderIdProp }: { riderI
           status: data.status ?? riderData.rider.status,
         });
         invalidateRiderSummary(queryClient, riderId);
+        notifyPendingOnboardingChanged();
         // Always refetch so vehicle / payment / aggregates match backend (all doc types).
         void refetchRiderDataInBackground();
       }
@@ -1498,6 +1524,7 @@ export default function RiderOnboardingClient({ riderId: riderIdProp }: { riderI
       setRejectModalOpen(false);
       setRejectingDoc(null);
       setRejectReason("");
+      notifyPendingOnboardingChanged();
       refetchRiderDataInBackground();
       invalidateRiderSummary(queryClient, riderId);
     } catch (err) {
@@ -2100,12 +2127,24 @@ export default function RiderOnboardingClient({ riderId: riderIdProp }: { riderI
             const identityUploaded = identityProgress.uploaded;
             const identityTotal = identityProgress.total;
             
-            const vehicleDocs = allDocs.filter(d => DOCUMENT_SECTIONS.vehicle.includes(d.docType));
-            const vehicleVerified = vehicleDocs.filter(d => d.verified).length;
-            const vehicleUploaded = DOCUMENT_SECTIONS.vehicle.filter(
-              (docType) => allDocs.some((d) => d.docType === docType)
+            const skippedVehicleTypes = new Set(
+              skippedOnboardingDocs.map((c) => String(c || "").trim().toLowerCase()),
+            );
+            const requiredVehicleTypes = DOCUMENT_SECTIONS.vehicle.filter((docType) => {
+              if (docType.startsWith("dl") && (skippedVehicleTypes.has("dl") || skippedVehicleTypes.has("dl_front") || skippedVehicleTypes.has("dl_back"))) {
+                return false;
+              }
+              if (docType === "rc" && skippedVehicleTypes.has("rc")) return false;
+              return isDocTypeNeededForVehicle(docType, vehicleDocCtx) !== "not_needed";
+            });
+            const vehicleVerified = requiredVehicleTypes.filter((docType) => {
+              const doc = allDocs.find((d) => d.docType === docType || (docType.startsWith("dl") && d.docType === "dl"));
+              return Boolean(doc?.verified);
+            }).length;
+            const vehicleUploaded = requiredVehicleTypes.filter(
+              (docType) => allDocs.some((d) => d.docType === docType || (docType.startsWith("dl") && d.docType === "dl"))
             ).length;
-            const vehicleTotal = DOCUMENT_SECTIONS.vehicle.length;
+            const vehicleTotal = requiredVehicleTypes.length;
             
             const additionalDocs = allDocs.filter(d => DOCUMENT_SECTIONS.additional.includes(d.docType));
             const additionalVerified = additionalDocs.filter(d => d.verified).length;
@@ -2137,7 +2176,7 @@ export default function RiderOnboardingClient({ riderId: riderIdProp }: { riderI
                   <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
                     <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
                       <AlertCircle className="h-4 w-4 shrink-0" />
-                      All documents verified and payment received. Refresh to sync rider status to ACTIVE.
+                      All documents verified and payment received. Activating rider…
                     </p>
                   </div>
                 )}

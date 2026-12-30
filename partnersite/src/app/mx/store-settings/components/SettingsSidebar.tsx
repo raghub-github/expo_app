@@ -40,7 +40,7 @@ export function SettingsSidebar({ activeTab, onTabChange, collapsed = false }: S
   return (
     <nav
       className={`flex flex-col ${
-        collapsed ? 'space-y-1.5 px-3 py-2' : 'space-y-0.5 px-3 py-3'
+        collapsed ? 'space-y-1.5 px-3 py-2' : 'space-y-0.5 px-2 py-3'
       }`}
     >
       <div className={`${collapsed ? 'space-y-1.5' : 'space-y-0.5'}`}>
@@ -55,7 +55,7 @@ export function SettingsSidebar({ activeTab, onTabChange, collapsed = false }: S
               aria-current={isActive ? 'page' : undefined}
               onClick={() => onTabChange(tab.id)}
               className={`${SETTINGS_NAV_ITEM} group ${
-                collapsed ? '' : 'gap-2.5 px-3 py-2.5'
+                collapsed ? '' : 'gap-2 px-2 py-2.5'
               } ${
                 isActive
                   ? collapsed
@@ -66,7 +66,7 @@ export function SettingsSidebar({ activeTab, onTabChange, collapsed = false }: S
                     : 'border-l-4 border-transparent text-gray-700 hover:bg-gray-200/60 hover:text-gray-900'
               }`}
             >
-              <span className="flex size-10 shrink-0 items-center justify-center">
+              <span className={`flex shrink-0 items-center justify-center ${collapsed ? 'size-10' : 'size-8'}`}>
                 <span className={`flex shrink-0 items-center justify-center ${isActive ? 'text-gray-800' : 'text-gray-500'}`}>
                   {Icon ? (
                     <Icon size={20} strokeWidth={1.75} />
@@ -80,7 +80,7 @@ export function SettingsSidebar({ activeTab, onTabChange, collapsed = false }: S
                 </span>
               </span>
               {!collapsed && (
-                <span className="min-w-0 flex-1 truncate text-left text-sm font-medium leading-snug">
+                <span className="min-w-0 flex-1 whitespace-nowrap text-left text-sm font-medium leading-snug">
                   {tab.label}
                 </span>
               )}

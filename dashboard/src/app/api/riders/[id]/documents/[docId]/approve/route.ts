@@ -17,6 +17,7 @@ import { getSystemUserByEmail } from "@/lib/db/operations/users";
 import { invalidateRiderDocumentServerCaches } from "@/lib/rider-document-cache";
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 /**
  * POST /api/riders/[id]/documents/[docId]/approve

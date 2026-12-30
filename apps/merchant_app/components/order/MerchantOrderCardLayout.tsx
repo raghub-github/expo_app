@@ -80,13 +80,14 @@ export function MerchantOrderCardLayout({
   const [detailsOpen, setDetailsOpen] = useState(detailsDefaultOpen);
   const [billOpen, setBillOpen] = useState(false);
 
+  const lineItems = Array.isArray(order.lineItems) ? order.lineItems : [];
   const itemCount = useMemo(
-    () => order.lineItems.reduce((sum, it) => sum + it.qty, 0),
-    [order.lineItems]
+    () => lineItems.reduce((sum, it) => sum + it.qty, 0),
+    [lineItems]
   );
   const { visible: visibleItems, moreCount } = useMemo(
-    () => sliceOrderLineItems(order.lineItems),
-    [order.lineItems]
+    () => sliceOrderLineItems(lineItems),
+    [lineItems]
   );
 
   const customerLabel = useMemo(

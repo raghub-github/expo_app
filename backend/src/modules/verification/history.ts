@@ -1037,6 +1037,14 @@ async function projectOutcomeToDocuments(
       const verificationStatus = projectVerified ? "auto_verified" : "rejected";
       const verificationMethod = projectVerified ? "APP_VERIFIED" : "MANUAL_UPLOAD";
       // Identity docs: person name. RC: registered vehicle owner. Bank: name_at_bank.
+      const isAadhaarKind =
+        (outcome.documentKind as string) === "aadhaar" ||
+        outcome.documentKind === "aadhaar_digilocker";
+      let aadhaarNormalizedName = "";
+      if (isAadhaarKind) {
+        const { normalizeAadhaarVerifiedDetails } = await import("../../lib/mask-aadhaar.js");
+        aadhaarNormalizedName = normalizeAadhaarVerifiedDetails(verifiedData).name;
+      }
       const holderName = isVehicleRc
         ? String(
             verifiedData.owner ||
@@ -1054,10 +1062,12 @@ async function projectOutcomeToDocuments(
                 "",
             ).trim()
           : String(
-              verifiedData.name ||
+              aadhaarNormalizedName ||
+                verifiedData.name ||
                 verifiedData.holder_name ||
                 verifiedData.registered_name ||
                 verifiedData.full_name ||
+                verifiedData.aadhaar_name ||
                 "",
             ).trim();
       let dobIso: string | null = null;

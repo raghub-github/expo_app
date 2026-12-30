@@ -281,7 +281,7 @@ export function parseActorDetailFromAction(
   >;
   const source = normalizeActionSource(action?.action_source ?? meta.action_source);
   const mode = normalizeActionMode(meta.accept_mode ?? meta.cancel_mode);
-  const labelText = (fallbackLabel || action?.actor_label || "").trim();
+  const labelText = String(fallbackLabel || action?.actor_label || "").trim();
   const acceptedThrough =
     parseAcceptedThroughLabel(labelText) || defaultAcceptedThrough(source, mode);
 

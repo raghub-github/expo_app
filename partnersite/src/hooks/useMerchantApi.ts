@@ -17,6 +17,7 @@ import {
   waitForPartnerSessionBackgroundRefresh,
 } from '@/lib/auth/partner-session-focus-gate';
 import { useHydrated } from '@/hooks/useHydrated';
+import { fetchPartnerApi } from '@/lib/partner-fetch';
 import {
   readStoreOperationsCache,
   writeStoreOperationsCache,
@@ -192,7 +193,7 @@ export interface StoreSettingsData {
 async function fetchWallet(storeId: string, options?: { lite?: boolean }): Promise<WalletSummary> {
   await waitForPartnerSessionBackgroundRefresh();
   const lite = options?.lite !== false;
-  const res = await fetch(
+  const res = await fetchPartnerApi(
     `/api/merchant/wallet?storeId=${encodeURIComponent(storeId)}${lite ? '&lite=1' : '&lite=0'}`,
     { credentials: 'include' },
   );
@@ -377,7 +378,7 @@ export async function fetchStoreOperations(storeId: string): Promise<StoreOperat
   if (existing) return existing;
   const pending = (async () => {
     const url = `/api/store-operations?store_id=${encodeURIComponent(storeId)}`;
-    const res = await fetch(url, {
+    const res = await fetchPartnerApi(url, {
       credentials: 'include',
       cache: 'no-store',
     });

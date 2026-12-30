@@ -6,6 +6,7 @@ import {
   renewalMetadataPatch,
   type MerchantDocumentPrefix,
 } from '@/lib/merchantLicenseExpiry';
+import { partnerDocRequiresExpiry } from '@/lib/merchant-missing-legal-docs';
 import { recordLicenceRenewalUpload } from '@/lib/merchantLicenceHistory';
 import { syncMerchantLicenseCompliance } from '@/lib/syncMerchantLicenseCompliance';
 import { toStoredDocumentUrl, uploadWithKey } from '@/lib/r2';
@@ -112,7 +113,8 @@ export async function POST(req: NextRequest) {
     const expiryDate = parseExpiryDate(expiryRaw != null ? String(expiryRaw) : null);
     const issueDate = parseExpiryDate(issueRaw != null ? String(issueRaw) : null);
 
-    if (!isAadhaarBack && !expiryDate) {
+    const firstUploadFlag = String(formData.get('first_upload') ?? '').trim() === '1';
+    if (!isAadhaarBack && !expiryDate && (!firstUploadFlag || partnerDocRequiresExpiry(prefix))) {
       return NextResponse.json({ error: 'Valid expiry_date (YYYY-MM-DD) is required' }, { status: 400 });
     }
 
@@ -156,6 +158,13 @@ export async function POST(req: NextRequest) {
       existing && typeof existing === 'object' && metaKey in existing
         ? (existing[metaKey] as Record<string, unknown> | null)
         : null;
+    const alreadyOnFile = !!(
+      (existing[`${prefix}_document_number`] != null &&
+        String(existing[`${prefix}_document_number`]).trim() !== '') ||
+      (existing[`${prefix}_document_url`] != null &&
+        String(existing[`${prefix}_document_url`]).trim() !== '')
+    );
+    const treatAsRenewal = alreadyOnFile || !firstUploadFlag;
 
     const nowIso = new Date().toISOString();
 
@@ -163,8 +172,9 @@ export async function POST(req: NextRequest) {
       const mergedMeta = {
         ...(prevMeta && typeof prevMeta === 'object' ? prevMeta : {}),
         back_url: storedUrl,
-        renewal_pending: true,
-        renewal_submitted_at: nowIso,
+        ...(treatAsRenewal
+          ? { renewal_pending: true, renewal_submitted_at: nowIso }
+          : { first_submitted_at: nowIso }),
       };
       try {
         await recordLicenceRenewalUpload(db, {
@@ -204,7 +214,12 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Failed to save document' }, { status: 500 });
       }
     } else {
-      const renewalMeta = renewalMetadataPatch(prevMeta);
+      const renewalMeta = treatAsRenewal
+        ? renewalMetadataPatch(prevMeta)
+        : {
+            ...(prevMeta && typeof prevMeta === 'object' ? prevMeta : {}),
+            first_submitted_at: nowIso,
+          };
       try {
         await recordLicenceRenewalUpload(db, {
           storeId: access.storeIdNum,

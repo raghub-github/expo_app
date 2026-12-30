@@ -2154,6 +2154,17 @@ export async function finalizeOrder(
       console.error("[merchant-new-order-notify] finalizeOrder failed:", e);
     });
 
+    void import("../../services/order-auto-accept.js")
+      .then(({ scheduleStoreAutoAccept }) => {
+        scheduleStoreAutoAccept(Number(pending.merchantStoreId), {
+          info: (o, msg) => console.info(msg ?? "order_auto_accept", o),
+          error: (o, msg) => console.error(msg ?? "order_auto_accept_failed", o),
+        });
+      })
+      .catch((e) => {
+        console.error("[order-auto-accept] schedule failed:", e);
+      });
+
     // Freeze ETA + first_eta_at outside the payment txn so Mapbox failures never
     // roll back a paid order. Await so new orders always have First ETA before
     // the client continues (errors are swallowed inside freezeEtaForPlacedOrder).
@@ -3158,6 +3169,17 @@ export async function finalizePendingOrderFromWebhook(
               err: (e as Error).message,
             });
           });
+
+          void import("../../services/order-auto-accept.js")
+            .then(({ scheduleStoreAutoAccept }) => {
+              scheduleStoreAutoAccept(merchantStoreId, {
+                info: (o, msg) => console.info(msg ?? "order_auto_accept", o),
+                error: (o, msg) => console.error(msg ?? "order_auto_accept_failed", o),
+              });
+            })
+            .catch((e) => {
+              console.error("[order-auto-accept] schedule failed:", e);
+            });
 
           void freezeEtaForPlacedOrder({
             orderIdText: placedOrderId,

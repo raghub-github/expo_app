@@ -33,10 +33,15 @@ export async function GET(req: NextRequest) {
     }
 
     const sql = getSql();
-    const storeRows = (await sql`
-      SELECT id FROM public.merchant_stores WHERE store_id = ${storePublicId} LIMIT 1
-    `) as unknown as Array<{ id: number }>;
-    const storeIdNum = storeRows[0]?.id;
+    let storeIdNum: number | undefined;
+    if (/^\d+$/.test(storePublicId)) {
+      storeIdNum = Number(storePublicId);
+    } else {
+      const storeRows = (await sql`
+        SELECT id FROM public.merchant_stores WHERE store_id = ${storePublicId} LIMIT 1
+      `) as unknown as Array<{ id: number }>;
+      storeIdNum = storeRows[0]?.id;
+    }
     if (!storeIdNum) {
       return NextResponse.json({ success: false, error: "Store not found" }, { status: 404 });
     }

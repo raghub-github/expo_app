@@ -54,6 +54,7 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { useDashboardAccessQuery } from "@/hooks/queries/useDashboardAccessQuery";
 import { useMerchantDashboardAccess } from "@/hooks/useMerchantDashboardAccess";
 import {
+  MERCHANT_ADMIN_HOME_HREF,
   parsePortalParam,
   readStoredMerchantsPortal,
   resolveMerchantsPortal,
@@ -65,7 +66,7 @@ import { OnboardingFailedSummarySidebar } from "@/components/area-manager/Onboar
 import { useStore } from "@/hooks/useStore";
 import { useMerchantsSearch } from "@/context/MerchantsSearchContext";
 import { useCurrentRoute } from "@/context/CurrentRouteContext";
-import { isDashboardNavAlreadyAtTarget } from "@/lib/navigation/dashboard-nav-transition";
+import { isDashboardNavExactlyAtTarget } from "@/lib/navigation/dashboard-nav-transition";
 import { prefetchDashboardSection } from "@/lib/dashboard-prefetch";
 import { getQueryClient } from "@/lib/react-query";
 import { EXPIRED_RESUBMITTED_DOCS_LABEL } from "@/lib/merchants/expired-resubmitted-docs-label";
@@ -113,19 +114,25 @@ export function RightSidebar({
   
   // Remove query parameters for comparison
   const cleanPathname = useMemo(() => pathname.split('?')[0].split('#')[0], [pathname]);
+  // Merchant inner lists (Expired re-submitted docs, KPI filters) live on
+  // `/dashboard/merchants` with a query string. Path-only "already here" checks
+  // swallow the All Merchants click and leave the user on that list.
+  const currentLocationHref = useMemo(() => {
+    const qs = searchParams.toString();
+    return qs ? `${cleanPathname}?${qs}` : cleanPathname;
+  }, [cleanPathname, searchParams]);
 
   const pushSidebarHref = useCallback(
     (event: React.MouseEvent<HTMLAnchorElement> | React.PointerEvent<HTMLAnchorElement>, href: string) => {
       if ("button" in event && event.button !== 0) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const target = href.split("?")[0].split("#")[0];
-      if (isDashboardNavAlreadyAtTarget(cleanPathname, target)) return;
+      if (isDashboardNavExactlyAtTarget(currentLocationHref, href)) return;
       // Imperative push on pointerdown so badge/prefetch remounts cannot swallow the first click.
       event.preventDefault();
       event.stopPropagation();
       router.push(href);
     },
-    [cleanPathname, router]
+    [currentLocationHref, router]
   );
 
   const handleSidebarNavClickCapture = useCallback(
@@ -144,12 +151,12 @@ export function RightSidebar({
         /^\/dashboard\/merchants\/stores\/\d+(\/|$)/.test(target);
       if (onStoreTab) return;
 
-      if (isDashboardNavAlreadyAtTarget(cleanPathname, target)) return;
+      if (isDashboardNavExactlyAtTarget(currentLocationHref, rawHref)) return;
       window.setTimeout(() => {
         currentRoute?.startNavigation(target);
       }, 0);
     },
-    [cleanPathname, currentRoute]
+    [cleanPathname, currentLocationHref, currentRoute]
   );
 
   // Get current dashboard
@@ -229,7 +236,10 @@ export function RightSidebar({
   }, []);
 
   const refreshPendingOnboardingCount = useCallback(() => {
-    fetch("/api/riders/pending-onboarding?limit=1&offset=0", { credentials: "include" })
+    fetch("/api/riders/pending-onboarding?limit=1&offset=0", {
+      credentials: "include",
+      cache: "no-store",
+    })
       .then((res) => res.json())
       .then((body) => {
         if (!body?.success) return;
@@ -250,8 +260,10 @@ export function RightSidebar({
     refreshPendingOnboardingCount();
     const onRefresh = () => refreshPendingOnboardingCount();
     window.addEventListener("gm-rider-pending-onboarding-refresh", onRefresh);
+    window.addEventListener("focus", onRefresh);
     return () => {
       window.removeEventListener("gm-rider-pending-onboarding-refresh", onRefresh);
+      window.removeEventListener("focus", onRefresh);
     };
   }, [cleanPathname, refreshPendingOnboardingCount]);
 
@@ -1081,7 +1093,11 @@ export function RightSidebar({
                   const linkHref =
                     bothPortals && riderContext && route.href === "/dashboard/area-managers"
                       ? "/dashboard/area-managers?amView=rider"
-                      : route.href;
+                      : route.href === "/dashboard/merchants" &&
+                          isMerchantsDashboard &&
+                          effectiveMerchantPortal === "admin"
+                        ? MERCHANT_ADMIN_HOME_HREF
+                        : route.href;
                   return (
                     <Link
                       key={route.href}

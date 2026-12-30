@@ -75,7 +75,19 @@ export async function fetchOrderEta(
     );
     if (!res.ok) return null;
     const json = (await res.json()) as OrderEtaResponse;
-    return json?.ok ? json : null;
+    if (!json?.ok) return null;
+    return {
+      ...json,
+      promise: json.promise ?? {
+        minMinutes: null,
+        maxMinutes: null,
+        promisedDeliveryAt: json.firstEtaAt ?? null,
+        generatedAt: null,
+        bufferMinutes: null,
+        routeKm: null,
+        confidenceScore: null,
+      },
+    };
   } catch {
     return null;
   }
@@ -93,7 +105,7 @@ export function minutesUntil(iso: string | null | undefined, now: Date = new Dat
  */
 export function prepDeadlineIso(eta: OrderEtaResponse | null): string | null {
   if (!eta) return null;
-  const promiseIso = eta.firstEtaAt || eta.promise.promisedDeliveryAt;
+  const promiseIso = eta.firstEtaAt || eta.promise?.promisedDeliveryAt;
   if (!promiseIso) return null;
   const promiseT = new Date(promiseIso).getTime();
   if (!Number.isFinite(promiseT)) return null;
@@ -103,7 +115,7 @@ export function prepDeadlineIso(eta: OrderEtaResponse | null): string | null {
     return new Date(Date.now() + prepMins * 60_000).toISOString();
   }
 
-  const routeKm = eta.promise.routeKm ?? 4;
+  const routeKm = eta.promise?.routeKm ?? 4;
   const riderLegMin = Math.max(8, Math.round((routeKm / 18) * 60) + 5);
   return new Date(promiseT - riderLegMin * 60_000).toISOString();
 }

@@ -59,7 +59,7 @@ const EXPIRED_ACCEPTANCE_PREDICATE = `
 `;
 
 const UNACCEPTED_FOOD_WHERE = `
-  upper(COALESCE(f.order_status, '')) IN ('CREATED', 'NEW', 'PLACED')
+  upper(COALESCE(f.order_status, '')) IN ('CREATED', 'NEW', 'PLACED', 'ORDER_RECEIVED', 'ORDER_PLACED')
   AND f.cancelled_at IS NULL
   AND f.accepted_at IS NULL
 `;
@@ -224,7 +224,7 @@ async function fetchAutoAcceptTargets(
     FROM orders_food f
     INNER JOIN merchant_store_settings mss ON mss.store_id = f.merchant_store_id
     WHERE mss.auto_accept_orders = TRUE
-      AND upper(COALESCE(f.order_status, '')) IN ('CREATED', 'NEW', 'PLACED')
+      AND upper(COALESCE(f.order_status, '')) IN ('CREATED', 'NEW', 'PLACED', 'ORDER_RECEIVED', 'ORDER_PLACED')
       AND f.cancelled_at IS NULL
       AND f.accepted_at IS NULL
       AND (

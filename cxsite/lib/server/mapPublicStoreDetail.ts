@@ -1,4 +1,4 @@
-import { toAbsoluteImageUrl, resolveImageUrlList } from '@/lib/mediaUrl'
+import { coerceStoreMediaList, toAbsoluteImageUrl, uniqueStoreMediaUrls } from '@/lib/mediaUrl'
 import type { MerchantStoreRow } from '@/lib/server/resolveMerchantStore'
 
 /**
@@ -10,10 +10,10 @@ export function mapPublicStoreDetail(row: MerchantStoreRow): Record<string, unkn
   const cuisineTypes = (row.cuisine_types as string[] | null) ?? []
   const cuisineType = cuisineTypes.length > 0 ? cuisineTypes.join(', ') : ''
 
-  const galleryRaw: unknown[] = []
-  if (Array.isArray(row.gallery_images)) galleryRaw.push(...(row.gallery_images as unknown[]))
-  if (Array.isArray(row.ads_images)) galleryRaw.push(...(row.ads_images as unknown[]))
-  const gallery_images = resolveImageUrlList(galleryRaw.length > 0 ? galleryRaw : null)
+  const gallery_images = uniqueStoreMediaUrls([
+    ...coerceStoreMediaList(row.gallery_images),
+    ...coerceStoreMediaList(row.ads_images),
+  ])
 
   const bannerCandidates = [
     row.banner_url,
