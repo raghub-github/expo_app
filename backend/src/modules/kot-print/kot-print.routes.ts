@@ -48,6 +48,7 @@ import {
   revokeDevice,
   revokeRemotePrint,
   testPrint,
+  updatePrinter,
   updateSettings,
   upsertPrinter,
   type KotActor,
@@ -100,10 +101,21 @@ const PrinterBody = z
     paperWidthMm: z.union([z.literal(58), z.literal(80)]),
     manufacturer: z.string().max(80).nullish(),
     model: z.string().max(80).nullish(),
-    capabilities: z.record(z.string(), z.unknown()).nullish(),
+    capabilities: z
+      .record(z.string(), z.unknown())
+      .refine((c) => JSON.stringify(c).length <= 4000, "capabilities too large")
+      .nullish(),
     status: z.enum(["CONNECTED", "DISCONNECTED", "ERROR", "UNKNOWN"]).optional(),
   })
   .strict();
+
+const PrinterPatchBody = z
+  .object({
+    displayName: z.string().trim().min(1).max(80).optional(),
+    paperWidthMm: z.union([z.literal(58), z.literal(80)]).optional(),
+  })
+  .strict()
+  .refine((b) => b.displayName !== undefined || b.paperWidthMm !== undefined, "nothing to change");
 
 const ReportBody = z
   .object({
@@ -250,6 +262,9 @@ function registerRouteTable(r: FastifyInstance, resolve: (req: FastifyRequest) =
   route("DELETE", "/devices/:devicePk/remote-print", async (req, a) => revokeRemotePrint(sql(), a, id.parse(params(req).devicePk)));
 
   route("POST", "/printers", async (req, a) => upsertPrinter(sql(), a, PrinterBody.parse(req.body ?? {})));
+  route("PUT", "/printers/:printerId", async (req, a) =>
+    updatePrinter(sql(), a, id.parse(params(req).printerId), PrinterPatchBody.parse(req.body ?? {})),
+  );
   route("DELETE", "/printers/:printerId", async (req, a) => removePrinter(sql(), a, id.parse(params(req).printerId)));
   route("POST", "/printers/:printerId/test", async (req, a) =>
     testPrint(sql(), a, { printerId: id.parse(params(req).printerId), requestId: RequestId.parse((req.body as { requestId?: string })?.requestId) }),

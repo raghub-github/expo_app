@@ -52,7 +52,10 @@ export type KotPrinter = {
   hostPlatform: string;
   hostOnline: boolean;
   isDefault: boolean;
+  lastConnectedAt?: string | null;
   lastSuccessAt: string | null;
+  /** What the host device reported: { profile, statusQueries, transport, … } (never addresses). */
+  capabilities?: Record<string, unknown>;
 };
 
 export type KotDevice = {
@@ -138,8 +141,21 @@ export const kotPrintApi = {
   addPrinter: (
     storeId: number,
     token: string,
-    body: { localKey: string; displayName: string; connectionType: KotConnectionType; paperWidthMm: 58 | 80; protocol?: "ESC_POS" | "SYSTEM_PRINT" | "UNKNOWN"; status?: KotPrinter["status"] },
+    body: {
+      localKey: string;
+      displayName: string;
+      connectionType: KotConnectionType;
+      paperWidthMm: 58 | 80;
+      protocol?: "ESC_POS" | "SYSTEM_PRINT" | "UNKNOWN";
+      status?: KotPrinter["status"];
+      manufacturer?: string | null;
+      model?: string | null;
+      capabilities?: Record<string, unknown>;
+    },
   ) => call<{ printerId: number }>(storeId, token, "POST", "/printers", body),
+  /** Rename / change paper width from any device of the store (owner or manager). */
+  updatePrinter: (storeId: number, token: string, printerId: number, patch: { displayName?: string; paperWidthMm?: 58 | 80 }) =>
+    call<{ ok: true }>(storeId, token, "PUT", `/printers/${printerId}`, patch),
   removePrinter: (storeId: number, token: string, printerId: number) => call<{ ok: true }>(storeId, token, "DELETE", `/printers/${printerId}`),
   testPrint: (storeId: number, token: string, printerId: number) =>
     call<{ jobId: string }>(storeId, token, "POST", `/printers/${printerId}/test`, { requestId: newRequestId() }),

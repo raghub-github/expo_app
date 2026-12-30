@@ -126,11 +126,6 @@ describe("KOT print engine HTTP API on real PostgreSQL", { skip }, () => {
     ids.s2 = await mkStore(ids.parent, "S2");
     ids.foreign = await mkStore(ids.otherParent, "F1");
 
-    // store_staff is not in every schema: mark the synthetic staff sessions active in the cache the auth plugin reads first.
-    const { writeMerchantStaffActiveCache } = await import("../../lib/merchant-staff-session.js");
-    writeMerchantStaffActiveCache(MANAGER_STAFF_ID, true);
-    writeMerchantStaffActiveCache(STAFF_STAFF_ID, true);
-
     ownerToken = await sign(subs.owner, { role: "merchant", merchant_access_role: "OWNER" });
     otherOwnerToken = await sign(subs.other, { role: "merchant", merchant_access_role: "OWNER" });
     managerS1Token = await sign(subs.owner, { role: "merchant", merchant_access_role: "MANAGER", merchant_staff_id: MANAGER_STAFF_ID, merchant_store_id: ids.s1 });
@@ -142,6 +137,11 @@ describe("KOT print engine HTTP API on real PostgreSQL", { skip }, () => {
     app = Fastify({ logger: process.env.KOT_TEST_LOG === "1" ? { level: "error" } : false });
     await app.register(kotPrintRoutes, { prefix: "/v1" });
     await app.ready();
+    // store_staff is not in every schema: mark the synthetic staff sessions active in the cache the auth plugin reads first.
+    // Written last: the entries live 30 s, and loading the routes can take longer than that on a slow machine.
+    const { writeMerchantStaffActiveCache } = await import("../../lib/merchant-staff-session.js");
+    writeMerchantStaffActiveCache(MANAGER_STAFF_ID, true);
+    writeMerchantStaffActiveCache(STAFF_STAFF_ID, true);
   });
 
   after(async () => {
@@ -288,6 +288,50 @@ describe("KOT print engine HTTP API on real PostgreSQL", { skip }, () => {
     assert.equal(rpExtra.statusCode, 400, "a client cannot ask for an automatic job");
     const cancel = await call("POST", `/stores/${ids.s1}/print/jobs/${rp.json().jobId}/cancel`, { token: managerS1Token });
     assert.equal(cancel.statusCode, 200);
+  });
+
+  test("printer edit: owner/manager rename and paper width, staff refused, store-scoped, strict body; capabilities listed", async () => {
+    const reg = await call("POST", `/stores/${ids.s1}/print/devices/register`, { token: ownerToken, device: DEVICE, body: { platform: "simulator" } });
+    assert.equal(reg.statusCode, 200);
+    const caps = { profile: { paperWidthMm: 58, columns: 32, dotsPerLine: 384, cut: "none", qr: "raster", unicodeRaster: true }, statusQueries: false };
+    const add = await call("POST", `/stores/${ids.s1}/print/printers`, {
+      token: ownerToken,
+      device: DEVICE,
+      body: { localKey: `${RUN}-edit-key`, displayName: "Counter BT", connectionType: "BLUETOOTH_CLASSIC", paperWidthMm: 58, capabilities: caps },
+    });
+    assert.equal(add.statusCode, 200);
+    const printerId = add.json().printerId as number;
+    const url = `/stores/${ids.s1}/print/printers/${printerId}`;
+
+    assert.equal((await call("PUT", url, { token: staffS1Token, body: { displayName: "Staff rename" } })).statusCode, 403);
+    assert.equal((await call("PUT", `/stores/${ids.s2}/print/printers/${printerId}`, { token: ownerToken, body: { displayName: "Wrong store" } })).statusCode, 404);
+    assert.equal((await call("PUT", url, { token: otherOwnerToken, body: { displayName: "Other merchant" } })).statusCode, 404);
+    assert.equal((await call("PUT", url, { token: ownerToken, body: {} })).statusCode, 400, "nothing to change");
+    assert.equal((await call("PUT", url, { token: ownerToken, body: { displayName: "   " } })).statusCode, 400);
+    assert.equal((await call("PUT", url, { token: ownerToken, body: { paperWidthMm: 76 } })).statusCode, 400);
+    assert.equal((await call("PUT", url, { token: ownerToken, body: { displayName: "X", connectionType: "NETWORK" } })).statusCode, 400, "only name and width are editable");
+
+    const rename = await call("PUT", url, { token: managerS1Token, body: { displayName: "Kitchen printer" } });
+    assert.equal(rename.statusCode, 200);
+    const width = await call("PUT", url, { token: ownerToken, body: { paperWidthMm: 80 } });
+    assert.equal(width.statusCode, 200);
+
+    const ov = (await call("GET", `/stores/${ids.s1}/print/overview`, { token: staffS1Token })).json();
+    const p = ov.printers.find((x: { id: number }) => x.id === printerId);
+    assert.equal(p.displayName, "Kitchen printer", "rename kept when only the width changed");
+    assert.equal(p.paperWidthMm, 80);
+    assert.equal(p.connectionType, "BLUETOOTH_CLASSIC");
+    assert.deepEqual(p.capabilities, caps, "the host device's capability report is returned as an object");
+
+    const tooBig = await call("POST", `/stores/${ids.s1}/print/printers`, {
+      token: ownerToken,
+      device: DEVICE,
+      body: { localKey: `${RUN}-big-key`, displayName: "Big", connectionType: "USB", paperWidthMm: 80, capabilities: { blob: "x".repeat(5000) } },
+    });
+    assert.equal(tooBig.statusCode, 400, "capability reports are size-limited");
+
+    assert.equal((await call("DELETE", url, { token: ownerToken })).statusCode, 200);
+    assert.equal((await call("PUT", url, { token: ownerToken, body: { displayName: "Gone" } })).statusCode, 404, "a removed printer cannot be edited");
   });
 
   test("Partner Site internal scope: secret required, actor from headers, VIEWER read-only, roles enforced", async () => {

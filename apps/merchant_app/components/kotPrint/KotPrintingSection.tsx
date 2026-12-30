@@ -8,7 +8,7 @@
  * Hidden entirely while the backend has the engine switched off.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Switch, View } from "react-native";
+import { ActivityIndicator, Alert, Modal, Platform, Pressable, StyleSheet, Switch, TextInput, View } from "react-native";
 import * as Device from "expo-device";
 import Constants from "expo-constants";
 import { AppText as Text } from "@/components/AppText";
@@ -21,8 +21,14 @@ import {
   type KotOverview,
   type KotPrinter,
 } from "@/services/kotPrintApi";
-import { kotPrintAgent, type AgentSnapshot } from "@/lib/kotPrint/printAgent";
+import { kotPrintAgent, type AgentSnapshot, type HostedPrinterState } from "@/lib/kotPrint/printAgent";
 import { getOrCreateMerchantDeviceId } from "@/lib/merchantDeviceId";
+import { normalisePrinterProfile } from "@gatimitra/kot-print";
+import { AddPrinterSheet, PRINTER_STATE_LABEL, type PrinterUiState } from "./AddPrinterSheet";
+import { NATIVE_TRANSPORTS, gmPrinter, isNativeTransport } from "@/lib/kotPrint/native/gmPrinter";
+import { localPrinters, publicCapabilities } from "@/lib/kotPrint/native/localPrinters";
+import { nativeTargetFor, probePrinter, withPrinterLock, writeToTarget } from "@/lib/kotPrint/native/nativeAdapter";
+import { encodeSampleTicket } from "@/lib/kotPrint/native/sampleTicket";
 
 type Props = { storeId: number; token: string; storePaperWidthMm: 58 | 80 };
 
@@ -65,6 +71,8 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
   const [jobs, setJobs] = useState<KotJobSummary[]>([]);
   const [agent, setAgent] = useState<AgentSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<KotPrinter | null>(null);
 
   const isManager = ov?.role === "OWNER" || ov?.role === "MANAGER";
   const canReprint = isManager || !!ov?.settings.staffCanReprint;
@@ -122,7 +130,7 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
         platform: Platform.OS === "ios" ? "ios" : "android",
         appVersion: Constants.expoConfig?.version ?? null,
         deviceName: (Device.modelName ?? Device.deviceName ?? "Phone").slice(0, 80),
-        capabilities: { transports: ["SYSTEM_DIALOG", "SIMULATED"] },
+        capabilities: { transports: ["SYSTEM_DIALOG", "SIMULATED", ...NATIVE_TRANSPORTS] },
       });
     });
 
@@ -176,6 +184,77 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
       ],
     );
   };
+
+  // ── Printers hosted by this phone (native transports) ──
+  const checkConnection = (p: KotPrinter) =>
+    act(`chk-${p.id}`, async () => {
+      const local = await localPrinters.byServerPrinter(storeId, p.id);
+      if (!local) {
+        Alert.alert(p.displayName, "This printer's connection details are not on this phone. Remove it and add it again.");
+        return;
+      }
+      const r = await probePrinter(local.localKey, 10_000);
+      kotPrintAgent.noteProbe(p.id, r);
+      await kotPrintApi.heartbeat(storeId, token, [{ printerId: p.id, status: r.state, detail: r.detail?.slice(0, 200) ?? null }]);
+      Alert.alert(
+        p.displayName,
+        r.state === "CONNECTED"
+          ? r.twoWay
+            ? "Connected. The printer reports it is ready (paper and cover OK)."
+            : "Connected. This printer does not report paper or cover status."
+          : r.detail ?? "Connection failed.",
+      );
+    });
+
+  const printSampleOn = (p: KotPrinter) =>
+    act(`smp-${p.id}`, async () => {
+      const local = await localPrinters.byServerPrinter(storeId, p.id);
+      if (!local) {
+        Alert.alert(p.displayName, "This printer's connection details are not on this phone. Remove it and add it again.");
+        return;
+      }
+      const profile = normalisePrinterProfile(local.profile, p.paperWidthMm);
+      const r = await withPrinterLock(local.localKey, async () => {
+        // A kept-open link would hold the transport: close it, send the sample on a fresh link.
+        await gmPrinter?.disconnect(local.localKey);
+        const target = await nativeTargetFor(local);
+        return writeToTarget(local.connectionType, target, encodeSampleTicket(p.displayName, profile).bytes, 30_000);
+      });
+      Alert.alert(
+        p.displayName,
+        r.ok
+          ? `${PRINTER_STATE_LABEL.SENT}. Check that English, Bengali, Hindi, ₹ and the QR code printed clearly.`
+          : `${r.bytesWritten === 0 ? PRINTER_STATE_LABEL.CONNECT_FAILED : PRINTER_STATE_LABEL.OUTCOME_UNKNOWN}: ${r.message}`,
+      );
+    });
+
+  const disconnectNative = (p: KotPrinter) =>
+    act(`dc-${p.id}`, async () => {
+      const local = await localPrinters.byServerPrinter(storeId, p.id);
+      if (local) await withPrinterLock(local.localKey, async () => gmPrinter?.disconnect(local.localKey));
+    });
+
+  const saveEdit = (p: KotPrinter, displayName: string, paperWidthMm: 58 | 80) =>
+    act(`edit-${p.id}`, async () => {
+      const hostedHere = ov.thisDeviceId != null && p.hostDeviceId === ov.thisDeviceId;
+      const local = hostedHere && isNativeTransport(p.connectionType) ? await localPrinters.byServerPrinter(storeId, p.id) : null;
+      if (local) {
+        // The host phone re-registers: name, width and the capability report stay consistent.
+        const updated = await localPrinters.update(local.localKey, { name: displayName, profile: normalisePrinterProfile(local.profile, paperWidthMm) });
+        await kotPrintApi.addPrinter(storeId, token, {
+          localKey: local.localKey,
+          displayName,
+          connectionType: local.connectionType,
+          paperWidthMm,
+          protocol: "ESC_POS",
+          capabilities: publicCapabilities(updated ?? local),
+          status: p.status,
+        });
+      } else {
+        await kotPrintApi.updatePrinter(storeId, token, p.id, { displayName, paperWidthMm });
+      }
+      setEditing(null);
+    });
 
   const q = ov.queue;
   const noPrinter = ov.settings.defaultPrinterId == null;
@@ -255,12 +334,17 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
             </Text>
             {isManager ? (
               <View style={styles.rowWrap}>
+                {gmPrinter ? <Button label="Add Bluetooth / USB / Wi-Fi printer" onPress={() => setAdding(true)} small /> : null}
                 <Button label="Add system print dialog" onPress={() => addPrinter("SYSTEM_DIALOG")} busy={busy === "add-SYSTEM_DIALOG"} small />
                 <Button label="Add simulated printer (testing)" onPress={() => addPrinter("SIMULATED")} busy={busy === "add-SIMULATED"} small />
               </View>
             ) : null}
             <Text style={styles.note}>
-              Bluetooth, USB and Wi-Fi thermal printers need the next app update. The system print dialog needs a tap for each KOT.
+              {gmPrinter
+                ? "Thermal printers (ESC/POS) over Bluetooth, Bluetooth LE, USB OTG or the shop Wi-Fi print KOTs by themselves. The system print dialog needs a tap for each KOT."
+                : Platform.OS === "ios"
+                  ? "Bluetooth, USB and Wi-Fi thermal printers are not supported on iPhone yet. The system print dialog needs a tap for each KOT."
+                  : "This app version cannot use Bluetooth, USB or Wi-Fi printers — update the app. The system print dialog needs a tap for each KOT."}
             </Text>
           </>
         )}
@@ -270,22 +354,43 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Printers</Text>
         {ov.printers.length === 0 ? <Text style={styles.hint}>No printers yet.</Text> : null}
-        {ov.printers.map((p) => (
-          <PrinterRow
-            key={p.id}
-            p={p}
-            isManager={isManager}
-            busy={busy}
-            onDefault={() => setSetting({ defaultPrinterId: p.id })}
-            onTest={() => act(`test-${p.id}`, () => kotPrintApi.testPrint(storeId, token, p.id))}
-            onRemove={() =>
-              Alert.alert("Remove printer?", `${p.displayName} will stop printing. Queued KOTs wait for another printer.`, [
-                { text: "Cancel", style: "cancel" },
-                { text: "Remove", style: "destructive", onPress: () => void act(`rm-${p.id}`, () => kotPrintApi.removePrinter(storeId, token, p.id)) },
-              ])
-            }
-          />
-        ))}
+        {ov.printers.map((p) => {
+          const hostedHere = ov.thisDeviceId != null && p.hostDeviceId === ov.thisDeviceId;
+          return (
+            <PrinterRow
+              key={p.id}
+              p={p}
+              isManager={isManager}
+              busy={busy}
+              hostedHere={hostedHere}
+              live={hostedHere ? agent?.printers[p.id] ?? null : null}
+              onDefault={() => setSetting({ defaultPrinterId: p.id })}
+              onTest={() => act(`test-${p.id}`, () => kotPrintApi.testPrint(storeId, token, p.id))}
+              onEdit={() => setEditing(p)}
+              onCheck={hostedHere && isNativeTransport(p.connectionType) ? () => checkConnection(p) : undefined}
+              onSample={hostedHere && isNativeTransport(p.connectionType) ? () => printSampleOn(p) : undefined}
+              onDisconnect={hostedHere && isNativeTransport(p.connectionType) ? () => disconnectNative(p) : undefined}
+              onRemove={() =>
+                Alert.alert("Remove printer?", `${p.displayName} will stop printing. Queued KOTs wait for another printer.`, [
+                  { text: "Cancel", style: "cancel" },
+                  {
+                    text: "Remove",
+                    style: "destructive",
+                    onPress: () =>
+                      void act(`rm-${p.id}`, async () => {
+                        await kotPrintApi.removePrinter(storeId, token, p.id);
+                        if (hostedHere && isNativeTransport(p.connectionType)) {
+                          const local = await localPrinters.byServerPrinter(storeId, p.id);
+                          if (local) await gmPrinter?.disconnect(local.localKey);
+                          await localPrinters.unlinkServer(storeId, p.id);
+                        }
+                      }),
+                  },
+                ])
+              }
+            />
+          );
+        })}
       </View>
 
       {/* Settings */}
@@ -411,6 +516,16 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
         </View>
       ) : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
+      <AddPrinterSheet
+        visible={adding}
+        onClose={() => setAdding(false)}
+        storeId={storeId}
+        token={token}
+        storePaperWidthMm={storePaperWidthMm}
+        makeDefault={ov.settings.defaultPrinterId == null}
+        onAdded={() => void load()}
+      />
+      <EditPrinterModal printer={editing} busy={!!busy} onClose={() => setEditing(null)} onSave={saveEdit} />
     </View>
   );
 }
@@ -436,28 +551,137 @@ function JobLine({ j }: { j: KotJobSummary }) {
   );
 }
 
-function PrinterRow(props: { p: KotPrinter; isManager: boolean; busy: string | null; onDefault: () => void; onTest: () => void; onRemove: () => void }) {
-  const { p, isManager, busy } = props;
+const LIVE_STATE: Record<HostedPrinterState["phase"], PrinterUiState | null> = {
+  UNKNOWN: null,
+  CONNECTING: "CONNECTING",
+  CONNECTED: "CONNECTED",
+  DISCONNECTED: "DISCONNECTED",
+  UNAVAILABLE: "UNAVAILABLE",
+  PRINTING: "PRINTING",
+  SENT: "SENT",
+  OUTCOME_UNKNOWN: "OUTCOME_UNKNOWN",
+  FAILED: "CONNECT_FAILED",
+  MISSING: "UNAVAILABLE",
+};
+
+const TRANSPORT_LABEL: Record<string, string> = {
+  BLUETOOTH_CLASSIC: "Bluetooth",
+  BLE: "Bluetooth LE",
+  USB: "USB",
+  NETWORK: "Wi-Fi / LAN",
+  SYSTEM_DIALOG: "System print dialog",
+  BROWSER: "Browser",
+  LOCAL_AGENT: "Print agent",
+  SIMULATED: "Simulated",
+};
+
+/** Capability summary from the host device's report (no addresses are ever in it). */
+function capabilityText(p: KotPrinter): string | null {
+  const c = p.capabilities ?? {};
+  const prof = (c.profile ?? null) as { columns?: number; cut?: string; unicodeRaster?: boolean; keepConnected?: boolean } | null;
+  if (!prof) return null;
+  return [
+    prof.columns ? `${prof.columns} columns` : null,
+    prof.cut ? (prof.cut === "none" ? "no cutter" : `${prof.cut} cut`) : null,
+    c.statusQueries === true ? "reports paper/cover" : "no paper status",
+    prof.unicodeRaster === false ? "English only" : "Indian languages as images",
+    prof.keepConnected ? "stays connected" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function PrinterRow(props: {
+  p: KotPrinter;
+  isManager: boolean;
+  busy: string | null;
+  hostedHere: boolean;
+  live: HostedPrinterState | null;
+  onDefault: () => void;
+  onTest: () => void;
+  onEdit: () => void;
+  onRemove: () => void;
+  onCheck?: () => void;
+  onSample?: () => void;
+  onDisconnect?: () => void;
+}) {
+  const { p, isManager, busy, live } = props;
+  const dialog = p.connectionType === "SYSTEM_DIALOG" || p.connectionType === "BROWSER";
+  const liveState = live ? LIVE_STATE[live.phase] : null;
+  const serverState: PrinterUiState | null = dialog ? null : p.status === "CONNECTED" ? "CONNECTED" : p.status === "DISCONNECTED" ? "DISCONNECTED" : p.status === "ERROR" ? "UNAVAILABLE" : null;
+  const state = liveState ?? serverState;
+  const detail = (live?.detail ?? null) || (p.status !== "CONNECTED" ? p.statusDetail : null);
+  const caps = capabilityText(p);
   return (
     <View style={styles.jobRow}>
       <View style={{ flex: 1 }}>
         <Text style={styles.rowLabel}>
           {p.displayName}
-          {p.isDefault ? " · Default" : ""}
+          {p.isDefault ? " · Default (automatic KOTs)" : ""}
         </Text>
         <Text style={styles.rowHint}>
-          {p.paperWidthMm}mm · on {p.hostDeviceName ?? p.hostPlatform} ({p.hostOnline ? "online" : "offline"}) ·{" "}
-          {p.connectionType === "SYSTEM_DIALOG" || p.connectionType === "BROWSER" ? "print dialog — printer status not visible" : p.status.toLowerCase()}
+          {TRANSPORT_LABEL[p.connectionType] ?? p.connectionType} · {p.paperWidthMm}mm · on {props.hostedHere ? "this phone" : p.hostDeviceName ?? p.hostPlatform} (
+          {p.hostOnline ? "online" : "offline"})
+        </Text>
+        <Text style={[styles.rowHint, state === "CONNECTED" || state === "SENT" ? styles.ok : state ? styles.warn : null]}>
+          {dialog ? "Print dialog — printer status not visible" : state ? PRINTER_STATE_LABEL[state] : "Status not checked yet"}
+          {detail ? ` — ${detail}` : ""}
+        </Text>
+        {caps ? <Text style={styles.rowHint}>{caps}</Text> : null}
+        <Text style={styles.rowHint}>
+          Last successful print: {p.lastSuccessAt ? new Date(p.lastSuccessAt).toLocaleString() : "none yet"}
         </Text>
       </View>
-      {isManager ? (
-        <View style={styles.rowWrap}>
-          {!p.isDefault ? <Button label="Make default" small busy={busy === "settings"} onPress={props.onDefault} /> : null}
-          <Button label="Test print" small busy={busy === `test-${p.id}`} onPress={props.onTest} />
-          <Button label="Remove" small danger busy={busy === `rm-${p.id}`} onPress={props.onRemove} />
-        </View>
-      ) : null}
+      <View style={styles.rowWrap}>
+        {props.onCheck ? <Button label="Test connection" small busy={busy === `chk-${p.id}`} onPress={props.onCheck} /> : null}
+        {props.onSample ? <Button label="Print sample" small busy={busy === `smp-${p.id}`} onPress={props.onSample} /> : null}
+        {props.onDisconnect && live?.phase === "CONNECTED" ? <Button label="Disconnect" small busy={busy === `dc-${p.id}`} onPress={props.onDisconnect} /> : null}
+        {isManager ? (
+          <>
+            {!p.isDefault ? <Button label="Make default" small busy={busy === "settings"} onPress={props.onDefault} /> : null}
+            <Button label="Test print (KOT)" small busy={busy === `test-${p.id}`} onPress={props.onTest} />
+            <Button label="Rename / paper" small busy={busy === `edit-${p.id}`} onPress={props.onEdit} />
+            <Button label="Remove" small danger busy={busy === `rm-${p.id}`} onPress={props.onRemove} />
+          </>
+        ) : null}
+      </View>
     </View>
+  );
+}
+
+function EditPrinterModal(props: { printer: KotPrinter | null; busy: boolean; onClose: () => void; onSave: (p: KotPrinter, name: string, width: 58 | 80) => void }) {
+  const p = props.printer;
+  const [name, setName] = useState("");
+  const [width, setWidth] = useState<58 | 80>(80);
+  useEffect(() => {
+    if (p) {
+      setName(p.displayName);
+      setWidth(p.paperWidthMm);
+    }
+  }, [p]);
+  if (!p) return null;
+  const valid = name.trim().length > 0;
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={props.onClose}>
+      <View style={styles.modalBackdrop}>
+        <View style={styles.modalCard}>
+          <Text style={styles.cardTitle}>Printer name and paper</Text>
+          <TextInput value={name} onChangeText={setName} maxLength={80} style={styles.input} />
+          <View style={styles.rowWrap}>
+            {([58, 80] as const).map((w) => (
+              <Pressable key={w} onPress={() => setWidth(w)} style={[styles.choice, width === w && styles.choiceOn]}>
+                <Text style={styles.rowLabel}>{w} mm</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Text style={styles.note}>Changing the paper width resets column and cutter settings to that width's defaults.</Text>
+          <View style={styles.rowWrap}>
+            <Button label="Cancel" small danger onPress={props.onClose} />
+            <Button label="Save" small busy={props.busy} onPress={() => (valid ? props.onSave(p, name.trim(), width) : undefined)} />
+          </View>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -506,5 +730,12 @@ const styles = StyleSheet.create({
   btnText: { color: "#fff", fontWeight: "700", fontSize: 13 },
   btnTextDanger: { color: "#B91C1C" },
   mono: { fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontSize: 10, color: GatiMitraMerchant.textPrimary },
+  ok: { color: "#15803D" },
+  warn: { color: "#B45309" },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", padding: 24 },
+  modalCard: { backgroundColor: "#fff", borderRadius: 14, padding: 16 },
+  input: { borderWidth: 1, borderColor: GatiMitraMerchant.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, color: GatiMitraMerchant.textPrimary },
+  choice: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: GatiMitraMerchant.border },
+  choiceOn: { borderColor: GatiMitraMerchant.primary, borderWidth: 2 },
   error: { marginTop: 12, fontSize: 13, color: "#B91C1C" },
 });

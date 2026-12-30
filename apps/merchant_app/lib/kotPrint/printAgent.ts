@@ -6,11 +6,17 @@
  *   - polls for jobs routed to it and prints them one at a time through the KOT engine
  *     (claim → dispatch gate → write → report), never two at once.
  *
- * Transports in THIS build (no native printer modules):
+ * Transports:
+ *   - BLUETOOTH_CLASSIC / BLE / USB / NETWORK (Android builds with the GmPrinter module): ESC/POS
+ *     over the native transport (lib/kotPrint/native). The printer's connection details live on
+ *     this phone only; a printer whose details are missing here (app data cleared) is reported as
+ *     needing to be added again and its jobs are never claimed. Each printer is checked at most
+ *     once a minute while it is unreachable (every 10 minutes while it works), so the server knows
+ *     when waiting KOTs can print, and the link is closed after each job unless the printer's
+ *     profile keeps it open.
  *   - SIMULATED: the engine's simulated printer. Nothing is physically printed; the job is
  *     reported "sent, not confirmed" and the rendered text is kept for the on-screen preview.
  *   - SYSTEM_DIALOG: the OS print dialog (needs a tap; see systemDialogPrinter.ts).
- * Bluetooth / BLE / USB / network ESC/POS need native modules and a new app build (pending).
  * Jobs for a transport this build cannot drive are left untouched (never claimed).
  *
  * A device that never opened the printing settings is not registered and the agent stays idle.
@@ -20,6 +26,8 @@ import {
   KotJobRunner,
   SimulatedPrinter,
   defaultEscPosCapabilities,
+  normalisePrinterProfile,
+  profileToEscPosCaps,
   pruneLedger,
   recoverInterruptedDispatches,
   renderTextBundle,
@@ -33,8 +41,11 @@ import {
 import { isEngineDisabled, KotPrintApiError, kotPrintApi, type KotConnectionType, type KotPrinter } from "@/services/kotPrintApi";
 import { kotDispatchLedger } from "./fileLedger";
 import { systemDialogPrinter } from "./systemDialogPrinter";
+import { NATIVE_TRANSPORTS, gmPrinter, isNativeTransport } from "./native/gmPrinter";
+import { localPrinters, type LocalPrinter } from "./native/localPrinters";
+import { NativePrinterAdapter, nativeRasterizer, probePrinter, withPrinterLock, type ProbeResult } from "./native/nativeAdapter";
 
-export const AGENT_TRANSPORTS: readonly KotConnectionType[] = ["SIMULATED", "SYSTEM_DIALOG"];
+export const AGENT_TRANSPORTS: readonly KotConnectionType[] = ["SIMULATED", "SYSTEM_DIALOG", ...NATIVE_TRANSPORTS];
 
 const POLL_MS = 5_000;
 const HEARTBEAT_MS = 30_000;
@@ -43,8 +54,21 @@ const OVERVIEW_HOST_MS = 60_000;
 const OVERVIEW_OTHER_MS = 5 * 60_000;
 const OVERVIEW_DISABLED_MS = 10 * 60_000;
 const LEDGER_MAX_AGE_MS = 3 * 86_400_000;
+/** Native printer checks: unreachable printers once a minute, working ones every 10 minutes. */
+const PROBE_DOWN_MS = 60_000;
+const PROBE_UP_MS = 10 * 60_000;
+const MISSING_DETAIL = "Printer details are not on this phone (app data was cleared?). Add the printer again.";
 
 export type SimulatedOutput = { jobId: string; at: string; text: string; outcome: string };
+
+/** Live state of a printer hosted by this phone, for the settings screen. */
+export type HostedPrinterState = {
+  printerId: number;
+  phase: "UNKNOWN" | "CONNECTING" | "CONNECTED" | "DISCONNECTED" | "UNAVAILABLE" | "PRINTING" | "SENT" | "OUTCOME_UNKNOWN" | "FAILED" | "MISSING";
+  detail: string | null;
+  code: string | null;
+  at: string;
+};
 
 export type AgentSnapshot = {
   state: "idle" | "disabled" | "not_host" | "running";
@@ -53,6 +77,7 @@ export type AgentSnapshot = {
   lastResult: string | null;
   lastError: string | null;
   simulated: SimulatedOutput[];
+  printers: Record<number, HostedPrinterState>;
 };
 
 type Listener = (s: AgentSnapshot) => void;
@@ -70,7 +95,9 @@ class KotPrintAgent {
   private hosted: KotPrinter[] = [];
   private thisDevicePk: number | null = null;
   private listeners = new Set<Listener>();
-  private snap: AgentSnapshot = { state: "idle", hostedPrinters: 0, lastRunAt: null, lastResult: null, lastError: null, simulated: [] };
+  private snap: AgentSnapshot = { state: "idle", hostedPrinters: 0, lastRunAt: null, lastResult: null, lastError: null, simulated: [], printers: {} };
+  /** Last native check per server printer id (drives the heartbeat status). */
+  private probes = new Map<number, { state: "CONNECTED" | "DISCONNECTED" | "ERROR"; detail: string | null; at: number }>();
 
   subscribe(fn: Listener): () => void {
     this.listeners.add(fn);
@@ -93,6 +120,8 @@ class KotPrintAgent {
     this.lastHeartbeat = 0;
     this.hosted = [];
     this.thisDevicePk = null;
+    this.probes.clear();
+    this.emit({ printers: {} });
     if (storeId && token) this.start();
     else this.stop();
   }
@@ -102,6 +131,63 @@ class KotPrintAgent {
     this.lastOverview = 0;
     this.lastHeartbeat = 0;
     void this.tick();
+  }
+
+  /** A check done from the settings screen counts as this printer's latest probe. */
+  noteProbe(printerId: number, r: ProbeResult) {
+    this.probes.set(printerId, { state: r.state, detail: r.detail, at: Date.now() });
+    this.setPrinter(printerId, r.state === "CONNECTED" ? "CONNECTED" : r.state === "ERROR" ? "UNAVAILABLE" : "DISCONNECTED", r.detail, r.code);
+    this.lastHeartbeat = 0;
+  }
+
+  private setPrinter(printerId: number, phase: HostedPrinterState["phase"], detail: string | null, code: string | null = null) {
+    this.emit({ printers: { ...this.snap.printers, [printerId]: { printerId, phase, detail, code, at: new Date().toISOString() } } });
+  }
+
+  /** Server printers hosted here → this phone's record (null when the details are missing here). */
+  private async localFor(storeId: number, p: KotPrinter): Promise<LocalPrinter | null> {
+    return isNativeTransport(p.connectionType) ? localPrinters.byServerPrinter(storeId, p.id) : null;
+  }
+
+  /** Bounded periodic checks so the server learns when an unreachable printer is back. */
+  private async probeNative(storeId: number) {
+    const now = Date.now();
+    let changed = false;
+    for (const p of this.hosted) {
+      if (!isNativeTransport(p.connectionType) || this.appState !== "active") continue;
+      const local = await this.localFor(storeId, p);
+      if (!local) {
+        if (this.snap.printers[p.id]?.phase !== "MISSING") this.setPrinter(p.id, "MISSING", MISSING_DETAIL, "NOT_FOUND");
+        continue;
+      }
+      const last = this.probes.get(p.id);
+      const due = !last || now - last.at > (last.state === "CONNECTED" ? PROBE_UP_MS : PROBE_DOWN_MS);
+      if (!due) continue;
+      this.setPrinter(p.id, "CONNECTING", null);
+      const r = await probePrinter(local.localKey);
+      changed = changed || last?.state !== r.state;
+      this.noteProbe(p.id, r);
+    }
+    if (changed) this.lastHeartbeat = 0;
+  }
+
+  private async heartbeatStatuses(storeId: number) {
+    const out: Array<{ printerId: number; status: KotPrinter["status"]; detail?: string | null }> = [];
+    for (const p of this.hosted) {
+      if (!AGENT_TRANSPORTS.includes(p.connectionType)) continue;
+      if (!isNativeTransport(p.connectionType)) {
+        out.push({ printerId: p.id, status: "CONNECTED" });
+        continue;
+      }
+      const local = await this.localFor(storeId, p);
+      if (!local) {
+        out.push({ printerId: p.id, status: "ERROR", detail: MISSING_DETAIL.slice(0, 200) });
+        continue;
+      }
+      const s = this.probes.get(p.id);
+      out.push({ printerId: p.id, status: s ? s.state : "UNKNOWN", detail: s?.detail?.slice(0, 200) ?? null });
+    }
+    return out;
   }
 
   private start() {
@@ -119,6 +205,8 @@ class KotPrintAgent {
     this.timer = null;
     this.appSub?.remove();
     this.appSub = null;
+    // Printers kept connected by their profile are released when printing stops (sign-out / store change).
+    void gmPrinter?.disconnectAll();
     this.emit({ state: "idle", hostedPrinters: 0 });
   }
 
@@ -154,14 +242,12 @@ class KotPrintAgent {
       await recoverInterruptedDispatches(api, kotDispatchLedger);
       await pruneLedger(kotDispatchLedger, LEDGER_MAX_AGE_MS).catch(() => 0);
 
-      // 2. Heartbeat: software transports are always reachable while the app runs.
-      if (now - this.lastHeartbeat > HEARTBEAT_MS) {
-        await kotPrintApi.heartbeat(
-          storeId,
-          token,
-          this.hosted.filter((p) => AGENT_TRANSPORTS.includes(p.connectionType)).map((p) => ({ printerId: p.id, status: "CONNECTED" as const })),
-        );
-        this.lastHeartbeat = now;
+      // 2. Native printers: bounded reachability checks. Heartbeat: software transports are always
+      //    reachable while the app runs; native printers report their last real check.
+      await this.probeNative(storeId);
+      if (Date.now() - this.lastHeartbeat > HEARTBEAT_MS) {
+        await kotPrintApi.heartbeat(storeId, token, await this.heartbeatStatuses(storeId));
+        this.lastHeartbeat = Date.now();
       }
 
       // 3. Jobs routed here, one at a time.
@@ -170,7 +256,9 @@ class KotPrintAgent {
         if (this.appState !== "active") break;
         const printer = this.hosted.find((p) => p.id === j.printerId);
         if (!printer || !AGENT_TRANSPORTS.includes(printer.connectionType)) continue;
-        const result = await this.runOne(api, j.jobId, printer);
+        // A native printer this phone has no details for is never claimed (it could not print).
+        if (isNativeTransport(printer.connectionType) && !(await this.localFor(storeId, printer))) continue;
+        const result = await this.runOne(api, j.jobId, printer, storeId);
         this.emit({ lastRunAt: new Date().toISOString(), lastResult: `${j.jobId}: ${describe(result)}`, lastError: null });
       }
     } catch (e) {
@@ -195,7 +283,45 @@ class KotPrintAgent {
     }
   }
 
-  private async runOne(api: KotDeviceApi, jobId: string, printer: KotPrinter): Promise<RunResult> {
+  private async runNative(api: KotDeviceApi, jobId: string, printer: KotPrinter, storeId: number): Promise<RunResult> {
+    const local = await this.localFor(storeId, printer);
+    if (!local || !isNativeTransport(printer.connectionType)) return { result: "NOT_CLAIMED" };
+    const type = printer.connectionType;
+    // The server's paper width wins (it may have been changed from another device); a profile saved
+    // for the other width falls back to that width's defaults.
+    const profile = normalisePrinterProfile(local.profile, printer.paperWidthMm);
+    return withPrinterLock(local.localKey, async () => {
+      const adapter = new NativePrinterAdapter(type);
+      this.setPrinter(printer.id, "PRINTING", null);
+      try {
+        const runner = new KotJobRunner({
+          api,
+          printer: adapter,
+          ledger: kotDispatchLedger,
+          caps: profileToEscPosCaps(profile),
+          rasterizer: nativeRasterizer(profile),
+        });
+        const r = await runner.run(jobId);
+        if (r.result === "FINISHED") {
+          const phase = r.outcome === "PRINTER_ACKNOWLEDGED" || r.outcome === "TRANSPORT_WRITE_COMPLETED" ? "SENT" : r.outcome === "FAILED" ? "FAILED" : "OUTCOME_UNKNOWN";
+          this.setPrinter(printer.id, phase, r.outcome === "PRINTER_ACKNOWLEDGED" ? "Printer reported ready after receiving the KOT" : r.errorCode ?? null, r.errorCode ?? null);
+          if (r.outcome !== "FAILED") this.probes.set(printer.id, { state: "CONNECTED", detail: null, at: Date.now() });
+        } else if (r.result === "RELEASED" && r.reason === "PRINTER_UNAVAILABLE") {
+          this.setPrinter(printer.id, "UNAVAILABLE", r.errorCode ?? null, r.errorCode ?? null);
+          this.probes.set(printer.id, { state: r.errorCode === "PAPER_OUT" || r.errorCode === "COVER_OPEN" || r.errorCode === "PRINTER_FAULT" ? "ERROR" : "DISCONNECTED", detail: r.errorCode ?? null, at: Date.now() });
+          this.lastHeartbeat = 0;
+        } else {
+          this.setPrinter(printer.id, this.probes.get(printer.id)?.state === "CONNECTED" ? "CONNECTED" : "UNKNOWN", null);
+        }
+        return r;
+      } finally {
+        if (!profile.keepConnected) await adapter.disconnect();
+      }
+    });
+  }
+
+  private async runOne(api: KotDeviceApi, jobId: string, printer: KotPrinter, storeId: number): Promise<RunResult> {
+    if (isNativeTransport(printer.connectionType)) return this.runNative(api, jobId, printer, storeId);
     if (printer.connectionType === "SYSTEM_DIALOG") {
       return runDocumentJob({ api, printer: systemDialogPrinter, ledger: kotDispatchLedger, paperWidthMm: printer.paperWidthMm }, jobId);
     }

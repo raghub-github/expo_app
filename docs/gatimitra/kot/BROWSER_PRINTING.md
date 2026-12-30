@@ -44,8 +44,16 @@ two separate print devices; routing sends each job to exactly one of them (the d
   minimised for long.
 - **No access to printers paired with a phone.** A Bluetooth printer paired with a phone, or a USB printer on
   another computer, is not reachable from the browser. Set those up in the merchant app on that phone.
-- **Web Bluetooth / WebUSB / Web Serial are not used.** They exist only in Chromium browsers, need a user gesture
-  to connect, and are not available in Safari or Firefox. Not implemented.
+- **Direct USB (WebUSB) — Chrome / Edge only, NOT VERIFIED with a printer.** "Add a USB printer (no print
+  dialog)" lets the browser send ESC/POS straight to a thermal printer on this computer, through the same job
+  runner and dispatch gate as the phone (`lib/kot-print/webusb-printer.ts`). The user picks the printer once in the
+  browser's chooser; the page then finds it again while it is plugged in. It works only where no OS driver holds
+  the printer: fine on Android, ChromeOS and usually macOS; on Windows the printer needs the WinUSB driver (the
+  normal Windows printer driver blocks it); on Linux the kernel printer driver can block it. Safari and Firefox have
+  no WebUSB. When it cannot open the printer, the page says so — use the print dialog instead. Status comes from
+  the USB printer-class port status (paper empty / error / online) when the printer's interface is a printer
+  interface; otherwise "sent, not confirmed".
+- **Web Bluetooth / Web Serial are not used.** Bluetooth printers are set up in the merchant app on a phone.
 - **Silent printing needs a browser flag.** Without `--kiosk-printing` every KOT opens the print dialog and needs
   a click. Safari and Firefox have no equivalent.
 - **Mobile browsers** open a print sheet per ticket; not suitable as an unattended KOT printer.
