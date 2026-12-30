@@ -229,6 +229,7 @@ jobs:
           backend/src/modules/auth/otpSendGuard.redisDown.pg.test.ts
           backend/src/modules/billing/billingLegacyEquivalence.pg.test.ts
           backend/src/modules/merchant-partner/store-schedule-writes.pg.test.ts
+          backend/src/modules/merchant-partner/merchant-kot-print-audit.pg.test.ts
           backend/src/modules/orders/order-store-lookup.pg.test.ts
           backend/src/modules/realtime/customer-order-push.pg.test.ts
           backend/src/modules/rides/ride-supply-freshness.pg.test.ts
@@ -262,6 +263,7 @@ jobs:
           backend/src/modules/auth/otpSendDbLimiter.pg.test.ts
           backend/src/modules/auth/otpSendGuard.redisDown.pg.test.ts
           backend/src/modules/merchant-partner/store-schedule-writes.pg.test.ts
+          backend/src/modules/merchant-partner/merchant-kot-print-audit.pg.test.ts
           backend/src/modules/orders/order-store-lookup.pg.test.ts
           backend/src/modules/realtime/customer-order-push.pg.test.ts
           backend/src/modules/rides/ride-supply-freshness.pg.test.ts
