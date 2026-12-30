@@ -14,6 +14,8 @@ export type StoreOperationsPanelProps = {
   onManualActivationLockChange: (value: boolean) => void;
   thermalPrinterWidthMm: 58 | 80;
   onThermalPrinterWidthMmChange: (value: 58 | 80) => void;
+  /** Link to the KOT printers page (automatic printing, devices, reprints). */
+  printingHref?: string;
   licenseBlockedForOps: boolean;
   isSaving: boolean;
   onSave: () => void;
@@ -173,6 +175,7 @@ export function StoreOperationsPanel({
   onManualActivationLockChange,
   thermalPrinterWidthMm,
   onThermalPrinterWidthMmChange,
+  printingHref,
   licenseBlockedForOps,
   isSaving,
   onSave,
@@ -299,6 +302,11 @@ export function StoreOperationsPanel({
                   80mm (default)
                 </label>
               </fieldset>
+              {printingHref ? (
+                <a href={printingHref} className="mt-3 inline-block text-sm font-medium text-[#4F46E5] hover:underline">
+                  Printers and automatic KOT printing →
+                </a>
+              ) : null}
             </div>
           </div>
         </div>

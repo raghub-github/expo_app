@@ -4391,6 +4391,7 @@ function StoreSettingsContent() {
                 }}
                 thermalPrinterWidthMm={thermalPrinterWidthMm}
                 onThermalPrinterWidthMmChange={setThermalPrinterWidthMm}
+                printingHref={storeId ? `/mx/printing?storeId=${encodeURIComponent(storeId)}` : '/mx/printing'}
                 licenseBlockedForOps={licenseBlockedForOps}
                 isSaving={isSaving}
                 onSave={handleSaveSettings}

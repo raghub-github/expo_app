@@ -1,0 +1,623 @@
+'use client';
+
+/**
+ * KOT printers on the Partner Site: automatic printing settings, devices, printers, queue,
+ * history and reprints for the selected store. Optionally this browser can be a printer
+ * (browser print dialog) while this page stays open.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'next/navigation';
+import Link from 'next/link';
+import { ArrowLeft, Loader2, Printer } from 'lucide-react';
+import { MXLayoutWhite } from '@/components/MXLayoutWhite';
+import { PartnerPageHeader } from '@/context/PartnerShellHeaderContext';
+import { MobileHamburgerButton } from '@/components/MobileHamburgerButton';
+import { PARTNER_SELECTED_STORE_CHANGED, readPartnerSelectedStoreId } from '@/lib/partner-selected-store';
+import {
+  browserAgentSupported,
+  browserDeviceId,
+  KotHttpError,
+  kotFetch,
+  kotOverview,
+  startBrowserAgent,
+  type BrowserAgentState,
+} from '@/lib/kot-print/browser-print-agent';
+
+type Ticket = 'MANAGER' | 'KITCHEN';
+type Settings = {
+  autoPrintEnabled: boolean;
+  managerTicketEnabled: boolean;
+  kitchenTicketEnabled: boolean;
+  defaultPrinterId: number | null;
+  failoverPolicy: 'MANUAL';
+  staffCanReprint: boolean;
+  updatedAt: string | null;
+};
+type PrinterRow = {
+  id: number;
+  displayName: string;
+  connectionType: string;
+  protocol: string;
+  paperWidthMm: 58 | 80;
+  status: string;
+  hostDeviceId: number;
+  hostDeviceName: string | null;
+  hostPlatform: string;
+  hostOnline: boolean;
+  isDefault: boolean;
+  lastSuccessAt: string | null;
+};
+type DeviceRow = {
+  id: number;
+  platform: string;
+  deviceName: string | null;
+  online: boolean;
+  revoked: boolean;
+  remotePrintAllowed: boolean;
+  lastSeenAt: string | null;
+};
+type Overview = {
+  role: 'OWNER' | 'MANAGER' | 'STAFF';
+  thisDeviceId: number | null;
+  settings: Settings;
+  printers: PrinterRow[];
+  devices: DeviceRow[];
+  queue: { waitingForPrinter: number; waitingForDevice: number; waitingForApproval: number; needsAttention: number };
+};
+type Job = {
+  id: string;
+  kind: 'AUTO_ACCEPT' | 'MANUAL_REPRINT' | 'TEST_PRINT';
+  status: string;
+  tickets: Ticket[];
+  ticketsDone: Ticket[];
+  pendingTickets: Ticket[];
+  ordersFoodId: number | null;
+  publicOrderId: string | null;
+  kotNumber: string | null;
+  printerName: string | null;
+  createdAt: string;
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  CREATED: 'Queued',
+  WAITING_FOR_PRINTER: 'Waiting for a printer',
+  WAITING_FOR_DEVICE: 'Printer device is offline',
+  WAITING_FOR_APPROVAL: 'Needs approval to print',
+  CLAIMED: 'Preparing to print',
+  DISPATCHING: 'Printing…',
+  TRANSPORT_WRITE_COMPLETED: 'Sent — not confirmed',
+  PRINTER_ACKNOWLEDGED: 'Printer confirmed',
+  PARTIALLY_PRINTED: 'Partly printed',
+  FAILED: 'Not printed',
+  OUTCOME_UNKNOWN: 'Unknown — check the paper',
+  CANCELLED_BEFORE_DISPATCH: 'Cancelled',
+  COMPLETED: 'Printed',
+};
+const KIND_LABEL: Record<string, string> = { AUTO_ACCEPT: 'Auto', MANUAL_REPRINT: 'Reprint', TEST_PRINT: 'Test' };
+const ERROR_TEXT: Record<string, string> = {
+  owner_or_manager_required: 'Only the owner or a manager can do this.',
+  reprint_not_allowed: 'You are not allowed to reprint. Ask the owner or a manager.',
+  duplicate_risk_not_acknowledged: 'This KOT may already have printed. Confirm before printing again.',
+  device_revoked: 'This browser was removed from printing by the owner or a manager.',
+  printer_not_available: 'That printer is not available.',
+  no_printer: 'Choose a default printer first.',
+  job_already_sent_to_printer: 'This job was already sent to the printer and cannot be cancelled.',
+  read_only: 'Read-only access: platform staff cannot change printing for a store.',
+  device_not_registered: 'Register this browser first.',
+  at_least_one_ticket_required: 'At least one ticket must stay on.',
+};
+const ATTENTION = ['WAITING_FOR_APPROVAL', 'WAITING_FOR_PRINTER', 'WAITING_FOR_DEVICE', 'PARTIALLY_PRINTED', 'FAILED', 'OUTCOME_UNKNOWN', 'TRANSPORT_WRITE_COMPLETED'];
+const PAUSE_KEY = 'gm_kot_browser_agent_paused';
+
+const errText = (e: unknown) => (e instanceof KotHttpError ? ERROR_TEXT[e.code] ?? `Something went wrong (${e.code}).` : 'Network problem — try again.');
+const newRequestId = () => `r${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+
+function readPaused(): boolean {
+  try {
+    return window.localStorage.getItem(PAUSE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export default function PrintingClient() {
+  const searchParams = useSearchParams();
+  const [storeId, setStoreId] = useState<string | null>(null);
+  const [ov, setOv] = useState<Overview | null>(null);
+  const [actorRole, setActorRole] = useState<string | null>(null);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [loadedStore, setLoadedStore] = useState<string | null>(null);
+  const [disabled, setDisabled] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [paused, setPaused] = useState(readPaused);
+  const [agent, setAgent] = useState<BrowserAgentState | null>(null);
+  const [newPrinterWidth, setNewPrinterWidth] = useState<58 | 80>(80);
+
+  useEffect(() => {
+    const apply = () => setStoreId(readPartnerSelectedStoreId(searchParams?.get('storeId') ?? undefined) || null);
+    apply();
+    window.addEventListener(PARTNER_SELECTED_STORE_CHANGED, apply);
+    return () => window.removeEventListener(PARTNER_SELECTED_STORE_CHANGED, apply);
+  }, [searchParams]);
+
+  const currentStore = useRef<string | null>(null);
+  const load = useCallback(async () => {
+    if (!storeId) return;
+    try {
+      const [o, j] = await Promise.all([kotOverview<Overview>(storeId), kotFetch<{ jobs: Job[] }>(storeId, 'GET', 'jobs?status=ALL&limit=30')]);
+      if (currentStore.current !== storeId) return; // store switched while loading
+      setOv(o.overview);
+      setActorRole(o.actorRole);
+      setJobs(j.jobs);
+      setDisabled(false);
+      setError(null);
+    } catch (e) {
+      if (currentStore.current !== storeId) return;
+      if (e instanceof KotHttpError && e.status === 503) setDisabled(true);
+      else setError(errText(e));
+    } finally {
+      if (currentStore.current === storeId) setLoadedStore(storeId);
+    }
+  }, [storeId]);
+
+  useEffect(() => {
+    currentStore.current = storeId;
+    if (!storeId) return;
+    const first = window.setTimeout(() => void load(), 0);
+    const t = window.setInterval(() => void load(), 15_000);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(t);
+    };
+  }, [storeId, load]);
+
+  const loading = !!storeId && loadedStore !== storeId;
+  const readOnly = actorRole === 'VIEWER';
+  const isManager = !readOnly && (ov?.role === 'OWNER' || ov?.role === 'MANAGER');
+  const canReprint = !readOnly && (isManager || !!ov?.settings.staffCanReprint);
+
+  const hosted = useMemo(
+    () =>
+      ov && ov.thisDeviceId != null
+        ? ov.printers.filter((p) => p.hostDeviceId === ov.thisDeviceId && p.connectionType === 'BROWSER').map((p) => ({ id: p.id, paperWidthMm: p.paperWidthMm }))
+        : [],
+    [ov],
+  );
+  const hostedRef = useRef(hosted);
+  useEffect(() => {
+    hostedRef.current = hosted;
+  }, [hosted]);
+  const thisDevice = ov?.devices.find((d) => d.id === ov.thisDeviceId) ?? null;
+  const agentOn = !!storeId && !loading && hosted.length > 0 && !paused && !readOnly && !thisDevice?.revoked && browserAgentSupported();
+
+  useEffect(() => {
+    if (!agentOn || !storeId) return;
+    return startBrowserAgent(storeId, () => hostedRef.current, setAgent);
+  }, [agentOn, storeId]);
+
+  const act = async (key: string, fn: () => Promise<unknown>, done?: string) => {
+    if (busy || !storeId) return;
+    setBusy(key);
+    setNotice(null);
+    try {
+      await fn();
+      if (done) setNotice(done);
+      await load();
+    } catch (e) {
+      setNotice(errText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const call = <T,>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) => kotFetch<T>(storeId!, method, path, body);
+
+  const registerBrowser = () =>
+    act('register', () =>
+      call('POST', 'devices/register', {
+        platform: 'web',
+        deviceName: `Browser (${browserLabel()})`.slice(0, 80),
+        appVersion: null,
+        capabilities: { transports: ['BROWSER'] },
+      }),
+    );
+
+  const addBrowserPrinter = () =>
+    act(
+      'add-printer',
+      async () => {
+        const { printerId } = await call<{ printerId: number }>('POST', 'printers', {
+          localKey: `browser:${browserDeviceId()}`.slice(0, 128),
+          displayName: 'This browser (print dialog)',
+          connectionType: 'BROWSER',
+          protocol: 'SYSTEM_PRINT',
+          paperWidthMm: newPrinterWidth,
+          status: 'CONNECTED',
+        });
+        if (ov?.settings.defaultPrinterId == null) await call('PUT', 'settings', { defaultPrinterId: printerId });
+      },
+      'Printer added. Keep this page open to print KOTs.',
+    );
+
+  const setSetting = (patch: Partial<Settings>) => {
+    if (ov && patch.managerTicketEnabled === false && !ov.settings.kitchenTicketEnabled) return setNotice('At least one ticket must stay on.');
+    if (ov && patch.kitchenTicketEnabled === false && !ov.settings.managerTicketEnabled) return setNotice('At least one ticket must stay on.');
+    void act('settings', () => call('PUT', 'settings', patch));
+  };
+
+  const retry = (j: Job) => {
+    const risky = j.status === 'PARTIALLY_PRINTED' || j.status === 'OUTCOME_UNKNOWN';
+    if (risky) {
+      const msg =
+        j.status === 'PARTIALLY_PRINTED'
+          ? `Already printed: ${j.ticketsDone.join(', ') || 'none'}. Only ${j.pendingTickets.join(', ')} will print. Check the printer first. Print again?`
+          : 'This KOT may already have printed. Printing again can make a duplicate KOT. Check the printer first. Print again?';
+      if (!window.confirm(msg)) return;
+    }
+    // "Print again" targets the current default printer: the manual way to move a waiting KOT off an
+    // offline printer (a job never moves to another printer by itself).
+    const target = ov?.settings.defaultPrinterId ?? null;
+    void act(`retry-${j.id}`, () => call('POST', `jobs/${j.id}/retry`, { acknowledgeDuplicateRisk: risky, ...(target != null ? { printerId: target } : {}) }));
+  };
+
+  const reprint = (j: Job, tickets?: Ticket[]) => {
+    if (!j.ordersFoodId) return;
+    const what = tickets ? 'the Kitchen KOT' : 'both KOTs';
+    const stillWaiting = ['CREATED', 'WAITING_FOR_PRINTER', 'WAITING_FOR_DEVICE', 'WAITING_FOR_APPROVAL'].includes(j.status);
+    const warn = stillWaiting
+      ? ' This KOT has not printed yet and will still print when its printer is back, so a reprint makes a second copy. To print it on the default printer instead, use "Print on default printer" under Needs attention.'
+      : '';
+    if (!window.confirm(`Reprint ${what} for ${j.kotNumber ? `KOT ${j.kotNumber}` : 'this order'}? It prints marked REPRINT on the default printer.${warn}`)) return;
+    void act(`rp-${j.id}`, () => call('POST', 'reprint', { ordersFoodId: j.ordersFoodId, ...(tickets ? { tickets } : {}), requestId: newRequestId() }), 'Reprint queued.');
+  };
+
+  const togglePause = () => {
+    const next = !paused;
+    setPaused(next);
+    try {
+      window.localStorage.setItem(PAUSE_KEY, next ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const attention = jobs.filter((j) => ATTENTION.includes(j.status));
+  const q = ov?.queue;
+  const noPrinter = ov?.settings.defaultPrinterId == null;
+
+  return (
+    <MXLayoutWhite restaurantName="Printers" restaurantId={storeId || ''}>
+      <PartnerPageHeader title="Printers & KOT" subtitle="Automatic Manager and Kitchen KOTs for accepted orders" />
+      <div className="flex-1 flex flex-col min-h-0 bg-[#f8fafc] overflow-hidden w-full">
+        <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5">
+          <div className="max-w-4xl mx-auto space-y-4">
+            <div className="-mx-4 sm:-mx-6 lg:-mx-8 mx-shell-header !px-0 shadow-sm mb-2">
+              <div className="flex items-center gap-3 px-4 sm:px-6 lg:px-8 max-w-4xl mx-auto w-full min-w-0">
+                <MobileHamburgerButton />
+                <Link
+                  href={storeId ? `/mx/store-settings?storeId=${encodeURIComponent(storeId)}` : '/mx/store-settings'}
+                  className="hidden md:flex p-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 transition-colors shrink-0"
+                  aria-label="Back to store settings"
+                >
+                  <ArrowLeft size={18} />
+                </Link>
+                <div className="flex-1 min-w-0" aria-hidden />
+              </div>
+            </div>
+
+            {!storeId ? (
+              <p className="text-sm text-gray-600">Select a store first.</p>
+            ) : loading ? (
+              <div className="flex items-center justify-center py-12">
+                <Loader2 size={24} className="animate-spin text-orange-500" />
+              </div>
+            ) : disabled ? (
+              <Card title="Automatic KOT printing">
+                <p className="text-sm text-gray-600">Automatic KOT printing is not switched on yet. You can still print a KOT from an order.</p>
+              </Card>
+            ) : !ov ? (
+              <p className="text-sm text-red-600">{error ?? 'Could not load printing.'}</p>
+            ) : (
+              <>
+                <p className="text-sm text-gray-600">
+                  Each accepted order prints a <b>Manager KOT</b> (with amounts) and then a <b>Kitchen KOT</b> (no amounts) on the default printer.
+                  Accepting orders never waits for the printer.
+                </p>
+                {readOnly ? <Banner tone="info">Read-only: platform staff can view printing but not change it.</Banner> : null}
+                {noPrinter || (q && q.waitingForPrinter > 0) ? (
+                  <Banner tone="warn">
+                    <b>{noPrinter ? 'No printer connected.' : 'KOTs are waiting for a printer.'}</b>{' '}
+                    {q && q.waitingForPrinter > 0 ? `${q.waitingForPrinter} KOT(s) waiting. ` : ''}Orders are still accepted. Connect a printer and waiting KOTs
+                    will print.
+                  </Banner>
+                ) : null}
+                {q && q.needsAttention + q.waitingForApproval + q.waitingForDevice > 0 ? (
+                  <Banner tone="info">
+                    {[
+                      q.waitingForApproval ? `${q.waitingForApproval} need approval` : null,
+                      q.waitingForDevice ? `${q.waitingForDevice} waiting for the printer device` : null,
+                      q.needsAttention ? `${q.needsAttention} need a check` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Banner>
+                ) : null}
+                {notice ? <Banner tone="neutral">{notice}</Banner> : null}
+
+                <Card title="This browser">
+                  {!browserAgentSupported() ? (
+                    <p className="text-sm text-gray-600">This browser is too old to print KOTs automatically. Use a current Chrome, Edge, Firefox or Safari.</p>
+                  ) : ov.thisDeviceId == null ? (
+                    <>
+                      <p className="text-sm text-gray-600">
+                        This computer can print KOTs through the browser print dialog while this page is open. It cannot use a Bluetooth printer that is paired
+                        with a phone — set that up in the GatiMitra merchant app on the phone.
+                      </p>
+                      {!readOnly ? <Btn onClick={registerBrowser} busy={busy === 'register'} label="Use this browser for printing" /> : null}
+                    </>
+                  ) : thisDevice?.revoked ? (
+                    <p className="text-sm text-gray-600">This browser was removed from printing by the owner or a manager.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {hosted.length === 0 ? (
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label className="text-sm text-gray-700">
+                            Paper{' '}
+                            <select
+                              className="ml-1 rounded border border-gray-300 px-2 py-1 text-sm"
+                              value={newPrinterWidth}
+                              onChange={(e) => setNewPrinterWidth(e.target.value === '58' ? 58 : 80)}
+                            >
+                              <option value={80}>80mm</option>
+                              <option value={58}>58mm</option>
+                            </select>
+                          </label>
+                          {!readOnly ? <Btn onClick={addBrowserPrinter} busy={busy === 'add-printer'} label="Add this browser as a printer" /> : null}
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="text-sm text-gray-700">
+                            {paused
+                              ? 'Paused — KOTs for this browser wait until you resume.'
+                              : agent?.otherTab
+                                ? 'Printing from another tab of this browser.'
+                                : 'Printing KOTs while this page is open.'}
+                          </span>
+                          {!readOnly ? <Btn onClick={togglePause} label={paused ? 'Resume printing' : 'Pause printing'} /> : null}
+                        </div>
+                      )}
+                      <p className="text-xs text-gray-500">
+                        Each KOT opens the print dialog. To print without the dialog, start Chrome with <code>--kiosk-printing</code> and set the thermal
+                        printer as the computer&apos;s default printer. The browser cannot tell whether paper came out, so KOTs show “Sent — not confirmed”
+                        until someone confirms.
+                      </p>
+                      {agent?.lastError ? <p className="text-xs text-red-600">Last problem: {ERROR_TEXT[agent.lastError] ?? agent.lastError}</p> : null}
+                    </div>
+                  )}
+                </Card>
+
+                <Card title="Printers">
+                  {ov.printers.length === 0 ? <p className="text-sm text-gray-600">No printers yet.</p> : null}
+                  <ul className="divide-y divide-gray-100">
+                    {ov.printers.map((p) => (
+                      <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-gray-900">
+                            {p.displayName}
+                            {p.isDefault ? <span className="ml-2 rounded bg-indigo-50 px-1.5 py-0.5 text-xs text-indigo-700">Default</span> : null}
+                          </p>
+                          <p className="text-xs text-gray-500">
+                            {p.paperWidthMm}mm · on {p.hostDeviceName ?? p.hostPlatform} ({p.hostOnline ? 'online' : 'offline'}) · {p.status.toLowerCase()}
+                          </p>
+                        </div>
+                        {isManager ? (
+                          <div className="flex flex-wrap gap-2">
+                            {!p.isDefault ? <Btn small onClick={() => setSetting({ defaultPrinterId: p.id })} label="Make default" /> : null}
+                            <Btn
+                              small
+                              busy={busy === `test-${p.id}`}
+                              onClick={() => act(`test-${p.id}`, () => call('POST', `printers/${p.id}/test`, { requestId: newRequestId() }), 'Test print queued.')}
+                              label="Test print"
+                            />
+                            <Btn
+                              small
+                              danger
+                              busy={busy === `rm-${p.id}`}
+                              onClick={() => {
+                                if (window.confirm(`Remove ${p.displayName}? Queued KOTs wait for another printer.`)) void act(`rm-${p.id}`, () => call('DELETE', `printers/${p.id}`));
+                              }}
+                              label="Remove"
+                            />
+                          </div>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+
+                <Card title="Settings">
+                  <Toggle label="Print KOTs automatically when an order is accepted" checked={ov.settings.autoPrintEnabled} disabled={!isManager} onChange={(v) => setSetting({ autoPrintEnabled: v })} />
+                  <Toggle label="Manager KOT (with amounts)" checked={ov.settings.managerTicketEnabled} disabled={!isManager} onChange={(v) => setSetting({ managerTicketEnabled: v })} />
+                  <Toggle label="Kitchen KOT (no amounts)" checked={ov.settings.kitchenTicketEnabled} disabled={!isManager} onChange={(v) => setSetting({ kitchenTicketEnabled: v })} />
+                  <Toggle label="Staff can reprint KOTs" checked={ov.settings.staffCanReprint} disabled={!isManager} onChange={(v) => setSetting({ staffCanReprint: v })} />
+                  <p className="mt-2 text-xs text-gray-500">
+                    If the printer&apos;s device is offline, KOTs wait for it (they are not moved to another printer automatically). Choose another default
+                    printer to send new KOTs elsewhere.
+                  </p>
+                </Card>
+
+                <Card title="Devices">
+                  {ov.devices.length === 0 ? <p className="text-sm text-gray-600">No devices yet.</p> : null}
+                  <ul className="divide-y divide-gray-100">
+                    {ov.devices
+                      .filter((d) => !d.revoked)
+                      .map((d) => (
+                        <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-gray-900">
+                              {d.deviceName ?? d.platform}
+                              {d.id === ov.thisDeviceId ? <span className="ml-2 text-xs text-gray-500">(this browser)</span> : null}
+                            </p>
+                            <p className="text-xs text-gray-500">
+                              {d.platform} · {d.online ? 'online' : 'offline'}
+                              {d.remotePrintAllowed ? ' · may print orders accepted elsewhere' : ''}
+                            </p>
+                          </div>
+                          {isManager ? (
+                            <div className="flex flex-wrap gap-2">
+                              <Btn
+                                small
+                                busy={busy === `rp-dev-${d.id}`}
+                                onClick={() => act(`rp-dev-${d.id}`, () => call(d.remotePrintAllowed ? 'DELETE' : 'POST', `devices/${d.id}/remote-print`))}
+                                label={d.remotePrintAllowed ? 'Stop printing others’ orders' : 'Always allow printing others’ orders'}
+                              />
+                              <Btn
+                                small
+                                danger
+                                busy={busy === `rv-${d.id}`}
+                                onClick={() => {
+                                  if (window.confirm('Remove this device from printing? Its queued KOTs will wait for another printer.'))
+                                    void act(`rv-${d.id}`, () => call('POST', `devices/${d.id}/revoke`));
+                                }}
+                                label="Remove"
+                              />
+                            </div>
+                          ) : null}
+                        </li>
+                      ))}
+                  </ul>
+                </Card>
+
+                {attention.length ? (
+                  <Card title="Needs attention">
+                    <ul className="divide-y divide-gray-100">
+                      {attention.map((j) => (
+                        <li key={j.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                          <JobLine j={j} />
+                          {!readOnly ? (
+                            <div className="flex flex-wrap gap-2">
+                              {j.status === 'WAITING_FOR_APPROVAL' && isManager ? (
+                                <>
+                                  <Btn small busy={busy === `ap-${j.id}`} onClick={() => act(`ap-${j.id}`, () => call('POST', `jobs/${j.id}/approve`, { mode: 'ONCE' }))} label="Print once" />
+                                  <Btn small busy={busy === `ap-${j.id}`} onClick={() => act(`ap-${j.id}`, () => call('POST', `jobs/${j.id}/approve`, { mode: 'ALWAYS' }))} label="Always allow" />
+                                </>
+                              ) : null}
+                              {['FAILED', 'PARTIALLY_PRINTED', 'OUTCOME_UNKNOWN', 'WAITING_FOR_PRINTER', 'WAITING_FOR_DEVICE'].includes(j.status) && canReprint ? (
+                                <Btn
+                                  small
+                                  busy={busy === `retry-${j.id}`}
+                                  onClick={() => retry(j)}
+                                  label={j.status === 'WAITING_FOR_DEVICE' || j.status === 'WAITING_FOR_PRINTER' ? 'Print on default printer' : 'Print again'}
+                                />
+                              ) : null}
+                              {['TRANSPORT_WRITE_COMPLETED', 'PARTIALLY_PRINTED', 'OUTCOME_UNKNOWN', 'FAILED'].includes(j.status) ? (
+                                <Btn small busy={busy === `ok-${j.id}`} onClick={() => act(`ok-${j.id}`, () => call('POST', `jobs/${j.id}/confirm-printed`))} label="Paper is fine" />
+                              ) : null}
+                              {['WAITING_FOR_APPROVAL', 'WAITING_FOR_PRINTER', 'WAITING_FOR_DEVICE'].includes(j.status) && isManager ? (
+                                <Btn small danger busy={busy === `cx-${j.id}`} onClick={() => act(`cx-${j.id}`, () => call('POST', `jobs/${j.id}/cancel`))} label="Don't print" />
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </Card>
+                ) : null}
+
+                <Card title="Recent KOTs">
+                  {jobs.length === 0 ? <p className="text-sm text-gray-600">No KOTs yet.</p> : null}
+                  <ul className="divide-y divide-gray-100">
+                    {jobs.slice(0, 20).map((j) => (
+                      <li key={j.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                        <JobLine j={j} />
+                        {canReprint && j.ordersFoodId && j.kind !== 'TEST_PRINT' ? (
+                          <div className="flex flex-wrap gap-2">
+                            <Btn small busy={busy === `rp-${j.id}`} onClick={() => reprint(j)} label="Reprint" />
+                            <Btn small busy={busy === `rp-${j.id}`} onClick={() => reprint(j, ['KITCHEN'])} label="Kitchen only" />
+                          </div>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+                {error ? <p className="text-sm text-red-600">{error}</p> : null}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </MXLayoutWhite>
+  );
+}
+
+function browserLabel(): string {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const name = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Web';
+  const os = /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : /Android/.test(ua) ? 'Android' : /Linux/.test(ua) ? 'Linux' : '';
+  return os ? `${name} on ${os}` : name;
+}
+
+function Card({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-xl border border-gray-200 bg-white p-4">
+      <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-gray-900">
+        {title === 'Printers' ? <Printer className="h-4 w-4 text-[#4F46E5]" aria-hidden /> : null}
+        {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+function Banner({ tone, children }: { tone: 'warn' | 'info' | 'neutral'; children: ReactNode }) {
+  const cls =
+    tone === 'warn' ? 'border-amber-200 bg-amber-50 text-amber-900' : tone === 'info' ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-gray-200 bg-white text-gray-800';
+  return (
+    <div role="status" className={`rounded-lg border px-3 py-2 text-sm ${cls}`}>
+      {children}
+    </div>
+  );
+}
+
+function Btn(props: { label: string; onClick: () => void; busy?: boolean; small?: boolean; danger?: boolean }) {
+  const { label, onClick, busy, small, danger } = props;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy}
+      className={`inline-flex items-center gap-1 rounded-lg border font-medium transition-colors disabled:opacity-60 ${small ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-sm'} ${
+        danger ? 'border-red-200 bg-white text-red-700 hover:bg-red-50' : 'border-gray-300 bg-white text-gray-800 hover:bg-gray-50'
+      }`}
+    >
+      {busy ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : null}
+      {label}
+    </button>
+  );
+}
+
+function Toggle({ label, checked, disabled, onChange }: { label: string; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className={`flex items-center justify-between gap-3 py-1.5 text-sm ${disabled ? 'text-gray-500' : 'text-gray-800'}`}>
+      <span>{label}</span>
+      <input type="checkbox" className="h-4 w-4 accent-[#4F46E5]" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+    </label>
+  );
+}
+
+function JobLine({ j }: { j: Job }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-sm font-medium text-gray-900">
+        {j.kotNumber ? `KOT ${j.kotNumber}` : j.publicOrderId ?? `Job ${j.id}`} · {KIND_LABEL[j.kind] ?? j.kind}
+      </p>
+      <p className="text-xs text-gray-500">
+        {STATUS_LABEL[j.status] ?? j.status}
+        {j.ticketsDone.length && j.ticketsDone.length < j.tickets.length ? ` (${j.ticketsDone.join(', ')} done)` : ''}
+        {j.printerName ? ` · ${j.printerName}` : ''} · {new Date(j.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+      </p>
+    </div>
+  );
+}
