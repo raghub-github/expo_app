@@ -4,7 +4,6 @@
   "wallet / top-up paid and confirmed": "GAP-E2E-WALLET: blocked by the top-up intent (customer wallet tables not in the baseline)",
   "wallet / balance shows the credit": "GAP-E2E-WALLET: blocked by the top-up (customer wallet tables not in the baseline)",
   "wallet / transactions list the top-up": "GAP-E2E-WALLET: blocked by the top-up; customer_wallet_transactions is not in the baseline (the endpoint answers 200 with an empty list when the table is missing)",
-  "ride / ride status": "GAP-E2E-RIDE: the ride detail reads order_rider_dispatch_assignment_audit (0277, which needs order_dispatch_sessions from 0276), not in the baseline",
   "parcel / quote (batch)": "GAP-E2E-PARCEL: the route is computed (mock Mapbox), but no vehicle is priced: parcel_customer_pricing (0502), service_payout_rules (0413) and the geo hierarchy behind geo_pricing_chain_steps() (0193; states, regions, districts, pincodes, post_offices) are not in the baseline, so every quote is ineligible",
   "parcel / book a parcel (cash)": "GAP-E2E-PARCEL: blocked by the parcel quote (parcel pricing tables not in the baseline)"
 }
