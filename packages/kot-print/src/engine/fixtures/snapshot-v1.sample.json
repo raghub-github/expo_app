@@ -1,0 +1,71 @@
+{
+  "v": 1,
+  "builtAt": "2026-12-29T14:05:09.000Z",
+  "store": {
+    "name": "Synthetic Spice Kitchen",
+    "address": "12 Example Road, Sector 5, Salt Lake, Kolkata, West Bengal - 700091"
+  },
+  "order": {
+    "ordersCoreId": 900001,
+    "ordersFoodId": 800001,
+    "publicOrderId": "GMF900001",
+    "crn": "0001",
+    "kotNumber": "K-0042",
+    "orderType": "delivery",
+    "placedAt": "2026-12-29T14:02:41.000Z",
+    "acceptedAt": "2026-12-29T14:04:58.000Z",
+    "scheduledSummary": null,
+    "vegNonVeg": "mixed",
+    "customerName": "Test Customer"
+  },
+  "items": [
+    {
+      "name": "Paneer Tikka",
+      "quantity": 2,
+      "variants": ["Full plate"],
+      "addons": [{ "name": "Extra mint chutney", "quantity": 2 }],
+      "notes": ["Less spicy"]
+    },
+    {
+      "name": "Chicken Dum Biryani Hyderabadi Style With Extra Raita And Salan On The Side",
+      "quantity": 1,
+      "variants": [],
+      "addons": [],
+      "notes": []
+    },
+    {
+      "name": "চিকেন বিরিয়ানি",
+      "quantity": 1,
+      "variants": [],
+      "addons": [{ "name": "Boiled egg", "quantity": null }],
+      "notes": []
+    },
+    {
+      "name": "पनीर बटर मसाला",
+      "quantity": 3,
+      "variants": ["Half"],
+      "addons": [],
+      "notes": ["No onion, no garlic"]
+    }
+  ],
+  "orderNotes": ["Please pack the gravy separately"],
+  "packaging": "Don't send cutlery",
+  "contact": { "customerPhone": "9000000001" },
+  "handover": { "selfPickup": false, "pickupOtp": "4821", "pickupToken": "gm-pickup-synthetic-token-0001" },
+  "money": {
+    "currency": "INR",
+    "lines": [
+      { "itemIndex": 0, "amountPaise": 47800, "catalogPaise": 52000, "offerLabel": "10% off" },
+      { "itemIndex": 1, "amountPaise": 34900, "catalogPaise": null, "offerLabel": null },
+      { "itemIndex": 2, "amountPaise": 29950, "catalogPaise": null, "offerLabel": null },
+      { "itemIndex": 3, "amountPaise": 81300, "catalogPaise": null, "offerLabel": null }
+    ],
+    "subtotalPaise": 193950,
+    "packagingPaise": 3000,
+    "discountPaise": 4550,
+    "taxesPaise": 0,
+    "totalPaise": 192400,
+    "paymentMethod": "online",
+    "paymentStatus": "completed"
+  }
+}

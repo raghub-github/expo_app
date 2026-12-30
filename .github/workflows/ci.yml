@@ -111,3 +111,20 @@ jobs:
         # `|| true` because not every workspace has a lint script yet — the
         # typecheck job is the real gate while we roll out shared-config.
         run: npx turbo run lint --filter='...[origin/main]' || true
+
+  kot-print-tests:
+    name: kot-print engine tests (simulated printer)
+    needs: install
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      # Ticket templates (kitchen ticket carries no money), ESC/POS bytes and the device job
+      # runner against the simulated printer. Proves job logic only, not real printer hardware.
+      - name: Ticket, ESC/POS and job-runner tests
+        run: npm test --workspace=@gatimitra/kot-print
+      - name: Partner Site KOT proxy request budget
+        run: node --import tsx --test partnersite/src/lib/kot-print/proxy-rate-limit.test.ts

@@ -287,3 +287,19 @@ export function pickupTokenToQrTableHtml(
     return "";
   }
 }
+
+/** Plain QR module matrix for a pickup token (for printer raster output), or null if unavailable. */
+export function pickupTokenToQrMatrix(
+  token: string | null | undefined
+): { size: number; get: (row: number, col: number) => boolean } | null {
+  const value = String(token ?? "").trim();
+  if (!value) return null;
+  try {
+    const factory = resolveQrFactory();
+    if (!factory) return null;
+    const qr = createQrSymbol(factory, value);
+    return { size: qr.modules.size, get: (row, col) => Boolean(qr.modules.get(row, col)) };
+  } catch {
+    return null;
+  }
+}

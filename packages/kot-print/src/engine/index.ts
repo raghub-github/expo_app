@@ -1,0 +1,57 @@
+export {
+  KOT_SNAPSHOT_VERSION,
+  KOT_TICKET_ORDER,
+  KotSnapshotError,
+  parseKotSnapshot,
+  toKitchenTicketInput,
+} from "./snapshot";
+export type { KitchenTicketInput, KotSnapshotItem, KotSnapshotMoneyLine, KotSnapshotV1, KotTicketKind } from "./snapshot";
+export { defaultColumnsForPaper, layoutTicket, renderTicketText, wrapText } from "./document";
+export type { KotAlign, KotBlock, KotTicketDocument, TicketRenderOptions } from "./document";
+export { buildKitchenTicket } from "./kitchenTicket";
+export { buildManagerTicket } from "./managerTicket";
+export {
+  defaultEscPosCapabilities,
+  encodeCut,
+  encodeSeparator,
+  encodeTicketEscPos,
+  qrBitmap,
+  toPrinterAscii,
+} from "./escpos";
+export type { EscPosCapabilities, EscPosResult, MonoBitmap, TextRasterizer } from "./escpos";
+export { buildTicketDocuments, renderEscPosBundle, renderTextBundle } from "./bundle";
+export type { BundleOptions, TicketPayload } from "./bundle";
+export { renderTicketsHtml } from "./html";
+export { PrinterError } from "./adapter";
+export type {
+  DiscoveredPrinter,
+  PrinterAdapter,
+  PrinterCapabilityReport,
+  PrinterConnectionType,
+  PrinterErrorCode,
+  PrinterStatus,
+} from "./adapter";
+export { SimulatedPrinter } from "./simulatedPrinter";
+export type { SimulatedFault, SimulatedPrinterOptions } from "./simulatedPrinter";
+export {
+  KotJobRunner,
+  MemoryLedger,
+  classifyDispatchFailure,
+  finishDispatch,
+  pruneLedger,
+  recoverInterruptedDispatches,
+  safeReport,
+} from "./runner";
+export { runDocumentJob } from "./documentRunner";
+export type { DocumentPrintResult, DocumentPrinter, DocumentRunnerDeps } from "./documentRunner";
+export type {
+  ClaimedJob,
+  DeviceReport,
+  DispatchLedger,
+  DispatchOutcome,
+  KotDeviceApi,
+  LedgerEntry,
+  ReportAck,
+  RunResult,
+  RunnerDeps,
+} from "./runner";

@@ -270,6 +270,9 @@ jobs:
           backend/src/modules/rider/rider-accept-race.pg.test.ts
           backend/src/modules/rider/rider-order-claim.pg.test.ts
           backend/test-support/order-fixtures.pg.test.ts
+          backend/src/modules/kot-print/kot-print-db.pg.test.ts
+          backend/src/modules/kot-print/kot-print-service.pg.test.ts
+          backend/src/modules/kot-print/kot-print-routes.pg.test.ts
           services/financial-rule-worker/src/outbox.pg.test.ts
           LIST
           sed -i 's/^ *//' test-results/pg-files-before.txt test-results/pg-files-after.txt
