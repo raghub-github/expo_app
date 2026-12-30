@@ -17,6 +17,10 @@ approval first. Run the steps in order and do not skip a check. If a check fails
   print later. Accepted orders that already exist are never backfilled.
 - **30-minute window.** An automatic job that has not printed within 30 minutes does not print by itself. It
   waits for "Print now".
+- **Pilot stores.** `KOT_PRINT_STORES` says which stores the engine serves: a list of store ids (`12,34`) or
+  `all`. Unset, empty or invalid means **no store**, so switching the engine on never starts platform-wide
+  printing by accident. Stores outside the list get no automatic jobs (trigger and reconcile) and their KOT API
+  answers 503 `kot_print_engine_disabled`, as if the engine were off.
 
 ## 0. Preconditions (owner)
 
@@ -106,24 +110,25 @@ You can stop here safely for any length of time: with the flag off, nothing is r
 
 ## 4. Turn the engine on
 
-Set `KOT_PRINT_ENGINE=on` in the backend's production environment and redeploy or restart the backend. The
-Partner Site needs no new setting. Its server-side proxy uses the internal token and backend URL that other
+Set `KOT_PRINT_ENGINE=on` and `KOT_PRINT_STORES=<trial store id>` in the backend's production environment and
+redeploy or restart the backend. Only that store is served. Use `all` only after the physical trial is accepted.
+The Partner Site needs no new setting. Its server-side proxy uses the internal token and backend URL that other
 Partner Site server routes already use. Neither is a `NEXT_PUBLIC_` variable, and neither is sent to the
 browser.
 
 Check, within a minute:
 
 - [ ] The backend log shows `kot print sweep tick started`.
-- [ ] The state row is fresh:
-      `SELECT last_sweep_at, alive_since, now() FROM public.kot_print_engine_state;` (`last_sweep_at` within
-      the last few seconds).
+- [ ] The state row is fresh and lists only the trial store:
+      `SELECT last_sweep_at, alive_since, store_ids, now() FROM public.kot_print_engine_state;`
+      (`last_sweep_at` within the last few seconds; `store_ids` = the trial store).
 - [ ] The Partner Site "Printing" page loads for the trial store (overview 200).
 - [ ] No jobs were created for orders accepted **before** this step (no backfill):
       `SELECT count(*) FROM public.kot_print_jobs;` stays 0 until a new acceptance.
 
-From now on, every food acceptance records exactly one automatic job. Stores without a printer keep their
-jobs waiting, and the app and website show a "no printer" banner. Those jobs never print by themselves after
-30 minutes.
+From now on, every food acceptance at a served store records exactly one automatic job. A served store without
+a printer keeps its jobs waiting, and the app and website show a "no printer" banner. Those jobs never print by
+themselves after 30 minutes. Other stores are untouched.
 
 ## 5. First store
 
@@ -167,7 +172,8 @@ SELECT now() - last_sweep_at AS heartbeat_age FROM public.kot_print_engine_state
   ```
 
   Re-install them later with `SELECT public.gm_kot_install_order_triggers();`.
-- **One store:** in that store's printing settings, switch off automatic printing. The trigger then records no
+- **One store:** remove it from `KOT_PRINT_STORES` and redeploy, or switch off automatic printing in that
+  store's printing settings. The trigger then records no
   job for it, and manual reprints still work.
 
 If the engine is turned on again, jobs less than 30 minutes old can still print. Older ones wait for

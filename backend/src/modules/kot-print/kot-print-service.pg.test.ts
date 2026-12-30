@@ -198,13 +198,14 @@ describe("KOT print engine service on real PostgreSQL", { skip }, () => {
   before(async () => {
     // The backend's own pool (same driver settings as production), shared by the services under test.
     process.env.DATABASE_POOL_MAX = String(POOL);
+    process.env.KOT_PRINT_STORES = "all"; // every store (the pilot list is tested on its own below)
     sql = (await import("../../db/client.js")).getSql() as unknown as Sql;
     const [m] = await sql`SELECT to_regclass('public.gm_local_dev_marker') AS m, to_regclass('public.kot_print_jobs') AS j`;
     assert.ok(m?.m, "refusing: not the local development database (marker table missing)");
     assert.ok(m?.j, "migration 0678 is not applied (kot_print_jobs missing)");
     // The acceptance trigger records jobs only while the engine sweep is alive (0678 liveness gate).
     await sql`INSERT INTO kot_print_engine_state (id, last_sweep_at, alive_since) VALUES (true, now(), now())
-              ON CONFLICT (id) DO UPDATE SET last_sweep_at = now()`;
+              ON CONFLICT (id) DO UPDATE SET last_sweep_at = now(), store_ids = NULL`;
 
     const [p] = await sql`
       INSERT INTO merchant_parents (parent_merchant_id, parent_name, owner_name, registered_phone)
@@ -239,6 +240,7 @@ describe("KOT print engine service on real PostgreSQL", { skip }, () => {
   });
 
   after(async () => {
+    delete process.env.KOT_PRINT_STORES;
     if (!sql) return;
     try {
       for (const core of corePks) {
@@ -945,5 +947,35 @@ describe("KOT print engine service on real PostgreSQL", { skip }, () => {
     assert.ok(rc, "a manual reprint stays claimable");
     await reportJob(sql, ownerA(), Number(r.jobId), rc.claimGeneration, { type: "RELEASE", reason: "PRINTER_UNAVAILABLE" });
     await park(Number(r.jobId));
+  });
+
+  test("pilot stores (KOT_PRINT_STORES): only listed stores get automatic jobs, from the trigger or the reconcile", async () => {
+    const jobsOf = async (core: number) => (await sql`SELECT id FROM kot_print_jobs WHERE orders_core_id = ${core}`).map((r) => Number(r.id));
+    try {
+      await runKotSweep(sql, { storeIds: [storePk] });
+      const [st] = await sql`SELECT store_ids FROM kot_print_engine_state`;
+      assert.deepEqual((st!.store_ids as Array<string | number>).map(Number), [storePk], "the sweep records the pilot list");
+
+      const outside = await newOrder(otherStorePk);
+      await accept(outside.food, null);
+      assert.deepEqual(await jobsOf(outside.core), [], "a store outside the pilot: no job");
+      await runKotSweep(sql, { storeIds: [storePk] });
+      assert.deepEqual(await jobsOf(outside.core), [], "and the reconcile does not add one");
+
+      const inside = await newOrder();
+      await accept(inside.food, DEV_A);
+      const ids = await jobsOf(inside.core);
+      assert.equal(ids.length, 1, "a pilot store: one job");
+      await park(ids[0]!);
+
+      await runKotSweep(sql, { storeIds: [] }); // KOT_PRINT_STORES unset: no store
+      const none = await newOrder();
+      await accept(none.food, DEV_A);
+      assert.deepEqual(await jobsOf(none.core), [], "no store listed: no job anywhere");
+    } finally {
+      await runKotSweep(sql, { storeIds: null });
+    }
+    const [st] = await sql`SELECT store_ids FROM kot_print_engine_state`;
+    assert.equal(st!.store_ids, null, "all stores again");
   });
 });

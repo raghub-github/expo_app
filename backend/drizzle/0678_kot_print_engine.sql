@@ -237,8 +237,12 @@ CREATE TABLE IF NOT EXISTS public.kot_print_job_attempts (
 CREATE TABLE IF NOT EXISTS public.kot_print_engine_state (
   id             boolean     PRIMARY KEY DEFAULT true CHECK (id),
   last_sweep_at  timestamptz NOT NULL,
-  alive_since    timestamptz NOT NULL
+  alive_since    timestamptz NOT NULL,
+  store_ids      bigint[]
 );
+-- Stores the engine serves (backend setting KOT_PRINT_STORES, written by every sweep):
+-- NULL = every store, an array = only those stores ('{}' = none).
+ALTER TABLE public.kot_print_engine_state ADD COLUMN IF NOT EXISTS store_ids bigint[];
 
 -- ─── Job event log (append-only) ────────────────────────────────────────────
 -- job_id carries no foreign key so the log outlives the job row.
@@ -469,8 +473,10 @@ BEGIN
 
   BEGIN
     -- Engine off (no recent sweep): record nothing, so nothing can print later.
+    -- Store not served (KOT_PRINT_STORES): likewise nothing.
     IF NOT EXISTS (SELECT 1 FROM public.kot_print_engine_state e
-                    WHERE e.last_sweep_at > now() - interval '10 minutes') THEN
+                    WHERE e.last_sweep_at > now() - interval '10 minutes'
+                      AND (e.store_ids IS NULL OR NEW.merchant_store_id = ANY (e.store_ids))) THEN
       RETURN NULL;
     END IF;
 

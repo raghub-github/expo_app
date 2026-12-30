@@ -165,8 +165,9 @@ sequence with checks and the disable / rollback procedures is in [ROLLOUT_RUNBOO
    sweep runs.
 3. **Apply 0678.** Safe at any time after step 2: with the engine off, the trigger records no jobs (liveness
    gate), so no backlog can build up. Existing accepted orders are never backfilled.
-4. **Turn the engine on** (`KOT_PRINT_ENGINE=on`, redeploy). The first sweep marks the engine alive; only
-   acceptances from that moment create jobs.
+4. **Turn the engine on for the trial store** (`KOT_PRINT_ENGINE=on`, `KOT_PRINT_STORES=<store id>`,
+   redeploy). The first sweep marks the engine alive; only acceptances from that moment, and only at listed
+   stores, create jobs. `KOT_PRINT_STORES` unset means no store; `all` serves every store.
 5. **First store:** one store with a registered printer phone or browser, a default printer and "Always
    allow" on its device; verify with a test print and a real order
    ([PHYSICAL_PRINTER_TEST_CHECKLIST.md](PHYSICAL_PRINTER_TEST_CHECKLIST.md)).

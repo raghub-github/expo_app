@@ -1,7 +1,8 @@
 /**
  * KOT print engine HTTP API — /v1/merchant-partner/stores/:storeId/print/…
  *
- * Off unless KOT_PRINT_ENGINE=on (every route answers 503 kot_print_engine_disabled). Every route:
+ * Off unless KOT_PRINT_ENGINE=on and the store is in KOT_PRINT_STORES (otherwise every route answers
+ * 503 kot_print_engine_disabled). Every route:
  * merchant session, the store belongs to the caller's parent account and is not deleted, and
  * managers/staff only reach their own scoped store. Device routes identify the calling device by
  * the x-gm-device-id header and act only for jobs routed to that registered, non-revoked device.
@@ -22,7 +23,7 @@ import { getEnv } from "../../config/env.js";
 import { getSql } from "../../db/client.js";
 import { auth } from "../../plugins/auth.js";
 import { effectiveMerchantAccessRole, storeInMerchantScope } from "../merchant-partner/merchant-staff-access.js";
-import { isKotPrintEngineEnabled } from "./kot-print.flags.js";
+import { isKotPrintEnabledForStore, isKotPrintEngineEnabled } from "./kot-print.flags.js";
 import {
   KotError,
   approveRemotePrint,
@@ -198,8 +199,13 @@ function sendError(reply: FastifyReply, req: FastifyRequest, err: unknown) {
 
 type Handler = (req: FastifyRequest, actor: KotActor) => Promise<unknown>;
 
-const flagGate = async (_req: FastifyRequest, reply: FastifyReply) => {
+const flagGate = async (req: FastifyRequest, reply: FastifyReply) => {
   if (!isKotPrintEngineEnabled()) return reply.code(503).send({ error: "kot_print_engine_disabled" });
+  // Store not in KOT_PRINT_STORES: the same answer as the engine being off (the apps already show it).
+  const storeId = Number((req.params as { storeId?: string } | undefined)?.storeId);
+  if (Number.isSafeInteger(storeId) && storeId > 0 && !isKotPrintEnabledForStore(storeId)) {
+    return reply.code(503).send({ error: "kot_print_engine_disabled" });
+  }
 };
 
 /** The route table, served by both scopes; only how the actor is resolved differs. */

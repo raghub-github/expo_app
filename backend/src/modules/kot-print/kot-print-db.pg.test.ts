@@ -112,7 +112,7 @@ describe("KOT print engine database layer (0678) on real PostgreSQL", { skip }, 
     assert.ok(m?.j, "migration 0678 is not applied (kot_print_jobs missing)");
     // The acceptance trigger records jobs only while the engine sweep is alive (0678 liveness gate).
     await sql`INSERT INTO kot_print_engine_state (id, last_sweep_at, alive_since) VALUES (true, now(), now())
-              ON CONFLICT (id) DO UPDATE SET last_sweep_at = now()`;
+              ON CONFLICT (id) DO UPDATE SET last_sweep_at = now(), store_ids = NULL`;
 
     const [p] = await sql`
       INSERT INTO merchant_parents (parent_merchant_id, parent_name, owner_name, registered_phone)
@@ -305,6 +305,25 @@ describe("KOT print engine database layer (0678) on real PostgreSQL", { skip }, 
     assert.equal((await jobsFor(on.core)).length, 1);
     assert.equal(await pgCode(sql`INSERT INTO kot_print_engine_state (id, last_sweep_at, alive_since) VALUES (false, now(), now())`), "23514",
       "a single row only");
+  });
+
+  test("pilot stores: the trigger records jobs only for stores in kot_print_engine_state.store_ids (NULL = all)", async () => {
+    try {
+      await sql`UPDATE kot_print_engine_state SET last_sweep_at = now(), store_ids = ARRAY[${storePk + 1000000}]::bigint[]`;
+      const other = await newOrder();
+      await accept(other.food);
+      assert.equal((await jobsFor(other.core)).length, 0, "store not listed: no job");
+      await sql`UPDATE kot_print_engine_state SET store_ids = '{}'::bigint[]`;
+      const empty = await newOrder();
+      await accept(empty.food);
+      assert.equal((await jobsFor(empty.core)).length, 0, "empty list: no store");
+      await sql`UPDATE kot_print_engine_state SET store_ids = ARRAY[${storePk}]::bigint[]`;
+      const listed = await newOrder();
+      await accept(listed.food);
+      assert.equal((await jobsFor(listed.core)).length, 1, "listed store: one job");
+    } finally {
+      await sql`UPDATE kot_print_engine_state SET last_sweep_at = now(), store_ids = NULL`;
+    }
   });
 
   test("state machine: only allowed transitions; claims need a snapshot and advance the fencing token", async () => {

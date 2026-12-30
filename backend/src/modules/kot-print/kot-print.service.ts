@@ -15,6 +15,7 @@
  * Nothing here talks to a printer. Physical printing happens only on the host device.
  */
 import type { Sql, TransactionSql } from "postgres";
+import { kotPrintStoreIds } from "./kot-print.flags.js";
 import { loadKotSnapshot } from "./kot-print.snapshot.js";
 
 export type KotRole = "OWNER" | "MANAGER" | "STAFF";
@@ -936,17 +937,24 @@ export async function queueSummary(sql: Sql, storeId: number) {
 
 export type SweepResult = { reconciled: number; cancelled: number; leaseReleased: number; leaseUnknown: number; routed: number };
 
-export async function runKotSweep(sql: Sql, opts: { routeLimit?: number; now?: Date } = {}): Promise<SweepResult> {
+export async function runKotSweep(
+  sql: Sql,
+  opts: { routeLimit?: number; now?: Date; storeIds?: number[] | null } = {},
+): Promise<SweepResult> {
   const out: SweepResult = { reconciled: 0, cancelled: 0, leaseReleased: 0, leaseUnknown: 0, routed: 0 };
+  // Stores served (KOT_PRINT_STORES): null = all. Recorded with the heartbeat for the trigger.
+  const storeIds = opts.storeIds !== undefined ? opts.storeIds : kotPrintStoreIds();
 
   // 0. Liveness. The acceptance trigger records jobs only while this row is recent, and the
   //    reconcile below repairs only acceptances since alive_since, so a period with the engine off
   //    (flag off, or backend down over ENGINE_ALIVE_MINUTES) leaves nothing that could print later.
   await sql`
-    INSERT INTO kot_print_engine_state AS e (id, last_sweep_at, alive_since) VALUES (true, now(), now())
+    INSERT INTO kot_print_engine_state AS e (id, last_sweep_at, alive_since, store_ids)
+    VALUES (true, now(), now(), ${storeIds}::bigint[])
     ON CONFLICT (id) DO UPDATE SET
       alive_since = CASE WHEN e.last_sweep_at < now() - make_interval(mins => ${ENGINE_ALIVE_MINUTES}) THEN now() ELSE e.alive_since END,
-      last_sweep_at = now()`;
+      last_sweep_at = now(),
+      store_ids = EXCLUDED.store_ids`;
 
   // 1. Reconcile: an accepted order without its automatic job (trigger failed or was absent).
   //    Same rules as the trigger; ON CONFLICT keeps it one job per order. Only orders accepted
@@ -968,6 +976,7 @@ export async function runKotSweep(sql: Sql, opts: { routeLimit?: number; now?: D
     WHERE f.accepted_at > now() - make_interval(mins => ${RECONCILE_WINDOW_MINUTES})
       AND upper(btrim(f.order_status)) IN ('ACCEPTED', 'PREPARING')
       AND f.accepted_at >= (SELECT e.alive_since FROM kot_print_engine_state e WHERE e.id)
+      AND (SELECT e.store_ids IS NULL OR f.merchant_store_id = ANY (e.store_ids) FROM kot_print_engine_state e WHERE e.id)
       AND COALESCE(s.auto_print_enabled, true)
       AND (s.updated_at IS NULL OR s.updated_at < f.accepted_at)
       AND NOT EXISTS (SELECT 1 FROM kot_print_jobs j WHERE j.orders_core_id = oc.id AND j.job_kind = 'AUTO_ACCEPT')

@@ -96,6 +96,7 @@ describe("KOT print engine HTTP API on real PostgreSQL", { skip }, () => {
   before(async () => {
     process.env.DATABASE_POOL_MAX = String(POOL);
     process.env.KOT_PRINT_ENGINE = "on";
+    process.env.KOT_PRINT_STORES = "all";
     const db = await import("../../db/client.js");
     sql = db.getSql() as unknown as Sql; // one pool shared with the routes (the local harness allows one connection)
     const [m] = await sql`SELECT to_regclass('public.gm_local_dev_marker') AS m, to_regclass('public.kot_print_jobs') AS j`;
@@ -103,7 +104,7 @@ describe("KOT print engine HTTP API on real PostgreSQL", { skip }, () => {
     assert.ok(m?.j, "migration 0678 is not applied (kot_print_jobs missing)");
     // The acceptance trigger records jobs only while the engine sweep is alive (0678 liveness gate).
     await sql`INSERT INTO kot_print_engine_state (id, last_sweep_at, alive_since) VALUES (true, now(), now())
-              ON CONFLICT (id) DO UPDATE SET last_sweep_at = now()`;
+              ON CONFLICT (id) DO UPDATE SET last_sweep_at = now(), store_ids = NULL`;
 
     const mkParent = async (sub: string, phoneTail: string) => {
       const [p] = await sql`INSERT INTO merchant_parents (parent_merchant_id, parent_name, owner_name, registered_phone)
@@ -157,6 +158,7 @@ describe("KOT print engine HTTP API on real PostgreSQL", { skip }, () => {
       }
     } finally {
       delete process.env.KOT_PRINT_ENGINE;
+      delete process.env.KOT_PRINT_STORES;
       const { resetDbPoolAsync } = await import("../../db/client.js");
       await resetDbPoolAsync().catch(() => undefined);
     }
@@ -178,6 +180,22 @@ describe("KOT print engine HTTP API on real PostgreSQL", { skip }, () => {
       assert.equal(n, 0);
     } finally {
       process.env.KOT_PRINT_ENGINE = "on";
+    }
+  });
+
+  test("pilot stores: a store not in KOT_PRINT_STORES answers 503 like the engine being off; unset means no store", async () => {
+    try {
+      process.env.KOT_PRINT_STORES = String(ids.s2);
+      const out = await call("GET", `/stores/${ids.s1}/print/overview`, { token: ownerToken });
+      assert.equal(out.statusCode, 503);
+      assert.equal(out.json().error, "kot_print_engine_disabled");
+      assert.equal((await call("GET", `/stores/${ids.s2}/print/overview`, { token: ownerToken })).statusCode, 200, "the listed store works");
+      delete process.env.KOT_PRINT_STORES;
+      assert.equal((await call("GET", `/stores/${ids.s2}/print/overview`, { token: ownerToken })).statusCode, 503, "unset: no store");
+      process.env.KOT_PRINT_STORES = "12,abc";
+      assert.equal((await call("GET", `/stores/${ids.s2}/print/overview`, { token: ownerToken })).statusCode, 503, "invalid list: no store");
+    } finally {
+      process.env.KOT_PRINT_STORES = "all";
     }
   });
 
@@ -313,6 +331,12 @@ describe("KOT print engine HTTP API on real PostgreSQL", { skip }, () => {
       assert.equal((await internal("GET", `/stores/${ids.s1}/print/overview`, as("OWNER"))).statusCode, 503, "flag applies to the internal scope too");
     } finally {
       process.env.KOT_PRINT_ENGINE = "on";
+    }
+    process.env.KOT_PRINT_STORES = String(ids.s2);
+    try {
+      assert.equal((await internal("GET", `/stores/${ids.s1}/print/overview`, as("OWNER"))).statusCode, 503, "pilot list applies to the internal scope too");
+    } finally {
+      process.env.KOT_PRINT_STORES = "all";
     }
   });
 });
