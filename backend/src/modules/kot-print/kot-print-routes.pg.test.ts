@@ -101,6 +101,9 @@ describe("KOT print engine HTTP API on real PostgreSQL", { skip }, () => {
     const [m] = await sql`SELECT to_regclass('public.gm_local_dev_marker') AS m, to_regclass('public.kot_print_jobs') AS j`;
     assert.ok(m?.m, "refusing: not the local development database (marker table missing)");
     assert.ok(m?.j, "migration 0678 is not applied (kot_print_jobs missing)");
+    // The acceptance trigger records jobs only while the engine sweep is alive (0678 liveness gate).
+    await sql`INSERT INTO kot_print_engine_state (id, last_sweep_at, alive_since) VALUES (true, now(), now())
+              ON CONFLICT (id) DO UPDATE SET last_sweep_at = now()`;
 
     const mkParent = async (sub: string, phoneTail: string) => {
       const [p] = await sql`INSERT INTO merchant_parents (parent_merchant_id, parent_name, owner_name, registered_phone)

@@ -202,6 +202,9 @@ describe("KOT print engine service on real PostgreSQL", { skip }, () => {
     const [m] = await sql`SELECT to_regclass('public.gm_local_dev_marker') AS m, to_regclass('public.kot_print_jobs') AS j`;
     assert.ok(m?.m, "refusing: not the local development database (marker table missing)");
     assert.ok(m?.j, "migration 0678 is not applied (kot_print_jobs missing)");
+    // The acceptance trigger records jobs only while the engine sweep is alive (0678 liveness gate).
+    await sql`INSERT INTO kot_print_engine_state (id, last_sweep_at, alive_since) VALUES (true, now(), now())
+              ON CONFLICT (id) DO UPDATE SET last_sweep_at = now()`;
 
     const [p] = await sql`
       INSERT INTO merchant_parents (parent_merchant_id, parent_name, owner_name, registered_phone)
@@ -744,5 +747,203 @@ describe("KOT print engine service on real PostgreSQL", { skip }, () => {
     const [src] = await sql`SELECT trigger_source FROM kot_print_jobs WHERE id = ${j.id}`;
     assert.equal(src!.trigger_source, "merchant_app", "the first acceptance created the job");
     await park(Number(j.id));
+  });
+
+  // ─── Order state, engine liveness and the automatic print window ──────────
+
+  /** Backdates a job (created_at is an identity field: guard triggers off for this one statement). */
+  const backdate = (jobId: number, minutes: number, alsoApproval = false) =>
+    sql.begin(async (tx) => {
+      await tx`SET LOCAL session_replication_role = replica`;
+      await tx`UPDATE kot_print_jobs SET created_at = created_at - make_interval(mins => ${minutes}),
+                      remote_approved_at = CASE WHEN ${alsoApproval} THEN remote_approved_at - make_interval(mins => ${minutes}) ELSE remote_approved_at END
+               WHERE id = ${jobId}`;
+    });
+  const setOrderStatus = (foodId: number, status: string) => sql`UPDATE orders_food SET order_status = ${status} WHERE id = ${foodId}`;
+  const countAttempts = async (jobId: number) =>
+    Number((await sql`SELECT count(*)::int AS n FROM kot_print_job_attempts WHERE job_id = ${jobId}`)[0]!.n);
+  const countEvents = async (jobId: number) =>
+    Number((await sql`SELECT count(*)::int AS n FROM kot_print_job_events WHERE job_id = ${jobId}`)[0]!.n);
+
+  /** An automatic job for a fresh order, put into one pre-dispatch state. */
+  const preDispatchJob = async (state: "CREATED" | "WAITING_FOR_PRINTER" | "WAITING_FOR_DEVICE" | "WAITING_FOR_APPROVAL") => {
+    await heartbeat(sql, ownerA());
+    const o = await acceptAndRoute(state === "WAITING_FOR_APPROVAL" ? DEV_B : DEV_A);
+    const now = (await job(o.jobId)).status;
+    if (state === "WAITING_FOR_APPROVAL") assert.equal(now, "WAITING_FOR_APPROVAL");
+    else {
+      assert.equal(now, "CREATED");
+      if (state !== "CREATED") {
+        await sql`UPDATE kot_print_jobs SET status = ${state},
+                         status_reason = ${state === "WAITING_FOR_PRINTER" ? "MANUAL_TEST_STATE" : "PRINTER_DEVICE_OFFLINE"}
+                  WHERE id = ${o.jobId}`;
+      }
+    }
+    return o;
+  };
+
+  test("order state (D8): unsent automatic jobs are cancelled for every finished or past-the-kitchen status, kept otherwise", async () => {
+    const expectReason: Record<string, string> = {
+      CANCELLED: "ORDER_CANCELLED",
+      DELIVERED: "ORDER_FINISHED",
+      RTO: "ORDER_FINISHED",
+      READY_FOR_PICKUP: "ORDER_PROGRESSED",
+      OUT_FOR_DELIVERY: "ORDER_PROGRESSED",
+    };
+    const states = ["CREATED", "WAITING_FOR_PRINTER", "WAITING_FOR_DEVICE", "WAITING_FOR_APPROVAL"] as const;
+    for (const orderStatus of [...Object.keys(expectReason), "ACCEPTED", "PREPARING"]) {
+      for (const state of states) {
+        const o = await preDispatchJob(state);
+        if (orderStatus !== "ACCEPTED") await setOrderStatus(o.food, orderStatus);
+        await runKotSweep(sql);
+        const j = await job(o.jobId);
+        const label = `${state} with order ${orderStatus}`;
+        if (expectReason[orderStatus]) {
+          assert.equal(j.status, "CANCELLED_BEFORE_DISPATCH", label);
+          assert.equal(j.status_reason, expectReason[orderStatus], label);
+        } else {
+          assert.notEqual(j.status, "CANCELLED_BEFORE_DISPATCH", `${label}: the kitchen may still need it`);
+          await park(o.jobId);
+        }
+      }
+    }
+  });
+
+  test("order state (D8): a job already sent, partial, unknown, failed or done is never cancelled; attempts and events stay", async () => {
+    await heartbeat(sql, ownerA());
+    const sentTo = async (outcome: "DISPATCHING" | "TRANSPORT_WRITE_COMPLETED" | "PARTIALLY_PRINTED" | "OUTCOME_UNKNOWN" | "FAILED" | "COMPLETED") => {
+      const o = await acceptAndRoute(DEV_A);
+      if (outcome === "COMPLETED") {
+        await printAll(ownerA(), o.jobId);
+        return o;
+      }
+      const c = await claimJob(sql, ownerA(), o.jobId);
+      assert.ok(c);
+      await reportJob(sql, ownerA(), o.jobId, c.claimGeneration, { type: "DISPATCHING" });
+      if (outcome === "DISPATCHING") return o;
+      if (outcome === "PARTIALLY_PRINTED") {
+        await reportJob(sql, ownerA(), o.jobId, c.claimGeneration, { type: "TICKET_WRITTEN", ticket: "MANAGER" });
+        await reportJob(sql, ownerA(), o.jobId, c.claimGeneration, { type: "FINISHED", outcome, ticketsDone: ["MANAGER"] });
+      } else if (outcome === "TRANSPORT_WRITE_COMPLETED") {
+        for (const t of c.pendingTickets) await reportJob(sql, ownerA(), o.jobId, c.claimGeneration, { type: "TICKET_WRITTEN", ticket: t });
+        await reportJob(sql, ownerA(), o.jobId, c.claimGeneration, { type: "FINISHED", outcome, ticketsDone: c.pendingTickets });
+      } else {
+        await reportJob(sql, ownerA(), o.jobId, c.claimGeneration, { type: "FINISHED", outcome, ticketsDone: [] });
+      }
+      return o;
+    };
+    for (const outcome of ["DISPATCHING", "TRANSPORT_WRITE_COMPLETED", "PARTIALLY_PRINTED", "OUTCOME_UNKNOWN", "FAILED", "COMPLETED"] as const) {
+      const o = await sentTo(outcome);
+      const before = await job(o.jobId);
+      const attempts = await countAttempts(o.jobId);
+      const events = await countEvents(o.jobId);
+      for (const orderStatus of ["READY_FOR_PICKUP", "OUT_FOR_DELIVERY", "DELIVERED", "RTO", "CANCELLED"]) {
+        await setOrderStatus(o.food, orderStatus);
+        await runKotSweep(sql);
+        const after = await job(o.jobId);
+        assert.equal(after.status, before.status, `${outcome} with order ${orderStatus}`);
+        assert.deepEqual(after.tickets_done, before.tickets_done, `${outcome}: printed tickets stay recorded`);
+      }
+      assert.equal(await countAttempts(o.jobId), attempts, `${outcome}: attempts kept`);
+      assert.ok((await countEvents(o.jobId)) >= events, `${outcome}: events kept`);
+      if (outcome === "DISPATCHING") {
+        const c = await sql`SELECT claim_generation FROM kot_print_jobs WHERE id = ${o.jobId}`;
+        await reportJob(sql, ownerA(), o.jobId, Number(c[0]!.claim_generation), { type: "FINISHED", outcome: "FAILED", ticketsDone: [] });
+      }
+    }
+  });
+
+  test("engine liveness: with no recent sweep an acceptance records no job, and turning the engine on prints nothing older", async () => {
+    await sql`UPDATE kot_print_engine_state SET last_sweep_at = now() - interval '11 minutes', alive_since = now() - interval '2 hours'`;
+    const offline = await newOrder();
+    await accept(offline.food, DEV_A);
+    const none = await sql`SELECT id FROM kot_print_jobs WHERE orders_core_id = ${offline.core}`;
+    assert.equal(none.length, 0, "engine off: no job, so nothing can print later");
+    const [acc] = await sql`SELECT accepted_at FROM orders_food WHERE id = ${offline.food}`;
+
+    await runKotSweep(sql); // the engine comes alive
+    const [e1] = await sql`SELECT alive_since, last_sweep_at FROM kot_print_engine_state`;
+    assert.ok(new Date(e1!.alive_since as string) > new Date(acc!.accepted_at as string), "alive_since restarts after a gap");
+    await runKotSweep(sql);
+    const [e2] = await sql`SELECT alive_since FROM kot_print_engine_state`;
+    assert.equal(new Date(e2!.alive_since as string).getTime(), new Date(e1!.alive_since as string).getTime(), "no gap: alive_since kept");
+    const stillNone = await sql`SELECT id FROM kot_print_jobs WHERE orders_core_id = ${offline.core}`;
+    assert.equal(stillNone.length, 0, "the reconcile does not backfill acceptances from before the engine was on");
+
+    const online = await newOrder();
+    await accept(online.food, DEV_A);
+    const j = await autoJob(online.core); // exactly one
+    await park(Number(j.id));
+  });
+
+  test("print window: an automatic KOT not sent within the window never prints on its own; a person can still print it", async () => {
+    await heartbeat(sql, ownerA());
+    // CREATED on the host device, then the window passes before the device claims it.
+    const a = await acceptAndRoute(DEV_A);
+    assert.equal((await job(a.jobId)).status, "CREATED");
+    await backdate(a.jobId, 31);
+    const pending = await pendingJobsForDevice(sql, ownerA());
+    assert.ok(!pending.some((p) => Number(p.jobId) === a.jobId), "not offered to the device");
+    assert.equal(await claimJob(sql, ownerA(), a.jobId), null, "not claimable");
+    await runKotSweep(sql);
+    let ja = await job(a.jobId);
+    assert.equal(ja.status, "WAITING_FOR_APPROVAL");
+    assert.equal(ja.status_reason, "AUTO_PRINT_WINDOW_PASSED");
+    await runKotSweep(sql);
+    assert.equal((await job(a.jobId)).status_reason, "AUTO_PRINT_WINDOW_PASSED", "stays put");
+    assert.equal(await kotErr(approveRemotePrint(sql, staffB(), a.jobId, "ONCE")), "403:owner_or_manager_required");
+    await approveRemotePrint(sql, managerB(), a.jobId, "ONCE");
+    ja = await job(a.jobId);
+    assert.equal(ja.status, "CREATED", "a person released it: a fresh window");
+    assert.deepEqual((await printAll(ownerA(), a.jobId)).ack, { ok: true, status: "COMPLETED" });
+
+    // Waiting for the host device, which comes back after the window: no automatic print.
+    const b = await acceptAndRoute(DEV_A);
+    await sql`UPDATE kot_print_jobs SET status = 'WAITING_FOR_DEVICE', status_reason = 'PRINTER_DEVICE_OFFLINE' WHERE id = ${b.jobId}`;
+    await backdate(b.jobId, 45);
+    await heartbeat(sql, ownerA());
+    assert.equal(await claimJob(sql, ownerA(), b.jobId), null);
+    await runKotSweep(sql);
+    assert.equal((await job(b.jobId)).status_reason, "AUTO_PRINT_WINDOW_PASSED");
+    await park(b.jobId);
+
+    // An approval long ago does not carry over: the window counts from the last release.
+    const c = await acceptAndRoute(DEV_B);
+    await approveRemotePrint(sql, managerB(), c.jobId, "ONCE");
+    assert.equal((await job(c.jobId)).status, "CREATED");
+    await backdate(c.jobId, 40, true);
+    assert.equal(await claimJob(sql, ownerA(), c.jobId), null);
+    await runKotSweep(sql);
+    assert.equal((await job(c.jobId)).status_reason, "AUTO_PRINT_WINDOW_PASSED");
+    await park(c.jobId);
+
+    // Waiting for a printer past the window, then a default printer appears: it asks a person.
+    const d = await acceptAndRoute(DEV_A);
+    await sql`UPDATE kot_print_jobs SET status = 'WAITING_FOR_PRINTER', status_reason = 'NO_DEFAULT_PRINTER', target_printer_id = NULL, target_device_pk = NULL
+              WHERE id = ${d.jobId}`;
+    await backdate(d.jobId, 90);
+    await runKotSweep(sql); // printerA is the store default
+    const jd = await job(d.jobId);
+    assert.equal(jd.status, "WAITING_FOR_APPROVAL", "the sweep alone never sends it");
+    assert.equal(jd.status_reason, "AUTO_PRINT_WINDOW_PASSED");
+    await approveRemotePrint(sql, ownerA(), d.jobId, "ONCE");
+    assert.deepEqual((await printAll(ownerA(), d.jobId)).ack, { ok: true, status: "COMPLETED" });
+
+    // Waiting for a printer past the window: a person's retry ("Print on default printer") prints it.
+    const e = await acceptAndRoute(DEV_A);
+    await sql`UPDATE kot_print_jobs SET status = 'WAITING_FOR_PRINTER', status_reason = 'MANUAL_TEST_STATE', target_printer_id = NULL, target_device_pk = NULL
+              WHERE id = ${e.jobId}`;
+    await backdate(e.jobId, 90);
+    await retryJob(sql, managerB(), e.jobId, { printerId: printerA });
+    assert.equal((await job(e.jobId)).status, "CREATED");
+    assert.deepEqual((await printAll(ownerA(), e.jobId)).ack, { ok: true, status: "COMPLETED" });
+
+    // A manual reprint was asked for by a person: it has no window.
+    const r = await reprintOrder(sql, managerB(), { ordersFoodId: e.food, requestId: `${RUN}-win-reprint`.replace(/[^A-Za-z0-9-]/g, "-") });
+    await backdate(Number(r.jobId), 90);
+    const rc = await claimJob(sql, ownerA(), Number(r.jobId));
+    assert.ok(rc, "a manual reprint stays claimable");
+    await reportJob(sql, ownerA(), Number(r.jobId), rc.claimGeneration, { type: "RELEASE", reason: "PRINTER_UNAVAILABLE" });
+    await park(Number(r.jobId));
   });
 });

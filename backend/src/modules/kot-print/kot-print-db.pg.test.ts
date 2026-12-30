@@ -110,6 +110,9 @@ describe("KOT print engine database layer (0678) on real PostgreSQL", { skip }, 
     const [m] = await sql`SELECT to_regclass('public.gm_local_dev_marker') AS m, to_regclass('public.kot_print_jobs') AS j`;
     assert.ok(m?.m, "refusing: not the local development database (marker table missing)");
     assert.ok(m?.j, "migration 0678 is not applied (kot_print_jobs missing)");
+    // The acceptance trigger records jobs only while the engine sweep is alive (0678 liveness gate).
+    await sql`INSERT INTO kot_print_engine_state (id, last_sweep_at, alive_since) VALUES (true, now(), now())
+              ON CONFLICT (id) DO UPDATE SET last_sweep_at = now()`;
 
     const [p] = await sql`
       INSERT INTO merchant_parents (parent_merchant_id, parent_name, owner_name, registered_phone)
@@ -281,6 +284,29 @@ describe("KOT print engine database layer (0678) on real PostgreSQL", { skip }, 
     }
   });
 
+  test("engine off (no sweep for 10 minutes): acceptances record no job; back on: one job again", async () => {
+    try {
+      await sql`UPDATE kot_print_engine_state SET last_sweep_at = now() - interval '10 minutes 1 second'`;
+      const off = await newOrder();
+      await accept(off.food);
+      const [row] = await sql`SELECT order_status FROM orders_food WHERE id = ${off.food}`;
+      assert.equal(row!.order_status, "ACCEPTED", "the acceptance itself is unaffected");
+      assert.equal((await jobsFor(off.core)).length, 0, "nothing recorded that could print later");
+      await sql`DELETE FROM kot_print_engine_state`;
+      const none = await newOrder();
+      await accept(none.food);
+      assert.equal((await jobsFor(none.core)).length, 0, "never started (no state row): no job");
+    } finally {
+      await sql`INSERT INTO kot_print_engine_state (id, last_sweep_at, alive_since) VALUES (true, now(), now())
+                ON CONFLICT (id) DO UPDATE SET last_sweep_at = now()`;
+    }
+    const on = await newOrder();
+    await accept(on.food);
+    assert.equal((await jobsFor(on.core)).length, 1);
+    assert.equal(await pgCode(sql`INSERT INTO kot_print_engine_state (id, last_sweep_at, alive_since) VALUES (false, now(), now())`), "23514",
+      "a single row only");
+  });
+
   test("state machine: only allowed transitions; claims need a snapshot and advance the fencing token", async () => {
     const o = await newOrder();
     await accept(o.food);
@@ -448,6 +474,7 @@ describe("KOT print engine database layer (0678) on real PostgreSQL", { skip }, 
       "kot_print_jobs",
       "kot_print_job_attempts",
       "kot_print_job_events",
+      "kot_print_engine_state",
     ];
     const rows = await sql`
       SELECT r, t, p FROM unnest(${["anon", "authenticated"]}::text[]) r, unnest(${tables}::text[]) t,

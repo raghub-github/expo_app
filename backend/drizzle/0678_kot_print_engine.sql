@@ -23,6 +23,10 @@
 --   * Every status change is recorded in kot_print_job_events (append-only).
 --   * RLS on, no access for anon / authenticated. Only the backend (owner) and
 --     the partner website's service role use these tables.
+--   * No backlog while the engine is off: the trigger creates a job only while
+--     the backend sweep is running (kot_print_engine_state.last_sweep_at within
+--     the last 10 minutes). Applying this migration before the engine is turned
+--     on, or leaving the engine off, creates no jobs that could print later.
 --
 -- Idempotent: safe to run again. Rollback: 0678_kot_print_engine_rollback.sql
 -- (refuses while any print job exists).
@@ -223,6 +227,17 @@ CREATE TABLE IF NOT EXISTS public.kot_print_job_attempts (
     'PARTIAL', 'FAILED', 'OUTCOME_UNKNOWN', 'RELEASED_BEFORE_DISPATCH')),
   CONSTRAINT kot_print_job_attempts_no_uq UNIQUE (job_id, attempt_no),
   CONSTRAINT kot_print_job_attempts_gen_uq UNIQUE (job_id, claim_generation)
+);
+
+-- ─── Engine liveness ────────────────────────────────────────────────────────
+-- One row, written by the backend sweep (KOT_PRINT_ENGINE=on). The acceptance
+-- trigger creates jobs only while last_sweep_at is recent; the sweep repairs
+-- missed acceptances only since alive_since (start of the current run without a
+-- gap over 10 minutes), so turning the engine on never prints older orders.
+CREATE TABLE IF NOT EXISTS public.kot_print_engine_state (
+  id             boolean     PRIMARY KEY DEFAULT true CHECK (id),
+  last_sweep_at  timestamptz NOT NULL,
+  alive_since    timestamptz NOT NULL
 );
 
 -- ─── Job event log (append-only) ────────────────────────────────────────────
@@ -453,6 +468,12 @@ BEGIN
   END IF;
 
   BEGIN
+    -- Engine off (no recent sweep): record nothing, so nothing can print later.
+    IF NOT EXISTS (SELECT 1 FROM public.kot_print_engine_state e
+                    WHERE e.last_sweep_at > now() - interval '10 minutes') THEN
+      RETURN NULL;
+    END IF;
+
     v_core := NEW.order_id;
     IF v_core IS NULL AND nullif(btrim(coalesce(NEW.core_order_id, '')), '') IS NOT NULL THEN
       SELECT oc.id INTO v_core FROM public.orders_core oc WHERE oc.order_id = NEW.core_order_id LIMIT 1;
@@ -534,10 +555,11 @@ ALTER TABLE public.store_print_remote_grants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.kot_print_jobs            ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.kot_print_job_attempts    ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.kot_print_job_events      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.kot_print_engine_state    ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON TABLE public.store_print_devices, public.store_printers, public.store_print_settings,
   public.store_print_remote_grants, public.kot_print_jobs, public.kot_print_job_attempts,
-  public.kot_print_job_events FROM PUBLIC;
+  public.kot_print_job_events, public.kot_print_engine_state FROM PUBLIC;
 REVOKE ALL ON SEQUENCE public.store_print_devices_id_seq, public.store_printers_id_seq,
   public.store_print_remote_grants_id_seq, public.kot_print_jobs_id_seq,
   public.kot_print_job_attempts_id_seq, public.kot_print_job_events_id_seq FROM PUBLIC;
@@ -556,7 +578,7 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
       EXECUTE format('REVOKE ALL ON TABLE public.store_print_devices, public.store_printers, public.store_print_settings,
         public.store_print_remote_grants, public.kot_print_jobs, public.kot_print_job_attempts,
-        public.kot_print_job_events FROM %I', r);
+        public.kot_print_job_events, public.kot_print_engine_state FROM %I', r);
       EXECUTE format('REVOKE ALL ON SEQUENCE public.store_print_devices_id_seq, public.store_printers_id_seq,
         public.store_print_remote_grants_id_seq, public.kot_print_jobs_id_seq,
         public.kot_print_job_attempts_id_seq, public.kot_print_job_events_id_seq FROM %I', r);

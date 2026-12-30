@@ -41,6 +41,7 @@ DROP FUNCTION IF EXISTS public.gm_kot_enqueue_auto_job();
 DROP TABLE IF EXISTS public.kot_print_job_attempts;
 DROP TABLE IF EXISTS public.kot_print_jobs;
 DROP TABLE IF EXISTS public.kot_print_job_events;
+DROP TABLE IF EXISTS public.kot_print_engine_state;
 DROP TABLE IF EXISTS public.store_print_remote_grants;
 DROP TABLE IF EXISTS public.store_print_settings;
 DROP TABLE IF EXISTS public.store_printers;

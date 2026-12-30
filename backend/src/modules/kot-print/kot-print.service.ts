@@ -30,6 +30,8 @@ export type KotActor = {
 export type TicketKind = "MANAGER" | "KITCHEN";
 export const PRE_DISPATCH = ["CREATED", "WAITING_FOR_PRINTER", "WAITING_FOR_DEVICE", "WAITING_FOR_APPROVAL"] as const;
 export const NEEDS_ATTENTION = ["PARTIALLY_PRINTED", "FAILED", "OUTCOME_UNKNOWN"] as const;
+/** orders_food.order_status values that cancel an automatic job not yet sent to a printer (D8). */
+export const ORDER_ENDED_STATUSES = ["CANCELLED", "DELIVERED", "RTO", "READY_FOR_PICKUP", "OUT_FOR_DELIVERY"] as const;
 
 export const LEASE_CLAIM_SECONDS = 30;
 export const LEASE_DISPATCH_SECONDS = 90;
@@ -37,6 +39,18 @@ export const LEASE_DISPATCH_SECONDS = 90;
 export const DEVICE_FRESH_SECONDS = 90;
 /** Accepted orders this recent without an automatic job are repaired by the sweep. */
 export const RECONCILE_WINDOW_MINUTES = 30;
+/** The acceptance trigger (0678) records jobs only while the sweep ran within this many minutes. */
+export const ENGINE_ALIVE_MINUTES = 10;
+/**
+ * An automatic KOT is printed without a person only within this many minutes of its job being
+ * created (or of a person last releasing it). Older ones wait for "Print now", so a printer or
+ * device that comes back late never prints a pile of old KOTs.
+ */
+export const AUTO_PRINT_WINDOW_MINUTES = 30;
+/** SQL fragment: this automatic job is outside its print window. `alias` is "" or e.g. "j.". Constants only, no input. */
+const AUTO_WINDOW_PASSED_SQL = (alias: string) =>
+  `(${alias}job_kind = 'AUTO_ACCEPT' AND GREATEST(${alias}created_at, COALESCE(${alias}remote_approved_at, ${alias}created_at))
+     < now() - make_interval(mins => ${AUTO_PRINT_WINDOW_MINUTES}))`;
 
 export class KotError extends Error {
   constructor(
@@ -358,18 +372,20 @@ type JobRow = {
   target_device_pk: string | null;
   accepted_on_device_id: string | null;
   remote_approved_at: string | null;
+  auto_window_passed?: boolean;
 };
 
 export type RouteDecision =
   | { status: "CREATED"; printerId: number; devicePk: number; reason: null }
   | { status: "WAITING_FOR_DEVICE"; printerId: number; devicePk: number; reason: "PRINTER_DEVICE_OFFLINE" }
-  | { status: "WAITING_FOR_APPROVAL"; printerId: number; devicePk: number; reason: "REMOTE_PRINT_NOT_ALLOWED" }
+  | { status: "WAITING_FOR_APPROVAL"; printerId: number; devicePk: number; reason: "REMOTE_PRINT_NOT_ALLOWED" | "AUTO_PRINT_WINDOW_PASSED" }
   | { status: "WAITING_FOR_PRINTER"; printerId: null; devicePk: null; reason: "NO_DEFAULT_PRINTER" | "PRINTER_UNAVAILABLE" };
 
 /**
  * Pure routing rule. An automatic job prints without asking only on a device that accepted the
  * order itself, or that an owner/manager allowed to print remotely ("Always allow"), or after a
- * one-time approval. Manual prints were requested by a person for that printer.
+ * one-time approval. Manual prints were requested by a person for that printer. An automatic job
+ * outside its print window (AUTO_PRINT_WINDOW_MINUTES) never prints without a person.
  */
 export function decideRoute(input: {
   jobKind: string;
@@ -377,10 +393,14 @@ export function decideRoute(input: {
   acceptedOnDeviceId: string | null;
   hasGrant: boolean;
   approvedOnce: boolean;
+  autoWindowPassed?: boolean;
 }): RouteDecision {
   const p = input.printer;
   if (!p) return { status: "WAITING_FOR_PRINTER", printerId: null, devicePk: null, reason: "NO_DEFAULT_PRINTER" };
   if (p.removed || p.deviceRevoked) return { status: "WAITING_FOR_PRINTER", printerId: null, devicePk: null, reason: "PRINTER_UNAVAILABLE" };
+  if (input.jobKind === "AUTO_ACCEPT" && input.autoWindowPassed) {
+    return { status: "WAITING_FOR_APPROVAL", printerId: p.id, devicePk: p.devicePk, reason: "AUTO_PRINT_WINDOW_PASSED" };
+  }
   const allowed =
     input.jobKind !== "AUTO_ACCEPT" || input.approvedOnce || input.hasGrant || (!!input.acceptedOnDeviceId && input.acceptedOnDeviceId === p.deviceId);
   if (!allowed) return { status: "WAITING_FOR_APPROVAL", printerId: p.id, devicePk: p.devicePk, reason: "REMOTE_PRINT_NOT_ALLOWED" };
@@ -426,7 +446,8 @@ export async function routeJob(sql: Sql, jobId: number, now = new Date()): Promi
   return sql.begin(async (tx) => {
     await setActor(tx, { type: "SYSTEM", reason: "ROUTED" });
     const [j] = (await tx`SELECT id, store_id, orders_core_id, orders_food_id, job_kind, status, snapshot, target_printer_id,
-                                 target_device_pk, accepted_on_device_id, remote_approved_at
+                                 target_device_pk, accepted_on_device_id, remote_approved_at,
+                                 ${tx.unsafe(AUTO_WINDOW_PASSED_SQL(""))} AS auto_window_passed
                           FROM kot_print_jobs WHERE id = ${jobId} FOR UPDATE`) as unknown as JobRow[];
     if (!j || !(PRE_DISPATCH as readonly string[]).includes(j.status)) return null;
     if (j.snapshot == null) {
@@ -449,6 +470,7 @@ export async function routeJob(sql: Sql, jobId: number, now = new Date()): Promi
       acceptedOnDeviceId: acceptedOn,
       hasGrant: loaded?.granted ?? false,
       approvedOnce: j.remote_approved_at != null,
+      autoWindowPassed: !!j.auto_window_passed,
     });
     await tx`UPDATE kot_print_jobs SET status = ${d.status}, status_reason = ${d.reason},
                     target_printer_id = ${d.printerId}, target_device_pk = ${d.devicePk},
@@ -465,6 +487,7 @@ export async function pendingJobsForDevice(sql: Sql, actor: KotActor) {
   const rows = await sql`SELECT id, job_kind, status, target_printer_id, created_at FROM kot_print_jobs
                          WHERE store_id = ${actor.storeId} AND target_device_pk = ${devicePk}
                            AND status IN ('CREATED', 'WAITING_FOR_DEVICE') AND snapshot IS NOT NULL
+                           AND NOT ${sql.unsafe(AUTO_WINDOW_PASSED_SQL(""))}
                          ORDER BY created_at LIMIT 20`;
   await sql`UPDATE store_print_devices SET last_heartbeat_at = now() WHERE id = ${devicePk}`;
   // Ids only: the device picks the transport for the target printer, then claims for the content.
@@ -500,6 +523,7 @@ export async function claimJob(sql: Sql, actor: KotActor, jobId: number): Promis
              lease_expires_at = now() + make_interval(secs => ${LEASE_CLAIM_SECONDS}), claimed_at = now(), status_reason = NULL
       WHERE id = ${jobId} AND store_id = ${actor.storeId} AND target_device_pk = ${devicePk}
         AND status IN ('CREATED', 'WAITING_FOR_DEVICE') AND snapshot IS NOT NULL
+        AND NOT ${tx.unsafe(AUTO_WINDOW_PASSED_SQL(""))}
       RETURNING id, claim_generation, tickets, pending_tickets, snapshot, job_kind, target_printer_id, lease_expires_at`;
     if (!j) return null;
     const [p] = await tx`SELECT local_key, paper_width_mm, capabilities FROM store_printers WHERE id = ${j.target_printer_id}`;
@@ -915,10 +939,21 @@ export type SweepResult = { reconciled: number; cancelled: number; leaseReleased
 export async function runKotSweep(sql: Sql, opts: { routeLimit?: number; now?: Date } = {}): Promise<SweepResult> {
   const out: SweepResult = { reconciled: 0, cancelled: 0, leaseReleased: 0, leaseUnknown: 0, routed: 0 };
 
+  // 0. Liveness. The acceptance trigger records jobs only while this row is recent, and the
+  //    reconcile below repairs only acceptances since alive_since, so a period with the engine off
+  //    (flag off, or backend down over ENGINE_ALIVE_MINUTES) leaves nothing that could print later.
+  await sql`
+    INSERT INTO kot_print_engine_state AS e (id, last_sweep_at, alive_since) VALUES (true, now(), now())
+    ON CONFLICT (id) DO UPDATE SET
+      alive_since = CASE WHEN e.last_sweep_at < now() - make_interval(mins => ${ENGINE_ALIVE_MINUTES}) THEN now() ELSE e.alive_since END,
+      last_sweep_at = now()`;
+
   // 1. Reconcile: an accepted order without its automatic job (trigger failed or was absent).
   //    Same rules as the trigger; ON CONFLICT keeps it one job per order. Only orders accepted
   //    after the store's print settings last changed: turning automatic printing on must not
-  //    print the KOTs of orders accepted while it was off.
+  //    print the KOTs of orders accepted while it was off. Likewise only since the engine came
+  //    alive, and only orders the kitchen has not finished (READY_FOR_PICKUP and later are cancelled
+  //    in step 2 anyway).
   const rec = await sql`
     INSERT INTO kot_print_jobs (store_id, orders_core_id, orders_food_id, job_kind, trigger_source, idempotency_key, tickets, pending_tickets)
     SELECT f.merchant_store_id, oc.id, f.id, 'AUTO_ACCEPT', 'reconciler', 'auto:' || oc.id,
@@ -931,7 +966,8 @@ export async function runKotSweep(sql: Sql, opts: { routeLimit?: number; now?: D
         CASE WHEN COALESCE(s.manager_ticket_enabled, true) THEN 'MANAGER' END,
         CASE WHEN COALESCE(s.kitchen_ticket_enabled, true) THEN 'KITCHEN' END]::text[], NULL) AS tickets) t
     WHERE f.accepted_at > now() - make_interval(mins => ${RECONCILE_WINDOW_MINUTES})
-      AND upper(btrim(f.order_status)) IN ('ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP')
+      AND upper(btrim(f.order_status)) IN ('ACCEPTED', 'PREPARING')
+      AND f.accepted_at >= (SELECT e.alive_since FROM kot_print_engine_state e WHERE e.id)
       AND COALESCE(s.auto_print_enabled, true)
       AND (s.updated_at IS NULL OR s.updated_at < f.accepted_at)
       AND NOT EXISTS (SELECT 1 FROM kot_print_jobs j WHERE j.orders_core_id = oc.id AND j.job_kind = 'AUTO_ACCEPT')
@@ -941,16 +977,21 @@ export async function runKotSweep(sql: Sql, opts: { routeLimit?: number; now?: D
   out.reconciled = rec.length;
 
   await sql.begin(async (tx) => {
-    // 2. Orders that ended before their KOT was sent: cancel the unsent automatic job.
+    // 2. Orders that ended, or moved past the kitchen, before their KOT was sent: cancel the unsent
+    //    automatic job. Sent, partial and unknown jobs are never touched (their truth stays).
     await setActor(tx, { type: "SYSTEM", reason: "ORDER_ENDED" });
     const c = await tx`
       UPDATE kot_print_jobs j SET status = 'CANCELLED_BEFORE_DISPATCH',
-             status_reason = CASE WHEN upper(btrim(f.order_status)) = 'CANCELLED' THEN 'ORDER_CANCELLED' ELSE 'ORDER_FINISHED' END,
+             status_reason = CASE upper(btrim(f.order_status))
+                               WHEN 'CANCELLED' THEN 'ORDER_CANCELLED'
+                               WHEN 'READY_FOR_PICKUP' THEN 'ORDER_PROGRESSED'
+                               WHEN 'OUT_FOR_DELIVERY' THEN 'ORDER_PROGRESSED'
+                               ELSE 'ORDER_FINISHED' END,
              finished_at = now(), lease_expires_at = NULL
       FROM orders_food f
       WHERE f.id = j.orders_food_id AND j.job_kind = 'AUTO_ACCEPT'
         AND j.status IN ('CREATED', 'WAITING_FOR_PRINTER', 'WAITING_FOR_DEVICE', 'WAITING_FOR_APPROVAL')
-        AND upper(btrim(f.order_status)) IN ('CANCELLED', 'DELIVERED', 'RTO')
+        AND upper(btrim(f.order_status)) = ANY(${[...ORDER_ENDED_STATUSES]}::text[])
       RETURNING j.id`;
     out.cancelled = c.length;
 
@@ -984,8 +1025,9 @@ export async function runKotSweep(sql: Sql, opts: { routeLimit?: number; now?: D
        OR (j.status = 'WAITING_FOR_DEVICE' AND d.last_heartbeat_at > now() - make_interval(secs => ${DEVICE_FRESH_SECONDS}))
        OR (j.status = 'WAITING_FOR_PRINTER' AND j.status_reason IN ('NO_DEFAULT_PRINTER', 'PRINTER_UNAVAILABLE', 'PRINTER_REMOVED', 'DEVICE_REVOKED')
            AND EXISTS (SELECT 1 FROM store_print_settings s WHERE s.store_id = j.store_id AND s.default_printer_id IS NOT NULL))
-       OR (j.status = 'WAITING_FOR_APPROVAL' AND EXISTS (
+       OR (j.status = 'WAITING_FOR_APPROVAL' AND j.status_reason IS DISTINCT FROM 'AUTO_PRINT_WINDOW_PASSED' AND EXISTS (
              SELECT 1 FROM store_print_remote_grants g WHERE g.store_id = j.store_id AND g.device_pk = j.target_device_pk AND g.revoked_at IS NULL))
+       OR (j.status IN ('CREATED', 'WAITING_FOR_DEVICE') AND ${sql.unsafe(AUTO_WINDOW_PASSED_SQL("j."))})
     ORDER BY j.created_at
     LIMIT ${Math.max(1, Math.min(100, opts.routeLimit ?? 25))}`;
   for (const r of toRoute) {
