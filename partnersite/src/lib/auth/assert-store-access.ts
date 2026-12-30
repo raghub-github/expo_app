@@ -109,6 +109,28 @@ async function findSystemUserOverride(
   }
 }
 
+/**
+ * True only on positive evidence that the signed-in user owns the store: the same two ownership
+ * checks assertStoreAccess uses (direct owner join; owner session's merchant parent = the store's
+ * parent). Platform staff and assigned area managers can pass assertStoreAccess without owning
+ * the store; callers that grant owner-only rights should use this.
+ */
+export async function isStoreOwnedBySession(
+  storePublicId: string,
+  user: { id: string; email?: string | null; phone?: string | null },
+  ownerMerchantParentId: number | null | undefined,
+): Promise<boolean> {
+  if (await findStoreOwnedBySessionUser(storePublicId, user)) return true
+  if (ownerMerchantParentId == null || !Number.isFinite(Number(ownerMerchantParentId))) return false
+  const { data, error } = await getSupabase()
+    .from('merchant_stores')
+    .select('id')
+    .eq('store_id', storePublicId.trim())
+    .eq('parent_id', Number(ownerMerchantParentId))
+    .maybeSingle()
+  return !error && data?.id != null
+}
+
 export async function resolveAuthenticatedUser(): Promise<
   | { ok: true; user: { id: string; email?: string | null; phone?: string | null } }
   | { ok: false; error: string; status: number }

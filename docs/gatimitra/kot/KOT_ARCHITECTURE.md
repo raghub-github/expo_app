@@ -114,8 +114,10 @@ The backend mounts the same route table twice:
 | Partner Site (server side only) | `/v1/internal/kot-print/stores/:storeId/print/…` | Internal service secret + actor headers set by the Partner Site server after its own store-access check |
 
 The browser never sees the internal secret: it calls `/api/merchant/kot-print/<path>?storeId=…` on the Partner
-Site, which checks the signed-in user's access to the store, decides the role (owner, manager, staff, or
-read-only viewer for platform staff) and forwards only an allow-listed set of paths.
+Site, which checks the signed-in user's access to the store, decides the role and forwards only an
+allow-listed set of paths. Roles are given on positive evidence only: invited managers / staff of that store
+keep their role, the store's owner is OWNER, and anyone else who can open the store (platform staff, assigned
+area managers) is a read-only viewer.
 
 Main routes (relative to `…/print`): `GET overview`, `PUT settings`, `POST devices/register`,
 `POST devices/heartbeat`, `POST devices/:id/revoke`, `POST|DELETE devices/:id/remote-print`, `POST printers`,
@@ -127,7 +129,7 @@ Every route answers 503 `kot_print_engine_disabled` while `KOT_PRINT_ENGINE` is 
 
 ## 5. Permissions
 
-| Action | OWNER | MANAGER | STAFF | Partner Site platform staff |
+| Action | OWNER | MANAGER | STAFF | Partner Site: platform staff, area managers |
 | --- | --- | --- | --- | --- |
 | View settings, printers, devices, queue, history | yes | yes | yes | yes (read-only) |
 | Change settings, default printer, add / remove printers, test print | yes | yes | no | no |

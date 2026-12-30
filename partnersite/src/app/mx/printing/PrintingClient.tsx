@@ -102,7 +102,7 @@ const ERROR_TEXT: Record<string, string> = {
   printer_not_available: 'That printer is not available.',
   no_printer: 'Choose a default printer first.',
   job_already_sent_to_printer: 'This job was already sent to the printer and cannot be cancelled.',
-  read_only: 'Read-only access: platform staff cannot change printing for a store.',
+  read_only: "Read-only access: only the store's owner, managers and staff can change printing.",
   device_not_registered: 'Register this browser first.',
   at_least_one_ticket_required: 'At least one ticket must stay on.',
 };
@@ -325,7 +325,7 @@ export default function PrintingClient() {
                   Each accepted order prints a <b>Manager KOT</b> (with amounts) and then a <b>Kitchen KOT</b> (no amounts) on the default printer.
                   Accepting orders never waits for the printer.
                 </p>
-                {readOnly ? <Banner tone="info">Read-only: platform staff can view printing but not change it.</Banner> : null}
+                {readOnly ? <Banner tone="info">Read-only: only the store&apos;s owner, managers and staff can change printing.</Banner> : null}
                 {noPrinter || (q && q.waitingForPrinter > 0) ? (
                   <Banner tone="warn">
                     <b>{noPrinter ? 'No printer connected.' : 'KOTs are waiting for a printer.'}</b>{' '}
