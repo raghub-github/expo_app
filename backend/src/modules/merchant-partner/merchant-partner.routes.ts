@@ -10015,7 +10015,11 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
         }
       );
 
-      /** POST /merchant-partner/stores/:storeId/food-orders/kot-print — Merchant App KOT audit. */
+      /**
+       * POST /merchant-partner/stores/:storeId/food-orders/kot-print — Merchant App KOT audit.
+       * The store must be in the caller's scope (staff: their own store) and the order must
+       * belong to that store; otherwise nothing is written.
+       */
       protectedApp.post<{
         Params: { storeId: string };
         Body: {
@@ -10030,9 +10034,11 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
         }
         const storeId = Number(req.params.storeId);
         const orderId = Number(req.body?.order_id);
-        if (!Number.isInteger(storeId) || storeId < 1 || !Number.isFinite(orderId) || orderId < 1) {
+        if (!Number.isInteger(storeId) || storeId < 1 || !Number.isInteger(orderId) || orderId < 1) {
           return reply.code(400).send({ error: "invalid_request" });
         }
+        const { denyUnlessStoreInScope } = await import("./merchant-staff-access.js");
+        if (denyUnlessStoreInScope(reply, req.auth, storeId)) return;
         const sql = getSql();
         const parentId = await getPartnerParentId(sql, req.auth.sub);
         if (parentId == null) return reply.code(404).send({ error: "partner_not_found" });
@@ -10043,44 +10049,18 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
         `;
         if (storeRows.length === 0) return reply.code(404).send({ error: "store_not_found" });
 
+        const text = (v: unknown, max: number): string | null =>
+          typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
         try {
-          const tokRows = await sql`
-            SELECT id, kot_number, kot_print_count, kot_version
-            FROM order_pickup_tokens
-            WHERE order_id = ${orderId}
-            LIMIT 1
-          `;
-          const tok = tokRows[0] as
-            | {
-                id: number;
-                kot_number: string | null;
-                kot_print_count: number | null;
-                kot_version: number | null;
-              }
-            | undefined;
-          if (tok?.id) {
-            await sql`
-              UPDATE order_pickup_tokens
-              SET last_kot_printed_at = now(),
-                  kot_print_count = COALESCE(kot_print_count, 0) + 1,
-                  updated_at = now()
-              WHERE id = ${tok.id}
-            `;
-            await sql`
-              INSERT INTO order_kot_print_events (
-                order_id, store_id, token_id, kot_number, printed_by, print_channel, kot_version
-              )
-              VALUES (
-                ${orderId},
-                ${storeId},
-                ${tok.id},
-                ${req.body?.kot_number ?? tok.kot_number ?? null},
-                ${(req.body?.printed_by ?? "merchant_app").slice(0, 64)},
-                ${(req.body?.print_channel ?? "expo_print").slice(0, 64)},
-                ${Number(tok.kot_version ?? 1) || 1}
-              )
-            `;
-          }
+          const { recordMerchantKotPrintAudit } = await import("./merchant-kot-print-audit.js");
+          const result = await recordMerchantKotPrintAudit(sql, {
+            storeId,
+            orderCoreId: orderId,
+            kotNumber: text(req.body?.kot_number, 64),
+            printedBy: text(req.body?.printed_by, 64),
+            printChannel: text(req.body?.print_channel, 64),
+          });
+          if (!result.ok) return reply.code(result.status).send({ error: result.error });
         } catch (err) {
           req.log.warn({ err, storeId, orderId }, "[kot-print] audit failed");
         }

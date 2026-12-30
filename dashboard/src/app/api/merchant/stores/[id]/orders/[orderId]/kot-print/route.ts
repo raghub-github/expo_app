@@ -4,7 +4,7 @@ import { ensureMerchantStoreDashboardAccess } from "@/lib/merchant-food-orders/s
 
 /**
  * Best-effort KOT print audit — Control dashboard merchant portal.
- * Same tables as partnersite `/api/food-orders/kot-print`.
+ * Same tables as partnersite `/api/food-orders/kot-print`. The order must belong to the store.
  */
 export const runtime = "nodejs";
 
@@ -37,6 +37,15 @@ export async function POST(
       return NextResponse.json({ ok: false }, { status: 200 });
     }
     const db = supabaseAdmin;
+    // The order must belong to the store the access check proved; otherwise write nothing.
+    const { data: ownOrder, error: ownErr } = await db
+      .from("orders_core")
+      .select("id")
+      .eq("id", orderId)
+      .eq("merchant_store_id", access.store.id)
+      .maybeSingle();
+    if (ownErr) return NextResponse.json({ ok: false }, { status: 200 });
+    if (!ownOrder) return NextResponse.json({ error: "order_not_found" }, { status: 404 });
     const printedBy = (body.printed_by ?? "control_dashboard_merchant").slice(0, 64);
     const printChannel = (body.print_channel ?? "browser").slice(0, 64);
 
