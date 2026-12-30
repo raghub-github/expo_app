@@ -201,6 +201,18 @@ function coerceTimestamp(value: unknown): string | null {
   }
 }
 
+/** Safe trim for API fields that may arrive as non-strings after accept/realtime. */
+export function asTrimmedText(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (value == null) return "";
+  return String(value).trim();
+}
+
+function asTrimmedOrNull(value: unknown): string | null {
+  const text = asTrimmedText(value);
+  return text || null;
+}
+
 function formatDisplayTime(iso: string): string {
   try {
     return new Intl.DateTimeFormat("en-IN", {
@@ -258,7 +270,8 @@ export function mergePrepCommitmentFields(
   secondary: OrderRecord | undefined
 ): OrderRecord {
   if (!secondary) return primary;
-  const pickTs = (a?: string | null, b?: string | null) => a?.trim() || b?.trim() || null;
+  const pickTs = (a?: string | null, b?: string | null) =>
+    asTrimmedText(a) || asTrimmedText(b) || null;
   const prepMins =
     primary.preparationTimeMinutes != null &&
     Number.isFinite(primary.preparationTimeMinutes) &&
@@ -375,8 +388,8 @@ export function stageTransitionToApi(from: OrderStage, to: OrderStage): string {
 }
 
 /** Higher score = more trustworthy merchant CTM line pricing (Partner Site parity). */
-export function merchantLineItemPricingScore(items: LineItem[]): number {
-  if (items.length === 0) return 0;
+export function merchantLineItemPricingScore(items: LineItem[] | null | undefined): number {
+  if (!Array.isArray(items) || items.length === 0) return 0;
   return items.reduce((score, it) => {
     if (it.ctm_from_snapshot === true) return score + 3;
     if (
@@ -408,8 +421,11 @@ export function mergeOrderRecordPreferringMerchantLinePricing(
   const existingScore = merchantLineItemPricingScore(existing.lineItems);
   const base =
     existingScore > incomingScore + 0.25
-      ? { ...incoming, lineItems: existing.lineItems }
-      : incoming;
+      ? { ...incoming, lineItems: Array.isArray(existing.lineItems) ? existing.lineItems : [] }
+      : {
+          ...incoming,
+          lineItems: Array.isArray(incoming.lineItems) ? incoming.lineItems : [],
+        };
 
   // Board list can briefly return a low/missing store ordinal after a rich detail hydrate.
   const existingOrd = resolvePositiveInt(existing.customerStoreOrderOrdinal);
@@ -426,8 +442,8 @@ export function mergeOrderRecordPreferringMerchantLinePricing(
       : existingTotal ?? incomingTotal;
 
   const name =
-    (incoming.customerName ?? "").trim() ||
-    (existing.customerName ?? "").trim() ||
+    asTrimmedText(incoming.customerName) ||
+    asTrimmedText(existing.customerName) ||
     incoming.customerName ||
     existing.customerName;
 
@@ -452,13 +468,13 @@ export function mapApiOrder(
     storeLocality?: string | null;
   } | null
 ): OrderRecord {
-  const formatted = (o.formatted_order_id ?? "").trim();
+  const formatted = asTrimmedText(o.formatted_order_id);
   const orderNumber = formatted.length > 0 ? formatted : "";
   const deliveryType = normalizeDeliveryType(o.delivery_type);
 
   const foodRowId = o.core_only ? null : o.orders_food_id;
   const cancelledAt = coerceTimestamp(o.cancelled_at);
-  const customerName = (o.customer_name ?? "").trim();
+  const customerName = asTrimmedText(o.customer_name);
   const createdAt = coerceTimestamp(o.created_at) ?? new Date(0).toISOString();
   const items = Array.isArray(o.items) ? o.items.filter((it): it is NonNullable<typeof it> => it != null) : [];
 
@@ -467,7 +483,7 @@ export function mapApiOrder(
     ordersCoreId: Number(o.orders_core_id) || 0,
     orderNumber,
     formattedOrderId: formatted || null,
-    taxInvoiceNumber: o.tax_invoice_number?.trim() || null,
+    taxInvoiceNumber: asTrimmedOrNull(o.tax_invoice_number),
     customerName: customerName || "Guest",
     createdAt,
     displayTime: formatDisplayTime(createdAt),
@@ -547,14 +563,14 @@ export function mapApiOrder(
     pipelineStatus: String(o.order_status || "CREATED").toUpperCase(),
     deliveryType,
     riderId: o.rider_id != null ? Number(o.rider_id) : null,
-    riderName: o.rider_name?.trim() || null,
-    riderMobile: o.rider_mobile?.trim() || null,
-    riderSelfieUrl: o.rider_selfie_url?.trim() || null,
-    riderAssignmentStatus: o.rider_assignment_status?.trim() || null,
+    riderName: asTrimmedOrNull(o.rider_name),
+    riderMobile: asTrimmedOrNull(o.rider_mobile),
+    riderSelfieUrl: asTrimmedOrNull(o.rider_selfie_url),
+    riderAssignmentStatus: asTrimmedOrNull(o.rider_assignment_status),
     riderReachedAt: coerceTimestamp(o.reached_merchant_at ?? o.rider_reached_at),
     riderDisplayVariant: o.rider_display_variant ?? null,
-    coreStatus: o.core_status?.trim() || null,
-    currentStatus: o.current_status?.trim() || null,
+    coreStatus: asTrimmedOrNull(o.core_status),
+    currentStatus: asTrimmedOrNull(o.current_status),
     reachedMerchantAt: coerceTimestamp(o.reached_merchant_at),
     riderReachedPickupAt: coerceTimestamp(o.rider_reached_pickup_at),
     pickupWaitSeconds:
@@ -569,16 +585,16 @@ export function mapApiOrder(
         : null,
     riderWaitPriority: o.rider_wait_priority === true,
     pickupOtp: o.pickup_otp ?? undefined,
-    pickupToken: o.pickup_token?.trim() || null,
-    kotNumber: o.kot_number?.trim() || null,
+    pickupToken: asTrimmedOrNull(o.pickup_token),
+    kotNumber: asTrimmedOrNull(o.kot_number),
     merchantStoreId:
       storeCtx?.storeId != null && Number.isFinite(Number(storeCtx.storeId))
         ? Number(storeCtx.storeId)
         : null,
-    merchantStoreName: storeCtx?.storeName?.trim() || null,
-    merchantStoreLocality: storeCtx?.storeLocality?.trim() || null,
-    paymentMethod: o.payment_method?.trim() || null,
-    paymentStatus: o.payment_status?.trim() || null,
+    merchantStoreName: asTrimmedOrNull(storeCtx?.storeName),
+    merchantStoreLocality: asTrimmedOrNull(storeCtx?.storeLocality),
+    paymentMethod: asTrimmedOrNull(o.payment_method),
+    paymentStatus: asTrimmedOrNull(o.payment_status),
     rtoOtp: o.rto_otp ?? undefined,
     rejectedReason: o.rejected_reason ?? null,
     acceptedByLabel: o.accepted_by_label ?? null,
@@ -607,9 +623,9 @@ export function mapApiOrder(
         : null,
     preparedLateMinutes:
       o.prepared_late_minutes != null ? Number(o.prepared_late_minutes) : null,
-    customerPhone: o.customer_phone?.trim() || null,
-    customerEmail: o.customer_email?.trim() || null,
-    dropAddress: o.drop_address?.trim() || null,
+    customerPhone: asTrimmedOrNull(o.customer_phone),
+    customerEmail: asTrimmedOrNull(o.customer_email),
+    dropAddress: asTrimmedOrNull(o.drop_address),
     distanceKm: o.distance_km != null ? Number(o.distance_km) : null,
     customerStoreOrderOrdinal: o.customer_store_order_ordinal ?? null,
     customerStoreOrdersTotal: o.customer_store_orders_total ?? null,
@@ -618,9 +634,9 @@ export function mapApiOrder(
     vegNonVeg: o.veg_non_veg ?? null,
     requiresUtensils: o.requires_utensils ?? null,
     merchantInstructionsList: o.merchant_instructions_list,
-    deliveryInstructions: o.delivery_instructions?.trim() || null,
+    deliveryInstructions: asTrimmedOrNull(o.delivery_instructions),
     isScheduledOrder: Boolean(o.is_scheduled_order),
-    scheduledDeliverySummary: o.scheduled_delivery_summary?.trim() || null,
+    scheduledDeliverySummary: asTrimmedOrNull(o.scheduled_delivery_summary),
     merchantResponseDeadlineAt: coerceTimestamp(o.merchant_response_deadline_at),
     merchantResponseTimeoutSeconds:
       o.merchant_response_timeout_seconds != null &&
@@ -771,7 +787,7 @@ export function orderRecordToApiFoodOrder(r: OrderRecord): ApiFoodOrder | null {
       : null,
     billing_snapshot: r.billingSnapshot ?? null,
     payment_status: r.paymentStatus ?? null,
-    items: r.lineItems.map((it) => ({
+    items: (Array.isArray(r.lineItems) ? r.lineItems : []).map((it) => ({
       qty: it.qty,
       name: it.name,
       price: it.price,

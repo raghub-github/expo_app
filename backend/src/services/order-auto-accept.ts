@@ -2,6 +2,7 @@ import type { Sql } from "postgres";
 import { getSql, withSqlRetry } from "../db/client.js";
 import { patchMerchantFoodOrderStatus } from "../modules/merchant-partner/merchant-food-orders.service.js";
 import { resolveStorePrepWithBuffer } from "../lib/order-prep-time.js";
+import { PENDING_DECISION_STATUSES } from "../lib/merchant-order-decision-outcome.js";
 
 const AUTO_ACCEPT_REASON = "Auto accepted";
 
@@ -36,8 +37,9 @@ async function fetchAutoAcceptTargets(
       INNER JOIN merchant_stores ms ON ms.id = f.merchant_store_id
       WHERE f.merchant_store_id = ${storeId}
         AND ss.auto_accept_orders = TRUE
-        AND upper(COALESCE(f.order_status, '')) IN ('CREATED', 'NEW', 'PLACED')
+        AND upper(COALESCE(f.order_status, '')) = ANY(${PENDING_DECISION_STATUSES}::text[])
         AND f.cancelled_at IS NULL
+        AND f.accepted_at IS NULL
         AND (NOW() - f.created_at) >= make_interval(
           secs => GREATEST(0, COALESCE(ss.auto_accept_time_seconds, 30))
         )
@@ -56,8 +58,9 @@ async function fetchAutoAcceptTargets(
     INNER JOIN merchant_store_settings ss ON ss.store_id = f.merchant_store_id
     INNER JOIN merchant_stores ms ON ms.id = f.merchant_store_id
     WHERE ss.auto_accept_orders = TRUE
-      AND upper(COALESCE(f.order_status, '')) IN ('CREATED', 'NEW', 'PLACED')
+      AND upper(COALESCE(f.order_status, '')) = ANY(${PENDING_DECISION_STATUSES}::text[])
       AND f.cancelled_at IS NULL
+      AND f.accepted_at IS NULL
       AND (NOW() - f.created_at) >= make_interval(
         secs => GREATEST(0, COALESCE(ss.auto_accept_time_seconds, 30))
       )
@@ -153,4 +156,33 @@ export async function syncOrderAutoAcceptForStore(
     log.error({ err: e, merchantStoreId, now }, "order_auto_accept_store_sync_failed");
     return { accepted: 0 };
   }
+}
+
+/**
+ * After a food order is placed, accept it once the store delay has elapsed.
+ * The periodic tick remains the backstop if this process restarts first.
+ */
+export function scheduleStoreAutoAccept(merchantStoreId: number, log: AutoAcceptLog): void {
+  const storeId = Number(merchantStoreId);
+  if (!Number.isFinite(storeId) || storeId <= 0) return;
+
+  void (async () => {
+    try {
+      const sql = getSql();
+      const rows = await sql<{ auto_accept_orders: boolean; auto_accept_time_seconds: number | null }[]>`
+        SELECT auto_accept_orders, auto_accept_time_seconds
+        FROM merchant_store_settings
+        WHERE store_id = ${storeId}
+        LIMIT 1
+      `;
+      if (rows[0]?.auto_accept_orders !== true) return;
+      const delaySec = Math.max(0, Math.min(600, Number(rows[0].auto_accept_time_seconds ?? 30)));
+      const timer = setTimeout(() => {
+        void syncOrderAutoAcceptForStore(storeId, log);
+      }, delaySec * 1000 + 400);
+      timer.unref?.();
+    } catch (e) {
+      log.error({ err: e, storeId }, "order_auto_accept_schedule_failed");
+    }
+  })();
 }

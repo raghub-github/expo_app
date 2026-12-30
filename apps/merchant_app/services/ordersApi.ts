@@ -309,12 +309,12 @@ export async function fetchFoodOrders(
 }
 
 /** Cancel unaccepted orders past the acceptance window (portal-open flush). */
-const syncAcceptanceInFlight = new Map<number, Promise<{ cancelled: number }>>();
+const syncAcceptanceInFlight = new Map<number, Promise<{ cancelled: number; autoAccepted: number }>>();
 
 export async function syncAcceptanceTimeout(
   storeId: number,
   token: string
-): Promise<{ cancelled: number }> {
+): Promise<{ cancelled: number; autoAccepted: number }> {
   const existing = syncAcceptanceInFlight.get(storeId);
   if (existing) return existing;
 
@@ -324,11 +324,18 @@ export async function syncAcceptanceTimeout(
       token,
       { method: "POST", timeoutMs: 12_000 }
     );
-    const data = (await res.json().catch(() => ({}))) as { cancelled?: number; error?: string };
+    const data = (await res.json().catch(() => ({}))) as {
+      cancelled?: number;
+      auto_accepted?: number;
+      error?: string;
+    };
     if (!res.ok) {
       throw new Error(data.error || "Failed to sync acceptance timeout");
     }
-    return { cancelled: Number(data.cancelled ?? 0) };
+    return {
+      cancelled: Number(data.cancelled ?? 0),
+      autoAccepted: Number(data.auto_accepted ?? 0),
+    };
   })();
 
   syncAcceptanceInFlight.set(storeId, run);

@@ -87,8 +87,9 @@ export function TerminalOrderCard({
     [order.formattedOrderId, order.ordersCoreId]
   );
 
-  const firstItem = order.lineItems[0] ?? null;
-  const moreCount = Math.max(0, order.lineItems.length - 1);
+  const lineItems = Array.isArray(order.lineItems) ? order.lineItems : [];
+  const firstItem = lineItems[0] ?? null;
+  const moreCount = Math.max(0, lineItems.length - 1);
 
   const rejection =
     meta.kind === "delivered"

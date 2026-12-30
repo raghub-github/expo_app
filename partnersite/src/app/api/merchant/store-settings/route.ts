@@ -1,4 +1,5 @@
 import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
+import { fetchBackend } from '@/lib/fetch-backend';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getAuditActor, logMerchantAudit } from '@/lib/audit-merchant';
@@ -648,6 +649,18 @@ export async function PATCH(req: NextRequest) {
         new_value: { auto_accept_orders },
         audit_metadata: { description: 'Auto-accept orders setting updated' },
       });
+    }
+    if (auto_accept_orders === true) {
+      const secret = process.env.BACKEND_SCHEDULE_TICK_SECRET?.trim();
+      if (secret) {
+        void fetchBackend(`/v1/internal/stores/${internalId}/sync-acceptance-timeout`, {
+          method: 'POST',
+          headers: { 'X-Internal-Secret': secret },
+          timeoutMs: 15_000,
+        }).catch(() => {
+          /* backend tick still auto-accepts on its own interval */
+        });
+      }
     }
     if (preparation_buffer_minutes !== undefined) {
       await logMerchantAudit(db, {

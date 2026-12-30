@@ -30,6 +30,22 @@ import {
   normalizeDocType,
 } from "@/lib/rider-document-verification-pipeline";
 import { syncDownstreamAfterDocumentChange } from "@/lib/rider-document-downstream-sync";
+import {
+  areVehicleDocsSubmitted,
+  areVehicleDocsVerified,
+  buildDashboardOnboardingProgress,
+  isOnboardingDocSkipped,
+  readVehicleSelectionMeta,
+} from "@/lib/rider-vehicle-onboarding-docs";
+import {
+  isAadhaarDocType,
+  readAadhaarDocumentName,
+  resolveRiderNameFromVerifiedAadhaar,
+} from "@/lib/rider-aadhaar-display-name";
+import {
+  computeOnboardingProgressPct,
+  resolveLastAndNextProgressSteps,
+} from "@/lib/rider-onboarding-stage-machine";
 
 /**
  * Get rider by ID
@@ -510,7 +526,7 @@ export async function approveRiderDocument(
       electronic: Boolean(ev),
     });
 
-    if (allSidesApproved && electronicPatch) {
+    if (allSidesApproved && isAadhaarDoc) {
       const docType = String(current.docType);
       const riderPatch: {
         aadhaarNumber?: string;
@@ -518,17 +534,29 @@ export async function approveRiderDocument(
         dob?: string;
         updatedAt: Date;
       } = { updatedAt: new Date() };
-      if (electronicPatch.docNumber && (docType === "aadhaar" || docType.startsWith("aadhaar"))) {
+      if (
+        electronicPatch?.docNumber &&
+        (docType === "aadhaar" || docType.startsWith("aadhaar"))
+      ) {
         const digits = String(electronicPatch.docNumber).replace(/\D/g, "");
         if (digits.length === 12) riderPatch.aadhaarNumber = digits;
       }
       // Aadhaar is the sole source of truth for riders.name / dob.
       // PAN/DL EV must never overwrite profile name after Aadhaar.
-      if (isAadhaarDoc && holderName) riderPatch.name = holderName;
-      if (isAadhaarDoc && dobIso) riderPatch.dob = dobIso;
+      const aadhaarName = holderName || readAadhaarDocumentName(approved);
+      if (aadhaarName) riderPatch.name = aadhaarName;
+      const aadhaarDob =
+        dobIso ||
+        (approved.extractedDob ? String(approved.extractedDob).slice(0, 10) : null);
+      if (aadhaarDob) riderPatch.dob = aadhaarDob;
       if (riderPatch.aadhaarNumber || riderPatch.name || riderPatch.dob) {
         await db.update(riders).set(riderPatch).where(eq(riders.id, approved.riderId));
       }
+      if (electronicPatch) {
+        const { maybeAutoVerifyRiderSelfie } = await import("@/lib/rider-selfie-auto-verify");
+        await maybeAutoVerifyRiderSelfie(approved.riderId).catch(() => false);
+      }
+    } else if (allSidesApproved && electronicPatch) {
       const { maybeAutoVerifyRiderSelfie } = await import("@/lib/rider-selfie-auto-verify");
       await maybeAutoVerifyRiderSelfie(approved.riderId).catch(() => false);
     }
@@ -642,8 +670,14 @@ export async function approveRiderDocument(
       const digits = String(electronicPatch.docNumber).replace(/\D/g, "");
       if (digits.length === 12) riderPatch.aadhaarNumber = digits;
     }
-    if (isAadhaarDoc && holderName) riderPatch.name = holderName;
-    if (isAadhaarDoc && dobIso) riderPatch.dob = dobIso;
+    const aadhaarName = isAadhaarDoc
+      ? holderName || readAadhaarDocumentName(approved)
+      : "";
+    const aadhaarDob =
+      dobIso ||
+      (approved.extractedDob ? String(approved.extractedDob).slice(0, 10) : null);
+    if (isAadhaarDoc && aadhaarName) riderPatch.name = aadhaarName;
+    if (isAadhaarDoc && aadhaarDob) riderPatch.dob = aadhaarDob;
 
     if (
       riderPatch.panNumber ||
@@ -653,15 +687,21 @@ export async function approveRiderDocument(
     ) {
       await db.update(riders).set(riderPatch).where(eq(riders.id, approved.riderId));
     }
-  } else if ((holderName || dobIso) && isAadhaarDoc) {
-    await db
-      .update(riders)
-      .set({
-        ...(holderName ? { name: holderName } : {}),
-        ...(dobIso ? { dob: dobIso } : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(riders.id, approved.riderId));
+  } else if (isAadhaarDoc) {
+    const aadhaarName = holderName || readAadhaarDocumentName(approved);
+    const aadhaarDob =
+      dobIso ||
+      (approved.extractedDob ? String(approved.extractedDob).slice(0, 10) : null);
+    if (aadhaarName || aadhaarDob) {
+      await db
+        .update(riders)
+        .set({
+          ...(aadhaarName ? { name: aadhaarName } : {}),
+          ...(aadhaarDob ? { dob: aadhaarDob } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(riders.id, approved.riderId));
+    }
   }
 
   // Electronic RC approve → same rider_vehicles projection as rider-app onboarding.
@@ -908,6 +948,8 @@ export async function approveRiderDocument(
   return { approved, riderState };
 }
 
+type RiderInsert = typeof riders.$inferInsert;
+
 async function recomputeRiderStateAfterDocChange(riderId: number): Promise<{
   kycStatus: string;
   onboardingStage: string;
@@ -966,13 +1008,49 @@ async function recomputeRiderStateAfterDocChange(riderId: number): Promise<{
     paymentCompleted,
   });
 
-  if (next.changed) {
+  const panSkipOverride = Boolean((rider as { panSkipOverride?: boolean | null }).panSkipOverride);
+  const aadhaarDoc = allDocs.find((d) => d.docType === "aadhaar" || d.docType === "aadhaar_front");
+  const selfieDoc = allDocs.find((d) => d.docType === "selfie" || d.docType === "profile_photo");
+  const panDoc = allDocs.find((d) => d.docType === "pan");
+  const progress = buildDashboardOnboardingProgress({
+    aadhaarVerified: Boolean(aadhaarDoc && isCanonicallyVerified(aadhaarDoc)),
+    aadhaarPresent: Boolean(aadhaarDoc),
+    selfieVerified: Boolean(selfieDoc && isCanonicallyVerified(selfieDoc)),
+    selfiePresent: Boolean(selfieDoc),
+    panVerified: Boolean(panDoc && isCanonicallyVerified(panDoc)),
+    panPresent: Boolean(panDoc),
+    panSkipOverride,
+    vehicleReady,
+    vehicleVerified: vehicleDocsVerified,
+    paymentCompleted,
+    onboardingStage: next.onboardingStage,
+  });
+  const { lastCompletedStep, nextRequiredStep } = resolveLastAndNextProgressSteps(progress);
+  const onboardingProgressPct =
+    next.onboardingStage === "ACTIVE" ? 100 : computeOnboardingProgressPct(progress);
+  const persistedNextStep = next.onboardingStage === "ACTIVE" ? null : nextRequiredStep;
+  const progressChanged =
+    JSON.stringify((rider as { onboardingProgress?: unknown }).onboardingProgress ?? {}) !==
+      JSON.stringify(progress) ||
+    ((rider as { nextRequiredStep?: string | null }).nextRequiredStep ?? null) !== persistedNextStep ||
+    Number((rider as { onboardingProgressPct?: number | null }).onboardingProgressPct ?? 0) !==
+      onboardingProgressPct;
+
+  if (next.changed || progressChanged) {
     await db
       .update(riders)
       .set({
-        kycStatus: next.kycStatus as any,
-        onboardingStage: next.onboardingStage as any,
-        status: next.status as any,
+        ...(next.changed
+          ? {
+              kycStatus: next.kycStatus as RiderInsert["kycStatus"],
+              onboardingStage: next.onboardingStage as RiderInsert["onboardingStage"],
+              status: next.status as RiderInsert["status"],
+            }
+          : {}),
+        onboardingProgress: progress,
+        lastCompletedStep,
+        nextRequiredStep: persistedNextStep,
+        onboardingProgressPct,
         updatedAt: new Date(),
       })
       .where(eq(riders.id, riderId));
@@ -1009,7 +1087,7 @@ export async function syncRiderOnboardingState(riderId: number): Promise<{
 
 // Helper function to check identity docs from list
 function isCompositeDocSideComplete(
-  doc: { docType: string; verified?: boolean; metadata?: unknown },
+  doc: { docType: string; verified?: boolean | null; metadata?: unknown },
   side: "front" | "back",
   filesByDocId: Map<number, { side?: string | null }[]>
 ): boolean {
@@ -1097,9 +1175,14 @@ async function markVehicleDocsSubmittedIfAdminCompleted(riderId: number): Promis
   const dl = docs.find((d) => d.docType === "dl");
   const rc = docs.find((d) => d.docType === "rc");
   const rental = docs.find((d) => d.docType === "rental_proof" || d.docType === "ev_proof");
+  const { skipped, flow } = readVehicleSelectionMeta(docs);
+  const dlDone = isOnboardingDocSkipped(skipped, "dl") || isDashboardCompletedDoc(dl);
+  const rcDone = isOnboardingDocSkipped(skipped, "rc") || isDashboardCompletedDoc(rc);
   const adminVehicleDone =
-    (isDashboardCompletedDoc(dl) && isDashboardCompletedDoc(rc)) ||
-    isDashboardCompletedDoc(rental);
+    flow === "payment" ||
+    (flow === "rental_ev"
+      ? isDashboardCompletedDoc(rental)
+      : (dlDone && rcDone) || isDashboardCompletedDoc(rental));
   if (!adminVehicleDone) return;
 
   const selection = docs.find((d) => d.docType === "onboarding_vehicle_selection");
@@ -1169,33 +1252,7 @@ function checkIdentityDocsSubmittedFromList(
  * Vehicle docs submitted for payment (presence + explicit submit when metadata exists).
  */
 function checkVehicleDocsSubmittedFromList(docs: any[], _vehicleType?: string): boolean {
-  const selection = docs.find((d) => d.docType === "onboarding_vehicle_selection");
-  const meta =
-    selection?.metadata && typeof selection.metadata === "object"
-      ? (selection.metadata as Record<string, unknown>)
-      : null;
-  const flow = typeof meta?.onboardingFlow === "string" ? meta.onboardingFlow : null;
-  const choice = typeof meta?.vehicleChoice === "string" ? meta.vehicleChoice.trim() : "";
-  const submittedFor =
-    typeof meta?.vehicleDocsSubmittedFor === "string" ? meta.vehicleDocsSubmittedFor.trim() : "";
-
-  const hasDl =
-    (docs.some((d) => d.docType === "dl" && (hasSubmittedDocFile(d) || isDashboardCompletedDoc(d))) ||
-    (docs.some((d) => d.docType === "dl_front" && (hasSubmittedDocFile(d) || isDashboardCompletedDoc(d))) &&
-      docs.some((d) => d.docType === "dl_back" && (hasSubmittedDocFile(d) || isDashboardCompletedDoc(d)))));
-  const hasRc = docs.some((d) => d.docType === "rc" && (hasSubmittedDocFile(d) || isDashboardCompletedDoc(d)));
-  const hasRental =
-    docs.some((d) => d.docType === "rental_proof" && (hasSubmittedDocFile(d) || isDashboardCompletedDoc(d))) ||
-    docs.some((d) => d.docType === "ev_proof" && (hasSubmittedDocFile(d) || isDashboardCompletedDoc(d)));
-
-  if (flow === "payment") {
-    return Boolean(selection && submittedFor && choice && submittedFor === choice);
-  }
-  if (submittedFor && choice && submittedFor === choice) {
-    if (flow === "rental_ev") return hasRental;
-    return hasDl && (hasRc || hasRental);
-  }
-  return (hasDl && (hasRc || hasRental)) || hasRental;
+  return areVehicleDocsSubmitted(docs);
 }
 
 function isPanIdentityRequirementMet(
@@ -1216,47 +1273,10 @@ function checkVehicleDocsVerifiedFromList(
   vehicleType?: string,
   filesByDocId: Map<number, { side?: string | null }[]> = new Map()
 ): boolean {
-  const dlRow = docs.find((d) => d.docType === "dl");
-  let hasDL = false;
-  if (dlRow) {
-    hasDL =
-      isCompositeDocSideComplete(dlRow, "front", filesByDocId) &&
-      isCompositeDocSideComplete(dlRow, "back", filesByDocId);
-  } else {
-    const hasDLFront = docs.some(
-      (d) => d.docType === "dl_front" && isCanonicallyVerified(d),
-    );
-    const hasDLBack = docs.some(
-      (d) => d.docType === "dl_back" && isCanonicallyVerified(d),
-    );
-    const hasDLSingle = docs.some(
-      (d) => d.docType === "dl" && isCanonicallyVerified(d),
-    );
-    hasDL = (hasDLFront && hasDLBack) || hasDLSingle;
-  }
-
-  const hasRC = docs.some((d) => d.docType === "rc" && isCanonicallyVerified(d));
-  const hasRentalProof = docs.some(
-    (d) => d.docType === "rental_proof" && isCanonicallyVerified(d),
+  return areVehicleDocsVerified(docs, vehicleType, (dlRow) =>
+    isCompositeDocSideComplete(dlRow, "front", filesByDocId) &&
+    isCompositeDocSideComplete(dlRow, "back", filesByDocId),
   );
-  const hasEVProof = docs.some(
-    (d) =>
-      (d.docType === "ev_proof" || d.docType === "ev_ownership_proof") &&
-      isCanonicallyVerified(d),
-  );
-
-  if (!hasDL) return false;
-  if (!hasRC && !hasRentalProof) return false;
-
-  const isEV =
-    vehicleType?.toLowerCase().includes("ev") ||
-    vehicleType?.toLowerCase().includes("electric");
-
-  if (isEV && !hasEVProof && !hasRentalProof) {
-    return false;
-  }
-
-  return true;
 }
 
 /**
@@ -1677,6 +1697,293 @@ export type PendingOnboardingRider = {
 };
 
 /**
+ * Re-run the normal doc-change recompute for riders parked in APPROVAL, so a paid rider whose
+ * required docs are all verified is not left waiting for another admin action. Uses the same
+ * verified-docs rule as an admin approval (a skipped DL is not verified). Bounded because it
+ * runs on the pending-onboarding page load.
+ */
+async function healPaidRidersStuckInApproval(): Promise<void> {
+  const db = getDb();
+  const rows = await db
+    .select({ id: riders.id })
+    .from(riders)
+    .where(
+      and(
+        isNull(riders.deletedAt),
+        eq(riders.onboardingStage, "APPROVAL"),
+        notInArray(riders.status, ["BLOCKED", "BANNED", "ACTIVE"]),
+      ),
+    )
+    .limit(100);
+  for (const row of rows) {
+    await recomputeRiderStateAfterDocChange(row.id).catch(() => undefined);
+  }
+}
+
+function blankRiderName(value: string | null | undefined): boolean {
+  return !String(value || "").trim();
+}
+
+async function persistRiderNameIfBlank(riderId: number, name: string): Promise<void> {
+  const clean = String(name || "").replace(/\s+/g, " ").trim();
+  if (clean.length < 2) return;
+  const db = getDb();
+  await db
+    .update(riders)
+    .set({ name: clean, updatedAt: new Date() })
+    .where(
+      and(
+        eq(riders.id, riderId),
+        sql`(${riders.name} IS NULL OR btrim(${riders.name}) = '')`,
+      ),
+    );
+}
+
+async function loadRiderAadhaarNameDocs(riderIds: number[]) {
+  if (riderIds.length === 0) return [];
+  const db = getDb();
+  return db
+    .select({
+      riderId: riderDocuments.riderId,
+      docType: riderDocuments.docType,
+      verified: riderDocuments.verified,
+      verificationStatus: riderDocuments.verificationStatus,
+      extractedName: riderDocuments.extractedName,
+      metadata: riderDocuments.metadata,
+      extractedDataSummary: riderDocuments.extractedDataSummary,
+    })
+    .from(riderDocuments)
+    .where(inArray(riderDocuments.riderId, riderIds));
+}
+
+async function readVerifiedDigilockerName(riderId: number): Promise<string> {
+  const db = getDb();
+  const rows = await db.execute(sql`
+    SELECT e.details
+    FROM verification_requests vr
+    JOIN verification_events e ON e.request_id = vr.id
+    WHERE vr.subject_type = 'rider'
+      AND vr.subject_id = ${riderId}
+      AND vr.document_kind::text = 'aadhaar_digilocker'
+      AND vr.status::text = 'verified'
+    ORDER BY e.created_at DESC
+    LIMIT 12
+  `);
+  const events = rows as unknown as Array<{ details?: unknown }>;
+  for (const event of Array.isArray(events) ? events : []) {
+    const details =
+      event.details && typeof event.details === "object" && !Array.isArray(event.details)
+        ? (event.details as Record<string, unknown>)
+        : {};
+    const verifiedData =
+      details.verifiedData && typeof details.verifiedData === "object"
+        ? (details.verifiedData as Record<string, unknown>)
+        : details;
+    const name = readAadhaarDocumentName({
+      extractedName: null,
+      metadata: verifiedData,
+      extractedDataSummary: { verifiedData },
+    });
+    if (name) return name;
+  }
+  return "";
+}
+
+async function pollPendingDigilockerForRider(riderId: number): Promise<void> {
+  try {
+    const { backendFetch } = await import("@/lib/notif-backend");
+    await backendFetch("/v1/verification/poll/digilocker", {
+      method: "POST",
+      body: { subject_type: "rider", subject_id: riderId },
+    });
+  } catch {
+    /* List still renders if DigiLocker poll is unavailable. */
+  }
+}
+
+async function latestDigilockerStillProcessing(riderId: number): Promise<boolean> {
+  const db = getDb();
+  const rows = await db.execute(sql`
+    SELECT status::text AS status
+    FROM verification_requests
+    WHERE subject_type = 'rider'
+      AND subject_id = ${riderId}
+      AND document_kind::text = 'aadhaar_digilocker'
+    ORDER BY created_at DESC
+    LIMIT 1
+  `);
+  const list = rows as unknown as Array<{ status?: string }>;
+  const status = String(list?.[0]?.status || "").toLowerCase();
+  return status === "provider_processing" || status === "initiated";
+}
+
+/**
+ * When Aadhaar is verified, copy the Aadhaar name onto riders.name so the
+ * pending-onboarding list and profile can show it.
+ */
+export async function healRiderNameFromVerifiedAadhaar(
+  riderId: number,
+  options?: { pollDigilocker?: boolean },
+): Promise<string | null> {
+  const db = getDb();
+  const [rider] = await db
+    .select({ id: riders.id, name: riders.name })
+    .from(riders)
+    .where(eq(riders.id, riderId))
+    .limit(1);
+  if (!rider) return null;
+  if (!blankRiderName(rider.name)) return String(rider.name).trim();
+
+  const docs = await loadRiderAadhaarNameDocs([riderId]);
+  let name =
+    resolveRiderNameFromVerifiedAadhaar({
+      profileName: null,
+      documents: docs.filter((doc) => isAadhaarDocType(String(doc.docType))),
+    }) || (await readVerifiedDigilockerName(riderId));
+
+  if (!name && options?.pollDigilocker !== false) {
+    if (await latestDigilockerStillProcessing(riderId)) {
+      await pollPendingDigilockerForRider(riderId);
+      const docsAfter = await loadRiderAadhaarNameDocs([riderId]);
+      name =
+        resolveRiderNameFromVerifiedAadhaar({
+          profileName: null,
+          documents: docsAfter.filter((doc) => isAadhaarDocType(String(doc.docType))),
+        }) || (await readVerifiedDigilockerName(riderId));
+    }
+  }
+
+  if (name) await persistRiderNameIfBlank(riderId, name);
+  return name || null;
+}
+
+async function healBlankPendingOnboardingNames(): Promise<void> {
+  const db = getDb();
+  const rows = await db
+    .select({ id: riders.id, name: riders.name })
+    .from(riders)
+    .where(
+      and(
+        isNull(riders.deletedAt),
+        ne(riders.onboardingStage, "ACTIVE"),
+        notInArray(riders.status, ["BLOCKED", "BANNED"]),
+        sql`(${riders.name} IS NULL OR btrim(${riders.name}) = '')`,
+      ),
+    );
+
+  const blankIds = rows.map((row) => row.id);
+  if (blankIds.length === 0) return;
+
+  const docs = await loadRiderAadhaarNameDocs(blankIds);
+  const docsByRider = new Map<number, typeof docs>();
+  for (const doc of docs) {
+    const list = docsByRider.get(doc.riderId) || [];
+    list.push(doc);
+    docsByRider.set(doc.riderId, list);
+  }
+
+  const stillBlank: number[] = [];
+  for (const riderId of blankIds) {
+    const name = resolveRiderNameFromVerifiedAadhaar({
+      profileName: null,
+      documents: (docsByRider.get(riderId) || []).filter((doc) =>
+        isAadhaarDocType(String(doc.docType)),
+      ),
+    });
+    if (name) {
+      await persistRiderNameIfBlank(riderId, name);
+    } else {
+      stillBlank.push(riderId);
+    }
+  }
+
+  if (stillBlank.length === 0) return;
+
+  const eventNames = await readVerifiedDigilockerNames(stillBlank);
+  const unresolved: number[] = [];
+  for (const riderId of stillBlank) {
+    const fromEvent = eventNames.get(riderId) || "";
+    if (fromEvent) {
+      await persistRiderNameIfBlank(riderId, fromEvent);
+    } else {
+      unresolved.push(riderId);
+    }
+  }
+
+  // DigiLocker can finish after the rider leaves the app. Poll a small batch
+  // so a verified Aadhaar name is fetched onto the pending list.
+  const processingIds = await ridersWithDigilockerStillProcessing(unresolved);
+  await Promise.all(
+    processingIds.slice(0, 8).map((riderId) =>
+      healRiderNameFromVerifiedAadhaar(riderId, { pollDigilocker: true }),
+    ),
+  );
+}
+
+async function readVerifiedDigilockerNames(riderIds: number[]): Promise<Map<number, string>> {
+  const names = new Map<number, string>();
+  if (riderIds.length === 0) return names;
+  const db = getDb();
+  const rows = await db.execute(sql`
+    SELECT vr.subject_id AS rider_id, e.details
+    FROM verification_requests vr
+    JOIN verification_events e ON e.request_id = vr.id
+    WHERE vr.subject_type = 'rider'
+      AND vr.subject_id IN (${sql.join(
+        riderIds.map((id) => sql`${id}`),
+        sql`, `,
+      )})
+      AND vr.document_kind::text = 'aadhaar_digilocker'
+      AND vr.status::text = 'verified'
+    ORDER BY e.created_at DESC
+  `);
+  const events = rows as unknown as Array<{ rider_id?: number; details?: unknown }>;
+  for (const event of Array.isArray(events) ? events : []) {
+    const riderId = Number(event.rider_id);
+    if (!Number.isFinite(riderId) || names.has(riderId)) continue;
+    const details =
+      event.details && typeof event.details === "object" && !Array.isArray(event.details)
+        ? (event.details as Record<string, unknown>)
+        : {};
+    const verifiedData =
+      details.verifiedData && typeof details.verifiedData === "object"
+        ? (details.verifiedData as Record<string, unknown>)
+        : details;
+    const name = readAadhaarDocumentName({
+      extractedName: null,
+      metadata: verifiedData,
+      extractedDataSummary: { verifiedData },
+    });
+    if (name) names.set(riderId, name);
+  }
+  return names;
+}
+
+async function ridersWithDigilockerStillProcessing(riderIds: number[]): Promise<number[]> {
+  if (riderIds.length === 0) return [];
+  const db = getDb();
+  const rows = await db.execute(sql`
+    SELECT DISTINCT ON (subject_id) subject_id, status::text AS status
+    FROM verification_requests
+    WHERE subject_type = 'rider'
+      AND subject_id IN (${sql.join(
+        riderIds.map((id) => sql`${id}`),
+        sql`, `,
+      )})
+      AND document_kind::text = 'aadhaar_digilocker'
+    ORDER BY subject_id, created_at DESC
+  `);
+  const list = rows as unknown as Array<{ subject_id?: number; status?: string }>;
+  return (Array.isArray(list) ? list : [])
+    .filter((row) => {
+      const status = String(row.status || "").toLowerCase();
+      return status === "provider_processing" || status === "initiated";
+    })
+    .map((row) => Number(row.subject_id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+}
+
+/**
  * Riders who have not finished onboarding (stage ≠ ACTIVE).
  * Used by control-dashboard "Pending Onboarding" so ops can call and unblock them.
  */
@@ -1691,6 +1998,12 @@ export async function listRidersPendingOnboarding(options?: {
   const offset = Math.max(0, options?.offset ?? 0);
   const stageFilter = (options?.stage || "").trim().toUpperCase();
   const search = (options?.search || "").trim();
+
+  // Sidebar badge uses limit=1; only heal on the full pending-onboarding page.
+  if (limit > 1 || search) {
+    await healPaidRidersStuckInApproval();
+    await healBlankPendingOnboardingNames();
+  }
 
   const conditions = [
     isNull(riders.deletedAt),
@@ -1717,7 +2030,21 @@ export async function listRidersPendingOnboarding(options?: {
       conditions.push(sql`${riders.mobile} LIKE ${"%" + digits.slice(-10)}`);
     } else {
       conditions.push(
-        sql`(COALESCE(${riders.name}, '') ILIKE ${"%" + search + "%"} OR ${riders.mobile} ILIKE ${"%" + search + "%"})`
+        sql`(
+          COALESCE(${riders.name}, '') ILIKE ${"%" + search + "%"}
+          OR ${riders.mobile} ILIKE ${"%" + search + "%"}
+          OR EXISTS (
+            SELECT 1
+            FROM rider_documents d
+            WHERE d.rider_id = ${riders.id}
+              AND d.doc_type::text LIKE 'aadhaar%'
+              AND (
+                d.verified = true
+                OR d.verification_status::text IN ('approved', 'auto_verified')
+              )
+              AND COALESCE(d.extracted_name, '') ILIKE ${"%" + search + "%"}
+          )
+        )`
       );
     }
   }

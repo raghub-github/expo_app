@@ -23,6 +23,7 @@ import {
   updateDeliveryCharges,
   type DeliveryCharges,
 } from "@/services/deliveryChargesApi";
+import { getStoreSettings, updateStoreSettings } from "@/services/storeSettingsApi";
 
 /** Offset from top of content area; use with insets so effective padding is never negative. */
 const CONTENT_TOP_OFFSET = -20;
@@ -82,6 +83,8 @@ export default function DeliverySettingsScreen() {
   const storeId = selectedStore?.id ?? null;
   const [secondsTick, setSecondsTick] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [autoAcceptOrders, setAutoAcceptOrders] = useState(false);
+  const [orderOpsSaving, setOrderOpsSaving] = useState<"accept" | null>(null);
 
   useEffect(() => {
     setLastProfileSlug("address");
@@ -146,6 +149,23 @@ export default function DeliverySettingsScreen() {
     }
   }, [hasStore]);
 
+  const loadOrderOps = async () => {
+    if (!storeId || !token) {
+      setAutoAcceptOrders(false);
+      return;
+    }
+    try {
+      const next = await getStoreSettings(storeId, token);
+      setAutoAcceptOrders(next.auto_accept_orders);
+    } catch {
+      // Keep the last known toggle state if the refresh fails.
+    }
+  };
+
+  useEffect(() => {
+    void loadOrderOps();
+  }, [storeId, token]);
+
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
@@ -155,10 +175,26 @@ export default function DeliverySettingsScreen() {
       // Reload charges and riders (so self-delivery card and list are in sync).
       await Promise.all([
         loadCharges(),
+        loadOrderOps(),
         settings.self_delivery ? loadRiders() : Promise.resolve(riders),
       ]);
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const saveAutoAccept = async (next: boolean) => {
+    if (!storeId || !token || orderOpsSaving) return;
+    setAutoAcceptOrders(next);
+    setOrderOpsSaving("accept");
+    try {
+      const saved = await updateStoreSettings(storeId, { auto_accept_orders: next }, token);
+      setAutoAcceptOrders(saved.auto_accept_orders);
+    } catch {
+      setAutoAcceptOrders(!next);
+      Alert.alert("Could not update", "Auto accept could not be changed. Try again.");
+    } finally {
+      setOrderOpsSaving(null);
     }
   };
 
@@ -715,6 +751,25 @@ export default function DeliverySettingsScreen() {
             </Text>
           </View>
         )}
+        <View style={styles.secondaryCard}>
+          <View style={styles.row}>
+            <View style={styles.left}>
+              <Text style={styles.secondaryTitle}>Auto accept orders</Text>
+              <Text style={styles.secondarySubtitle}>
+                {autoAcceptOrders
+                  ? "New orders are accepted automatically while this is on."
+                  : "Incoming orders stay pending until you accept them."}
+              </Text>
+            </View>
+            <Switch
+              value={autoAcceptOrders}
+              onValueChange={(next) => void saveAutoAccept(next)}
+              disabled={!hasStore || orderOpsSaving != null}
+              trackColor={{ false: "#4B5563", true: GatiMitraMerchant.primary }}
+              thumbColor={autoAcceptOrders ? "#FFFFFF" : "#F9FAFB"}
+            />
+          </View>
+        </View>
         <View style={styles.secondaryCard}>
           <View style={styles.row}>
             <View style={styles.left}>

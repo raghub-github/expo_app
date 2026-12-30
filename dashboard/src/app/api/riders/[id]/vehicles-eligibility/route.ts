@@ -36,18 +36,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json(data, { status: response.status });
   } catch (e) {
     console.error("[GET riders/[id]/vehicles-eligibility]", e);
-    // Soft degrade so the onboarding desk still loads (empty vehicles) instead of hard 502.
     return NextResponse.json(
       {
-        vehicles: [],
-        activeVehicleId: null,
-        resolvedGeo: null,
-        verificationHistory: [],
-        dutyOn: false,
         error: "backend_unreachable",
-        degraded: true,
+        message: "Eligibility backend is unreachable. Start the backend and retry.",
       },
-      { status: 200 },
+      { status: 503 },
     );
   }
 }

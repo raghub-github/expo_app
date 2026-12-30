@@ -366,7 +366,7 @@ export default function OrderDetailScreen() {
     if (orderIsTerminal) setTrackingOpen(false);
   }, [orderIsTerminal]);
 
-  const statusStyle = STAGE_UI[stage];
+  const statusStyle = STAGE_UI[stage] ?? STAGE_UI.preparing;
   const timelineEntries = useMemo(
     () =>
       timeline.map((e) => ({
@@ -685,11 +685,11 @@ export default function OrderDetailScreen() {
                               : ` · ${prepMinsLeft} min left`
                             : ""}
                         </Text>
-                        {(eta?.firstEtaAt || eta?.promise.promisedDeliveryAt) ? (
+                        {(eta?.firstEtaAt || eta?.promise?.promisedDeliveryAt) ? (
                           <Text style={styles.prepBannerSub}>
                             Customer promised by{" "}
                             {new Date(
-                              eta.firstEtaAt || eta.promise.promisedDeliveryAt!
+                              eta.firstEtaAt || eta.promise?.promisedDeliveryAt!
                             ).toLocaleTimeString(undefined, {
                               hour: "2-digit",
                               minute: "2-digit",

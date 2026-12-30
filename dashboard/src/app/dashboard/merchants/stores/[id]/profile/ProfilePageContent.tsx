@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import {
   Building,
@@ -25,6 +26,7 @@ import { CompactEditableRow, CompactLockedRow } from "./CompactProfileRows";
 import { StoreCuisineManagerSection } from "./StoreCuisineManagerSection";
 import { ProfileLegalDocumentCard } from "./ProfileLegalDocumentCard";
 import { PROFILE_LEGAL_DOC_CONFIG } from "./profileLegalDocConfig";
+import { AdminUploadLegalDocumentModal } from "@/components/merchants/AdminUploadLegalDocumentModal";
 import { BankAccountsSection } from "./BankAccountsSection";
 import { coerceGalleryImageList } from "@/lib/merchant/store-profile-media";
 
@@ -112,6 +114,7 @@ export type ProfilePageContentProps = {
   openDocumentsVerification: () => void;
   openBankVerification: () => void;
   openProfileMediaVerification: () => void;
+  onLegalDocumentsUpdated?: () => void;
   onChangeAddress: () => void;
   bannerInputRef: React.RefObject<HTMLInputElement | null>;
   bannerVideoInputRef: React.RefObject<HTMLInputElement | null>;
@@ -154,6 +157,7 @@ export function ProfilePageContent(props: ProfilePageContentProps) {
     openDocumentsVerification,
     openBankVerification,
     openProfileMediaVerification,
+    onLegalDocumentsUpdated,
     onChangeAddress,
     bannerInputRef,
     bannerVideoInputRef,
@@ -168,6 +172,9 @@ export function ProfilePageContent(props: ProfilePageContentProps) {
 
   const storeInitial = displayStore.store_name?.charAt(0).toUpperCase() || "S";
   const doc = (documents ?? {}) as Record<string, unknown>;
+  const [legalDocUploadOpen, setLegalDocUploadOpen] = useState(false);
+  const canUploadLegalDocs = !legalDocsRestricted && (canStoreVerify || canEditProfile);
+  const numericStoreId = Number(displayStore.id || storeId);
   const parentMerchantId =
     (displayStore as StoreProfile & { parent_merchant_id?: string | null }).parent_merchant_id ??
     null;
@@ -501,7 +508,8 @@ export function ProfilePageContent(props: ProfilePageContentProps) {
                       >
                         {PROFILE_LEGAL_DOC_CONFIG.map((cfg) => {
                           const num = doc[cfg.numberKey];
-                          if (!num || String(num).trim() === "") return null;
+                          const url = doc[cfg.urlKey];
+                          if ((!num || String(num).trim() === "") && (!url || String(url).trim() === "")) return null;
                           const label =
                             "typeKey" in cfg && cfg.typeKey && doc[cfg.typeKey]
                               ? String(doc[cfg.typeKey])
@@ -519,7 +527,7 @@ export function ProfilePageContent(props: ProfilePageContentProps) {
                             <ProfileLegalDocumentCard
                               key={cfg.prefix}
                               label={label}
-                              documentNumber={String(num)}
+                              documentNumber={num && String(num).trim() ? String(num) : "—"}
                               holderName={
                                 "holderKey" in cfg && cfg.holderKey
                                   ? (doc[cfg.holderKey] as string | null)
@@ -539,10 +547,21 @@ export function ProfilePageContent(props: ProfilePageContentProps) {
                         })}
                         {!PROFILE_LEGAL_DOC_CONFIG.some((cfg) => {
                           const num = doc[cfg.numberKey];
-                          return num && String(num).trim() !== "";
+                          const url = doc[cfg.urlKey];
+                          return (num && String(num).trim() !== "") || (url && String(url).trim() !== "");
                         }) && (
                           <p className="text-xs text-gray-500 text-center py-2">No documents found</p>
                         )}
+                        {canUploadLegalDocs && Number.isFinite(numericStoreId) ? (
+                          <button
+                            type="button"
+                            onClick={() => setLegalDocUploadOpen(true)}
+                            className="mt-1 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                          >
+                            <Upload size={14} />
+                            Upload document
+                          </button>
+                        ) : null}
                       </div>
                       {legalDocsRestricted ? (
                         <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/55 px-3">
@@ -856,6 +875,16 @@ export function ProfilePageContent(props: ProfilePageContentProps) {
           </div>
         </div>
       </div>
+      {canUploadLegalDocs && Number.isFinite(numericStoreId) ? (
+        <AdminUploadLegalDocumentModal
+          open={legalDocUploadOpen}
+          storeId={numericStoreId}
+          storeType={displayStore.store_type ?? null}
+          documents={doc}
+          onClose={() => setLegalDocUploadOpen(false)}
+          onUploaded={() => onLegalDocumentsUpdated?.()}
+        />
+      ) : null}
     </div>
   );
 }

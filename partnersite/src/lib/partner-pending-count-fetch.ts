@@ -3,6 +3,8 @@
  * PartnerPendingNewOrdersBar + PartnerIncomingOrderModal hammering the API.
  */
 
+import { fetchPartnerApi } from '@/lib/partner-fetch';
+
 type CountResult = { count: number };
 
 let inflight: Promise<CountResult | null> | null = null;
@@ -48,7 +50,7 @@ export async function fetchPartnerPendingNewOrdersCount(
   inflightKey = key;
   inflight = (async () => {
     try {
-      const res = await fetch(
+      const res = await fetchPartnerApi(
         `/api/merchant/pending-new-orders-count?store_id=${encodeURIComponent(key)}`,
         { credentials: 'include', cache: 'no-store' }
       );

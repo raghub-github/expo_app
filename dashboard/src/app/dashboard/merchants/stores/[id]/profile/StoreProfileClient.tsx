@@ -328,6 +328,9 @@ export function StoreProfileClient({ storeId }: { storeId: string }) {
         openDocumentsVerification={openDocumentsVerification}
         openBankVerification={openBankVerification}
         openProfileMediaVerification={openProfileMediaVerification}
+        onLegalDocumentsUpdated={() => {
+          queryClient.invalidateQueries({ queryKey: STORE_PROFILE_FULL_KEY(storeId) });
+        }}
         onChangeAddress={() => {
           if (!canEditProfile) {
             toast("View-only access — address changes are disabled");

@@ -112,13 +112,59 @@ export function getBrowserImageSrcCandidates(uri: string | null | undefined): st
   return out
 }
 
-export function resolveImageUrlList(urls: unknown): string[] {
-  if (!Array.isArray(urls)) return []
+/** Normalize gallery values stored as an array, JSON string, or comma-separated text. */
+export function coerceStoreMediaList(val: unknown): string[] {
+  if (val == null) return []
+  if (Array.isArray(val)) {
+    return val.flatMap((item) => (typeof item === 'string' && item.trim() ? [item.trim()] : []))
+  }
+  if (typeof val !== 'string') return []
+  const text = val.trim()
+  if (!text) return []
+  if (text.startsWith('[') || text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text) as unknown
+      if (Array.isArray(parsed)) return coerceStoreMediaList(parsed)
+    } catch {
+      /* fall through to delimiter split */
+    }
+  }
+  return text
+    .split(/[,\n]/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+}
+
+/** Stable identity for the same store photo across proxy paths, keys, and encoded URLs. */
+export function storeMediaIdentity(uri: string | null | undefined): string | null {
+  const resolved = toAbsoluteImageUrl(uri)
+  if (!resolved) return null
+  try {
+    const parsed = resolved.startsWith('http://') || resolved.startsWith('https://')
+      ? new URL(resolved)
+      : new URL(resolved, 'https://local.invalid')
+    const key = parsed.searchParams.get('key')
+    if (key) return decodeURIComponent(key).replace(/^\/+/, '').toLowerCase()
+    return `${parsed.pathname}${parsed.search}`.toLowerCase()
+  } catch {
+    return resolved.toLowerCase()
+  }
+}
+
+/** Resolve store photos and drop the same image even when the URL form differs. */
+export function uniqueStoreMediaUrls(urls: Array<string | null | undefined>): string[] {
   const out: string[] = []
+  const seen = new Set<string>()
   for (const raw of urls) {
-    if (typeof raw !== 'string') continue
     const resolved = toAbsoluteImageUrl(raw)
-    if (resolved && !out.includes(resolved)) out.push(resolved)
+    const identity = storeMediaIdentity(resolved)
+    if (!resolved || !identity || seen.has(identity)) continue
+    seen.add(identity)
+    out.push(resolved)
   }
   return out
+}
+
+export function resolveImageUrlList(urls: unknown): string[] {
+  return uniqueStoreMediaUrls(coerceStoreMediaList(urls))
 }

@@ -67,6 +67,22 @@ export const PROFILE_LEGAL_DOC_CONFIG = [
     verifiedKey: "udyam_is_verified",
   },
   {
+    prefix: "pharmacist_certificate",
+    label: "Pharmacist certificate",
+    numberKey: "pharmacist_certificate_document_number",
+    expiryKey: "pharmacist_certificate_expiry_date",
+    urlKey: "pharmacist_certificate_document_url",
+    verifiedKey: "pharmacist_certificate_is_verified",
+  },
+  {
+    prefix: "pharmacy_council_registration",
+    label: "Pharmacy council",
+    numberKey: "pharmacy_council_registration_document_number",
+    expiryKey: "pharmacy_council_registration_expiry_date",
+    urlKey: "pharmacy_council_registration_document_url",
+    verifiedKey: "pharmacy_council_registration_is_verified",
+  },
+  {
     prefix: "other",
     label: "Other Document",
     numberKey: "other_document_number",

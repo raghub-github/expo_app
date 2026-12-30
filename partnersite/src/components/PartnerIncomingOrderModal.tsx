@@ -28,6 +28,7 @@ import {
 } from '@/lib/partner-device-order-alerts';
 import { resolvePartnerPipeline } from '@/lib/partner-orders-unify';
 import { fetchPartnerPendingNewOrdersCount, invalidatePartnerPendingCountCache } from '@/lib/partner-pending-count-fetch';
+import { fetchPartnerApi } from '@/lib/partner-fetch';
 import { requestPartnerAcceptanceTimeoutSync } from '@/lib/partner-acceptance-timeout-sync-client';
 import { isPartnerSelfPickupOrder } from '@/lib/partner-delivery-type';
 import {
@@ -575,8 +576,9 @@ export function PartnerIncomingOrderModal({ restaurantId }: { restaurantId?: str
         ...(storeId ? [storeId] : []),
       ].filter((id, i, arr) => id && arr.indexOf(id) === i);
       for (const sid of tryIds) {
-        const res = await fetch(
-          `/api/food-orders?store_id=${encodeURIComponent(sid)}&orders_food_id=${foodRowId}`
+        const res = await fetchPartnerApi(
+          `/api/food-orders?store_id=${encodeURIComponent(sid)}&orders_food_id=${foodRowId}`,
+          { credentials: 'include', cache: 'no-store' }
         );
         const data = (await res.json().catch(() => ({}))) as { orders?: OrdersFoodRow[] };
         if (res.ok && Array.isArray(data.orders) && data.orders.length > 0) {
@@ -596,8 +598,9 @@ export function PartnerIncomingOrderModal({ restaurantId }: { restaurantId?: str
         ...(storeId ? [storeId] : []),
       ].filter((id, i, arr) => id && arr.indexOf(id) === i);
       for (const sid of tryIds) {
-        const res = await fetch(
-          `/api/food-orders?store_id=${encodeURIComponent(sid)}&orders_core_id=${coreId}`
+        const res = await fetchPartnerApi(
+          `/api/food-orders?store_id=${encodeURIComponent(sid)}&orders_core_id=${coreId}`,
+          { credentials: 'include', cache: 'no-store' }
         );
         const data = (await res.json().catch(() => ({}))) as { orders?: OrdersFoodRow[] };
         if (res.ok && Array.isArray(data.orders) && data.orders.length > 0) {
@@ -787,8 +790,9 @@ export function PartnerIncomingOrderModal({ restaurantId }: { restaurantId?: str
         const pending = await fetchPartnerPendingNewOrdersCount(sid);
         if (pending == null || pending <= 0) continue;
 
-        const res = await fetch(
-          `/api/food-orders?store_id=${encodeURIComponent(sid)}&limit=${FALLBACK_SCAN_LIMIT}&skip_compensation=1&skip_heavy_enrich=1`
+        const res = await fetchPartnerApi(
+          `/api/food-orders?store_id=${encodeURIComponent(sid)}&limit=${FALLBACK_SCAN_LIMIT}&skip_compensation=1&skip_heavy_enrich=1`,
+          { credentials: 'include', cache: 'no-store' }
         );
         const text = await res.text();
         let data: { orders?: OrdersFoodRow[] } = {};

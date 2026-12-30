@@ -24,7 +24,12 @@ import {
 } from "./riderEligibilityInputs.js";
 import { resolveEffectiveEligibilityPolicy } from "./riderEligibility.repository.js";
 import { defaultPolicyForService } from "./serviceEligibilityDefaults.js";
-import { ALL_ELIGIBILITY_SERVICES, applyRestrictionBlocks, docVerified } from "./riderEligibility.service.js";
+import {
+  ALL_ELIGIBILITY_SERVICES,
+  applyGeoCoverageServiceGates,
+  applyRestrictionBlocks,
+  docVerified,
+} from "./riderEligibility.service.js";
 import { loadActiveOverridesForRider } from "./riderEligibilityOverrides.repository.js";
 import {
   canAddVehicle,
@@ -70,12 +75,13 @@ export async function listRiderVehiclesWithEligibility(args: {
 }> {
   const db = getDb();
 
-  const [rider] = await db
+  const [riderRow] = await db
     .select({ activeVehicleId: riders.activeVehicleId, state: riders.state, pincode: riders.pincode, lat: riders.lat, lon: riders.lon })
     .from(riders)
     .where(eq(riders.id, args.riderId))
     .limit(1);
-  if (!rider) return { vehicles: [], activeVehicleId: null, resolvedGeo: null };
+  if (!riderRow) return { vehicles: [], activeVehicleId: null, resolvedGeo: null };
+  const rider = { ...riderRow };
 
   // Self-heal: onboarding may store RC on rider_documents before projecting rider_vehicles.
   // Cap wait — unbounded heal was stacking with rider-summary and causing dashboard 502s.
@@ -103,6 +109,17 @@ export async function listRiderVehiclesWithEligibility(args: {
         or(isNull(riderVehicles.vehicleActiveStatus), ne(riderVehicles.vehicleActiveStatus, "retired"))
       )
     );
+
+  // Single-vehicle riders (incl. newly activated) must have an active vehicle so
+  // eligibility + Vehicles card don't show "Active vehicle: None".
+  if (rider.activeVehicleId == null && vehicles.length === 1) {
+    const onlyId = vehicles[0]!.id;
+    await db
+      .update(riders)
+      .set({ activeVehicleId: onlyId, updatedAt: new Date() })
+      .where(eq(riders.id, args.riderId));
+    rider.activeVehicleId = onlyId;
+  }
 
   // Rider-level documents (DL + proofs). RC is per-vehicle (from the vehicle row).
   const docs = await db
@@ -216,6 +233,12 @@ export async function listRiderVehiclesWithEligibility(args: {
       services[service] = applyEligibilityOverride(decision, overrides[service]);
     }
     const restricted = applyRestrictionBlocks(services, snapshot);
+    await applyGeoCoverageServiceGates(restricted, {
+      lat: args.lat ?? rider.lat ?? null,
+      lng: args.lng ?? rider.lon ?? null,
+      pincode: args.pincode ?? rider.pincode ?? null,
+      state: args.state ?? rider.state ?? null,
+    });
     out.push({
       id: v.id,
       registrationNumber: v.registrationNumber,

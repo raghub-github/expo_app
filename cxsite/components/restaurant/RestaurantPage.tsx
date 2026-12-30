@@ -10,7 +10,7 @@ import AppDownloadModal from '@/components/common/AppDownloadModal'
 import AppLinkSentToast from '@/components/common/AppLinkSentToast'
 import ProtectedImage from '@/components/common/ProtectedImage'
 import { CX } from '@/lib/appAssetKeys'
-import { toAbsoluteImageUrl } from '@/lib/mediaUrl'
+import { storeMediaIdentity, toAbsoluteImageUrl, uniqueStoreMediaUrls } from '@/lib/mediaUrl'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { getRestaurantBreadcrumbMiddle } from '@/lib/restaurantDetailLink'
@@ -1350,48 +1350,32 @@ function RestaurantPage({
 
   const heroGalleryImages = useMemo(() => {
     const fallback = '/img/fav.png'
-    if (!restaurant) {
-      return [fallback, fallback, fallback, fallback]
-    }
+    if (!restaurant) return [fallback]
     const banner =
       typeof restaurant.banner_url === 'string' && restaurant.banner_url.trim() !== ''
         ? restaurant.banner_url.trim()
         : typeof restaurant.store_img === 'string' && restaurant.store_img.trim() !== ''
           ? restaurant.store_img.trim()
           : null
-    const gallery = Array.isArray(restaurant.gallery_images)
-      ? restaurant.gallery_images
-          .filter((g): g is string => typeof g === 'string' && g.trim() !== '')
-          .map((g) => g.trim())
-      : []
-    const withoutBanner = banner ? gallery.filter((g) => g !== banner) : gallery
-    const img0 = banner ?? withoutBanner[0] ?? fallback
-    const sideTiles = banner ? withoutBanner : withoutBanner.slice(1)
-    const img1 = sideTiles[0] ?? img0
-    const img2 = sideTiles[1] ?? img0
-    const img3 = sideTiles[2] ?? img0
-    return [img0, img1, img2, img3]
+    const gallery = Array.isArray(restaurant.gallery_images) ? restaurant.gallery_images : []
+    const unique = uniqueStoreMediaUrls([banner, ...gallery])
+    return unique.length > 0 ? unique : [fallback]
   }, [restaurant])
 
   /** Photos tab: banner + store gallery only (no menu item images) */
   const photosTabImageUrls = useMemo(() => {
     if (!restaurant) return [] as string[]
-    const urls: string[] = []
-    const add = (u?: string | null) => {
-      if (typeof u !== 'string') return
-      const t = u.trim()
-      if (t === '' || urls.includes(t)) return
-      urls.push(t)
-    }
-    if (Array.isArray(restaurant.gallery_images)) {
-      restaurant.gallery_images.forEach((g) => add(g))
-    }
-    add(typeof restaurant.banner_url === 'string' ? restaurant.banner_url : null)
-    add(restaurant.store_img ?? null)
-    return urls
+    const banner =
+      typeof restaurant.banner_url === 'string' && restaurant.banner_url.trim() !== ''
+        ? restaurant.banner_url.trim()
+        : null
+    const gallery = Array.isArray(restaurant.gallery_images) ? restaurant.gallery_images : []
+    const unique = uniqueStoreMediaUrls([banner, ...gallery])
+    if (unique.length > 0) return unique
+    return uniqueStoreMediaUrls([restaurant.store_img ?? null])
   }, [restaurant])
 
-  /** First row: wide banner + 3 gallery thumbs; rest: dense grid (banner deduped from rest) */
+  /** First row: wide banner + gallery thumbs; rest: dense grid (same photo shown once) */
   const galleryLayout = useMemo(() => {
     if (!restaurant) {
       return { banner: null as string | null, firstRowExtras: [] as string[], rest: [] as string[] }
@@ -1403,7 +1387,8 @@ function RestaurantPage({
     if (!b) {
       return { banner: null, firstRowExtras: [], rest: photosTabImageUrls }
     }
-    const withoutBanner = photosTabImageUrls.filter((u) => u !== b)
+    const bannerId = storeMediaIdentity(b)
+    const withoutBanner = photosTabImageUrls.filter((u) => storeMediaIdentity(u) !== bannerId)
     return {
       banner: b,
       firstRowExtras: withoutBanner.slice(0, 3),
@@ -1542,9 +1527,8 @@ function RestaurantPage({
   const isOpenNow = String(restaurant.operational_status ?? '').toUpperCase() === 'OPEN'
 
   const img0 = heroGalleryImages[0] ?? '/img/fav.png'
-  const img1 = heroGalleryImages[1] ?? img0
-  const img2 = heroGalleryImages[2] ?? img0
-  const img3 = heroGalleryImages[3] ?? img0
+  const heroSideImages = heroGalleryImages.slice(1, 4)
+  const heroViewImage = heroSideImages[heroSideImages.length - 1] ?? img0
 
   return (
     <div className="min-h-screen bg-bg text-text relative overflow-x-clip">
@@ -1882,40 +1866,53 @@ function RestaurantPage({
                   priority
                   imgClassName="object-cover"
                 />
+                {heroSideImages.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={goToGallery}
+                    className="absolute inset-0 bg-black/35 flex items-center justify-center"
+                  >
+                    <span className="text-white text-sm font-semibold tracking-wide">View gallery</span>
+                  </button>
+                ) : null}
               </div>
-              <div className="grid grid-cols-2 gap-0 border-t border-white/90">
-                <div className="relative aspect-[4/3] border-r border-white/90 bg-neutral-200">
-                  <ProtectedImage src={img1} alt="" fill imgClassName="object-cover" />
+              {heroSideImages.length > 0 ? (
+                <div className={`grid gap-0 border-t border-white/90 ${heroSideImages.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                  {heroSideImages.map((src, idx) => {
+                    const isLast = idx === heroSideImages.length - 1
+                    return (
+                      <button
+                        key={`hero-m-${src}-${idx}`}
+                        type="button"
+                        onClick={isLast ? goToGallery : undefined}
+                        className={`relative aspect-[4/3] bg-neutral-200 text-left ${idx === 0 && heroSideImages.length > 1 ? 'border-r border-white/90' : ''}`}
+                      >
+                        <ProtectedImage src={src} alt="" fill imgClassName="object-cover" />
+                        {isLast ? (
+                          <div className="absolute inset-0 bg-black/45 flex items-center justify-center pointer-events-none">
+                            <span className="text-white text-sm font-semibold tracking-wide">View gallery</span>
+                          </div>
+                        ) : null}
+                      </button>
+                    )
+                  })}
                 </div>
-                <div className="relative aspect-[4/3] bg-neutral-200">
-                  <ProtectedImage src={img2} alt="" fill imgClassName="object-cover" />
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={goToGallery}
-                className="relative aspect-[16/9] w-full border-t border-white/90 bg-neutral-900 group text-left"
-              >
-                <ProtectedImage
-                  src={img3}
-                  alt=""
-                  fill
-                  imgClassName="object-cover opacity-90 group-hover:opacity-100 transition-opacity duration-300"
-                />
-                <div className="absolute inset-0 bg-black/45 flex items-center justify-center pointer-events-none">
-                  <span className="text-white text-sm font-semibold tracking-wide">View gallery</span>
-                </div>
-              </button>
+              ) : null}
             </div>
 
             <div
               className="hidden md:grid w-full gap-0 min-h-[200px] lg:min-h-[260px]"
               style={{
-                gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr)',
-                gridTemplateRows: '1fr 1fr',
+                gridTemplateColumns:
+                  heroSideImages.length === 0
+                    ? 'minmax(0, 1fr)'
+                    : heroSideImages.length === 1
+                      ? 'minmax(0, 1.4fr) minmax(0, 1fr)'
+                      : 'minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr)',
+                gridTemplateRows: heroSideImages.length > 1 ? '1fr 1fr' : '1fr',
               }}
             >
-              <div className="relative row-span-2 col-start-1 row-start-1 bg-neutral-200 min-h-0">
+              <div className={`relative bg-neutral-200 min-h-0 ${heroSideImages.length > 1 ? 'row-span-2' : ''}`}>
                 <ProtectedImage
                   src={img0}
                   alt={restaurant.restaurant_name}
@@ -1923,28 +1920,64 @@ function RestaurantPage({
                   priority
                   imgClassName="object-cover"
                 />
+                {heroSideImages.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={goToGallery}
+                    className="absolute inset-x-0 bottom-0 h-16 bg-black/45 flex items-center justify-center"
+                  >
+                    <span className="text-white text-sm sm:text-base font-semibold tracking-wide drop-shadow-md">View gallery</span>
+                  </button>
+                ) : null}
               </div>
-              <div className="relative col-start-2 row-start-1 border-l border-white/80 bg-neutral-200 min-h-0">
-                <ProtectedImage src={img1} alt="" fill priority imgClassName="object-cover" />
-              </div>
-              <div className="relative col-start-2 row-start-2 border-l border-t border-white/80 bg-neutral-200 min-h-0">
-                <ProtectedImage src={img2} alt="" fill priority imgClassName="object-cover" />
-              </div>
-              <button
-                type="button"
-                onClick={goToGallery}
-                className="relative row-span-2 col-start-3 row-start-1 border-l border-white/80 bg-neutral-900 group text-left min-h-0 overflow-hidden"
-              >
-                <ProtectedImage
-                  src={img3}
-                  alt=""
-                  fill
-                  imgClassName="object-cover opacity-90 group-hover:opacity-100 transition-opacity duration-500"
-                />
-                <div className="absolute inset-0 bg-black/45 flex items-center justify-center pointer-events-none">
-                  <span className="text-white text-sm sm:text-base font-semibold tracking-wide drop-shadow-md">View gallery</span>
-                </div>
-              </button>
+              {heroSideImages.length === 1 ? (
+                <button
+                  type="button"
+                  onClick={goToGallery}
+                  className="relative border-l border-white/80 bg-neutral-900 group text-left min-h-0 overflow-hidden"
+                >
+                  <ProtectedImage
+                    src={heroSideImages[0]}
+                    alt=""
+                    fill
+                    imgClassName="object-cover opacity-90 group-hover:opacity-100 transition-opacity duration-500"
+                  />
+                  <div className="absolute inset-0 bg-black/45 flex items-center justify-center pointer-events-none">
+                    <span className="text-white text-sm sm:text-base font-semibold tracking-wide drop-shadow-md">View gallery</span>
+                  </div>
+                </button>
+              ) : null}
+              {heroSideImages.length > 1 ? (
+                <>
+                  <div
+                    className={`relative col-start-2 border-l border-white/80 bg-neutral-200 min-h-0 ${
+                      heroSideImages.length === 2 ? 'row-span-2 row-start-1' : 'row-start-1'
+                    }`}
+                  >
+                    <ProtectedImage src={heroSideImages[0]} alt="" fill priority imgClassName="object-cover" />
+                  </div>
+                  {heroSideImages.length > 2 ? (
+                    <div className="relative col-start-2 row-start-2 border-l border-t border-white/80 bg-neutral-200 min-h-0">
+                      <ProtectedImage src={heroSideImages[1]} alt="" fill priority imgClassName="object-cover" />
+                    </div>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={goToGallery}
+                    className="relative row-span-2 col-start-3 row-start-1 border-l border-white/80 bg-neutral-900 group text-left min-h-0 overflow-hidden"
+                  >
+                    <ProtectedImage
+                      src={heroViewImage}
+                      alt=""
+                      fill
+                      imgClassName="object-cover opacity-90 group-hover:opacity-100 transition-opacity duration-500"
+                    />
+                    <div className="absolute inset-0 bg-black/45 flex items-center justify-center pointer-events-none">
+                      <span className="text-white text-sm sm:text-base font-semibold tracking-wide drop-shadow-md">View gallery</span>
+                    </div>
+                  </button>
+                </>
+              ) : null}
             </div>
           </div>
         </div>

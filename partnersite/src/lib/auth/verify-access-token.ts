@@ -94,8 +94,11 @@ async function signingKeyFor(kid: string, deps: VerifyDeps): Promise<Jwk | null>
   const now = (deps.now ?? Date.now)();
   const cached = jwksState.keys.find((k) => k.kid === kid);
   if (cached && now - jwksState.fetchedAt < JWKS_TTL_MS) return cached;
-  // Stale cache or unknown kid: refetch, but never more than once per interval.
-  if (now - jwksState.lastAttemptAt >= JWKS_REFETCH_MIN_INTERVAL_MS) {
+  // Empty cache (cold start / failed JWKS) must retry quickly. A 60s lock after a
+  // miss made every poll return 503 until the throttle expired.
+  const minInterval =
+    jwksState.keys.length === 0 ? 1_000 : JWKS_REFETCH_MIN_INTERVAL_MS;
+  if (now - jwksState.lastAttemptAt >= minInterval) {
     jwksState.lastAttemptAt = now;
     try {
       const keys = await (deps.fetchJwks ?? fetchProjectJwks)();

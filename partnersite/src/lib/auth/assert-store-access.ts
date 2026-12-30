@@ -140,7 +140,11 @@ export async function resolveAuthenticatedUser(): Promise<
     get: (name: string) => cookieStore.get(name),
     getAll: () => cookieStore.getAll(),
   };
-  const resolved = await resolvePartnerUser({ cookieReader: reader });
+  let resolved = await resolvePartnerUser({ cookieReader: reader });
+  if (!resolved.user?.id && requestHasPartnerAuthCookies({ cookies: reader })) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    resolved = await resolvePartnerUser({ cookieReader: reader });
+  }
   if (resolved.user?.id) {
     return { ok: true, user: resolved.user };
   }

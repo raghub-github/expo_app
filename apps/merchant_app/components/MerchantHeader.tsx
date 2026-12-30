@@ -184,7 +184,7 @@ function resolveProfileSubPageSubtitle(pathname: string | undefined): string | n
   if (pathname.includes("preparation-time")) return "Tell us when your kitchen needs more prep time for orders.";
   if (pathname.includes("/vacation")) return "Choose a reason and when the store will reopen.";
   if (pathname.includes("/bank")) return "Add and verify bank accounts with Cashfree.";
-  if (pathname.includes("auto-accept")) return "Automatically accept new orders after your configured delay.";
+  if (pathname.includes("auto-accept")) return "Choose whether new orders accept automatically and whether kitchen tickets print.";
   if (pathname.includes("printer-settings")) return "Set receipt width for kitchen order tickets (KOT).";
   if (pathname.includes("/preferences")) return "Alerts, delivery radius, and store defaults.";
   if (pathname.includes("/communications")) return "Control WhatsApp alerts and business reports.";

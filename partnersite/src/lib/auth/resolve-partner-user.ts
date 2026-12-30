@@ -115,14 +115,21 @@ export async function resolvePartnerUser(options?: {
     if (fromHeader) reader = fromHeader;
   }
 
-  const cookieUser = await readCookieUser(reader);
+  let cookieUser = await readCookieUser(reader);
   if (cookieUser?.id) {
     return { user: cookieUser, error: null, fromCookie: true };
   }
 
   // Session cookies present but unreadable (chunk race / compile) — do NOT call
   // getUser(). That path refreshes/clears cookies and logs the merchant out.
+  // Retry the cookie JWT once: a parallel poll often lands while JWKS or the
+  // cookie jar is still settling, and the first miss was becoming a 503.
   if (readerHasSessionCookies(reader)) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    cookieUser = await readCookieUser(reader);
+    if (cookieUser?.id) {
+      return { user: cookieUser, error: null, fromCookie: true };
+    }
     return { user: null, error: null, fromCookie: false };
   }
   try {

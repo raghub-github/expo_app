@@ -47,24 +47,10 @@ export async function GET(
     console.error("[GET riders/[id]/eligibility-summary proxy]", e);
     return NextResponse.json(
       {
-        riderId,
-        vehicle: null,
-        documents: [],
-        services: {},
-        resolvedGeo: null,
-        onboarding: {
-          status: "UNAVAILABLE",
-          paymentEligible: false,
-          eligibleServices: [],
-          blockedServices: [],
-          allEligible: false,
-          nextAction: "Retry — eligibility backend timed out",
-        },
-        enforced: false,
         error: "backend_unreachable",
-        degraded: true,
+        message: "Eligibility backend is unreachable. Start the backend and retry.",
       },
-      { status: 200 },
+      { status: 503 },
     );
   }
 }

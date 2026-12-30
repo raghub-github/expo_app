@@ -245,15 +245,17 @@ function LoginPreviewFrame({ activeIndex }: { activeIndex: number }) {
           <div
             className={`absolute bottom-0 left-0 right-0 -mr-7 ${LOGIN_PREVIEW_H} overflow-hidden rounded-tl-2xl border border-white/20 border-b-0 border-r-0 bg-white shadow-[0_12px_36px_rgba(0,0,0,0.32)]`}
           >
-            <Image
-              src={slide.previewSrc}
-              alt={slide.previewAlt}
-              fill
-              unoptimized
-              className="object-cover object-left-top"
-              sizes="340px"
-              priority={index === 0}
-            />
+            <div className="relative h-full w-full">
+              <Image
+                src={slide.previewSrc}
+                alt={slide.previewAlt}
+                fill
+                unoptimized
+                className="object-cover object-left-top"
+                sizes="340px"
+                priority={index === 0}
+              />
+            </div>
           </div>
         </div>
       ))}

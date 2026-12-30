@@ -10,6 +10,7 @@ import { listRidersPendingOnboarding } from "@/lib/db/operations/riders";
 import { hasDashboardAccessByAuth, isSuperAdmin } from "@/lib/permissions/engine";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   try {
@@ -56,13 +57,16 @@ export async function GET(request: NextRequest) {
       search,
     });
 
-    return NextResponse.json({
-      success: true,
-      data: riders,
-      total,
-      limit,
-      offset,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        data: riders,
+        total,
+        limit,
+        offset,
+      },
+      { headers: { "Cache-Control": "private, no-store, max-age=0, must-revalidate" } },
+    );
   } catch (error) {
     console.error("[riders/pending-onboarding]", error);
     return NextResponse.json(

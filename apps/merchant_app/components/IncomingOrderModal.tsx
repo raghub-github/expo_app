@@ -848,7 +848,11 @@ export default function IncomingOrderModal() {
       customerName: (live.customerName ?? "").trim() || sheetOrder.customerName,
       customerStoreOrderOrdinal: bestOrd,
       customerStoreOrdersTotal: bestTot,
-      lineItems: live.lineItems?.length ? live.lineItems : sheetOrder.lineItems,
+      lineItems: live.lineItems?.length
+        ? live.lineItems
+        : Array.isArray(sheetOrder.lineItems)
+          ? sheetOrder.lineItems
+          : [],
     };
   }, [sheetOrder, orders]);
 

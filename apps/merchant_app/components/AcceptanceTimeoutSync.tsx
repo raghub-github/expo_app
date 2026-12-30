@@ -31,10 +31,10 @@ export default function AcceptanceTimeoutSync() {
 
       runningRef.current = true;
       try {
-        const { cancelled } = await syncAcceptanceTimeout(storeId, token);
+        const { cancelled, autoAccepted } = await syncAcceptanceTimeout(storeId, token);
         syncedStoreIds.add(storeId);
         lastSyncAtRef.current = Date.now();
-        if (cancelled > 0) {
+        if (cancelled > 0 || autoAccepted > 0) {
           await refetch();
         }
       } catch {
@@ -65,7 +65,7 @@ export default function AcceptanceTimeoutSync() {
     const id = setInterval(() => {
       if (!isAppForeground()) return;
       void runSync({ force: true });
-    }, 45_000);
+    }, 15_000);
     return () => clearInterval(id);
   }, [hasPendingCreated, runSync]);
 

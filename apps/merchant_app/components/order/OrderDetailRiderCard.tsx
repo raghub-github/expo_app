@@ -192,7 +192,7 @@ export function OrderDetailRiderCard({
   const isSelfPickup = deliveryTypeUpper === "SELF_PICKUP";
 
   const allRiders = useMemo(() => {
-    const merged = [...ridersLog];
+    const merged = [...(Array.isArray(ridersLog) ? ridersLog : [])];
     if (rider && !merged.some((r) => logRowsAreSameAssignment(r, rider))) {
       merged.push(rider);
     }

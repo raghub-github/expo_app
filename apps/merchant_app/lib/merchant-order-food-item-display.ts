@@ -17,7 +17,7 @@ export function foodOrderVariantLabel(item: ApiFoodOrderItem): string | null {
   }
 
   for (const line of item.customizations ?? []) {
-    const t = line.trim();
+    const t = String(line ?? "").trim();
     if (!t || t.startsWith("+")) continue;
     if (/₹\s*[\d.]+\s*$/.test(t)) continue;
     if (normLabel(t).startsWith("category:")) continue;
@@ -45,9 +45,10 @@ export function foodOrderAddonRows(
 
   return (item.customizations ?? [])
     .map((line) => {
-      const m = line.match(/₹\s*([\d.]+)\s*$/);
+      const text = String(line ?? "");
+      const m = text.match(/₹\s*([\d.]+)\s*$/);
       return {
-        label: line.replace(/\s*·\s*₹[\d.]+\s*$/, "").trim(),
+        label: text.replace(/\s*·\s*₹[\d.]+\s*$/, "").trim(),
         amount: m ? Number(m[1]) : null,
       };
     })

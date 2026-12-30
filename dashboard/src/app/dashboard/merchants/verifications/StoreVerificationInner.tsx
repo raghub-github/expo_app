@@ -85,6 +85,7 @@ import {
 } from "@/lib/merchants/store-verification-path";
 import { isStoreDelisted } from "@/lib/merchants/store-delist";
 import { useStoreVerificationLiveSync } from "@/hooks/useStoreVerificationLiveSync";
+import { MissingOptionalStoreDocs } from "@/components/verification/MissingOptionalStoreDocs";
 
 /** Console: filter `profile-media-gallery` (development-only). */
 function galleryProfileMediaDebug(...args: unknown[]) {
@@ -4958,7 +4959,7 @@ function StepDetailContentEditable({
             <FileText className="mx-auto h-8 w-8 text-slate-300" aria-hidden />
             <p className="mt-2 text-sm font-semibold text-slate-800">No documents yet</p>
             <p className="mt-1 text-[12px] text-slate-500">
-              Add document numbers or upload files to start verification.
+              Add document numbers or upload files to start verification. Optional documents skipped during onboarding can be added below.
             </p>
           </div>
         ) : (
@@ -5678,6 +5679,20 @@ function StepDetailContentEditable({
             ) : null}
           </>
         )}
+        {storeIdForDocUpload != null ? (
+          <MissingOptionalStoreDocs
+            storeId={storeIdForDocUpload}
+            storeType={
+              (typeof form.store_type === "string" && form.store_type) ||
+              (typeof form.custom_store_type === "string" && form.custom_store_type) ||
+              null
+            }
+            documents={docRec}
+            onDocumentsChange={(next) =>
+              onChange({ documents: next } as Partial<VerificationDataStore>)
+            }
+          />
+        ) : null}
       </div>
     );
   }

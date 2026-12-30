@@ -270,7 +270,9 @@ function LiveOrderCardDefault({
     (order.status === "ready" || order.status === "picked_up") &&
     !!order.pickupOtp;
   const showRtoOtp = order.status === "rto" && !!order.rtoOtp;
-  const { visible: visibleItems, moreCount } = sliceOrderLineItems(order.lineItems);
+  const { visible: visibleItems, moreCount } = sliceOrderLineItems(
+    Array.isArray(order.lineItems) ? order.lineItems : []
+  );
   const customerLabel = formatOrderCardCustomerLabel(
     order.customerName,
     order.customerStoreOrderOrdinal ?? order.customerStoreOrdersTotal

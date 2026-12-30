@@ -19,6 +19,7 @@ import { PARTNER_STORE_OPERATIONS_REFRESH_EVENT } from '@/lib/partnerStoreOperat
 import { displayLabelForAcceptedStep } from '@/lib/merchantVisibleTimeline';
 import { partnerSurfaceOnlineFromStoreOperationsBody } from '@/lib/partnerStoreSurfaceOnline';
 import { fetchStoreOperations } from '@/hooks/useMerchantApi';
+import { fetchPartnerApi } from '@/lib/partner-fetch';
 import { isStoreDelisted } from '@/lib/store-delist';
 import {
   Clock,
@@ -767,7 +768,7 @@ function OrdersPageContent() {
     const loadOnce = async (sid: string) => {
       // Board only needs recent rows; skip heavy ordinal/selfie enrich so list stays under gateway timeout.
       const url = `/api/food-orders?store_id=${encodeURIComponent(sid)}&limit=80&skip_compensation=1&skip_heavy_enrich=1`;
-      const res = await fetch(url, { cache: 'no-store' });
+      const res = await fetchPartnerApi(url, { cache: 'no-store', credentials: 'include' });
       const data = await res.json().catch(() => ({ error: 'bad_json', orders: [] }));
       return { res, data, sid };
     };
@@ -779,6 +780,10 @@ function OrdersPageContent() {
               const result = await loadOnce(sid);
               // Don't retry gateway timeouts — that piles more load on an already slow path.
               if (result.res.status === 504 || result.data?.error === 'timeout') return result;
+              if (result.res.status === 503 && attempt < 1) {
+                await new Promise((r) => setTimeout(r, 250));
+                continue;
+              }
               return result;
             } catch (err) {
               if (attempt >= 1) throw err;

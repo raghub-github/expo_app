@@ -42,7 +42,12 @@ export async function updateStoreSettings(
   body: Partial<
     Pick<
       StoreSettings,
-      "show_floating_orders" | "platform_delivery" | "self_delivery" | "auto_accept_orders" | "auto_accept_time_seconds" | "thermal_printer_width_mm"
+      | "show_floating_orders"
+      | "platform_delivery"
+      | "self_delivery"
+      | "auto_accept_orders"
+      | "auto_accept_time_seconds"
+      | "thermal_printer_width_mm"
     >
   >,
   token: string

@@ -1,5 +1,5 @@
 "use client";
-import { useAppPathname } from "@/hooks/useAppSearchParams";
+import { useAppPathname, useAppSearchParams } from "@/hooks/useAppSearchParams";
 
 import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
@@ -26,7 +26,7 @@ import { useCurrentRoute } from "@/context/CurrentRouteContext";
 import { TICKETS_QUEUE_HOME_PATH, isTicketsQueueWorkspacePath } from "@/lib/tickets/ticket-path-utils";
 import {
   cleanDashboardHref,
-  isDashboardNavAlreadyAtTarget,
+  isDashboardNavExactlyAtTarget,
   resolveSidebarActivePath,
 } from "@/lib/navigation/dashboard-nav-transition";
 import { poppinsUi as sidebarFont } from "@/lib/fonts/tickets-fonts";
@@ -59,6 +59,7 @@ export function HierarchicalSidebar({
   shellHidden = false,
 }: HierarchicalSidebarProps) {
   const pathname = useAppPathname();
+  const searchParams = useAppSearchParams();
   const queryClient = useQueryClient();
   const { dashboards, loading: accessLoading, error: accessError } = useDashboardAccess();
   const handleNavPrefetch = useCallback(
@@ -158,15 +159,18 @@ export function HierarchicalSidebar({
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       setMobileMenuOpen(false);
       const cleanTarget = cleanDashboardHref(targetHref);
-      // Duplicate same-route: skip navigation, keep URL stable.
-      if (isDashboardNavAlreadyAtTarget(cleanPathname, cleanTarget)) {
+      const qs = searchParams.toString();
+      const currentHref = qs ? `${cleanPathname}?${qs}` : cleanPathname;
+      // Same path with a different query (e.g. ?category=resubmitted) is a real
+      // navigation back to the module home — do not swallow the click.
+      if (isDashboardNavExactlyAtTarget(currentHref, targetHref)) {
         event.preventDefault();
         return;
       }
       // Different route: do not preventDefault — Link must navigate even under RSC load.
       onNavigationStart?.(cleanTarget);
     },
-    [cleanPathname, onNavigationStart, setMobileMenuOpen]
+    [cleanPathname, onNavigationStart, searchParams, setMobileMenuOpen]
   );
 
   const effectiveSuperAdmin = hasError ? true : isSuperAdmin;

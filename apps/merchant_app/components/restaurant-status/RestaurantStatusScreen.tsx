@@ -150,7 +150,7 @@ function RestaurantCard({
             <Ionicons name="information-circle-outline" size={15} color={GatiMitraMerchant.textTertiary} style={{ marginLeft: 4 }} />
           </View>
           <Text style={styles.toggleHint} numberOfLines={1}>
-            {row.autoAccept ? "Auto accept is on" : "Auto KOT printing turned off"}
+            {row.autoAccept ? "Auto accept is on" : "Auto accept is off"}
           </Text>
         </View>
         <Switch
@@ -358,8 +358,8 @@ export default function RestaurantStatusScreen() {
       if (!token) return;
       patchRow(store.id, { autoAccept: next, toggling: "auto" });
       try {
-        await updateStoreSettings(store.id, { auto_accept_orders: next }, token);
-        patchRow(store.id, { toggling: null });
+        const saved = await updateStoreSettings(store.id, { auto_accept_orders: next }, token);
+        patchRow(store.id, { autoAccept: saved.auto_accept_orders, toggling: null });
       } catch {
         patchRow(store.id, { autoAccept: !next, toggling: null });
         Alert.alert("Could not update", "Auto-accept could not be changed. Try again.");

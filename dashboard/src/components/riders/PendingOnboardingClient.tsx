@@ -7,6 +7,7 @@ import { useAppSearchParams } from "@/hooks/useAppSearchParams";
 import { ONBOARDING_STAGE_LABELS } from "@/types/rider-dashboard";
 import { buildRidersHomeUrl } from "@/lib/riders/rider-dashboard-navigation";
 import { TablePagination } from "./TablePagination";
+import { notifyPendingOnboardingChanged } from "@/lib/riders/pending-onboarding-refresh";
 
 type PendingRow = {
   id: number;
@@ -84,6 +85,7 @@ export function PendingOnboardingClient() {
 
       const res = await fetch(`/api/riders/pending-onboarding?${params.toString()}`, {
         credentials: "include",
+        cache: "no-store",
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
@@ -91,9 +93,7 @@ export function PendingOnboardingClient() {
       }
       setRows(Array.isArray(json.data) ? json.data : []);
       setTotal(Number(json.total ?? 0));
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("gm-rider-pending-onboarding-refresh"));
-      }
+      notifyPendingOnboardingChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load riders");
       setRows([]);
@@ -216,7 +216,7 @@ export function PendingOnboardingClient() {
                       key={r.id}
                       className="h-12 border-b border-slate-100 transition-colors hover:bg-slate-50/90 last:border-b-0"
                     >
-                      <td className="max-w-[220px] whitespace-nowrap px-3 py-2.5 text-sm">
+                      <td className="max-w-[280px] whitespace-nowrap px-3 py-2.5 text-sm">
                         <span className="block truncate font-medium text-slate-900" title={riderLabel}>
                           <span className="tabular-nums text-slate-900">GMR{r.id}</span>
                           {r.name ? (

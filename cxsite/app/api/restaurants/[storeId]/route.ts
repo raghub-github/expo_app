@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabase } from '@/lib/supabase'
 import { getSupabaseServiceRole } from '@/lib/supabaseServiceRole'
-import { resolveImageUrlList, toAbsoluteImageUrl } from '@/lib/mediaUrl'
+import { coerceStoreMediaList, toAbsoluteImageUrl, uniqueStoreMediaUrls } from '@/lib/mediaUrl'
+import { enrichPublicStoreMedia } from '@/lib/server/resolvePublicStoreMedia'
 import { getStoreRatingSummary, getStoreWrittenReviews } from '@/lib/server/fetchStoreRatings'
 import { lookupMerchantStoreRow } from '@/lib/server/lookupMerchantStoreRow'
 import { ensureStorePublicSlug } from '@/lib/server/ensureStorePublicSlug'
@@ -9,10 +10,10 @@ import { sanitizePublicStorePayload } from '@/lib/server/sanitizePublicStoreResp
 import { isStorePubliclyVisible } from '@/lib/server/resolveMerchantStore'
 
 function mergeGallerySources(row: Record<string, unknown>): string[] {
-  const raw: unknown[] = []
-  if (Array.isArray(row.gallery_images)) raw.push(...row.gallery_images)
-  if (Array.isArray(row.ads_images)) raw.push(...row.ads_images)
-  return resolveImageUrlList(raw.length > 0 ? raw : null)
+  return uniqueStoreMediaUrls([
+    ...coerceStoreMediaList(row.gallery_images),
+    ...coerceStoreMediaList(row.ads_images),
+  ])
 }
 
 function pickBannerUrl(row: Record<string, unknown>): string | null {
@@ -219,50 +220,6 @@ function applyTodaySlotToLegacyTimes(
     payload.closing_time = parts[1]!.trim()
   }
 }
-async function enrichMediaFromRegistry(
-  storeClient: NonNullable<ReturnType<typeof getSupabaseServiceRole>>,
-  storeIdNum: number,
-  payload: ReturnType<typeof mapStoreToRestaurant>
-) {
-  const hasBanner = Boolean(payload.banner_url)
-  const hasGallery = Array.isArray(payload.gallery_images) && payload.gallery_images.length > 0
-  if (hasBanner && hasGallery) return payload
-
-  const { data: mediaRows, error } = await storeClient
-    .from('merchant_store_media_files')
-    .select('media_scope, r2_key, public_url, menu_url')
-    .eq('store_id', storeIdNum)
-    .eq('is_active', true)
-    .is('deleted_at', null)
-    .in('media_scope', ['BANNER', 'GALLERY'])
-    .order('created_at', { ascending: true })
-
-  if (error || !mediaRows?.length) return payload
-
-  const galleryUrls: string[] = [...(payload.gallery_images ?? [])]
-  let bannerUrl = payload.banner_url ?? null
-
-  for (const row of mediaRows as Array<Record<string, unknown>>) {
-    const scope = String(row.media_scope ?? '').toUpperCase()
-    const raw =
-      (typeof row.public_url === 'string' && row.public_url) ||
-      (typeof row.menu_url === 'string' && row.menu_url) ||
-      (typeof row.r2_key === 'string' && row.r2_key) ||
-      null
-    const resolved = toAbsoluteImageUrl(raw)
-    if (!resolved) continue
-    if (scope === 'BANNER' && !bannerUrl) bannerUrl = resolved
-    if (scope === 'GALLERY' && !galleryUrls.includes(resolved)) galleryUrls.push(resolved)
-  }
-
-  return {
-    ...payload,
-    banner_url: bannerUrl,
-    image_url: bannerUrl,
-    gallery_images: galleryUrls.length > 0 ? galleryUrls : payload.gallery_images,
-  }
-}
-
 // GET /api/restaurants/[storeId] — single store from merchant_stores + operating hours (for detail page)
 export async function GET(
   _request: NextRequest,
@@ -309,9 +266,9 @@ export async function GET(
 
     if (hoursErr) log('Supabase merchant_store_operating_hours error:', hoursErr.message)
 
-    const payload = await enrichMediaFromRegistry(
+    const payload = await enrichPublicStoreMedia(
       storeClient,
-      storeIdNum,
+      data,
       mapStoreToRestaurant(data)
     )
     if (hoursRow) {

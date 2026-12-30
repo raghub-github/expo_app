@@ -14,6 +14,9 @@ import {
   type MerchantStoreRow,
 } from '@/lib/server/resolveMerchantStore'
 import { mapPublicStoreDetail } from '@/lib/server/mapPublicStoreDetail'
+import { enrichPublicStoreMedia } from '@/lib/server/resolvePublicStoreMedia'
+import { getSupabaseServiceRole } from '@/lib/supabaseServiceRole'
+import { supabase } from '@/lib/supabase'
 import { looksLikeInternalStoreId } from '@/lib/storeSlug'
 import { restaurantPublicPath } from '@/lib/storePublicUrl'
 import { toAbsoluteImageUrl } from '@/lib/mediaUrl'
@@ -80,8 +83,13 @@ export default async function Page({ params, searchParams }: PageProps) {
         ? phones
         : null
 
-  const initialRestaurant =
+  const mappedRestaurant =
     row && visible ? (mapPublicStoreDetail(row) as Record<string, unknown>) : null
+  const mediaClient = getSupabaseServiceRole() ?? supabase
+  const initialRestaurant =
+    row && mappedRestaurant
+      ? await enrichPublicStoreMedia(mediaClient, row, mappedRestaurant)
+      : null
 
   return (
     <>

@@ -15,6 +15,9 @@ import {
 import { normalizeMerchantStoreMediaUrl, normalizeR2ObjectKey, toStoredDocumentUrl } from "@/lib/r2";
 import { LegalDocumentCard } from "@/components/LegalDocumentCard";
 import { LicenseExpiredModal } from "@/components/LicenseExpiredModal";
+import { AddMissingLegalDocumentModal } from "@/components/AddMissingLegalDocumentModal";
+import { useMerchantStoreDocumentRequirements } from "@/hooks/useMerchantStoreDocumentRequirements";
+import { listMissingPartnerLegalDocs } from "@/lib/merchant-missing-legal-docs";
 import { StaffSensitiveBlur } from "@/components/StaffSensitiveBlur";
 import { useMerchantSession } from "@/context/MerchantSessionContext";
 import {
@@ -277,11 +280,24 @@ export default function ProfilePage() {
   const [storeDocuments, setStoreDocuments] = useState<any>(null);
   const [licenseModalOpen, setLicenseModalOpen] = useState(false);
   const [licenseUploadPrefix, setLicenseUploadPrefix] = useState<MerchantDocumentPrefix | null>(null);
+  const [missingDocPrefix, setMissingDocPrefix] = useState<MerchantDocumentPrefix | null>(null);
   const storeInternalIdRef = useRef<number | null>(null);
 
   const licenseEvaluation = useMemo(
     () => (storeDocuments ? evaluateMerchantLicenseCompliance(storeDocuments as Record<string, unknown>) : null),
     [storeDocuments]
+  );
+  const { docs: requiredDocs, loaded: docsCatalogLoaded } = useMerchantStoreDocumentRequirements(
+    store?.store_type ?? null
+  );
+  const missingLegalDocs = useMemo(
+    () =>
+      listMissingPartnerLegalDocs({
+        documents: (storeDocuments as Record<string, unknown> | null) ?? null,
+        catalog: docsCatalogLoaded ? requiredDocs : null,
+        storeType: store?.store_type ?? null,
+      }),
+    [storeDocuments, requiredDocs, docsCatalogLoaded, store?.store_type]
   );
   const [bankAccounts, setBankAccounts] = useState<any[]>([]);
   const [showAllBankAccounts, setShowAllBankAccounts] = useState(false);
@@ -1664,7 +1680,8 @@ export default function ProfilePage() {
                                     if (!storeId) return null;
                                     const doc = storeDocuments as Record<string, unknown>;
                                     const num = doc[cfg.numberKey];
-                                    if (!num || String(num).trim() === "") return null;
+                                    const url = doc[cfg.urlKey];
+                                    if ((!num || String(num).trim() === "") && (!url || String(url).trim() === "")) return null;
                                     const label =
                                       cfg.typeKey && doc[cfg.typeKey]
                                         ? String(doc[cfg.typeKey])
@@ -1686,7 +1703,7 @@ export default function ProfilePage() {
                                         storeId={storeId}
                                         label={label}
                                         prefix={cfg.prefix}
-                                        documentNumber={String(num)}
+                                        documentNumber={num && String(num).trim() ? String(num) : "—"}
                                         holderName={
                                           cfg.holderKey ? (doc[cfg.holderKey] as string | null) : null
                                         }
@@ -1706,6 +1723,33 @@ export default function ProfilePage() {
                               ) : (
                                 <p className="text-xs text-gray-500 text-center py-2">No documents found</p>
                               )}
+                              {missingLegalDocs.length > 0 ? (
+                                <div className="mt-2 space-y-2 border-t border-gray-200 pt-2">
+                                  <p className="text-[11px] text-gray-500">
+                                    Optional or skipped during onboarding — upload later if needed.
+                                  </p>
+                                  {missingLegalDocs.map((item) => (
+                                    <div
+                                      key={item.prefix}
+                                      className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-gray-300 bg-white px-2.5 py-2"
+                                    >
+                                      <div className="min-w-0">
+                                        <p className="text-xs font-semibold text-gray-900">{item.label}</p>
+                                        <p className="text-[10px] text-gray-500">
+                                          {item.optional ? "Optional · not submitted" : "Not submitted"}
+                                        </p>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => setMissingDocPrefix(item.prefix)}
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-md bg-indigo-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-indigo-700"
+                                      >
+                                        Upload
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : null}
                             </div>
                           </div>
                         </StaffSensitiveBlur>
@@ -2254,6 +2298,19 @@ export default function ProfilePage() {
           </div>
         </div>
 
+        <AddMissingLegalDocumentModal
+          key={missingDocPrefix ?? "closed"}
+          storeId={store.store_id}
+          open={!!missingDocPrefix}
+          prefix={missingDocPrefix}
+          onClose={() => setMissingDocPrefix(null)}
+          onUploaded={async () => {
+            if (storeId) {
+              const docs = await fetchStoreDocumentsViaApi(storeId);
+              setStoreDocuments(docs);
+            }
+          }}
+        />
         <LicenseExpiredModal
           storeId={store.store_id}
           open={licenseModalOpen}

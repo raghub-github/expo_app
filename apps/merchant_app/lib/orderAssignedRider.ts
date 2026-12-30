@@ -20,12 +20,13 @@ export function hasMeaningfulRiderRecord(
   order: ApiFoodOrder | null | undefined,
   ridersLog: FoodOrderRiderLogEntry[] = []
 ): boolean {
-  if (ridersLog.some(riderLogEntryIsMeaningful)) return true;
+  const log = Array.isArray(ridersLog) ? ridersLog : [];
+  if (log.some(riderLogEntryIsMeaningful)) return true;
   if (!order) return false;
 
   const orderRiderId = order.rider_id != null ? Number(order.rider_id) : null;
   if (orderRiderId != null && Number.isFinite(orderRiderId) && orderRiderId > 0) return true;
-  if ((order.rider_name ?? "").trim()) return true;
+  if (String(order.rider_name ?? "").trim()) return true;
 
   return false;
 }
@@ -37,19 +38,20 @@ export function orderEverHadRiderAssignment(
 ): boolean {
   if (!order) return false;
 
-  for (const r of ridersLog) {
+  const log = Array.isArray(ridersLog) ? ridersLog : [];
+  for (const r of log) {
     const id = Number(r.rider_id);
     if (Number.isFinite(id) && id > 0) return true;
-    if ((r.rider_name ?? "").trim()) return true;
-    if ((r.assigned_at ?? "").trim()) return true;
+    if (String(r.rider_name ?? "").trim()) return true;
+    if (String(r.assigned_at ?? "").trim()) return true;
   }
 
   const orderRiderId = order.rider_id != null ? Number(order.rider_id) : null;
   if (orderRiderId != null && Number.isFinite(orderRiderId) && orderRiderId > 0) return true;
-  if ((order.rider_name ?? "").trim()) return true;
-  if ((order.rider_reached_at ?? "").trim()) return true;
-  if ((order.rider_picked_up_at ?? "").trim()) return true;
-  if ((order.handed_over_to_rider_at ?? "").trim()) return true;
+  if (String(order.rider_name ?? "").trim()) return true;
+  if (String(order.rider_reached_at ?? "").trim()) return true;
+  if (String(order.rider_picked_up_at ?? "").trim()) return true;
+  if (String(order.handed_over_to_rider_at ?? "").trim()) return true;
 
   return false;
 }
@@ -85,7 +87,8 @@ export function isInactiveRiderAssignment(
 export function resolveActiveRiderFromLog(
   riders: FoodOrderRiderLogEntry[]
 ): FoodOrderRiderLogEntry | null {
-  for (const r of riders) {
+  const list = Array.isArray(riders) ? riders : [];
+  for (const r of list) {
     if (!isInactiveRiderAssignment(r.assignment_status, r.cancelled_at, r.rejected_at)) {
       return r;
     }
@@ -97,7 +100,8 @@ export function resolveActiveRiderFromLog(
 export function resolveCancelledRidersFromLog(
   riders: FoodOrderRiderLogEntry[]
 ): FoodOrderRiderLogEntry[] {
-  return riders.filter((r) =>
+  const list = Array.isArray(riders) ? riders : [];
+  return list.filter((r) =>
     isInactiveRiderAssignment(r.assignment_status, r.cancelled_at, r.rejected_at)
   );
 }

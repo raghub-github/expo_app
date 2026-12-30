@@ -38,6 +38,7 @@ import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
 import { merchantKeys } from '@/lib/query-keys';
 import { fetchStoreOperations } from '@/hooks/useMerchantApi';
+import { fetchPartnerApi } from '@/lib/partner-fetch';
 import { readCachedStoreOpenFromEngine } from '@/lib/applyStoreOperationsResponse';
 import { partnerSurfaceOnlineFromStoreOperationsBody } from '@/lib/partnerStoreSurfaceOnline';
 import { formatStoreActionSourceLabel } from '@/lib/storeActionSource';
@@ -741,7 +742,7 @@ export const MXPartnerTopBar: React.FC<MXPartnerTopBarProps> = ({
     const showSpinner = !partnerNotifFetchedOnceRef.current;
     if (showSpinner) setPartnerNotifLoading(true);
     try {
-      const res = await fetch(
+      const res = await fetchPartnerApi(
         `/api/merchant/store-notifications?store_id=${encodeURIComponent(resolvedStoreId)}`,
         { credentials: 'include' }
       );

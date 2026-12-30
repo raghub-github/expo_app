@@ -99,7 +99,9 @@ export function RiderEligibilitySummaryCard({ riderId }: { riderId: number }) {
           <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-700">Service eligibility</p>
           <p className="text-xs text-slate-500">
             Backend-authoritative · document verification ≠ service eligibility
-            {data.resolvedGeo ? ` · policy from ${human(data.resolvedGeo.level)}` : " · default policy"}
+            {data.resolvedGeo
+              ? ` · Geo & coverage from ${human(data.resolvedGeo.level)}`
+              : " · default policy"}
             {!data.enforced ? " · (enforcement in shadow — advisory)" : ""}
           </p>
         </div>
@@ -184,6 +186,7 @@ type OverrideRow = {
 
 function OverridesSection({ riderId }: { riderId: number }) {
   const [rows, setRows] = useState<OverrideRow[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [service, setService] = useState("food");
@@ -197,9 +200,21 @@ function OverridesSection({ riderId }: { riderId: number }) {
     try {
       const res = await fetch(`/api/riders/${riderId}/eligibility-overrides`, { cache: "no-store" });
       const json = await res.json();
-      setRows(res.ok ? (json.overrides ?? []) : []);
+      if (!res.ok) {
+        setRows([]);
+        setLoadError(json?.error || "Failed to load eligibility overrides");
+      } else {
+        setLoadError(null);
+        const list = Array.isArray(json?.overrides)
+          ? json.overrides
+          : Array.isArray(json?.overrides?.overrides)
+            ? json.overrides.overrides
+            : [];
+        setRows(list);
+      }
     } catch {
       setRows([]);
+      setLoadError("Failed to load eligibility overrides");
     } finally {
       setLoading(false);
     }
@@ -288,6 +303,8 @@ function OverridesSection({ riderId }: { riderId: number }) {
 
       {loading ? (
         <p className="mt-2 text-xs text-slate-400">Loading…</p>
+      ) : loadError ? (
+        <p className="mt-2 text-xs font-semibold text-amber-700">{loadError}</p>
       ) : active.length === 0 ? (
         <p className="mt-2 text-xs text-slate-400">No active overrides.</p>
       ) : (

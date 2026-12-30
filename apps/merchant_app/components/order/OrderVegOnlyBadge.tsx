@@ -10,7 +10,10 @@ import { isOrderVegOnly } from "@/lib/orderItemVeg";
 
 export function orderHasVegOnlyTag(order: OrderRecord): boolean {
   return isOrderVegOnly(
-    order.lineItems.map((it) => ({ name: it.name, vegNonveg: it.vegNonveg })),
+    (Array.isArray(order.lineItems) ? order.lineItems : []).map((it) => ({
+      name: it.name,
+      vegNonveg: it.vegNonveg,
+    })),
     order.vegNonVeg
   );
 }
