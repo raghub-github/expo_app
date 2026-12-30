@@ -56,7 +56,8 @@ export async function POST(req: NextRequest) {
 
       await db.from('order_kot_print_events').insert({
         order_id: orderId,
-        store_id: body.store_id ?? null,
+        // The store the access check proved, never the client's value.
+        store_id: storeAccess.storeIdNum,
         token_id: tok.id,
         kot_number: body.kot_number ?? tok.kot_number ?? null,
         printed_by: printedBy,
