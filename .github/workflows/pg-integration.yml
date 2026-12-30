@@ -257,6 +257,12 @@ jobs:
       - run: npm ci --no-audit --no-fund --ignore-scripts
       # U-31: the same postgres.js patch the backend and worker images apply.
       - run: node scripts/patches/apply-postgres-js-patch.mjs
+      # @gatimitra/bill-print resolves to dist/ under Node (the KOT snapshot builder and the
+      # merchant bill use it). Same esbuild step as the backend Dockerfile and backend-full-suite.yml.
+      - name: Build @gatimitra/bill-print dist (Dockerfile order)
+        run: >-
+          node_modules/.bin/esbuild packages/bill-print/src/index.ts --bundle --format=esm --platform=node
+          --outfile=packages/bill-print/dist/index.js --log-level=warning
 
       # schema.sql is a frozen, reviewed baseline: it is never regenerated. New
       # schema reaches CI only as migrations (baseline-migrations.txt, then
