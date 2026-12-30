@@ -298,6 +298,13 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3000"
+      # Server routes (KOT printing proxy, offer cache invalidation, app hand-off,
+      # document checks, attachments) call the API. nginx answers 403 for
+      # /v1/internal on the public origin, and a dev value such as
+      # http://127.0.0.1:3000 in the env_file is this container itself (same
+      # trap as cxsite above). `environment` overrides env_file, so the Docker
+      # network address wins regardless of the .env.local value.
+      GATIMITRA_BACKEND_API_URL: http://backend:3000
     expose:
       - "3000"
     networks: [app]
