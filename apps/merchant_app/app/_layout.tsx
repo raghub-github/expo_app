@@ -15,6 +15,7 @@ import { StoreStatusProvider } from "@/context/StoreStatusContext";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { merchantQueryClient } from "@/lib/merchantQueryClient";
 import { SelectedStoreProvider } from "@/context/SelectedStoreContext";
+import { KotPrintAgentHost } from "@/components/kotPrint/KotPrintAgentHost";
 import { StoreSettingsProvider } from "@/context/StoreSettingsContext";
 import { ActiveTabProvider } from "@/context/ActiveTabContext";
 import { OrdersProvider } from "@/context/OrdersContext";
@@ -169,6 +170,7 @@ function AuthenticatedAppHosts() {
       <LearningCentreRealtime />
       <ServiceRestrictedNotice />
       <MerchantReferralAttribution />
+      <KotPrintAgentHost />
     </AppErrorBoundary>
   );
 }

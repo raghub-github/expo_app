@@ -5,6 +5,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useSelectedStore } from "@/context/SelectedStoreContext";
 import { GatiMitraMerchant, H_PADDING } from "@/constants/theme";
 import { getStoreSettings, updateStoreSettings } from "@/services/storeSettingsApi";
+import { KotPrintingSection } from "@/components/kotPrint/KotPrintingSection";
 
 type WidthOption = 58 | 80;
 
@@ -76,6 +77,9 @@ export default function PrinterSettingsScreen() {
           {saving ? <Text style={styles.hint}>Saving…</Text> : null}
         </View>
       )}
+      {!loading && token && selectedStore?.id ? (
+        <KotPrintingSection storeId={selectedStore.id} token={token} storePaperWidthMm={widthMm} />
+      ) : null}
     </ScrollView>
   );
 }
