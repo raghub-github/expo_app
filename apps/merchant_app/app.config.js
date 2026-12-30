@@ -121,6 +121,8 @@ module.exports = ({ config }) => ({
               // Gatimitra native order-alert stack (reflection / FCM entry)
               "-keep class com.gatimitra.partner.OrderAlert** { *; }",
               "-keepclassmembers class com.gatimitra.partner.OrderAlert** { *; }",
+              // KOT printer transports (React Native bridge looks the module up by name)
+              "-keep class com.gatimitra.partner.gmprinter.** { *; }",
               // Razorpay checkout
               "-keep class com.razorpay.** { *; }",
               "-dontwarn com.razorpay.**",
@@ -138,6 +140,8 @@ module.exports = ({ config }) => ({
       "./plugins/withAndroidMinifyRelease",
       "./plugins/withMerchantOrderWake",
       "./plugins/withAndroidUpiQueries",
+      // KOT printers: Bluetooth Classic / BLE / USB / network transports (Android only).
+      "./plugins/withGmPrinter",
       [
         "./plugins/withOfflineConnectivityMonitor",
         {
