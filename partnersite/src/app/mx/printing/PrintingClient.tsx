@@ -22,6 +22,7 @@ import {
   startBrowserAgent,
   type BrowserAgentState,
 } from '@/lib/kot-print/browser-print-agent';
+import { WebUsbPrinter, requestUsbPrinter, webUsbLocalKey, webUsbPrinters, webUsbProfile, webUsbSupported } from '@/lib/kot-print/webusb-printer';
 
 type Ticket = 'MANAGER' | 'KITCHEN';
 type Settings = {
@@ -40,6 +41,8 @@ type PrinterRow = {
   protocol: string;
   paperWidthMm: 58 | 80;
   status: string;
+  statusDetail?: string | null;
+  capabilities?: Record<string, unknown>;
   hostDeviceId: number;
   hostDeviceName: string | null;
   hostPlatform: string;
@@ -97,8 +100,35 @@ const STATUS_LABEL: Record<string, string> = {
 const KIND_LABEL: Record<string, string> = { AUTO_ACCEPT: 'Auto', MANUAL_REPRINT: 'Reprint', TEST_PRINT: 'Test' };
 /** Print-dialog printers (browser / phone system dialog): the software cannot see paper, power or errors. */
 const DIALOG_TRANSPORTS = ['BROWSER', 'SYSTEM_DIALOG'];
-const printerStatusText = (p: { connectionType: string; status: string }) =>
-  DIALOG_TRANSPORTS.includes(p.connectionType) ? 'print dialog — printer status not visible' : p.status.toLowerCase();
+const TRANSPORT_LABEL: Record<string, string> = {
+  BLUETOOTH_CLASSIC: 'Bluetooth',
+  BLE: 'Bluetooth LE',
+  USB: 'USB',
+  NETWORK: 'Wi-Fi / LAN',
+  SYSTEM_DIALOG: 'Phone print dialog',
+  BROWSER: 'Browser print dialog',
+  LOCAL_AGENT: 'Print agent',
+  SIMULATED: 'Simulated',
+};
+const STATE_WORDS: Record<string, string> = { CONNECTED: 'connected', DISCONNECTED: 'disconnected', ERROR: 'printer unavailable', UNKNOWN: 'not checked yet' };
+const printerStatusText = (p: { connectionType: string; status: string; statusDetail?: string | null }) =>
+  DIALOG_TRANSPORTS.includes(p.connectionType)
+    ? 'print dialog — printer status not visible'
+    : `${STATE_WORDS[p.status] ?? p.status.toLowerCase()}${p.status !== 'CONNECTED' && p.statusDetail ? ` — ${p.statusDetail}` : ''}`;
+/** Capability summary reported by the printer's device (never addresses). */
+const capabilityText = (p: PrinterRow): string | null => {
+  const c = p.capabilities ?? {};
+  const prof = (c.profile ?? null) as { columns?: number; cut?: string; unicodeRaster?: boolean } | null;
+  if (!prof) return null;
+  return [
+    prof.columns ? `${prof.columns} columns` : null,
+    prof.cut ? (prof.cut === 'none' ? 'no cutter' : `${prof.cut} cut`) : null,
+    c.statusQueries === true ? 'reports paper status' : 'no paper status',
+    prof.unicodeRaster === false ? 'English only' : 'Indian languages as images',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+};
 /** Status words; a KOT past its automatic print window says so instead of "needs approval". */
 const statusText = (j: Job) =>
   j.status === 'WAITING_FOR_APPROVAL' && j.statusReason === 'AUTO_PRINT_WINDOW_PASSED'
@@ -119,7 +149,12 @@ const ERROR_TEXT: Record<string, string> = {
 const ATTENTION = ['WAITING_FOR_APPROVAL', 'WAITING_FOR_PRINTER', 'WAITING_FOR_DEVICE', 'PARTIALLY_PRINTED', 'FAILED', 'OUTCOME_UNKNOWN', 'TRANSPORT_WRITE_COMPLETED'];
 const PAUSE_KEY = 'gm_kot_browser_agent_paused';
 
-const errText = (e: unknown) => (e instanceof KotHttpError ? ERROR_TEXT[e.code] ?? `Something went wrong (${e.code}).` : 'Network problem — try again.');
+const errText = (e: unknown) =>
+  e instanceof KotHttpError
+    ? ERROR_TEXT[e.code] ?? `Something went wrong (${e.code}).`
+    : e instanceof Error && e.name === 'PrinterError'
+      ? e.message
+      : 'Network problem — try again.';
 const newRequestId = () => `r${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
 function readPaused(): boolean {
@@ -191,7 +226,9 @@ export default function PrintingClient() {
   const hosted = useMemo(
     () =>
       ov && ov.thisDeviceId != null
-        ? ov.printers.filter((p) => p.hostDeviceId === ov.thisDeviceId && p.connectionType === 'BROWSER').map((p) => ({ id: p.id, paperWidthMm: p.paperWidthMm }))
+        ? ov.printers
+            .filter((p) => p.hostDeviceId === ov.thisDeviceId && (p.connectionType === 'BROWSER' || p.connectionType === 'USB'))
+            .map((p) => ({ id: p.id, paperWidthMm: p.paperWidthMm, connectionType: p.connectionType }))
         : [],
     [ov],
   );
@@ -230,7 +267,7 @@ export default function PrintingClient() {
         platform: 'web',
         deviceName: `Browser (${browserLabel()})`.slice(0, 80),
         appVersion: null,
-        capabilities: { transports: ['BROWSER'] },
+        capabilities: { transports: webUsbSupported() ? ['BROWSER', 'USB'] : ['BROWSER'] },
       }),
     );
 
@@ -250,6 +287,61 @@ export default function PrintingClient() {
       },
       'Printer added. Keep this page open to print KOTs.',
     );
+
+  const addUsbPrinter = async () => {
+    if (busy || !storeId) return;
+    // The browser's device chooser must open straight from the click (user gesture).
+    const picked = await requestUsbPrinter();
+    if ('error' in picked) return setNotice(picked.error);
+    void act(
+      'add-usb',
+      async () => {
+        const { device, pick } = picked;
+        const test = new WebUsbPrinter();
+        await test.open(device);
+        await test.disconnect();
+        const localKey = await webUsbLocalKey(browserDeviceId(), device);
+        const profile = webUsbProfile(newPrinterWidth);
+        const label = [device.manufacturerName, device.productName].filter(Boolean).join(' ').slice(0, 50) || 'USB printer';
+        const { printerId } = await call<{ printerId: number }>('POST', 'printers', {
+          localKey,
+          displayName: `${label} (USB, this computer)`.slice(0, 80),
+          connectionType: 'USB',
+          protocol: 'ESC_POS',
+          paperWidthMm: newPrinterWidth,
+          manufacturer: device.manufacturerName?.slice(0, 80) ?? null,
+          model: device.productName?.slice(0, 80) ?? null,
+          capabilities: { profile, statusQueries: pick.printerClass, transport: 'USB', browser: true },
+          status: 'CONNECTED',
+        });
+        const prev = webUsbPrinters.get(localKey);
+        webUsbPrinters.save({
+          localKey,
+          vendorId: device.vendorId,
+          productId: device.productId,
+          serialNumber: device.serialNumber ?? null,
+          name: label,
+          profile,
+          printerClass: pick.printerClass,
+          servers: { ...(prev?.servers ?? {}), [storeId]: printerId },
+        });
+        if (ov?.settings.defaultPrinterId == null) await call('PUT', 'settings', { defaultPrinterId: printerId });
+      },
+      'USB printer added. Keep this page open to print KOTs. Use Test print to check it.',
+    );
+  };
+
+  const renamePrinter = (p: PrinterRow) => {
+    const name = window.prompt('Printer name', p.displayName)?.trim();
+    if (!name || name === p.displayName) return;
+    void act(`ed-${p.id}`, () => call('PUT', `printers/${p.id}`, { displayName: name.slice(0, 80) }), 'Printer renamed.');
+  };
+
+  const switchWidth = (p: PrinterRow) => {
+    const next = p.paperWidthMm === 80 ? 58 : 80;
+    if (!window.confirm(`Change ${p.displayName} to ${next}mm paper? Column and cutter settings reset to ${next}mm defaults.`)) return;
+    void act(`ed-${p.id}`, () => call('PUT', `printers/${p.id}`, { paperWidthMm: next }), `Paper set to ${next}mm.`);
+  };
 
   const setSetting = (patch: Partial<Settings>) => {
     if (ov && patch.managerTicketEnabled === false && !ov.settings.kitchenTicketEnabled) return setNotice('At least one ticket must stay on.');
@@ -413,6 +505,7 @@ export default function PrintingClient() {
                             </select>
                           </label>
                           {!readOnly ? <Btn onClick={addBrowserPrinter} busy={busy === 'add-printer'} label="Add this browser as a printer" /> : null}
+                          {isManager && webUsbSupported() ? <Btn onClick={() => void addUsbPrinter()} busy={busy === 'add-usb'} label="Add a USB printer (no print dialog)" /> : null}
                         </div>
                       ) : (
                         <div className="flex flex-wrap items-center gap-3">
@@ -431,6 +524,12 @@ export default function PrintingClient() {
                         printer as the computer&apos;s default printer. The browser cannot tell whether paper came out, so KOTs show “Sent — not confirmed”
                         until someone confirms.
                       </p>
+                      <p className="text-xs text-gray-500">
+                        {webUsbSupported()
+                          ? 'A USB thermal printer can also print directly (Chrome or Edge). On Windows it needs the WinUSB driver, and on Linux the system printer driver can block it — then use the print dialog. '
+                          : 'Direct USB printing needs Chrome or Edge. '}
+                        Browsers cannot reach Bluetooth or network (IP) printers: use the GatiMitra merchant app on an Android phone for those.
+                      </p>
                       {agent?.lastError ? <p className="text-xs text-red-600">Last problem: {ERROR_TEXT[agent.lastError] ?? agent.lastError}</p> : null}
                     </div>
                   )}
@@ -447,8 +546,11 @@ export default function PrintingClient() {
                             {p.isDefault ? <span className="ml-2 rounded bg-indigo-50 px-1.5 py-0.5 text-xs text-indigo-700">Default</span> : null}
                           </p>
                           <p className="text-xs text-gray-500">
-                            {p.paperWidthMm}mm · on {p.hostDeviceName ?? p.hostPlatform} ({p.hostOnline ? 'online' : 'offline'}) · {printerStatusText(p)}
+                            {TRANSPORT_LABEL[p.connectionType] ?? p.connectionType} · {p.paperWidthMm}mm · on {p.hostDeviceName ?? p.hostPlatform} (
+                            {p.hostOnline ? 'online' : 'offline'}) · {printerStatusText(p)}
                           </p>
+                          {capabilityText(p) ? <p className="text-xs text-gray-500">{capabilityText(p)}</p> : null}
+                          <p className="text-xs text-gray-500">Last successful print: {p.lastSuccessAt ? new Date(p.lastSuccessAt).toLocaleString() : 'none yet'}</p>
                         </div>
                         {isManager ? (
                           <div className="flex flex-wrap gap-2">
@@ -459,12 +561,18 @@ export default function PrintingClient() {
                               onClick={() => act(`test-${p.id}`, () => call('POST', `printers/${p.id}/test`, { requestId: newRequestId() }), 'Test print queued.')}
                               label="Test print"
                             />
+                            <Btn small busy={busy === `ed-${p.id}`} onClick={() => renamePrinter(p)} label="Rename" />
+                            <Btn small busy={busy === `ed-${p.id}`} onClick={() => switchWidth(p)} label={`Use ${p.paperWidthMm === 80 ? 58 : 80}mm paper`} />
                             <Btn
                               small
                               danger
                               busy={busy === `rm-${p.id}`}
                               onClick={() => {
-                                if (window.confirm(`Remove ${p.displayName}? Queued KOTs wait for another printer.`)) void act(`rm-${p.id}`, () => call('DELETE', `printers/${p.id}`));
+                                if (window.confirm(`Remove ${p.displayName}? Queued KOTs wait for another printer.`))
+                                  void act(`rm-${p.id}`, async () => {
+                                    await call('DELETE', `printers/${p.id}`);
+                                    if (p.connectionType === 'USB' && storeId) webUsbPrinters.unlink(storeId, p.id);
+                                  });
                               }}
                               label="Remove"
                             />

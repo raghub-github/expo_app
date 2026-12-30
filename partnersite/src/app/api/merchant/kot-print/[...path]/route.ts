@@ -23,6 +23,7 @@ const ALLOWED: ReadonlyArray<readonly [string, RegExp]> = [
   ['POST', /^devices\/\d+\/remote-print$/],
   ['DELETE', /^devices\/\d+\/remote-print$/],
   ['POST', /^printers$/],
+  ['PUT', /^printers\/\d+$/],
   ['DELETE', /^printers\/\d+$/],
   ['POST', /^printers\/\d+\/test$/],
   ['GET', /^jobs$/],

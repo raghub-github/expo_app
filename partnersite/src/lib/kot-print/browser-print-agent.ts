@@ -1,13 +1,18 @@
 /**
  * "This browser prints KOTs": a print device that lives in an open Partner Site tab.
  *
- * Uses the browser's print dialog (window.print on a hidden frame). A browser cannot reach a
- * Bluetooth printer paired to a phone, and this does not try to. With Chrome started with
- * --kiosk-printing the dialog is skipped and the OS default printer is used; otherwise each KOT
- * needs a click. The browser does not report whether paper came out, so KOTs are reported
- * "sent, not confirmed". NOT VERIFIED with a physical printer.
+ * Two ways to print:
+ *   - BROWSER: the print dialog (window.print on a hidden frame). With Chrome started with
+ *     --kiosk-printing the dialog is skipped and the OS default printer is used; otherwise each KOT
+ *     needs a click. The browser does not report whether paper came out ("sent, not confirmed").
+ *   - USB: ESC/POS straight to a thermal printer plugged into this computer (WebUSB, Chrome / Edge;
+ *     see webusb-printer.ts for where that works). Same job runner and dispatch gate as the phone.
+ * A browser cannot reach a Bluetooth Classic or network (IP) printer, and this does not try to.
+ * NOT VERIFIED with a physical printer.
  */
 import {
+  KotJobRunner,
+  profileToEscPosCaps,
   pruneLedger,
   recoverInterruptedDispatches,
   runDocumentJob,
@@ -20,6 +25,9 @@ import {
   type ReportAck,
   type RunResult,
 } from '@gatimitra/kot-print'
+import { WebUsbPrinter, canvasTextRasterizer, findGrantedDevice, webUsbPrinters, webUsbProfile } from './webusb-printer'
+
+export type HostedBrowserPrinter = { id: number; paperWidthMm: 58 | 80; connectionType: string }
 
 const DEVICE_KEY = 'gm_kot_browser_device_id'
 const LEDGER_KEY = 'gm_kot_browser_ledger_v1'
@@ -142,7 +150,7 @@ export type BrowserAgentState = { running: boolean; lastResult: string | null; l
 /** Runs while the page is open and this browser hosts a BROWSER printer. */
 export function startBrowserAgent(
   storeId: string,
-  getHosted: () => Array<{ id: number; paperWidthMm: 58 | 80 }>,
+  getHosted: () => HostedBrowserPrinter[],
   onState: (s: BrowserAgentState) => void,
 ): () => void {
   const ledger = new LocalStorageLedger()
@@ -154,13 +162,32 @@ export function startBrowserAgent(
   let busy = false
   let lastBeat = 0
   const state: BrowserAgentState = { running: true, lastResult: null, lastError: null, otherTab: false }
-  const work = async (hosted: Array<{ id: number; paperWidthMm: 58 | 80 }>) => {
+  const heartbeatStatus = async (p: HostedBrowserPrinter) => {
+    if (p.connectionType !== 'USB') return { printerId: p.id, status: 'CONNECTED' }
+    const rec = webUsbPrinters.byServer(storeId, p.id)
+    if (!rec) return { printerId: p.id, status: 'ERROR', detail: 'USB printer details are not in this browser. Add it again.' }
+    return (await findGrantedDevice(rec))
+      ? { printerId: p.id, status: 'CONNECTED' }
+      : { printerId: p.id, status: 'DISCONNECTED', detail: 'USB printer not plugged in, or this browser lost access' }
+  }
+  const runUsb = async (printer: HostedBrowserPrinter, jobId: string): Promise<RunResult | null> => {
+    const rec = webUsbPrinters.byServer(storeId, printer.id)
+    if (!rec || !(await findGrantedDevice(rec))) return null // never claim a job this browser cannot print
+    const profile = webUsbProfile(printer.paperWidthMm, rec.profile)
+    const adapter = new WebUsbPrinter()
+    try {
+      return await new KotJobRunner({ api, printer: adapter, ledger, caps: profileToEscPosCaps(profile), rasterizer: canvasTextRasterizer(profile) }).run(jobId)
+    } finally {
+      await adapter.disconnect()
+    }
+  }
+  const work = async (hosted: HostedBrowserPrinter[]) => {
     // Runs only while this tab holds the lock, so a DISPATCHING ledger entry seen here was left by
     // a tab that closed mid-print (not one that is printing now): recovery reports it honestly.
     await recoverInterruptedDispatches(api, ledger)
     await pruneLedger(ledger, 3 * 86_400_000).catch(() => 0)
     if (Date.now() - lastBeat > 30_000) {
-      await kotFetch(storeId, 'POST', 'devices/heartbeat', { printers: hosted.map((p) => ({ printerId: p.id, status: 'CONNECTED' })) })
+      await kotFetch(storeId, 'POST', 'devices/heartbeat', { printers: await Promise.all(hosted.map(heartbeatStatus)) })
       lastBeat = Date.now()
     }
     const { jobs } = await kotFetch<{ jobs: Array<{ jobId: string; printerId: number | null }> }>(storeId, 'GET', 'device/jobs')
@@ -168,8 +195,11 @@ export function startBrowserAgent(
       if (stopped) break
       const printer = hosted.find((p) => p.id === j.printerId)
       if (!printer) continue
-      const r: RunResult = await runDocumentJob({ api, printer: browserPrinter, ledger, paperWidthMm: printer.paperWidthMm }, j.jobId)
-      state.lastResult = `${j.jobId}: ${r.result === 'FINISHED' ? r.outcome : r.result}`
+      const r: RunResult | null =
+        printer.connectionType === 'USB'
+          ? await runUsb(printer, j.jobId)
+          : await runDocumentJob({ api, printer: browserPrinter, ledger, paperWidthMm: printer.paperWidthMm }, j.jobId)
+      if (r) state.lastResult = `${j.jobId}: ${r.result === 'FINISHED' ? r.outcome : r.result}`
     }
   }
   const tick = async () => {
