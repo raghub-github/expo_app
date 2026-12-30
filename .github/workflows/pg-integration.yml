@@ -393,6 +393,9 @@ jobs:
           src/modules/rider/rider-accept-race.pg.test.ts
           src/modules/rider/rider-order-claim.pg.test.ts
           test-support/order-fixtures.pg.test.ts
+          src/modules/kot-print/kot-print-db.pg.test.ts
+          src/modules/kot-print/kot-print-service.pg.test.ts
+          src/modules/kot-print/kot-print-routes.pg.test.ts
 
       - name: Financial-rule worker outbox after the pending migrations
         working-directory: services/financial-rule-worker

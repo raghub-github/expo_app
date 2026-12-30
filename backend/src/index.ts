@@ -43,6 +43,8 @@ import { preventServicesRoutes } from "./modules/prevent-services/index.js";
 import { deliveryRateCardModule } from "./modules/delivery-rate-card/deliveryRateCard.routes.js";
 import { plansRoutes } from "./modules/plans/plans.routes.js";
 import { merchantPartnerRoutes } from "./modules/merchant-partner/merchant-partner.routes.js";
+import { kotPrintRoutes } from "./modules/kot-print/kot-print.routes.js";
+import { isKotPrintEngineEnabled } from "./modules/kot-print/kot-print.flags.js";
 import { commissionPartnerRoutes } from "./modules/commission/commission.partner.routes.js";
 import { etaRoutes } from "./modules/eta/eta.routes.js";
 import { billingDebugRoutes } from "./modules/billing/billing.debug.routes.js";
@@ -981,6 +983,8 @@ await app.register(riderSupportRoutes, { prefix: "/v1/rider-support" });
 await app.register(merchantRoutes, { prefix: "/v1" });
 await app.register(plansRoutes, { prefix: "/v1" });
 await app.register(merchantPartnerRoutes, { prefix: "/v1" });
+// KOT print engine API (503 unless KOT_PRINT_ENGINE=on).
+await app.register(kotPrintRoutes, { prefix: "/v1" });
 await app.register(commissionPartnerRoutes, { prefix: "/v1/merchant-partner" });
 await app.register(etaRoutes, { prefix: "/v1/eta" });
 await app.register(billingDebugRoutes, { prefix: "/v1/billing-debug" });
@@ -1371,6 +1375,7 @@ let storeScheduleInterval: ReturnType<typeof setInterval> | null = null;
 let pendingPaymentReconcilerInterval: ReturnType<typeof setInterval> | null = null;
 let orderAcceptanceTimeoutInterval: ReturnType<typeof setInterval> | null = null;
 let orderAutoAcceptInterval: ReturnType<typeof setInterval> | null = null;
+let kotPrintSweepInterval: ReturnType<typeof setInterval> | null = null;
 let rideSearchTimeoutInterval: ReturnType<typeof setInterval> | null = null;
 let parcelSearchTimeoutInterval: ReturnType<typeof setInterval> | null = null;
 let orderDispatchWaveInterval: ReturnType<typeof setInterval> | null = null;
@@ -1422,6 +1427,7 @@ const gracefulShutdown = async (signal: string) => {
   if (pendingPaymentReconcilerInterval) { clearInterval(pendingPaymentReconcilerInterval); pendingPaymentReconcilerInterval = null; }
   if (orderAcceptanceTimeoutInterval) { clearInterval(orderAcceptanceTimeoutInterval); orderAcceptanceTimeoutInterval = null; }
   if (orderAutoAcceptInterval) { clearInterval(orderAutoAcceptInterval); orderAutoAcceptInterval = null; }
+  if (kotPrintSweepInterval) { clearInterval(kotPrintSweepInterval); kotPrintSweepInterval = null; }
   if (rideSearchTimeoutInterval) { clearInterval(rideSearchTimeoutInterval); rideSearchTimeoutInterval = null; }
   if (parcelSearchTimeoutInterval) { clearInterval(parcelSearchTimeoutInterval); parcelSearchTimeoutInterval = null; }
   if (orderDispatchWaveInterval) { clearInterval(orderDispatchWaveInterval); orderDispatchWaveInterval = null; }
@@ -1679,6 +1685,32 @@ try {
   setTimeout(() => { void runAutoAcceptTickLocked(); }, 1_500);
   orderAutoAcceptInterval = setInterval(() => { void runAutoAcceptTickLocked(); }, orderAutoAcceptIntervalMs);
   app.log.info({ intervalMs: orderAutoAcceptIntervalMs }, "order auto-accept tick started");
+
+  // KOT print sweep — routes print jobs, expires leases, cancels unsent jobs of ended orders and
+  // repairs missed acceptances. Only with KOT_PRINT_ENGINE=on; every 5 s, lock TTL 15 s.
+  if (isKotPrintEngineEnabled()) {
+    const kotSweepIntervalMs = 5_000;
+    const runKotSweepLocked = () =>
+      withLock("tick:kot-print-sweep", 15_000, async () => {
+        const [{ runKotSweep }, { getSql }] = await Promise.all([
+          import("./modules/kot-print/kot-print.service.js"),
+          import("./db/client.js"),
+        ]);
+        const r = await runKotSweep(getSql());
+        if (r.reconciled || r.cancelled || r.leaseReleased || r.leaseUnknown) app.log.info({ kotSweep: r }, "kot print sweep");
+        return r;
+      })
+        .then((result) => {
+          incrCounter("tick_runs_total", "Polling tick outcomes by lock state", 1, {
+            tick: "kot_print_sweep",
+            outcome: result === null ? "skipped" : "ran",
+          });
+        })
+        .catch((err) => app.log.error({ err }, "kot_print_sweep_tick"));
+    setTimeout(() => { void runKotSweepLocked(); }, 4_000);
+    kotPrintSweepInterval = setInterval(() => { void runKotSweepLocked(); }, kotSweepIntervalMs);
+    app.log.info({ intervalMs: kotSweepIntervalMs }, "kot print sweep tick started");
+  }
 
   const rideSearchTimeoutIntervalMs = 15_000;
   const runRideSearchTickLocked = () =>

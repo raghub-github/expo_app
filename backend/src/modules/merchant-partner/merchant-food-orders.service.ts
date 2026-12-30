@@ -436,7 +436,7 @@ function mapDeliveryType(
   return "GATIMITRA_RIDER";
 }
 
-function merchantFoodItemToBillLine(it: MerchantFoodOrderItem): BillLineItem {
+export function merchantFoodItemToBillLine(it: MerchantFoodOrderItem): BillLineItem {
   return {
     name: it.name,
     quantity: Math.max(1, it.qty || 1),
