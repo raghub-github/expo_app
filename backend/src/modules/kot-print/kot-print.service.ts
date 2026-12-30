@@ -280,6 +280,30 @@ export async function upsertPrinter(sql: Sql, actor: KotActor, input: PrinterInp
   return { printerId: Number(row!.id) };
 }
 
+/**
+ * Rename a printer or change its paper width from any of the store's devices (owner/manager).
+ * Connection details and capabilities stay with the host device (it re-registers them).
+ */
+export async function updatePrinter(sql: Sql, actor: KotActor, printerId: number, input: { displayName?: string; paperWidthMm?: 58 | 80 }) {
+  requireManager(actor);
+  const displayName = input.displayName === undefined ? null : input.displayName.trim().slice(0, 80);
+  if (displayName === "") throw new KotError(400, "invalid_request");
+  const width = input.paperWidthMm ?? null;
+  if (displayName === null && width === null) throw new KotError(400, "invalid_request");
+  return sql.begin(async (tx) => {
+    await setActor(tx, { type: "USER", id: userActorId(actor), reason: "PRINTER_UPDATED" });
+    const [p] = await tx`
+      UPDATE store_printers
+         SET display_name = COALESCE(${displayName}::text, display_name),
+             paper_width_mm = COALESCE(${width}::int, paper_width_mm),
+             updated_at = now()
+       WHERE id = ${printerId} AND store_id = ${actor.storeId} AND removed_at IS NULL
+       RETURNING id`;
+    if (!p) throw new KotError(404, "printer_not_found");
+    return { ok: true as const };
+  });
+}
+
 export async function removePrinter(sql: Sql, actor: KotActor, printerId: number) {
   requireManager(actor);
   return sql.begin(async (tx) => {
@@ -296,10 +320,23 @@ export async function removePrinter(sql: Sql, actor: KotActor, printerId: number
   });
 }
 
+/** jsonb → plain object (a row written before this field existed, or a non-object value, gives {}). */
+function capabilityObject(v: unknown): Record<string, unknown> {
+  let x = v;
+  if (typeof x === "string") {
+    try {
+      x = JSON.parse(x);
+    } catch {
+      return {};
+    }
+  }
+  return x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : {};
+}
+
 export async function listPrinters(sql: Sql, storeId: number) {
   const rows = await sql`
     SELECT p.id, p.display_name, p.manufacturer, p.model, p.connection_type, p.protocol, p.paper_width_mm, p.status,
-           p.status_detail, p.last_connected_at, p.last_success_at, p.host_device_pk, d.device_name, d.platform,
+           p.status_detail, p.capabilities, p.last_connected_at, p.last_success_at, p.host_device_pk, d.device_name, d.platform,
            (d.last_heartbeat_at > now() - make_interval(secs => ${DEVICE_FRESH_SECONDS})) AS host_online,
            (s.default_printer_id = p.id) AS is_default
     FROM store_printers p
@@ -322,7 +359,10 @@ export async function listPrinters(sql: Sql, storeId: number) {
     hostPlatform: r.platform as string,
     hostOnline: !!r.host_online,
     isDefault: !!r.is_default,
+    lastConnectedAt: r.last_connected_at ? new Date(r.last_connected_at as string).toISOString() : null,
     lastSuccessAt: r.last_success_at ? new Date(r.last_success_at as string).toISOString() : null,
+    /** What the host device reported (profile and support flags; never addresses). */
+    capabilities: capabilityObject(r.capabilities),
   }));
 }
 
