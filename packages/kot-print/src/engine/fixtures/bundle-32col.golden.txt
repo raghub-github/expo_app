@@ -1,0 +1,111 @@
+      GatiMitra
+      KITCHEN ORDER TICKET
+          MANAGER COPY
+    Synthetic Spice Kitchen
+12 Example Road, Sector 5, Salt
+  Lake, Kolkata, West Bengal -
+             700091
+--------------------------------
+           KOT NUMBER
+          K-0042
+--------------------------------
+Order ID    : GMF900001
+CRN         : 0001
+Internal Ref: 900001
+Order Time  : 29-Dec-26 07:32 PM
+Accepted    : 29-Dec-26 07:34 PM
+Printed     : 29-Dec-26 07:35 PM
+Order Type  : Delivery
+Food        : VEG + NON-VEG
+Payment     : Online - paid
+--------------------------------
+CUSTOMER
+Test Customer / +91 90000 00001
+--------------------------------
+ITEMS (4)
+2 x PANEER TIKKA          Rs 478
+   Cooking : - Less spicy
+   Specialty : Full plate
+   Extras : 2 x Extra mint
+   chutney
+   10% off (was Rs 520)
+................................
+1 x CHICKEN DUM BIRYANI   Rs 349
+HYDERABADI STYLE WITH
+EXTRA RAITA AND SALAN ON
+THE SIDE
+................................
+1 x চিকেন বিরিয়ানি    Rs 299.50
+   Extras : Boiled egg
+................................
+3 x पनीर बटर मसाला        Rs 813
+   Cooking : - No onion, no
+   garlic
+   Specialty : Half
+--------------------------------
+Note for restaurant : - Please
+pack the gravy separately
+Packaging : Don't send cutlery
+--------------------------------
+Items Ordered: 4  Total Units: 7
+--------------------------------
+Item total            Rs 1939.50
+Packaging                  Rs 30
+Discount               -Rs 45.50
+TOTAL                    Rs 1924
+================================
+           PICKUP OTP
+            4821
+       SCAN QR FOR PICKUP
+       [ PICKUP QR CODE ]
+    Scan QR to verify pickup
+--------------------------------
+   -- Powered by GatiMitra --
+
+- - - - - - - - - - - - - - - -
+
+      GatiMitra
+      KITCHEN ORDER TICKET
+          KITCHEN COPY
+    Synthetic Spice Kitchen
+--------------------------------
+           KOT NUMBER
+          K-0042
+--------------------------------
+Order ID    : GMF900001
+CRN         : 0001
+Order Time  : 29-Dec-26 07:32 PM
+Accepted    : 29-Dec-26 07:34 PM
+Printed     : 29-Dec-26 07:35 PM
+Order Type  : Delivery
+Food        : VEG + NON-VEG
+--------------------------------
+CUSTOMER
+Test Customer
+--------------------------------
+ITEMS (4)
+2 x PANEER TIKKA
+   Cooking : - Less spicy
+   Specialty : Full plate
+   Extras : 2 x Extra mint
+   chutney
+................................
+1 x CHICKEN DUM BIRYANI
+HYDERABADI STYLE WITH EXTRA
+RAITA AND SALAN ON THE SIDE
+................................
+1 x চিকেন বিরিয়ানি
+   Extras : Boiled egg
+................................
+3 x पनीर बटर मसाला
+   Cooking : - No onion, no
+   garlic
+   Specialty : Half
+--------------------------------
+Note for restaurant : - Please
+pack the gravy separately
+Packaging : Don't send cutlery
+--------------------------------
+Items Ordered: 4  Total Units: 7
+--------------------------------
+   -- Powered by GatiMitra --
