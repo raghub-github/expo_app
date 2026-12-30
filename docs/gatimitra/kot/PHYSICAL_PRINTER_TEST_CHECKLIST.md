@@ -7,8 +7,8 @@ Nothing in this checklist has been done yet. Until a row is done on real hardwar
 
 These need the owner's approval and are not done:
 
-- [ ] Migration 0678 applied in production (or a staging database), with the engine turned on in the same
-      window (see [KOT_ARCHITECTURE.md](KOT_ARCHITECTURE.md#6-rollout-and-migration-plan)).
+- [ ] Migration 0678 applied in production (or a staging database) and the engine turned on, following
+      [ROLLOUT_RUNBOOK.md](ROLLOUT_RUNBOOK.md).
 - [ ] Backend: `KOT_PRINT_ENGINE=on`.
 - [ ] Partner Site: internal token and backend URL configured.
 - [ ] A merchant app build that contains the printing section (for the phone tests).
@@ -26,9 +26,9 @@ What can be tested today, and what cannot:
 
 ## Record for every test
 
-Printer make and model, paper width, connection (USB / Bluetooth / Wi-Fi / LAN), driver or print-service app,
-computer or phone model, OS version, browser or app version, date, the job id shown in Recent KOTs, the final
-status shown, and a photo of the paper.
+Fill one [HARDWARE_TEST_RECORD_TEMPLATE.md](HARDWARE_TEST_RECORD_TEMPLATE.md) per printer and path: printer
+make and exact model, paper width, connection, firmware, driver or print-service app, computer or phone model,
+OS, browser or app version, job ids, Manager / Kitchen / duplicate results, cut and feed, Unicode, photos.
 
 ## A. Partner Site, computer with a thermal printer
 
@@ -94,6 +94,20 @@ status shown, and a photo of the paper.
 - [ ] A 30+ item order prints completely.
 - [ ] Bengali and Hindi item names: readable (system dialog and browser use the OS fonts).
 - [ ] The pickup QR scans with the rider flow.
+
+## F. Automatic window, order state and authorisation (any working path)
+
+1. [ ] Website-only store: with "Always allow" **off** for the printer device, the banner "Automatic KOTs need
+       this printer allowed" shows; accept on the website → the KOT waits for approval. Tap "Always allow" in the
+       banner → the next website acceptance prints without asking.
+2. [ ] Close the printing page / app, accept an order, wait 31 minutes, reopen → the KOT shows "Not printed
+       automatically (over 30 min old)" and does **not** print by itself; "Print now" prints it once.
+3. [ ] Accept an order with the printer device offline, then mark the order Ready for pickup (or Out for
+       delivery / Delivered / Cancelled) → the waiting KOT becomes Cancelled and never prints when the device
+       returns.
+4. [ ] Mark an order Ready for pickup **after** its KOT printed → the printed KOT keeps its status.
+5. [ ] Remove a phone from printing while its app is open → it stops printing at once; its waiting KOTs wait for
+       another printer.
 
 ## Hardware tests still pending (all NOT VERIFIED)
 

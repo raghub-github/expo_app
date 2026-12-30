@@ -22,15 +22,24 @@ The sweep (every 5 s) routes each new job with one pure function, `decideRoute()
 | --- | --- | --- |
 | No default printer | WAITING_FOR_PRINTER | NO_DEFAULT_PRINTER |
 | Default printer removed, or its device revoked | WAITING_FOR_PRINTER | PRINTER_UNAVAILABLE |
+| Automatic job past its print window: more than 30 minutes since it was created or a person last released it | WAITING_FOR_APPROVAL | AUTO_PRINT_WINDOW_PASSED |
 | Automatic job, and the printer's device did not accept the order, has no "Always allow" grant and no one-time approval for this job | WAITING_FOR_APPROVAL | REMOTE_PRINT_NOT_ALLOWED |
 | Printer's device offline (no heartbeat for 90 s) | WAITING_FOR_DEVICE | PRINTER_DEVICE_OFFLINE |
 | Otherwise | CREATED (claimable by that device) | — |
 
-Manual reprints and test prints were asked for by a person, so they skip the approval step.
+Manual reprints and test prints were asked for by a person, so they skip the approval step and have no print
+window.
+
+**Authorised route (D3 / D4).** Orders accepted on the website or by backend auto-accept have no accepting
+device, so they print without a person only when the default printer's device has "Always allow". While it does
+not, both the merchant app and the website show "Automatic KOTs need this printer allowed" with an "Always allow
+<device>" button for owners and managers. A store with no printer, or with a printer that is not allowed, keeps
+its jobs pending and visible; nothing is lost and nothing prints unasked.
 
 Once routed, a job stays with its printer. Waiting jobs move on by themselves only when their own cause goes
 away: a default printer is set (for jobs that had none), the printer's device comes back online, or an
-owner/manager approves. They never move to a different printer by themselves.
+owner/manager approves. They never move to a different printer by themselves. If the cause goes away only after
+the job's 30-minute print window, the job asks a person ("Print now") instead of printing by itself.
 
 ### Remote printing (device A accepts, printer on device B)
 

@@ -12,7 +12,7 @@ DISPATCHING, routing details). Every change is written to the append-only `kot_p
 | CREATED | Routed to a printer whose device is online; waiting to be claimed | no |
 | WAITING_FOR_PRINTER | No default printer, or it was removed / its device revoked / it reported a problem | no |
 | WAITING_FOR_DEVICE | The printer's device is offline (no heartbeat for 90 s) | no |
-| WAITING_FOR_APPROVAL | Automatic job for a printer on another device without permission | no |
+| WAITING_FOR_APPROVAL | Automatic job for a printer on another device without permission (REMOTE_PRINT_NOT_ALLOWED), or an automatic job past its 30-minute print window (AUTO_PRINT_WINDOW_PASSED, shown as "Not printed automatically") | no |
 | CLAIMED | One device holds a 30 s claim; it is rendering and connecting. Nothing sent | no |
 | DISPATCHING | The server allowed this claim to send bytes; tickets are being written | maybe |
 | TRANSPORT_WRITE_COMPLETED | Every byte was accepted by the transport (socket, Bluetooth stack, USB, print service). Not proof of paper: shown as "Sent — not confirmed" | probably |
@@ -20,7 +20,7 @@ DISPATCHING, routing details). Every change is written to the append-only `kot_p
 | PARTIALLY_PRINTED | Some tickets were written (recorded in `tickets_done`), then a failure | partly |
 | FAILED | Provably nothing of the failed ticket was sent and no ticket was done; or the snapshot / render failed before sending | no |
 | OUTCOME_UNKNOWN | Bytes may have reached the printer: link lost mid-write, timeout, device went silent during dispatch, or the printer reported an error after receiving the data | unknown |
-| CANCELLED_BEFORE_DISPATCH | Cancelled by a person or because the order ended, before anything was sent. Terminal | no |
+| CANCELLED_BEFORE_DISPATCH | Cancelled by a person, or because the order was cancelled / finished / moved past the kitchen (ORDER_CANCELLED, ORDER_FINISHED, ORDER_PROGRESSED), before anything was sent. Terminal | no |
 | COMPLETED | Every ticket is on paper: printer acknowledgement, or a person confirmed "Paper is fine". Terminal | yes |
 
 ## Transitions
@@ -103,18 +103,19 @@ Other rules enforced in the database:
 | App killed / page closed during dispatch | Next start reports OUTCOME_UNKNOWN or PARTIALLY_PRINTED from the device ledger before claiming that job again |
 | Device silent past the 90 s dispatch lease | Sweep: OUTCOME_UNKNOWN (reason DEVICE_SILENT_DURING_PRINT), never reassigned |
 | Final report lost to a network drop | Kept in the device ledger and re-sent before anything else runs |
-| Late final report after the sweep gave up | Recorded at the strength it would have had on time (reason LATE_DEVICE_REPORT); a report without full evidence only updates `tickets_done` |
+| Late final report after the sweep gave up | Recorded at the strength it would have had on time, never stronger (reason LATE_DEVICE_REPORT): a late "sent" stays "Sent — not confirmed", only a late printer acknowledgement completes the job, and a report without full evidence only updates `tickets_done` |
 
 ## Retry, confirm, reprint
 
 | Action | Allowed from | Effect |
 | --- | --- | --- |
-| Retry ("Print again") | FAILED, PARTIALLY_PRINTED, OUTCOME_UNKNOWN, WAITING_FOR_PRINTER, WAITING_FOR_DEVICE | Same job, same snapshot, back to routing, optionally to another printer of the store. Only the tickets not in `tickets_done` print. From PARTIALLY_PRINTED / OUTCOME_UNKNOWN the request must carry `acknowledgeDuplicateRisk: true` (the UI shows a duplicate warning first). A retry counts as approval for the printer it targets |
+| Retry ("Print again") | FAILED, PARTIALLY_PRINTED, OUTCOME_UNKNOWN, WAITING_FOR_PRINTER, WAITING_FOR_DEVICE | Same job, same snapshot, back to routing, optionally to another printer of the store. Only the tickets not in `tickets_done` print. From PARTIALLY_PRINTED / OUTCOME_UNKNOWN the request must carry `acknowledgeDuplicateRisk: true` (the UI shows a duplicate warning first). A retry counts as approval for the printer it targets and restarts the 30-minute print window. In the apps, "Print on default printer" is a retry to the current default printer (manual failover) |
+| Approve ("Print once" / "Print now"; "Always allow") | WAITING_FOR_APPROVAL | Owner / manager. Releases the job to its printer and restarts its print window. "Always allow" also lets that printer's device print future automatic jobs; it is not offered for a job past its window |
 | Confirm ("Paper is fine") | TRANSPORT_WRITE_COMPLETED, PARTIALLY_PRINTED, FAILED, OUTCOME_UNKNOWN | COMPLETED; every ticket recorded; reason CONFIRMED_PRINTED_BY_STAFF |
 | Cancel ("Don't print") | Before dispatch only | CANCELLED_BEFORE_DISPATCH. After dispatch: 409 `job_already_sent_to_printer` |
 | Reprint | Any food order of the store | A new MANUAL_REPRINT job (both tickets or Kitchen only), marked REPRINT on paper, to the default (or chosen) printer. It reuses the automatic job's snapshot and links to that job when there is one; otherwise a snapshot is built from the order. Idempotent per client request id, so a double tap makes one job. Never creates or changes the automatic job |
 
-Software never retries after DISPATCHING on its own.
+Software never retries after DISPATCHING on its own, and never sends an automatic job older than its print window on its own.
 
 ## Attempts and history
 
@@ -126,8 +127,14 @@ Software never retries after DISPATCHING on its own.
 
 ## Sweep (backend, every 5 s, under a distributed lock)
 
-1. Repair: an accepted food order from the last 30 minutes without an automatic job gets one (same idempotency
-   key as the trigger), unless the store's automatic printing was switched on only after the acceptance.
-2. Cancel unsent automatic jobs whose order is CANCELLED, DELIVERED or RTO.
+0. Heartbeat: writes `kot_print_engine_state.last_sweep_at` (and restarts `alive_since` after a gap of more
+   than 10 minutes). The acceptance trigger records jobs only while this heartbeat is recent.
+1. Repair: an accepted food order from the last 30 minutes, still ACCEPTED or PREPARING, accepted since the
+   engine came alive, without an automatic job, gets one (same idempotency key as the trigger), unless the
+   store's automatic printing was switched on only after the acceptance.
+2. Cancel unsent automatic jobs whose order is CANCELLED, DELIVERED, RTO, READY_FOR_PICKUP or OUT_FOR_DELIVERY.
 3. Leases: expired CLAIMED → CREATED; expired DISPATCHING → OUTCOME_UNKNOWN.
-4. Route jobs that are not claimable yet (bounded per tick).
+4. Route jobs that are not claimable yet (bounded per tick), and move automatic jobs past their print window
+   (CREATED / WAITING_FOR_DEVICE, or any waiting job being re-routed) to WAITING_FOR_APPROVAL with reason
+   AUTO_PRINT_WINDOW_PASSED. Device polling and claiming refuse such jobs too, so a device that comes back late
+   cannot print them before the sweep moves them.

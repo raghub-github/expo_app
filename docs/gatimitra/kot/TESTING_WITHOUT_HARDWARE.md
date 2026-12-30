@@ -9,10 +9,13 @@ see [PHYSICAL_PRINTER_TEST_CHECKLIST.md](PHYSICAL_PRINTER_TEST_CHECKLIST.md) for
 | --- | --- | --- | --- |
 | Templates, ESC/POS, snapshot validator, job runners, simulated printer | `packages/kot-print/src/engine/*.test.ts` | `ci.yml` → kot-print engine tests | Node only |
 | Snapshot builder (backend) | `backend/src/modules/kot-print/kot-print.snapshot.test.ts` | backend unit tests | Node only |
+| Routing decision (window, approval, device freshness) | `backend/src/modules/kot-print/kot-print.route-decision.test.ts` | backend unit tests | Node only |
+| Partner Site proxy request budget | `partnersite/src/lib/kot-print/proxy-rate-limit.test.ts` | `ci.yml` → kot-print engine tests | Node only |
 | Third-party adapter contract | `backend/src/modules/kot-print/external/external-order-adapter.test.ts` | backend unit tests | Node only |
 | Database layer: trigger, uniqueness, state machine, guards, RLS | `kot-print-db.pg.test.ts` | `pg-integration.yml` (after pending migrations), `backend-full-suite.yml` | PostgreSQL with 0678 |
 | Service: routing, claims, leases, retries, reprints, sweep, isolation | `kot-print-service.pg.test.ts` | same | PostgreSQL with 0678 |
 | HTTP API: auth, scopes, flag, Partner Site internal scope | `kot-print-routes.pg.test.ts` | same | PostgreSQL with 0678 |
+| Existing manual Print KOT audit: order must belong to the store (separate PR) | `backend/src/modules/merchant-partner/merchant-kot-print-audit.pg.test.ts` | `pg-integration.yml` | PostgreSQL |
 
 Commands:
 
@@ -22,7 +25,11 @@ npm test
 
 # backend unit tests (from backend)
 npx -y node@22 --import tsx/esm --test src/modules/kot-print/kot-print.snapshot.test.ts \
+  src/modules/kot-print/kot-print.route-decision.test.ts \
   src/modules/kot-print/external/external-order-adapter.test.ts
+
+# Partner Site proxy budget (from the repo root)
+node --import tsx --test partnersite/src/lib/kot-print/proxy-rate-limit.test.ts
 
 # backend database tests (from backend) — a LOCAL disposable database with migration 0678 applied
 DB_INTEGRATION_URL=postgres://<user>:<pass>@127.0.0.1:<port>/<db> \
@@ -106,6 +113,9 @@ phone with no printer.
 | 9 | Duplicate webhook | adapters: redelivery processed once; service: GatiMitra + mock POS = one job |
 | 10 | Cancelled before acceptance | db: rejected, cancelled and never-accepted orders get no job |
 | 11 | Accepted then cancelled | db: keeps its job as history; service: sweep cancels the unsent job, never one already sent |
+| 11a | Order state after acceptance (D8) | service: every order status × every pre-dispatch job state (cancelled only for CANCELLED, DELIVERED, RTO, READY_FOR_PICKUP, OUT_FOR_DELIVERY); dispatching / sent / partial / unknown / failed / done jobs never cancelled, attempts and events kept |
+| 11b | Engine off, then on | db: no sweep in 10 minutes → no job; missing state row → no job; service: no backfill of orders accepted before the engine came back |
+| 11c | Automatic print window | unit: route decision; service: past-window jobs not offered or claimable, need "Print now" (staff 403), old approvals do not carry over, retry restarts the window, manual reprints have no window |
 | 12 | Printer offline | runner: before-dispatch faults; service: printer unavailable at claim |
 | 13 | Device offline | service: host device offline |
 | 14 | Printer reconnect | service: heartbeat with the printer back requeues it |
@@ -144,5 +154,7 @@ concurrent claims → 1 winner), runner (two devices race → one prints).
 The key guards were each broken once on purpose to check that a test fails: approval before remote printing,
 fencing of reports, refusing a silent re-dispatch, the duplicate-risk acknowledgement, the reconciler's
 "automatic printing was off" rule, the raw-timestamp parameter fix, the printer-error check before sending,
-and the strength of late reports. In each case the relevant test failed, and the code was restored
-byte-identical afterwards.
+and the strength of late reports. In the final review the same was done for the order-state cancellation list,
+the liveness gate in the trigger, the reconcile start time, the print window in claims and in the route
+decision, and the store check in the manual Print KOT audit. In each case the relevant test failed, and the
+code was restored byte-identical afterwards.

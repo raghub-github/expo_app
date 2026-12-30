@@ -8,9 +8,10 @@ BLOCKED, PENDING APPROVAL, NOT VERIFIED.
 | Database layer (migration 0678) | IMPLEMENTED, TESTED (PostgreSQL integration tests). Not applied in production: PENDING APPROVAL |
 | Backend service, sweep, HTTP API (merchant app + Partner Site scopes) | IMPLEMENTED, TESTED. Off unless `KOT_PRINT_ENGINE=on` |
 | Ticket snapshot, Manager + Kitchen templates, ESC/POS encoder, job runners | IMPLEMENTED, TESTED (simulated printer only) |
-| Merchant app: printing settings, print agent (system print dialog, simulated printer) | IMPLEMENTED, typechecked and bundled. NOT VERIFIED on a device |
-| Merchant app: Bluetooth Classic / BLE / USB / network ESC/POS adapters | NOT IMPLEMENTED (need native modules and a new app build: PENDING APPROVAL) |
-| Partner Site: printing page, server proxy, "this browser prints" agent | IMPLEMENTED, typechecked. NOT VERIFIED in a browser with a printer |
+| Merchant app: printing settings, print agent (system print dialog, simulated printer) | IMPLEMENTED, typechecked, bundled for Android and iOS (`expo export`). NOT VERIFIED on a device; not in any app build yet |
+| Merchant app: Bluetooth Classic / BLE / USB / network ESC/POS adapters | NOT IMPLEMENTED. Design: [NATIVE_PRINTER_ADAPTER_PLAN.md](NATIVE_PRINTER_ADAPTER_PLAN.md) (separate PR and app build: PENDING APPROVAL) |
+| Partner Site: printing page, server proxy (per-user request budget, change log), "this browser prints" agent | IMPLEMENTED, typechecked, built. NOT VERIFIED in a browser with a printer. Limits: [BROWSER_PRINTING.md](BROWSER_PRINTING.md) |
+| Existing manual "Print KOT" audit: order must belong to the store | Fixed in a separate pull request (backend, Partner Site, dashboard), independent of this one |
 | Third-party order adapters | Contract + mock adapters only. No real Petpooja / Rebel / POS integration exists |
 | Physical printer output | NOT VERIFIED — see [PHYSICAL_PRINTER_TEST_CHECKLIST.md](PHYSICAL_PRINTER_TEST_CHECKLIST.md) |
 
@@ -50,6 +51,7 @@ KOT layout (the Manager ticket is the existing layout plus a money block).
      • routes the job to the store's default printer                 • queue, history, events
      • expires leases, cancels unsent jobs of ended orders           • approve / retry / cancel /
      • repairs a missed acceptance (30-minute window)                  confirm-printed / reprint
+     • writes the engine heartbeat the trigger checks
                                               │
                                               ▼
               host device (the one the default printer is attached to)
@@ -73,7 +75,15 @@ place they all meet is the `orders_food` row. The trigger runs inside the accept
   (`auto:<orders_core_id>`) with `ON CONFLICT DO NOTHING` make a second automatic job impossible: retries,
   double taps, two devices, webhook redelivery and unrelated later updates all hit the same row;
 - the trigger body runs in an exception block and only raises a WARNING, so printing can never block or
-  fail an acceptance. The sweep creates any job the trigger missed, with the same idempotency key.
+  fail an acceptance. The sweep creates any job the trigger missed, with the same idempotency key;
+- **no backlog while the engine is off:** the trigger records a job only while the backend sweep is alive
+  (`kot_print_engine_state.last_sweep_at` within 10 minutes), and the sweep repairs missed acceptances only
+  since `alive_since`. Applying 0678 before the engine is on, or leaving the engine off, creates nothing that
+  could print later;
+- **no late automatic prints:** an automatic job that has not been sent within 30 minutes of its creation (or
+  of a person last releasing it) is never sent on its own. It waits as `WAITING_FOR_APPROVAL` /
+  `AUTO_PRINT_WINDOW_PASSED` for a person to press "Print now". A printer or phone that comes back after
+  hours therefore never prints a pile of old KOTs.
 
 Order acceptance and financial logic were not changed. The only backend change outside the module exports
 an existing bill-line helper so the snapshot shows the same amounts as the merchant bill.
@@ -89,6 +99,7 @@ an existing bill-line helper so the snapshot shows the same amounts as the merch
 | `kot_print_jobs` | One row per logical print job (AUTO_ACCEPT, MANUAL_REPRINT, TEST_PRINT): tickets, tickets done, status, target printer/device, claim generation, lease, immutable snapshot |
 | `kot_print_job_attempts` | One row per claim / dispatch attempt with outcome, error code and tickets written |
 | `kot_print_job_events` | Append-only event log: every status change with actor type, actor id, device and reason |
+| `kot_print_engine_state` | One row written by the backend sweep: `last_sweep_at`, `alive_since`. The acceptance trigger records a job only while the sweep ran in the last 10 minutes |
 
 Guard rails enforced in the database (not only in code):
 
@@ -145,51 +156,59 @@ or manager can register a revoked device again.
 
 ## 6. Rollout and migration plan
 
-Nothing below has been done in production. Each step needs the owner's approval.
+Nothing below has been done in production. Each step needs the owner's approval. The exact, step-by-step
+sequence with checks and the disable / rollback procedures is in [ROLLOUT_RUNBOOK.md](ROLLOUT_RUNBOOK.md).
 
 1. **Review and merge** the pull request. CI runs the unit tests, the package tests and the PostgreSQL
-   integration tests (the migration is applied to a fresh database in CI).
-2. **Before applying 0678 in production:** confirm the production migration history and that no table or
-   function with these names exists; take or confirm a recent backup; check that `orders_food` and
-   `orders_core` have the columns the trigger reads.
-3. **Apply 0678 and enable the engine in the same window.** Once 0678 is applied, every acceptance records
-   an automatic job even while the engine is off (default: automatic printing on). If the engine stays off for
-   days, enabling it later routes every job whose order has not ended (orders stuck in a non-final status
-   included). Either apply 0678 only when the engine is turned on, or cancel the backlog first (approval
-   needed).
-4. **Backend:** set `KOT_PRINT_ENGINE=on` and redeploy. The sweep starts with it.
-5. **Partner Site:** needs `INTERNAL_API_TOKEN` (same value as the backend) and
-   `GATIMITRA_BACKEND_API_URL`. Without the token the printing page shows "not switched on yet".
+   integration tests (CI applies 0678 to a fresh database, rolls it back, re-applies it and applies it again).
+2. **Deploy the backend with `KOT_PRINT_ENGINE` off.** Nothing changes: every KOT route answers 503 and no
+   sweep runs.
+3. **Apply 0678.** Safe at any time after step 2: with the engine off, the trigger records no jobs (liveness
+   gate), so no backlog can build up. Existing accepted orders are never backfilled.
+4. **Turn the engine on** (`KOT_PRINT_ENGINE=on`, redeploy). The first sweep marks the engine alive; only
+   acceptances from that moment create jobs.
+5. **First store:** one store with a registered printer phone or browser, a default printer and "Always
+   allow" on its device; verify with a test print and a real order
+   ([PHYSICAL_PRINTER_TEST_CHECKLIST.md](PHYSICAL_PRINTER_TEST_CHECKLIST.md)).
 6. **Merchant app:** the printing section and agent ship in the next app build. Bluetooth / USB / network
-   printers need native modules first ([PRINTER_COMPATIBILITY.md](PRINTER_COMPATIBILITY.md)).
-7. **Hardware verification** with a real printer: [PHYSICAL_PRINTER_TEST_CHECKLIST.md](PHYSICAL_PRINTER_TEST_CHECKLIST.md).
+   printers need native modules first ([NATIVE_PRINTER_ADAPTER_PLAN.md](NATIVE_PRINTER_ADAPTER_PLAN.md)).
 
-**Turning it off:** set `KOT_PRINT_ENGINE` to anything else and redeploy. The API answers 503, the sweep stops,
-and acceptances keep working (the trigger still records jobs). A store can switch automatic printing off in its
-settings; the trigger then creates no job for that store.
+**Turning it off:** set `KOT_PRINT_ENGINE` to anything else and redeploy. The API answers 503 and the sweep
+stops; within 10 minutes the trigger stops recording jobs. Acceptances keep working throughout. Jobs recorded in
+the last minutes before the switch-off never print later on their own (30-minute window). A store can also
+switch automatic printing off in its settings; the trigger then creates no job for that store.
 
-**Rollback:** `0678_kot_print_engine_rollback.sql` drops the trigger, functions and tables. It refuses to run
-while any print job or event exists, so print history is never dropped by accident.
+**Rollback:** `0678_kot_print_engine_rollback.sql` drops the triggers, functions and tables. It refuses to run
+while any print job or event exists, so print history is never dropped by accident. After jobs exist, disable
+instead (flag off, and if needed drop only the two `orders_food` acceptance triggers).
 
-## 7. Owner decisions (defaults chosen, to confirm)
+## 7. Owner decisions
 
-| # | Decision | Default implemented |
+D1–D8 are as the owner set them in the final review brief; D9–D10 are safety defaults added in that review and
+need the owner's confirmation.
+
+| # | Decision | Implemented |
 | --- | --- | --- |
-| D1 | Manager KOT content | Existing KOT layout + item amounts, offers, charges, taxes, total and payment |
-| D2 | Kitchen KOT content | No amounts, no payment, no customer phone, no pickup OTP / QR; keeps customer name, items, notes |
-| D3 | Automatic printing default | On for every store; with no printer the job waits (WAITING_FOR_PRINTER) |
-| D4 | Remote printing | An automatic job prints without asking only on the device that accepted the order, on a device with "Always allow", or after a one-time approval by an owner/manager. Acceptances from the Partner Site and backend auto-accept have no accepting device, so they always count as remote |
-| D5 | Failover | Manual only: a job never moves to another printer by itself |
-| D6 | Reprint | Owner/manager; staff only when "staff can reprint" is on |
-| D7 | Scope | Only food orders (`orders_food`) create automatic jobs |
-| D8 | Expiry | Unsent automatic jobs are cancelled when the order is CANCELLED, DELIVERED or RTO. No time limit. Open question: should READY_FOR_PICKUP / OUT_FOR_DELIVERY also stop an unsent automatic KOT, or should old jobs need a confirmation before printing? |
-| — | iOS v1 | Network (Wi-Fi / LAN) ESC/POS only, once native support ships |
+| D1 | Manager KOT | The existing KOT design and money block: item amounts, offers, charges, taxes, total and payment |
+| D2 | Kitchen KOT | No phone, OTP, QR, payment or any amount. Keeps customer name, order id, items, quantities, customisations, add-ons, instructions and delivery / prep details |
+| D3 | Automatic printing | Global flag OFF until approved. Once on, KOTs print only for stores with a configured, authorised route (default printer + allowed device). A store without one keeps its jobs pending (WAITING_FOR_PRINTER / WAITING_FOR_APPROVAL) and the app and website show a warning banner |
+| D4 | Remote printing | Prints without a person only on the device that accepted the order, or on a device with "Always allow" (persistent, store-level, revocable), or after a one-time approval. Website and auto-accept acceptances have no accepting device, so they need "Always allow" on the printer's device; both apps show a banner with an "Always allow" button for the default printer's device. Without it, jobs wait for approval |
+| D5 | Failover | Manual only. A job never moves to another printer by itself; "Print on default printer" moves a waiting job to the current default, and an uncertain (partial / unknown) job needs a duplicate-risk confirmation |
+| D6 | Reprint | Owner and managers; staff only when "Staff can reprint" is on (default off). Every reprint is its own MANUAL_REPRINT job with its own attempts and events |
+| D7 | Scope | Food orders only (`orders_food`). Parcel and person-ride orders have no `orders_food` row and get no KOT job |
+| D8 | Order state | An unsent automatic job is cancelled when the order becomes CANCELLED, DELIVERED, RTO, READY_FOR_PICKUP or OUT_FOR_DELIVERY (reasons ORDER_CANCELLED / ORDER_FINISHED / ORDER_PROGRESSED). Jobs already dispatching, sent, partly printed, unknown, failed or done are never cancelled; attempts and events are kept. Manual reprints are not cancelled |
+| D9 | Automatic print window (to confirm) | 30 minutes from the job's creation or from a person's last release. Outside it, an automatic job waits for "Print now" instead of printing by itself. Manual reprints and test prints have no window |
+| D10 | Engine gaps (to confirm) | Acceptances made while the engine is off, or during a backend outage longer than 10 minutes, get no automatic KOT; the manual Print KOT button still works |
+| — | iOS v1 | Network (Wi-Fi / LAN) ESC/POS first, once native support ships |
 | — | "Sent, not confirmed" | TRANSPORT_WRITE_COMPLETED stays visible until someone confirms the paper |
 
 ## 8. Known limits
 
 - Jobs reach the host device by polling (every 5 s while the app or page is open) after the sweep routes them
-  (every 5 s). There is no push wake-up: a phone with the app in the background does not print.
+  (every 5 s). There is no push wake-up: a phone with the app in the background does not print, and both apps
+  say so on the printing screen.
+- A manual reprint waiting for an offline device prints when that device returns (no window); cancel it if it
+  is no longer wanted.
 - The merchant app agent runs only in the foreground.
 - The Partner Site agent runs only while the printing page is open in a visible tab.
 - Concurrency (many devices claiming at once) is exercised for real only on CI PostgreSQL; local runs used a
