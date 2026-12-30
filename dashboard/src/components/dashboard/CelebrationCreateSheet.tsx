@@ -60,6 +60,17 @@ function notifyCelebrationChanged() {
   window.dispatchEvent(new Event(CELEBRATION_CHANGED_EVENT));
 }
 
+async function requestBanners(): Promise<Banner[]> {
+  const res = await fetch("/api/super-admin/celebrations", { credentials: "include" });
+  const json = (await res.json().catch(() => ({}))) as {
+    success?: boolean;
+    banners?: Banner[];
+    error?: string;
+  };
+  if (!res.ok || !json.success) throw new Error(json.error || "Could not load celebrations.");
+  return json.banners ?? [];
+}
+
 function toDatetimeLocal(iso: string | null): string {
   if (!iso) return "";
   const date = new Date(iso);
@@ -68,6 +79,10 @@ function toDatetimeLocal(iso: string | null): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/**
+ * The panel mounts each time the sheet opens, so every open starts from a clean form (no
+ * effect has to reset it) and the published list is fetched fresh.
+ */
 export function CelebrationCreateSheet({
   open,
   onClose,
@@ -75,6 +90,11 @@ export function CelebrationCreateSheet({
   open: boolean;
   onClose: () => void;
 }) {
+  if (!open || typeof document === "undefined") return null;
+  return <CelebrationSheetPanel onClose={onClose} />;
+}
+
+function CelebrationSheetPanel({ onClose }: { onClose: () => void }) {
   const [festivalName, setFestivalName] = useState("");
   const [message, setMessage] = useState("");
   const [audience, setAudience] = useState<Audience>("all");
@@ -90,7 +110,8 @@ export function CelebrationCreateSheet({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [banners, setBanners] = useState<Banner[]>([]);
-  const [loading, setLoading] = useState(false);
+  // The list is fetched as soon as the panel mounts.
+  const [loading, setLoading] = useState(true);
   const [confirmRemoveId, setConfirmRemoveId] = useState<number | null>(null);
   const [removingId, setRemovingId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -109,44 +130,30 @@ export function CelebrationCreateSheet({
 
   const preview = message.trim() || "Happy festival from GatiMitra";
 
+  const fetchBanners = useCallback(
+    () =>
+      requestBanners()
+        .then((list) => setBanners(list))
+        .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load celebrations."))
+        .finally(() => setLoading(false)),
+    [],
+  );
+
   const loadBanners = useCallback(async () => {
     setLoading(true);
-    try {
-      const res = await fetch("/api/super-admin/celebrations", { credentials: "include" });
-      const json = (await res.json().catch(() => ({}))) as {
-        success?: boolean;
-        banners?: Banner[];
-        error?: string;
-      };
-      if (!res.ok || !json.success) throw new Error(json.error || "Could not load celebrations.");
-      setBanners(json.banners ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load celebrations.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    await fetchBanners();
+  }, [fetchBanners]);
 
   useEffect(() => {
-    if (!open) return;
-    setError(null);
-    setConfirmRemoveId(null);
-    setEditingId(null);
-    draftRef.current = null;
-    resetForm();
-    void loadBanners();
-  }, [open, loadBanners]);
+    void fetchBanners();
+  }, [fetchBanners]);
 
+  // Results are cleared where the query or audience changes (event handlers); this effect only
+  // searches, 250 ms after the last keystroke.
   useEffect(() => {
-    if (!open || audience === "all") {
-      setHits([]);
-      return;
-    }
+    if (audience === "all") return;
     const q = query.trim();
-    if (q.length < 1) {
-      setHits([]);
-      return;
-    }
+    if (q.length < 1) return;
     const handle = window.setTimeout(() => {
       setSearching(true);
       void fetch(`/api/super-admin/celebrations/system-users?q=${encodeURIComponent(q)}`, {
@@ -160,7 +167,10 @@ export function CelebrationCreateSheet({
         .finally(() => setSearching(false));
     }, 250);
     return () => window.clearTimeout(handle);
-  }, [audience, open, query]);
+  }, [audience, query]);
+
+  // A search answered after the query was cleared (or the audience switched to everyone) is not shown.
+  const visibleHits = audience === "all" || query.trim().length < 1 ? [] : hits;
 
   const selectedIds = useMemo(() => new Set(selected.map((user) => user.id)), [selected]);
 
@@ -342,8 +352,6 @@ export function CelebrationCreateSheet({
     }
   }
 
-  if (!open || typeof document === "undefined") return null;
-
   return createPortal(
     <div className="fixed inset-0 z-[80] flex justify-end">
       <div className="absolute inset-0 bg-black/40" />
@@ -489,16 +497,19 @@ export function CelebrationCreateSheet({
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      if (!e.target.value.trim()) setHits([]);
+                    }}
                     placeholder="Name, email, mobile, or system user id"
                     className="h-10 w-full rounded-md border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-400"
                   />
                 </div>
               </label>
               {searching ? <p className="mt-2 text-xs text-slate-500">Searching…</p> : null}
-              {hits.length > 0 ? (
+              {visibleHits.length > 0 ? (
                 <ul className="mt-2 overflow-hidden rounded-md border border-slate-200">
-                  {hits.map((user) => (
+                  {visibleHits.map((user) => (
                     <li key={user.id}>
                       <button
                         type="button"

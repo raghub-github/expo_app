@@ -1,14 +1,26 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 const BRAND = "GatiMitra";
 const SUBTITLE = "Control Dashboard";
 
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+
 function sleep(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
+
+function subscribeReducedMotion(onChange: () => void) {
+  const query = window.matchMedia(REDUCED_MOTION_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+const readReducedMotion = () => window.matchMedia(REDUCED_MOTION_QUERY).matches;
+/** The server cannot know the preference; the first client render corrects it. */
+const readReducedMotionOnServer = () => false;
 
 /**
  * Writes the sidebar brand text, then wipes a highlight across it.
@@ -24,15 +36,12 @@ export function BrandWriteWipe({
   const [brand, setBrand] = useState("");
   const [subtitle, setSubtitle] = useState("");
   const [wiping, setWiping] = useState(false);
+  // Reduced motion: show the full text at once, no typing and no wipe.
+  const reduceMotion = useSyncExternalStore(subscribeReducedMotion, readReducedMotion, readReducedMotionOnServer);
 
   useEffect(() => {
+    if (reduceMotion) return;
     let cancelled = false;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduce) {
-      setBrand(BRAND);
-      setSubtitle(SUBTITLE);
-      return;
-    }
 
     async function play() {
       setBrand("");
@@ -58,7 +67,10 @@ export function BrandWriteWipe({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reduceMotion]);
+
+  const shownBrand = reduceMotion ? BRAND : brand;
+  const shownSubtitle = reduceMotion ? SUBTITLE : subtitle;
 
   return (
     <span className="relative flex min-w-0 flex-1 items-center">
@@ -79,13 +91,13 @@ export function BrandWriteWipe({
         <span className="relative flex min-w-0 flex-col overflow-hidden">
           <span className="relative block truncate text-[15px] font-semibold leading-tight tracking-wide text-white whitespace-nowrap">
             <span className="invisible">{BRAND}</span>
-            <span className="absolute inset-0">{brand}</span>
+            <span className="absolute inset-0">{shownBrand}</span>
           </span>
           <span className="relative mt-0.5 block truncate text-[10px] font-medium leading-tight tracking-[0.06em] uppercase text-slate-400 whitespace-nowrap">
             <span className="invisible">{SUBTITLE}</span>
-            <span className="absolute inset-0">{subtitle}</span>
+            <span className="absolute inset-0">{shownSubtitle}</span>
           </span>
-          {wiping ? <span className="brand-wipe" aria-hidden /> : null}
+          {wiping && !reduceMotion ? <span className="brand-wipe" aria-hidden /> : null}
         </span>
       </span>
     </span>
