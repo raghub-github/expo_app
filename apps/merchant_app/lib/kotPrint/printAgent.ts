@@ -30,7 +30,7 @@ import {
   type PrinterAdapter,
   type RunResult,
 } from "@gatimitra/kot-print";
-import { isEngineDisabled, kotPrintApi, type KotConnectionType, type KotPrinter } from "@/services/kotPrintApi";
+import { isEngineDisabled, KotPrintApiError, kotPrintApi, type KotConnectionType, type KotPrinter } from "@/services/kotPrintApi";
 import { kotDispatchLedger } from "./fileLedger";
 import { systemDialogPrinter } from "./systemDialogPrinter";
 
@@ -179,6 +179,14 @@ class KotPrintAgent {
         this.thisDevicePk = null;
         this.overviewEveryMs = OVERVIEW_DISABLED_MS;
         this.emit({ state: "disabled", hostedPrinters: 0 });
+      } else if (e instanceof KotPrintApiError && (e.code === "device_revoked" || e.code === "device_not_registered")) {
+        // Removed from printing by the owner/manager (or never registered): stop at once; the next
+        // overview decides again whether this phone hosts a printer.
+        this.hosted = [];
+        this.thisDevicePk = null;
+        this.lastOverview = 0;
+        this.overviewEveryMs = OVERVIEW_OTHER_MS;
+        this.emit({ state: "not_host", hostedPrinters: 0, lastError: "This phone is not allowed to print for this store." });
       } else {
         this.emit({ lastError: String((e as Error)?.message ?? e).slice(0, 160) });
       }

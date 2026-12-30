@@ -179,6 +179,11 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
 
   const q = ov.queue;
   const noPrinter = ov.settings.defaultPrinterId == null;
+  // D4: orders accepted on the website, by auto-accept or on another phone print on the default
+  // printer only if its phone is allowed to ("Always allow"), since nobody is there to approve.
+  const defaultPrinter = ov.printers.find((p) => p.isDefault) ?? null;
+  const defaultHost = defaultPrinter ? ov.devices.find((d) => d.id === defaultPrinter.hostDeviceId) ?? null : null;
+  const needsAuthorisation = !!defaultHost && !defaultHost.revoked && !defaultHost.remotePrintAllowed;
 
   return (
     <View>
@@ -187,14 +192,36 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
         Each accepted order prints a Manager KOT (with amounts) and then a Kitchen KOT (no amounts) on the default printer. Accepting orders never
         waits for the printer.
       </Text>
+      <Text style={styles.note}>
+        KOTs print only while the printer phone has this app open on screen (or the website's printing page is open on the printer
+        computer). Nothing prints while the app is closed or in the background; waiting KOTs print when it is opened again.
+      </Text>
 
       {noPrinter || q.waitingForPrinter > 0 ? (
         <View style={[styles.banner, styles.bannerWarn]}>
           <Text style={styles.bannerTitle}>{noPrinter ? "No printer connected" : "KOTs are waiting for a printer"}</Text>
           <Text style={styles.bannerText}>
             {q.waitingForPrinter > 0 ? `${q.waitingForPrinter} KOT(s) waiting. ` : ""}
-            Orders are still accepted. Connect a printer below and waiting KOTs will print.
+            Orders are still accepted. Connect a printer below: KOTs from the last 30 minutes then print by themselves; older ones wait
+            under Needs attention for you to print them.
           </Text>
+        </View>
+      ) : null}
+      {needsAuthorisation && defaultHost ? (
+        <View style={[styles.banner, styles.bannerWarn]}>
+          <Text style={styles.bannerTitle}>Automatic KOTs need this printer allowed</Text>
+          <Text style={styles.bannerText}>
+            Orders accepted on the website, by auto-accept or on another phone wait for approval before printing on {defaultPrinter!.displayName}.
+            {isManager ? " Allow its phone to print them automatically?" : " Ask the owner or a manager to allow it."}
+          </Text>
+          {isManager ? (
+            <Button
+              label={`Always allow ${defaultHost.deviceName ?? "the printer phone"}`}
+              small
+              busy={busy === `grant-${defaultHost.id}`}
+              onPress={() => act(`grant-${defaultHost.id}`, () => kotPrintApi.allowRemotePrint(storeId, token, defaultHost.id))}
+            />
+          ) : null}
         </View>
       ) : null}
       {q.needsAttention + q.waitingForApproval + q.waitingForDevice > 0 ? (
@@ -334,7 +361,10 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
             <View key={j.id} style={styles.jobRow}>
               <JobLine j={j} />
               <View style={styles.rowWrap}>
-                {j.status === "WAITING_FOR_APPROVAL" && isManager ? (
+                {j.status === "WAITING_FOR_APPROVAL" && j.statusReason === "AUTO_PRINT_WINDOW_PASSED" && isManager ? (
+                  <Button label="Print now" small busy={busy === `ap-${j.id}`} onPress={() => act(`ap-${j.id}`, () => kotPrintApi.approve(storeId, token, j.id, "ONCE"))} />
+                ) : null}
+                {j.status === "WAITING_FOR_APPROVAL" && j.statusReason !== "AUTO_PRINT_WINDOW_PASSED" && isManager ? (
                   <>
                     <Button label="Print once" small busy={busy === `ap-${j.id}`} onPress={() => act(`ap-${j.id}`, () => kotPrintApi.approve(storeId, token, j.id, "ONCE"))} />
                     <Button label="Always allow" small busy={busy === `ap-${j.id}`} onPress={() => act(`ap-${j.id}`, () => kotPrintApi.approve(storeId, token, j.id, "ALWAYS"))} />
@@ -385,6 +415,12 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
   );
 }
 
+/** Status words; a KOT past its automatic print window says so instead of "needs approval". */
+const statusText = (j: KotJobSummary) =>
+  j.status === "WAITING_FOR_APPROVAL" && j.statusReason === "AUTO_PRINT_WINDOW_PASSED"
+    ? "Not printed automatically (over 30 min old)"
+    : STATUS_LABEL[j.status] ?? j.status;
+
 function JobLine({ j }: { j: KotJobSummary }) {
   return (
     <View style={{ flex: 1 }}>
@@ -392,7 +428,7 @@ function JobLine({ j }: { j: KotJobSummary }) {
         {j.kotNumber ? `KOT ${j.kotNumber}` : j.publicOrderId ?? `Job ${j.id}`} · {KIND_LABEL[j.kind] ?? j.kind}
       </Text>
       <Text style={styles.rowHint}>
-        {STATUS_LABEL[j.status] ?? j.status}
+        {statusText(j)}
         {j.ticketsDone.length && j.ticketsDone.length < j.tickets.length ? ` (${j.ticketsDone.join(", ")} done)` : ""}
         {j.printerName ? ` · ${j.printerName}` : ""} · {new Date(j.createdAt).toLocaleTimeString()}
       </Text>
@@ -410,7 +446,8 @@ function PrinterRow(props: { p: KotPrinter; isManager: boolean; busy: string | n
           {p.isDefault ? " · Default" : ""}
         </Text>
         <Text style={styles.rowHint}>
-          {p.paperWidthMm}mm · on {p.hostDeviceName ?? p.hostPlatform} ({p.hostOnline ? "online" : "offline"}) · {p.status.toLowerCase()}
+          {p.paperWidthMm}mm · on {p.hostDeviceName ?? p.hostPlatform} ({p.hostOnline ? "online" : "offline"}) ·{" "}
+          {p.connectionType === "SYSTEM_DIALOG" || p.connectionType === "BROWSER" ? "print dialog — printer status not visible" : p.status.toLowerCase()}
         </Text>
       </View>
       {isManager ? (
