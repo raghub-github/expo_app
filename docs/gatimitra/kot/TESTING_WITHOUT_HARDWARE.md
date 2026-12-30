@@ -8,6 +8,8 @@ see [PHYSICAL_PRINTER_TEST_CHECKLIST.md](PHYSICAL_PRINTER_TEST_CHECKLIST.md) for
 | Suite | Where | Runs in CI | Needs |
 | --- | --- | --- | --- |
 | Templates, ESC/POS, snapshot validator, job runners, simulated printer | `packages/kot-print/src/engine/*.test.ts` | `ci.yml` → kot-print engine tests | Node only |
+| Native-adapter rules: `DLE EOT` and USB port-status decoding, confirmation rule, printer profiles and fallbacks, network address rules, error mapping, base64 | `packages/kot-print/src/engine/nativeSupport.test.ts` | same | Node only |
+| Android printer module compiles | `apps/merchant_app/plugins/android-src/gmprinter/*.java` | EAS Android build (merchant) | EAS; locally `javac` against `android.jar` (API 35) + `react-android` 0.81.5 + `androidx.core` |
 | Snapshot builder (backend) | `backend/src/modules/kot-print/kot-print.snapshot.test.ts` | backend unit tests | Node only |
 | Routing decision (window, approval, device freshness) | `backend/src/modules/kot-print/kot-print.route-decision.test.ts` | backend unit tests | Node only |
 | Partner Site proxy request budget | `partnersite/src/lib/kot-print/proxy-rate-limit.test.ts` | `ci.yml` → kot-print engine tests | Node only |

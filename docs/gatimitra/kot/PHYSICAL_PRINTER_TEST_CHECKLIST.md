@@ -113,16 +113,16 @@ OS, browser or app version, job ids, Manager / Kitchen / duplicate results, cut 
 
 | # | Test | Blocked by |
 | --- | --- | --- |
-| H1 | Browser print to a USB / network thermal printer (Windows / macOS) | Deployment approval |
+| H1 | Browser print to a USB / network thermal printer (Windows / macOS); WebUSB direct USB (Chrome / Edge) | Engine enabled for a pilot store; a printer + computer (WebUSB code shipped, unverified) |
 | H2 | Chrome `--kiosk-printing` silent printing | Deployment approval |
 | H3 | Android system print dialog with a thermal printer plugin | Deployment approval, app build |
 | H4 | iOS AirPrint | Deployment approval, app build, an AirPrint printer |
-| H5 | Android Bluetooth Classic ESC/POS (58 mm and 80 mm models) | Native adapter not built; new app build |
-| H6 | Android BLE ESC/POS | Native adapter not built; printer with a documented BLE profile |
-| H7 | Android USB OTG ESC/POS | Native adapter not built |
-| H8 | Wi-Fi / LAN ESC/POS from Android and iOS | Native adapter not built |
-| H9 | Cutter / no-cutter behaviour, 42-column 80 mm heads | Native adapters + real models |
-| H10 | Printer status replies (PRINTER_ACKNOWLEDGED) on real models | Native adapters + real models |
-| H11 | Bengali / Hindi text on ESC/POS paper | Text rasterizer not built |
-| H12 | QR scan from thermal paper (raster and native) | Native adapters for ESC/POS; system / browser path testable in H1–H4 |
+| H5 | Android Bluetooth Classic ESC/POS (58 mm and 80 mm models) | Adapter built (internal APK); needs a printer and a tester |
+| H6 | Android BLE ESC/POS | Adapter built (internal APK); needs a BLE printer |
+| H7 | Android USB OTG ESC/POS | Adapter built (internal APK); needs a USB printer + OTG adapter |
+| H8 | Wi-Fi / LAN ESC/POS from Android and iOS | Android adapter built (internal APK); iOS not built |
+| H9 | Cutter / no-cutter behaviour, 42-column 80 mm heads | Profiles built (presets incl. 42 columns); real models |
+| H10 | Printer status replies (PRINTER_ACKNOWLEDGED) on real models | DLE EOT decoding built and unit-tested; real models |
+| H11 | Bengali / Hindi text on ESC/POS paper | Rasterizer built (Android text engine; browser canvas); "Print sample" prints both scripts |
+| H12 | QR scan from thermal paper (raster and native) | Adapters built; scan a printed sample / KOT QR |
 | H13 | Two phones + website in one store, end to end, under real network conditions | Deployment approval |
