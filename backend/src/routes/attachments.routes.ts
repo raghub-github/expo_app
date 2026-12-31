@@ -22,7 +22,7 @@
  */
 import type { FastifyInstance } from "fastify";
 import { planDerivativeRedirect } from "../lib/r2-derivative-redirect.js";
-import { defaultDisplayResize } from "../lib/attachment-display-cap.js";
+import { defaultDisplayResize, displayCapSourceDecision } from "../lib/attachment-display-cap.js";
 import {
   getR2SignedUrl,
   getObjectByKey,
@@ -152,11 +152,25 @@ async function generateDerivative(args: {
   width: number;
   quality: number;
   fmt: "webp" | "jpeg";
+  /** Display-capped request (no `w`): never flatten an animated original. */
+  preserveAnimation?: boolean;
 }): Promise<void> {
   const sharp = await loadSharp();
   if (!sharp) throw new Error("sharp_unavailable");
   const original = await getObjectByKey(args.originalKey, { maxBytes: ORIGINAL_MAX_BYTES });
   if (!original) throw new Error("original_missing");
+
+  if (args.preserveAnimation) {
+    const info = await sharp(original.buffer, { failOn: "none" })
+      .metadata()
+      .catch(() => null);
+    const decision = displayCapSourceDecision(info);
+    if (decision === "copy-original") {
+      await uploadToR2(original.buffer, args.derivativeKey, "image/webp");
+      return;
+    }
+    if (decision === "serve-original") throw new Error("animated_original");
+  }
 
   let pipeline = sharp(original.buffer, { failOn: "none" })
     .rotate() // honour EXIF orientation
@@ -251,7 +265,14 @@ export async function attachmentsRoutes(app: FastifyInstance) {
         let gen = generateInFlight.get(derivativeKey);
         if (!gen && coldResizeInFlight < MAX_CONCURRENT_COLD_RESIZE) {
           coldResizeInFlight += 1;
-          gen = generateDerivative({ originalKey: decodedKey, derivativeKey, width, quality, fmt })
+          gen = generateDerivative({
+            originalKey: decodedKey,
+            derivativeKey,
+            width,
+            quality,
+            fmt,
+            preserveAnimation: displayCap != null,
+          })
             .catch((err) => {
               req.log.warn({ err, derivativeKey }, "attachments/proxy background resize failed");
             })
