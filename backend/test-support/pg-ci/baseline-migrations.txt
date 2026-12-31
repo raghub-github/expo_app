@@ -77,3 +77,10 @@ dashboard/drizzle/0169_billing_pricing_rules_priority_unique.sql
 # Already in production via 0439 (table only, 0439 itself cannot be replayed);
 # definition checked read-only against production 2026-12-31.
 0679_order_kot_print_events_table.sql
+# Already in production (payment_events, payment_webhook_events); both tables
+# checked read-only against production 2026-12-31: columns, constraints and
+# indexes identical. Needed by the rider earning tests (durable exceptions).
+0198_payment_events_and_webhook_dedup.sql
+# Already in production (dashboard 0081 + an FK dropped outside migrations);
+# table-only definition checked read-only against production 2026-12-31.
+0680_wallet_credit_requests_table.sql

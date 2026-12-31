@@ -69,7 +69,9 @@ export async function creditRiderWalletForDeliveredCoreOrder(
   if (
     !result.credited &&
     result.error &&
-    !["zero_earning", "postpaid_settlement_ssot", "ride_settlement_ssot"].includes(result.error)
+    !["zero_earning", "postpaid_settlement_ssot", "ride_settlement_ssot", "backend_engine_ssot"].includes(
+      result.error
+    )
   ) {
     console.warn("[creditRiderWalletForDeliveredCoreOrder]", ordersCoreId, result.error);
   }

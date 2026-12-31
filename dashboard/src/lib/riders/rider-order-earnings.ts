@@ -4,9 +4,9 @@
  * (rider_earn:delivery:* / tip + ride|parcel_cash_settle:* COD debits + cancel pens).
  */
 
-import { walletLedger } from "@/lib/db/schema";
+import { walletCreditRequests, walletLedger } from "@/lib/db/schema";
 import type { getDb } from "@/lib/db/client";
-import { and, eq, inArray, or, like } from "drizzle-orm";
+import { and, eq, inArray, or, like, sql as dsql } from "drizzle-orm";
 import { isRideRiderWalletCreditBlocked } from "@/lib/riders/ride-wallet-credit-pending";
 import { resolveRiderPayoutTotalForDisplay } from "@/lib/riders/rider-payout-snapshot";
 import {
@@ -19,6 +19,11 @@ import {
   extractGatiCashAppliedFromBilling,
   resolveCustomerCtcPaidAmount,
 } from "@/lib/orders/customer-ctc";
+import {
+  resolveRiderOrderSettlement,
+  type RiderEarningFailureEvent,
+  type RiderOrderSettlement,
+} from "@/lib/riders/rider-order-settlement-status";
 
 type Db = ReturnType<typeof getDb>;
 
@@ -48,6 +53,10 @@ export type EnrichableRiderOrder = {
   walletLedgerTitle?: string | null;
   /** Short reason for agents (why credit/debit happened). */
   walletLedgerReason?: string | null;
+  actualDeliveryTime?: Date | string | null;
+  updatedAt?: Date | string | null;
+  /** Per-order earning settlement (status, credited, remaining, refs, failure reason). */
+  earningSettlement?: RiderOrderSettlement;
   [key: string]: unknown;
 };
 
@@ -75,7 +84,7 @@ function parseBillingAmount(snapshot: unknown, keys: string[]): number {
   return 0;
 }
 
-export function resolveRiderEarningFromOrderFields(input: {
+type RiderEarningFieldsInput = {
   riderEarning?: string | number | null;
   fareAmount?: string | number | null;
   grandTotal?: string | number | null;
@@ -84,23 +93,36 @@ export function resolveRiderEarningFromOrderFields(input: {
   acceptPayoutSnapshot?: unknown;
   assignmentRiderEarning?: string | number | null;
   assignmentTipAmount?: string | number | null;
-}): number {
+};
+
+/**
+ * Where an order's expected rider earning came from.
+ * "recorded" = the payout engine's own record (accept snapshot, assignment or
+ * orders_core.rider_earning). "customer_fee_estimate" / "fare_estimate" = the
+ * customer's delivery fee or fare, which is NOT rider pay (rider pay is the
+ * leg-slab engine) and must not be shown as the rider's earning.
+ */
+export type RiderEarningSource = "recorded" | "customer_fee_estimate" | "fare_estimate" | "none";
+
+export function resolveRiderEarningWithSource(
+  input: RiderEarningFieldsInput
+): { amount: number; source: RiderEarningSource } {
   const snapTotal = resolveRiderPayoutTotalForDisplay({
     billingSnapshot: input.billingSnapshot,
     acceptPayoutSnapshot: input.acceptPayoutSnapshot,
   });
-  if (snapTotal != null && snapTotal > 0) return snapTotal;
+  if (snapTotal != null && snapTotal > 0) return { amount: snapTotal, source: "recorded" };
 
   const assignmentBase = Number(input.assignmentRiderEarning);
   const assignmentTip = Number(input.assignmentTipAmount);
   if (Number.isFinite(assignmentBase) && assignmentBase > 0) {
     const tip =
       Number.isFinite(assignmentTip) && assignmentTip > 0 ? assignmentTip : 0;
-    return round2(assignmentBase + tip);
+    return { amount: round2(assignmentBase + tip), source: "recorded" };
   }
 
   const direct = Number(input.riderEarning);
-  if (Number.isFinite(direct) && direct > 0) return round2(direct);
+  if (Number.isFinite(direct) && direct > 0) return { amount: round2(direct), source: "recorded" };
 
   const deliveryFeeGross = parseBillingAmount(input.billingSnapshot, [
     "delivery_fee_gross",
@@ -125,12 +147,21 @@ export function resolveRiderEarningFromOrderFields(input: {
       ? tipFromColumn
       : tipFromBilling;
 
-  if (deliveryFee > 0 || tip > 0) return round2(deliveryFee + tip);
+  if (deliveryFee > 0 || tip > 0) {
+    return { amount: round2(deliveryFee + tip), source: "customer_fee_estimate" };
+  }
 
   const fare = Number(input.fareAmount);
-  if (Number.isFinite(fare) && fare > 0) return round2(fare + (tip > 0 ? tip : 0));
+  if (Number.isFinite(fare) && fare > 0) {
+    return { amount: round2(fare + (tip > 0 ? tip : 0)), source: "fare_estimate" };
+  }
 
-  return 0;
+  return { amount: 0, source: "none" };
+}
+
+/** Legacy amount-only form (any source, estimates included). */
+export function resolveRiderEarningFromOrderFields(input: RiderEarningFieldsInput): number {
+  return resolveRiderEarningWithSource(input).amount;
 }
 
 /**
@@ -226,6 +257,8 @@ function ledgerRefPrefix(coreId: number) {
   return [
     `rider_earn:delivery:${coreId}`,
     `rider_earn:tip:${coreId}`,
+    // Surge / waiting component the backend engine posts separately.
+    `rider_earn:dyn:${coreId}`,
     // COD / cash platform-share (C > R) — must mark Credit/Debit as Debit.
     `ride_cash_settle:${coreId}`,
     `parcel_cash_settle:${coreId}`,
@@ -258,6 +291,7 @@ export async function enrichRiderOrdersWithEarnings<T extends EnrichableRiderOrd
             amount: walletLedger.amount,
             entryType: walletLedger.entryType,
             metadata: walletLedger.metadata,
+            createdAt: walletLedger.createdAt,
           })
           .from(walletLedger)
           .where(
@@ -274,6 +308,7 @@ export async function enrichRiderOrdersWithEarnings<T extends EnrichableRiderOrd
     number,
     Array<{ entryType: string; ref: string | null }>
   >();
+  const ledgerLatestAtByCoreId = new Map<number, string>();
   for (const entry of ledgerEntries) {
     const meta =
       entry.metadata != null && typeof entry.metadata === "object"
@@ -290,7 +325,14 @@ export async function enrichRiderOrdersWithEarnings<T extends EnrichableRiderOrd
     const list = ledgerEntriesByCoreId.get(coreId) ?? [];
     list.push({ entryType, ref: entry.ref ?? null });
     ledgerEntriesByCoreId.set(coreId, list);
+    const at = toIsoOrNull(entry.createdAt);
+    const prev = ledgerLatestAtByCoreId.get(coreId);
+    if (at && (!prev || at > prev)) ledgerLatestAtByCoreId.set(coreId, at);
   }
+
+  const manualByCoreId = await loadOrderLinkedManualCredits(db, riderId, orderIds);
+  const failureByCoreId = await loadLatestRiderEarningExceptions(db, riderId, orderIds);
+  const now = new Date();
 
   return orders.map((order) => {
     const hasLedgerEntry = ledgerHitByCoreId.has(order.id);
@@ -304,7 +346,7 @@ export async function enrichRiderOrdersWithEarnings<T extends EnrichableRiderOrd
     // Same gate as delivery credit engine: never surface Credit before delivered.
     const walletCredited = delivered && ledgerNet != null && ledgerNet > 0;
     const walletDebited = ledgerNet != null && ledgerNet < 0;
-    const expectedEarning = resolveRiderEarningFromOrderFields({
+    const expected = resolveRiderEarningWithSource({
       riderEarning: order.riderEarning,
       fareAmount: order.fareAmount,
       grandTotal: order.grandTotal,
@@ -314,6 +356,8 @@ export async function enrichRiderOrdersWithEarnings<T extends EnrichableRiderOrd
       assignmentRiderEarning: order.assignmentRiderEarning,
       assignmentTipAmount: order.assignmentTipAmount,
     });
+    const expectedEarning = expected.amount;
+    const recordedExpected = expected.source === "recorded" && expected.amount > 0 ? expected.amount : null;
     const ridePaymentBlocked =
       !hasLedgerEntry &&
       isRideRiderWalletCreditBlocked({
@@ -335,15 +379,39 @@ export async function enrichRiderOrdersWithEarnings<T extends EnrichableRiderOrd
         expectedEarning > 0 ||
         (ledgerNet != null && ledgerNet > 0 && !delivered));
 
-    // Credited/debited ledger net when allowed; otherwise expected payout (pending UI).
+    const manual = manualByCoreId.get(order.id);
+    const earningSettlement = resolveRiderOrderSettlement({
+      delivered,
+      terminalNoPayout: isTerminalNoPayout,
+      automaticNet: ledgerNet,
+      automaticCreditedAt: ledgerLatestAtByCoreId.get(order.id) ?? null,
+      automaticRefs: (ledgerEntriesByCoreId.get(order.id) ?? [])
+        .map((e) => e.ref)
+        .filter((r): r is string => typeof r === "string" && r.length > 0),
+      manualApproved: manual?.approvedTotal ?? 0,
+      manualApprovedAt: manual?.approvedAt ?? null,
+      manualRefs: manual?.refs ?? [],
+      manualPending: manual?.pendingTotal ?? 0,
+      expectedAmount: recordedExpected,
+      deliveredAt: delivered
+        ? toIsoOrNull(order.actualDeliveryTime) ?? toIsoOrNull(order.updatedAt)
+        : null,
+      now,
+      ridePaymentBlocked,
+      failureEvent: failureByCoreId.get(order.id) ?? null,
+    });
+
+    // Credited/debited ledger net when allowed; otherwise the payout the engine
+    // recorded for the order (pending UI). The customer's delivery fee / fare is
+    // never shown as the rider's earning. Order-linked manual credits are reported
+    // separately (earningSettlement.manualAmount; the UI's "extra" badge), so they
+    // are not folded in here — the riders page adds the two together.
     const displayEarning =
       walletCredited || walletDebited
         ? Math.abs(ledgerNet ?? 0)
-        : expectedEarning > 0
-          ? expectedEarning
-          : Number(order.riderEarning) > 0
-            ? round2(Number(order.riderEarning))
-            : 0;
+        : recordedExpected != null
+          ? recordedExpected
+          : 0;
 
     return {
       ...order,
@@ -362,6 +430,109 @@ export async function enrichRiderOrdersWithEarnings<T extends EnrichableRiderOrd
       earningCreditPending,
       walletLedgerTitle: ledgerLabel?.title ?? null,
       walletLedgerReason: ledgerLabel?.reason ?? null,
+      earningSettlement,
     };
   });
+}
+
+function toIsoOrNull(value: unknown): string | null {
+  if (value == null) return null;
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString() : null;
+  const ms = Date.parse(String(value));
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
+type OrderLinkedManual = {
+  approvedTotal: number;
+  pendingTotal: number;
+  approvedAt: string | null;
+  refs: string[];
+};
+
+/**
+ * Credit requests an agent linked to these orders (pending or approved).
+ * A request without an order is a general adjustment and settles no order.
+ */
+async function loadOrderLinkedManualCredits(
+  db: Db,
+  riderId: number,
+  orderIds: number[]
+): Promise<Map<number, OrderLinkedManual>> {
+  const out = new Map<number, OrderLinkedManual>();
+  if (orderIds.length === 0) return out;
+  const rows = await db
+    .select({
+      id: walletCreditRequests.id,
+      orderId: walletCreditRequests.orderId,
+      amount: walletCreditRequests.amount,
+      status: walletCreditRequests.status,
+      reviewedAt: walletCreditRequests.reviewedAt,
+    })
+    .from(walletCreditRequests)
+    .where(
+      and(
+        eq(walletCreditRequests.riderId, riderId),
+        inArray(walletCreditRequests.orderId, orderIds),
+        inArray(walletCreditRequests.status, ["pending", "approved"])
+      )
+    );
+  for (const r of rows) {
+    if (r.orderId == null) continue;
+    const amount = Number(r.amount);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const cur = out.get(r.orderId) ?? { approvedTotal: 0, pendingTotal: 0, approvedAt: null, refs: [] };
+    if (r.status === "approved") {
+      cur.approvedTotal = round2(cur.approvedTotal + amount);
+      cur.refs.push(`credit_req_${r.id}`);
+      const at = toIsoOrNull(r.reviewedAt);
+      if (at && (!cur.approvedAt || at > cur.approvedAt)) cur.approvedAt = at;
+    } else {
+      cur.pendingTotal = round2(cur.pendingTotal + amount);
+    }
+    out.set(r.orderId, cur);
+  }
+  return out;
+}
+
+/**
+ * Latest rider-earning exception the backend recorded per order (payment_events,
+ * source 'rider_earning'). Fails open: a read problem only hides the reason.
+ */
+async function loadLatestRiderEarningExceptions(
+  db: Db,
+  riderId: number,
+  orderIds: number[]
+): Promise<Map<number, RiderEarningFailureEvent>> {
+  const out = new Map<number, RiderEarningFailureEvent>();
+  if (orderIds.length === 0) return out;
+  try {
+    const ids = orderIds.map((id) => String(id));
+    const result = await db.execute(dsql`
+      SELECT DISTINCT ON (payload->>'orderCoreId')
+        payload->>'orderCoreId' AS order_core_id,
+        event_type,
+        failure_message,
+        created_at
+      FROM payment_events
+      WHERE source = 'rider_earning'
+        AND payload->>'riderId' = ${String(riderId)}
+        AND payload->>'orderCoreId' IN (${dsql.join(ids.map((id) => dsql`${id}`), dsql`, `)})
+      ORDER BY payload->>'orderCoreId', created_at DESC
+    `);
+    const rows = (Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])) as Array<
+      Record<string, unknown>
+    >;
+    for (const r of rows) {
+      const coreId = Number(r.order_core_id);
+      if (!Number.isFinite(coreId)) continue;
+      out.set(coreId, {
+        eventType: String(r.event_type ?? ""),
+        message: r.failure_message != null ? String(r.failure_message) : null,
+        at: toIsoOrNull(r.created_at),
+      });
+    }
+  } catch (err) {
+    console.warn("[rider-order-earnings] could not read earning exceptions", (err as Error)?.message ?? err);
+  }
+  return out;
 }

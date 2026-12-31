@@ -302,6 +302,7 @@ jobs:
           src/lib/rider-subscription-wallet.pg.test.ts
           src/modules/rider/rider-subscription.renewal.pg.test.ts
           src/lib/rider-wallet-concurrency.pg.test.ts
+          src/lib/rider-order-earning-posting.pg.test.ts
           src/lib/public-config-cache.pg.test.ts
           src/modules/merchants/searchSuggest.geo.pg.test.ts
           src/modules/merchants/merchant-list-enrichment-cache.pg.test.ts
@@ -369,6 +370,7 @@ jobs:
           src/lib/rider-subscription-wallet.pg.test.ts
           src/modules/rider/rider-subscription.renewal.pg.test.ts
           src/lib/rider-wallet-concurrency.pg.test.ts
+          src/lib/rider-order-earning-posting.pg.test.ts
           src/lib/public-config-cache.pg.test.ts
           src/modules/commission/commission.versioning.pg.test.ts
           src/modules/merchants/menu.versioning.pg.test.ts

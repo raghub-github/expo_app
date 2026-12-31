@@ -1,4 +1,5 @@
 import { baseApi } from "./baseApi";
+import type { RiderOrderSettlement } from "@/lib/riders/rider-order-settlement-status";
 
 function unwrapApiData<T>(response: unknown): T {
   if (response && typeof response === "object" && "data" in (response as Record<string, unknown>)) {
@@ -293,6 +294,7 @@ export interface RiderOrderRow {
   paymentStatus?: string | null;
   riderAssignmentStatus?: string | null;
   riderRideUnassigned?: boolean;
+  earningSettlement?: RiderOrderSettlement | null;
 }
 
 export interface RiderOrdersResponse {

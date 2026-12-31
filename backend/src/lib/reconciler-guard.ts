@@ -37,15 +37,21 @@ export async function withRunDeadline<T>(name: string, ms: number, run: () => Pr
 const lastRecorded = new Map<string, number>();
 const RECORD_EVERY_MS = 60 * 60_000;
 
-/** Durable, deduplicated record of a reconciler failure (payment_events). */
+/**
+ * Durable, deduplicated record of a reconciler failure (payment_events).
+ * `source` defaults to 'reconciler'; rider earning exceptions use 'rider_earning'
+ * so they can be queried (and kept quiet for a while) on their own.
+ */
 export async function recordReconcilerFailure(args: {
   eventType: string;
   orderId: string | null;
   message: string;
   payload?: Record<string, unknown>;
+  source?: string;
 }): Promise<void> {
   const message = String(args.message ?? "").slice(0, 500);
-  const key = `${args.eventType}|${args.orderId ?? ""}|${message}`;
+  const source = (args.source ?? "reconciler").trim() || "reconciler";
+  const key = `${source}|${args.eventType}|${args.orderId ?? ""}|${message}`;
   const now = Date.now();
   const prev = lastRecorded.get(key);
   if (prev != null && now - prev < RECORD_EVERY_MS) return;
@@ -56,9 +62,9 @@ export async function recordReconcilerFailure(args: {
   try {
     const sql = getSql();
     await sql`
-      INSERT INTO payment_events (event_type, source, order_id, failure_message, payload)
-      VALUES (${args.eventType}, 'reconciler', ${args.orderId}, ${message},
-              ${JSON.stringify(args.payload ?? {})}::text::jsonb)
+      INSERT INTO payment_events (event_type, order_id, failure_message, payload, source)
+      VALUES (${args.eventType}, ${args.orderId}, ${message},
+              ${JSON.stringify(args.payload ?? {})}::text::jsonb, ${source})
     `;
   } catch (err) {
     console.warn("[reconciler-guard] could not record failure", (err as Error)?.message ?? err);

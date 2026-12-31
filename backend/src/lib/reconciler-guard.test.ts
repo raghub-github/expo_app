@@ -52,6 +52,18 @@ test("the same failure for the same order is recorded once per hour", async (t) 
   assert.equal(db.inserts[0]![1], "GM1");
 });
 
+test("source defaults to 'reconciler' and is kept apart per source", async (t) => {
+  const db = mockDb(t);
+  const { recordReconcilerFailure } = await import(`./reconciler-guard.js?e=${Math.random()}`);
+  const f = { eventType: "SAME", orderId: "GM9", message: "m" };
+  await recordReconcilerFailure(f);
+  await recordReconcilerFailure({ ...f, source: "rider_earning" });
+  await recordReconcilerFailure({ ...f, source: "rider_earning" });
+  assert.equal(db.inserts.length, 2, "one record per source; the repeat is deduplicated");
+  assert.equal(db.inserts[0]!.at(-1), "reconciler");
+  assert.equal(db.inserts[1]!.at(-1), "rider_earning");
+});
+
 test("recording never throws, even when the database is down", async (t) => {
   t.mock.module("../db/client.js", {
     namedExports: {
