@@ -8,8 +8,9 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const ROOT = process.cwd();
-const HISTORICAL = "483466A9gWqQENhMod699337aeP1";
-const histFp = createHash("sha256").update(HISTORICAL).digest("hex").slice(0, 16);
+// sha256 prefix (16 hex) of the historically leaked key. Only the fingerprint lives here:
+// never commit the key itself (rotate it in the MSG91 console; see OWNER_ACTIONS).
+const histFp = "3f666c2adb5465ce";
 const SKIP = new Set(["node_modules", ".git", "dist", "build", ".next", "coverage", "android", "ios"]);
 
 function fp(v) {

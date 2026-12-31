@@ -7,8 +7,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
-const HISTORICAL = "483466A9gWqQENhMod699337aeP1";
-const histFp = createHash("sha256").update(HISTORICAL).digest("hex").slice(0, 16);
+// sha256 prefix (16 hex) of the historically leaked key. Only the fingerprint lives here:
+// never commit the key itself (rotate it in the MSG91 console; see OWNER_ACTIONS).
+const histFp = "3f666c2adb5465ce";
 const PLACEHOLDER =
   "ROTATE_REQUIRED_set_new_key_from_MSG91_dashboard_do_not_reuse_leaked_key";
 
