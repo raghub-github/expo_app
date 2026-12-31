@@ -67,6 +67,7 @@ import { notificationRoutes, notificationInternalRoutes, startScheduledPoller, s
 import { startHotZoneReconciler } from "./lib/hot-zones/hot-zone-reconciler.js";
 import { startRideOnlineQrReconciler } from "./modules/rides/ride-online-qr-reconciler.js";
 import { startParcelSettlementReconciler } from "./lib/postpaid-settlement-reconciler.js";
+import { startRiderEarningReconciler } from "./lib/rider-earning-reconciler.js";
 import { verificationAdminRoutes } from "./modules/verification/routes/admin.routes.js";
 import { cashfreeHeaderWebhookRoutes, cashfreeBodySignedWebhookRoutes } from "./modules/verification/routes/webhook.routes.js";
 import { offersRoutes } from "./modules/offers/offers.routes.js";
@@ -1554,6 +1555,13 @@ try {
   // fire-and-forget, so a failure there would otherwise leave the rider unsettled).
   void startParcelSettlementReconciler().catch((err) =>
     app.log.error({ err }, "parcel_settlement_reconciler_start_failed"),
+  );
+
+  // Rider earning reconciler — re-runs the idempotent delivery credit for delivered
+  // food orders with no earning line in the ledger, and records why when it cannot
+  // post (no pay rule, order already paid by hand). Never credits a manually paid order.
+  void startRiderEarningReconciler().catch((err) =>
+    app.log.error({ err }, "rider_earning_reconciler_start_failed"),
   );
 
   // Verification background workers — R2 mirror + retry queue.

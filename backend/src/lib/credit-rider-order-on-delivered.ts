@@ -29,6 +29,13 @@ import {
 } from "./resolve-rider-legs-for-order.js";
 import type { DispatchServiceType } from "./order-assignment-engine.js";
 import { loadParcelPaymentContext, settleParcelOnDelivery } from "./parcel-postpaid-settlement.js";
+import {
+  hasOrderLinkedManualCredit,
+  postRiderOrderEarningLines,
+  readOrderLinkedManualCredits,
+  type RiderOrderEarningLine,
+} from "./rider-order-earning-posting.js";
+import { RIDER_EARNING_EVENT, recordRiderEarningException } from "./rider-earning-exceptions.js";
 
 export type RiderOrderWalletServiceType = "food" | "parcel" | "person_ride";
 
@@ -120,34 +127,6 @@ function dynamicIncentiveRef(coreId: number): string {
   return `rider_earn:dyn:${coreId}`;
 }
 
-async function ledgerRefExists(riderId: number, ref: string): Promise<boolean> {
-  const sql = getSql();
-  const rows = await sql`
-    SELECT 1 AS ok
-    FROM wallet_ledger
-    WHERE rider_id = ${riderId}
-      AND ref = ${ref}
-    LIMIT 1
-  `;
-  return rows.length > 0;
-}
-
-async function readWalletBalance(riderId: number): Promise<number> {
-  const sql = getSql();
-  await sql`
-    INSERT INTO rider_wallet (rider_id, total_balance, last_updated_at)
-    VALUES (${riderId}, 0, NOW())
-    ON CONFLICT (rider_id) DO NOTHING
-  `;
-  const rows = await sql`
-    SELECT COALESCE(total_balance, 0) AS bal
-    FROM rider_wallet
-    WHERE rider_id = ${riderId}
-    LIMIT 1
-  `;
-  return round2(Number((rows[0] as { bal?: unknown })?.bal ?? 0));
-}
-
 async function readLedgerEarningTotal(riderId: number, coreId: number): Promise<number> {
   const sql = getSql();
   const rows = await sql`
@@ -172,55 +151,62 @@ async function syncRiderEarningOnOrderCore(coreId: number, total: number): Promi
   `;
 }
 
-async function insertEarning(input: {
-  riderId: number;
-  amount: number;
-  balanceAfter: number;
-  serviceType: RiderOrderWalletServiceType;
-  ref: string;
-  description: string;
-  metadata: Record<string, unknown>;
-}): Promise<void> {
-  const sql = getSql();
-  await sql`
-    INSERT INTO wallet_ledger (
-      rider_id,
-      entry_type,
-      amount,
-      balance,
-      service_type,
-      ref,
-      ref_type,
-      description,
-      metadata,
-      performed_by_type
-    ) VALUES (
-      ${input.riderId},
-      'earning',
-      ${input.amount.toFixed(2)},
-      ${input.balanceAfter.toFixed(2)},
-      ${input.serviceType},
-      ${input.ref},
-      'order',
-      ${input.description},
-      ${JSON.stringify(input.metadata)}::text::jsonb,
-      'system'
-    )
-  `;
+/** Ledger refs that mean an order's earning (or its cash settlement) was posted automatically. */
+function automaticEarningRefs(coreId: number): string[] {
+  return [
+    deliveryRef(coreId),
+    tipRef(coreId),
+    dynamicIncentiveRef(coreId),
+    `parcel_cash_settle:${coreId}`,
+    `ride_cash_settle:${coreId}`,
+  ];
 }
 
-/**
- * Credit rider wallet when an order is delivered.
- * Writes to wallet_ledger (trigger syncs rider_wallet). Idempotent via ref keys.
- */
-export async function creditRiderOrderEarningOnDelivered(
-  input: CreditRiderOrderEarningInput
-): Promise<{
+export type CreditRiderOrderEarningResult = {
   credited: boolean;
   deliveryCredited: boolean;
   tipCredited: boolean;
   error?: string;
-}> {
+};
+
+/** Eligibility outcomes that are expected and need no report. */
+const QUIET_INELIGIBLE = new Set(["not_delivered", "ride_payment_pending", "invalid_input"]);
+
+/**
+ * Credit rider wallet when an order is delivered.
+ *
+ * Every delivered order ends in exactly one of: lines posted to wallet_ledger
+ * (idempotent: one transaction, one row per ref), or a durable exception row
+ * (payment_events, source 'rider_earning') saying why not. It never returns
+ * quietly with nothing recorded, and it never throws: callers fire it without
+ * awaiting, and the rider-earning reconciler retries what failed.
+ */
+export async function creditRiderOrderEarningOnDelivered(
+  input: CreditRiderOrderEarningInput
+): Promise<CreditRiderOrderEarningResult> {
+  try {
+    return await creditRiderOrderEarningOnDeliveredInner(input);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const coreId = Number(input.ordersCoreId);
+    const riderId = Number(input.riderId);
+    if (Number.isFinite(coreId) && coreId > 0 && Number.isFinite(riderId) && riderId > 0) {
+      await recordRiderEarningException({
+        eventType: RIDER_EARNING_EVENT.CREDIT_FAILED,
+        orderIdText: input.orderIdText?.trim() || null,
+        orderCoreId: coreId,
+        riderId,
+        message: msg,
+        payload: { serviceType: input.orderType, stage: "resolve" },
+      });
+    }
+    return { credited: false, deliveryCredited: false, tipCredited: false, error: msg };
+  }
+}
+
+async function creditRiderOrderEarningOnDeliveredInner(
+  input: CreditRiderOrderEarningInput
+): Promise<CreditRiderOrderEarningResult> {
   const coreId = Number(input.ordersCoreId);
   const riderId = Number(input.riderId);
   if (!Number.isFinite(coreId) || coreId <= 0 || !Number.isFinite(riderId) || riderId <= 0) {
@@ -231,6 +217,16 @@ export async function creditRiderOrderEarningOnDelivered(
   const eligibility = await isRiderEligibleForDeliveryWalletCredit(coreId, riderId, sql);
   if (!eligibility.eligible) {
     void runReferralEvalAfterDelivery({ riderId, coreId, orderType: input.orderType });
+    if (!QUIET_INELIGIBLE.has(eligibility.error)) {
+      await recordRiderEarningException({
+        eventType: RIDER_EARNING_EVENT.NOT_ELIGIBLE,
+        orderIdText: input.orderIdText?.trim() || null,
+        orderCoreId: coreId,
+        riderId,
+        message: eligibility.error,
+        payload: { serviceType: input.orderType },
+      });
+    }
     return {
       credited: false,
       deliveryCredited: false,
@@ -252,6 +248,42 @@ export async function creditRiderOrderEarningOnDelivered(
         tipCredited: false,
         error: "ride_settlement_ssot",
       };
+    }
+  }
+
+  // An admin already paid this order by hand (credit request linked to the order)
+  // and nothing was posted automatically: posting now would pay the rider twice,
+  // including a cash parcel's settlement. Report it for reconciliation instead.
+  // postRiderOrderEarningLines repeats this check under the order lock.
+  {
+    const autoRows = await sql<Array<{ ref: string }>>`
+      SELECT ref FROM wallet_ledger
+      WHERE rider_id = ${riderId} AND ref IN ${sql(automaticEarningRefs(coreId))}
+      LIMIT 1
+    `;
+    if (autoRows.length === 0) {
+      const manual = await readOrderLinkedManualCredits(sql, riderId, coreId);
+      if (hasOrderLinkedManualCredit(manual)) {
+        await recordRiderEarningException({
+          eventType: RIDER_EARNING_EVENT.MANUAL_CREDIT_EXISTS,
+          orderIdText: input.orderIdText?.trim() || null,
+          orderCoreId: coreId,
+          riderId,
+          message: "order already has a manual wallet credit; automatic earning not posted",
+          payload: {
+            serviceType: input.orderType,
+            approvedManualTotal: manual.approvedTotal,
+            pendingManualTotal: manual.pendingTotal,
+            manualLedgerRefs: manual.ledgerRefs,
+          },
+        });
+        return {
+          credited: false,
+          deliveryCredited: false,
+          tipCredited: false,
+          error: "manual_credit_exists",
+        };
+      }
     }
   }
 
@@ -617,6 +649,27 @@ export async function creditRiderOrderEarningOnDelivered(
 
   // A cash parcel still settles at a ₹0 earning: the rider holds the customer's cash.
   if (deliveryFee <= 0 && tipAmount <= 0 && dynamicIncentive <= 0 && !settleNetAgainstCash) {
+    // A delivered order that pays the rider nothing means no pay rule covers its
+    // distances (e.g. no 0–2 km post-pickup slab in the order's state). Report it:
+    // the rider's money must not disappear without a trace.
+    await recordRiderEarningException({
+      eventType: RIDER_EARNING_EVENT.NO_PAY_RULE,
+      orderIdText,
+      orderCoreId: coreId,
+      riderId,
+      message: "rider pay rules produced ₹0 for a delivered order",
+      payload: {
+        serviceType,
+        pickupKm: Math.round(legPickupKm * 1000) / 1000,
+        dropKm: Math.round(legDropKm * 1000) / 1000,
+        vehicleType: legVehicleType,
+        preLegAmount,
+        preRuleId: legs?.pre.ruleId ?? null,
+        postLegAmount,
+        postRuleId: legs?.post.ruleId ?? null,
+        legsResolved: legs != null,
+      },
+    });
     return { credited: false, deliveryCredited: false, tipCredited: false, error: "zero_earning" };
   }
 
@@ -676,61 +729,63 @@ export async function creditRiderOrderEarningOnDelivered(
       deliveryCredited = outcome.status !== "legacy_flagged";
     }
 
+    // Delivery, tip and the company-funded dynamic incentive (night/rain/peak) post
+    // in ONE transaction under a per-order lock: all or nothing, once per ref.
+    const lines: RiderOrderEarningLine[] = [];
     if (deliveryFee > 0 && !settleNetAgainstCash) {
-      const ref = deliveryRef(coreId);
-      if (!(await ledgerRefExists(riderId, ref))) {
-        const balanceAfter = round2((await readWalletBalance(riderId)) + deliveryFee);
-        await insertEarning({
-          riderId,
-          amount: deliveryFee,
-          balanceAfter,
-          serviceType,
-          ref,
-          description: `Delivery earning — Order #${displayId}`,
-          metadata: { ...baseMeta, component: "delivery", settlement: settlementMeta },
-        });
-      }
-      deliveryCredited = true;
+      lines.push({
+        component: "delivery",
+        ref: deliveryRef(coreId),
+        amount: deliveryFee,
+        description: `Delivery earning — Order #${displayId}`,
+        metadata: { ...baseMeta, settlement: settlementMeta },
+      });
     }
-
     if (tipAmount > 0) {
-      const ref = tipRef(coreId);
-      if (!(await ledgerRefExists(riderId, ref))) {
-        const balanceAfter = round2((await readWalletBalance(riderId)) + tipAmount);
-        await insertEarning({
-          riderId,
-          amount: tipAmount,
-          balanceAfter,
-          serviceType,
-          ref,
-          description: `Customer tip — Order #${displayId}`,
-          metadata: { ...baseMeta, component: "tip", settlement: settlementMeta },
-        });
-      }
-      tipCredited = true;
+      lines.push({
+        component: "tip",
+        ref: tipRef(coreId),
+        amount: tipAmount,
+        description: `Customer tip — Order #${displayId}`,
+        metadata: { ...baseMeta, settlement: settlementMeta },
+      });
     }
-
-    // Pay the company-funded dynamic incentive (computed above) as a distinct earning so it
-    // shows separately in the rider wallet and matches the dispatch offer. Idempotent;
-    // company-funded so the customer's price is unaffected.
     if (dynamicIncentive > 0 && !settleNetAgainstCash) {
-      const ref = dynamicIncentiveRef(coreId);
-      if (!(await ledgerRefExists(riderId, ref))) {
-        const balanceAfter = round2((await readWalletBalance(riderId)) + dynamicIncentive);
-        await insertEarning({
+      lines.push({
+        component: "dynamic_incentive",
+        ref: dynamicIncentiveRef(coreId),
+        amount: dynamicIncentive,
+        description: `Dynamic incentive (night/rain/peak) — Order #${displayId}`,
+        metadata: { ...baseMeta, settlement: settlementMeta },
+      });
+    }
+    if (lines.length > 0) {
+      const posting = await postRiderOrderEarningLines(sql, {
+        riderId,
+        orderCoreId: coreId,
+        serviceType,
+        lines,
+        deliveryRef: deliveryRef(coreId),
+      });
+      if (posting.status === "manual_credit_exists") {
+        await recordRiderEarningException({
+          eventType: RIDER_EARNING_EVENT.MANUAL_CREDIT_EXISTS,
+          orderIdText,
+          orderCoreId: coreId,
           riderId,
-          amount: dynamicIncentive,
-          balanceAfter,
-          serviceType,
-          ref,
-          description: `Dynamic incentive (night/rain/peak) — Order #${displayId}`,
-          metadata: {
-            ...baseMeta,
-            component: "dynamic_incentive",
-            settlement: settlementMeta,
+          message: "order already has a manual wallet credit; automatic earning not posted",
+          payload: {
+            serviceType,
+            computedEarning: totalRiderEarningPreview,
+            approvedManualTotal: posting.manual.approvedTotal,
+            pendingManualTotal: posting.manual.pendingTotal,
+            manualLedgerRefs: posting.manual.ledgerRefs,
           },
         });
+        return { credited: false, deliveryCredited, tipCredited: false, error: "manual_credit_exists" };
       }
+      if (lines.some((l) => l.component === "delivery")) deliveryCredited = true;
+      if (lines.some((l) => l.component === "tip")) tipCredited = true;
     }
 
     const totalRiderEarning = round2(deliveryFee + tipAmount + dynamicIncentive);
@@ -805,6 +860,14 @@ export async function creditRiderOrderEarningOnDelivered(
       return { credited: true, deliveryCredited: true, tipCredited: tipAmount > 0 };
     }
     console.warn("[creditRiderOrderEarningOnDelivered]", coreId, msg);
+    await recordRiderEarningException({
+      eventType: RIDER_EARNING_EVENT.CREDIT_FAILED,
+      orderIdText,
+      orderCoreId: coreId,
+      riderId,
+      message: msg,
+      payload: { serviceType, stage: "post" },
+    });
     return { credited: false, deliveryCredited, tipCredited, error: msg };
   }
 }
