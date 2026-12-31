@@ -30,7 +30,7 @@ export type AppStaticAssetClientItem = {
   updatedAt: string | null;
 };
 
-/** Signed GET URLs for mobile — phone hits R2 directly (avoids LAN proxy bottleneck). */
+/** Signed GET URLs — only for a slot that has an R2 key but no proxy path. */
 const CLIENT_SIGNED_URL_TTL_SEC = 60 * 60 * 24 * 6; // 6 days (under R2 7-day max)
 
 function mapRow(r: Record<string, unknown>): AppStaticAssetRow {
@@ -52,12 +52,19 @@ function mapRow(r: Record<string, unknown>): AppStaticAssetRow {
   };
 }
 
+/**
+ * `url` is the stable absolute proxy URL whenever the slot has one. It used to be a
+ * freshly signed R2 URL: the list is rebuilt every minute, so the URL (and the
+ * apps' image cache key) changed every minute and phones downloaded the same
+ * 1–3 MB art again and again. The proxy URL never changes for an upload (a
+ * re-upload gets a new key), redirects to R2, and serves a display-sized WebP.
+ */
 async function toClientItem(row: AppStaticAssetRow): Promise<AppStaticAssetClientItem> {
   const proxyUrl = row.proxyUrl?.trim() || null;
   const r2Key = row.r2Key?.trim() || null;
   const fallback = toAbsoluteClientMediaUrl(proxyUrl);
   let url: string | null = fallback;
-  if (r2Key) {
+  if (r2Key && !fallback) {
     try {
       // Cap R2 sign latency so one slow asset cannot stall the whole list (~20s).
       url = await Promise.race([

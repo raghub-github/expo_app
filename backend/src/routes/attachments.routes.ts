@@ -4,6 +4,10 @@
  * Without resize params: 302 → short-lived signed R2 URL of the original object
  * (memory-safe: Node never buffers the body).
  *
+ * CMS catalogue images (category rail, app static art, home grid, home ads) asked
+ * for WITHOUT a width get a WebP no wider than 1080 px instead of the 1–3 MB upload
+ * (see lib/attachment-display-cap.ts); `original=1` still returns the upload.
+ *
  * With resize params: serve a small, cache-forever WebP/JPEG DERIVATIVE at the
  * requested display width. Derivatives are generated once with sharp and written
  * back to R2 under a deterministic `_derivatives/...` key (cache-aside), so every
@@ -17,6 +21,7 @@
  */
 import type { FastifyInstance } from "fastify";
 import { planDerivativeRedirect } from "../lib/r2-derivative-redirect.js";
+import { defaultDisplayResize } from "../lib/attachment-display-cap.js";
 import {
   getR2SignedUrl,
   getObjectByKey,
@@ -164,7 +169,7 @@ async function generateDerivative(args: {
 }
 
 export async function attachmentsRoutes(app: FastifyInstance) {
-  app.get<{ Querystring: { key?: string; w?: string; q?: string; f?: string } }>(
+  app.get<{ Querystring: { key?: string; w?: string; q?: string; f?: string; original?: string } }>(
     "/attachments/proxy",
     {
       // Own bucket, separate from the global API limit. A customer home screen
@@ -188,10 +193,13 @@ export async function attachmentsRoutes(app: FastifyInstance) {
       })();
 
       // Never resize a derivative (guards against accidental recursion).
-      const wantsResize =
+      const explicitResize =
         req.query?.w != null &&
         String(req.query.w).trim() !== "" &&
         !decodedKey.startsWith("_derivatives/");
+      // No width asked for: CMS catalogue art still gets a display-sized WebP.
+      const displayCap = explicitResize ? null : defaultDisplayResize(decodedKey, req.query ?? {});
+      const wantsResize = explicitResize || displayCap != null;
 
       // ── Original passthrough (unchanged legacy behaviour) ──────────────
       if (!wantsResize) {
@@ -207,11 +215,14 @@ export async function attachmentsRoutes(app: FastifyInstance) {
       }
 
       // ── Resized derivative (cache-aside) ───────────────────────────────
-      const width = snapWidth(Number(req.query?.w));
-      const quality = snapQuality(req.query?.q != null ? Number(req.query.q) : DEFAULT_QUALITY);
-      const fmt: "webp" | "jpeg" =
-        String(req.query?.f ?? "webp").toLowerCase() === "jpeg" ||
-        String(req.query?.f ?? "").toLowerCase() === "jpg"
+      const width = displayCap ? displayCap.width : snapWidth(Number(req.query?.w));
+      const quality = displayCap
+        ? displayCap.quality
+        : snapQuality(req.query?.q != null ? Number(req.query.q) : DEFAULT_QUALITY);
+      const fmt: "webp" | "jpeg" = displayCap
+        ? displayCap.fmt
+        : String(req.query?.f ?? "webp").toLowerCase() === "jpeg" ||
+            String(req.query?.f ?? "").toLowerCase() === "jpg"
           ? "jpeg"
           : "webp";
       const derivativeKey = derivativeKeyFor(decodedKey, width, quality, fmt);

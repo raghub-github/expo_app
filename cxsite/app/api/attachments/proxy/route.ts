@@ -9,6 +9,12 @@ import {
   createAttachmentBytesCache,
   type CachedAttachment,
 } from '@/lib/server/attachmentBytesCache'
+import {
+  backendDerivativeUrl,
+  displaySizeCacheKey,
+  websiteDisplaySize,
+  type WebsiteDisplaySize,
+} from '@/lib/server/websiteImageDisplaySize'
 
 const PARTNER_ORIGIN =
   process.env.NEXT_PUBLIC_PARTNER_URL?.replace(/\/$/, '') || 'https://partner.gatimitra.com'
@@ -83,6 +89,34 @@ async function fetchFromUpstreams(search: string): Promise<CachedAttachment | nu
   return null
 }
 
+/**
+ * Display-sized WebP from the backend's derivative cache, or null to fall back to
+ * the original path. Only a real WebP counts: when the derivative is still being
+ * generated the backend answers with the original, and that is left to the
+ * existing path so a multi-MB original is not cached under the sized key.
+ */
+async function fetchDisplaySizedFromBackend(
+  objectKey: string,
+  size: WebsiteDisplaySize
+): Promise<CachedAttachment | null> {
+  if (!BACKEND_ORIGIN) return null
+  try {
+    const upstream = await fetch(backendDerivativeUrl(BACKEND_ORIGIN, objectKey, size), {
+      headers: { Accept: 'image/webp,image/*' },
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    })
+    const contentType = upstream.headers.get('content-type') || ''
+    if (!upstream.ok || !contentType.toLowerCase().startsWith('image/webp')) {
+      await upstream.body?.cancel().catch(() => {})
+      return null
+    }
+    const body = Buffer.from(await upstream.arrayBuffer())
+    return body.byteLength > 0 ? { body, contentType } : null
+  } catch {
+    return null
+  }
+}
+
 async function redirectToSignedOrUpstream(search: string, key: string): Promise<NextResponse | null> {
   const signed = await signR2GetUrl(key)
   if (signed) {
@@ -130,6 +164,15 @@ export async function GET(request: NextRequest) {
   const objectKey = r2KeyFromProxySearch(search)
 
   try {
+    // Still PNG/JPEG: serve a display-sized WebP instead of the multi-MB upload.
+    const display = forceRedirect ? null : websiteDisplaySize(objectKey, url.searchParams)
+    if (objectKey && display) {
+      const sized = await bytesCache.load(displaySizeCacheKey(cacheKey, display), () =>
+        fetchDisplaySizedFromBackend(objectKey, display)
+      )
+      if (sized) return bytesResponse(sized)
+    }
+
     if (objectKey && shouldRedirectAttachmentToR2(objectKey)) {
       if (!forceRedirect) {
         const loaded = await bytesCache.load(cacheKey, () => fetchAttachmentFromR2(search))

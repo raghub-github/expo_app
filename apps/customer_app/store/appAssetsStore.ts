@@ -15,10 +15,15 @@ type AppAssetsState = {
   markLoadFailed: () => void;
 };
 
+/**
+ * `url` is what useAppAssetSource / useAppAssetUrl paint. Prefer the stable proxy
+ * URL: the signed R2 URL older backends returned changed every minute, so each
+ * refresh was a new image-cache key and the same 1–3 MB art was downloaded again.
+ */
 function normalizeAssets(assets: Record<string, AppAssetItem>): Record<string, AppAssetItem> {
   const out: Record<string, AppAssetItem> = {};
   for (const [key, item] of Object.entries(assets)) {
-    const url = toAbsoluteImageUrl(item.url) ?? toAbsoluteImageUrl(item.proxyUrl);
+    const url = toAbsoluteImageUrl(item.proxyUrl) ?? toAbsoluteImageUrl(item.url);
     out[key] = { ...item, url };
   }
   return out;
