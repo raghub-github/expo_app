@@ -20,6 +20,11 @@ import { ONBOARDING_STAGE_LABELS } from '@/types/rider-dashboard';
 import { formatRiderOrderDisplayId } from '@/lib/riders/format-rider-order-display-id';
 import { resolveRiderOrderWalletEntryType } from '@/lib/riders/rider-wallet-credit-display';
 import type { RiderOrderSettlement } from '@/lib/riders/rider-order-settlement-status';
+import {
+  describeRiderOrderCreditColumn,
+  riderOrderCreditColumnText,
+  type RiderOrderCreditColumn,
+} from '@/lib/riders/rider-order-credit-column';
 import { buildTicketDetailHref } from '@/lib/tickets/ticket-path-utils';
 import { formatRiderOrderStatusDisplayLabel, resolveRiderDashboardOrderStatusKey, resolveRiderDashboardOrderStatusLabel, type RiderDashboardOrderStatusInput } from '@/lib/riders/rider-order-status-display';
 import {
@@ -1600,6 +1605,7 @@ export default function RidersPage() {
                             const earning = Number(order.riderEarning || 0);
                             const totalAmount = earning + extra;
                             const walletEntry = orderWalletEntryType(order, extra);
+                            const creditColumn = describeRiderOrderCreditColumn(settlement, walletEntry);
                             const isPendingCredit = walletEntry === "Pending";
                             const isDebit = walletEntry === "Debit";
                             const noLedger = !order.walletCredited && !order.walletDebited && !order.hasLedgerEntry;
@@ -1693,7 +1699,19 @@ export default function RidersPage() {
                                 </td>
                                 <td className="px-3 py-2 align-top min-w-[200px] max-w-[260px]">
                                   <div className="flex flex-col gap-1.5">
-                                    <WalletEntryBadge entry={walletEntry} />
+                                    <CreditColumnBadge column={creditColumn} />
+                                    {creditColumn.lines.length > 0 ? (
+                                      <ul
+                                        className="space-y-0.5"
+                                        title={riderOrderCreditColumnText(creditColumn)}
+                                      >
+                                        {creditColumn.lines.map((line, i) => (
+                                          <li key={i} className="text-[10px] leading-snug text-slate-600">
+                                            {line}
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    ) : null}
                                     {ledgerTitle ? (
                                       <p
                                         className="text-[11px] leading-snug text-slate-800 font-semibold"
@@ -3547,6 +3565,7 @@ function exportOrdersCsv(
     orderId?: string | null;
     externalRef?: string | null;
     displayOrderId?: string | null;
+    earningSettlement?: RiderOrderSettlement | null;
   }>,
   extraByOrderId: Map<number, number>
 ) {
@@ -3564,7 +3583,9 @@ function exportOrdersCsv(
         riderRideUnassigned: o.riderRideUnassigned,
       }),
       amount.toFixed(2),
-      orderWalletEntryType(o, extra),
+      riderOrderCreditColumnText(
+        describeRiderOrderCreditColumn(o.earningSettlement ?? null, orderWalletEntryType(o, extra))
+      ),
       new Date(o.createdAt).toLocaleString(),
     ];
   });
@@ -3593,27 +3614,24 @@ function orderWalletEntryType(
   return resolveRiderOrderWalletEntryType(order);
 }
 
-function WalletEntryBadge({ entry }: { entry: "Credit" | "Debit" | "Pending" | "—" }) {
-  if (entry === "—") {
+const CREDIT_BADGE_CLASS: Record<RiderOrderCreditColumn["tone"], string> = {
+  emerald: "bg-emerald-50 text-emerald-700 ring-emerald-600/15",
+  red: "bg-red-50 text-red-700 ring-red-600/15",
+  sky: "bg-sky-50 text-sky-700 ring-sky-600/15",
+  amber: "bg-amber-50 text-amber-700 ring-amber-600/15",
+  gray: "bg-gray-50 text-gray-500 ring-gray-400/15",
+};
+
+/** Credit / Debit / Manual credit / Partially credited / Pending / Credit failed / Needs review. */
+function CreditColumnBadge({ column }: { column: RiderOrderCreditColumn }) {
+  if (column.badge === "—") {
     return <span className="text-xs text-gray-400">—</span>;
   }
-  if (entry === "Credit") {
-    return (
-      <span className="inline-flex w-fit items-center rounded-md bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/15">
-        Credit
-      </span>
-    );
-  }
-  if (entry === "Debit") {
-    return (
-      <span className="inline-flex w-fit items-center rounded-md bg-red-50 px-1.5 py-0.5 text-[11px] font-semibold text-red-700 ring-1 ring-inset ring-red-600/15">
-        Debit
-      </span>
-    );
-  }
   return (
-    <span className="inline-flex w-fit items-center rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-inset ring-amber-600/15">
-      Pending
+    <span
+      className={`inline-flex w-fit items-center rounded-md px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${CREDIT_BADGE_CLASS[column.tone]}`}
+    >
+      {column.badge}
     </span>
   );
 }

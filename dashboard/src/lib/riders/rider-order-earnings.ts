@@ -22,6 +22,7 @@ import {
 import {
   resolveRiderOrderSettlement,
   type RiderEarningFailureEvent,
+  type RiderOrderManualCreditItem,
   type RiderOrderSettlement,
 } from "@/lib/riders/rider-order-settlement-status";
 
@@ -392,6 +393,7 @@ export async function enrichRiderOrdersWithEarnings<T extends EnrichableRiderOrd
       manualApprovedAt: manual?.approvedAt ?? null,
       manualRefs: manual?.refs ?? [],
       manualPending: manual?.pendingTotal ?? 0,
+      manualItems: manual?.items ?? [],
       expectedAmount: recordedExpected,
       deliveredAt: delivered
         ? toIsoOrNull(order.actualDeliveryTime) ?? toIsoOrNull(order.updatedAt)
@@ -447,6 +449,7 @@ type OrderLinkedManual = {
   pendingTotal: number;
   approvedAt: string | null;
   refs: string[];
+  items: RiderOrderManualCreditItem[];
 };
 
 /**
@@ -466,6 +469,8 @@ async function loadOrderLinkedManualCredits(
       orderId: walletCreditRequests.orderId,
       amount: walletCreditRequests.amount,
       status: walletCreditRequests.status,
+      reason: walletCreditRequests.reason,
+      requestedAt: walletCreditRequests.requestedAt,
       reviewedAt: walletCreditRequests.reviewedAt,
     })
     .from(walletCreditRequests)
@@ -480,17 +485,28 @@ async function loadOrderLinkedManualCredits(
     if (r.orderId == null) continue;
     const amount = Number(r.amount);
     if (!Number.isFinite(amount) || amount <= 0) continue;
-    const cur = out.get(r.orderId) ?? { approvedTotal: 0, pendingTotal: 0, approvedAt: null, refs: [] };
+    const cur =
+      out.get(r.orderId) ?? { approvedTotal: 0, pendingTotal: 0, approvedAt: null, refs: [], items: [] };
+    const ref = `credit_req_${r.id}`;
     if (r.status === "approved") {
       cur.approvedTotal = round2(cur.approvedTotal + amount);
-      cur.refs.push(`credit_req_${r.id}`);
+      cur.refs.push(ref);
       const at = toIsoOrNull(r.reviewedAt);
       if (at && (!cur.approvedAt || at > cur.approvedAt)) cur.approvedAt = at;
+      cur.items.push({ ref, amount: round2(amount), status: "approved", reason: r.reason ?? null, at });
     } else {
       cur.pendingTotal = round2(cur.pendingTotal + amount);
+      cur.items.push({
+        ref,
+        amount: round2(amount),
+        status: "pending",
+        reason: r.reason ?? null,
+        at: toIsoOrNull(r.requestedAt),
+      });
     }
     out.set(r.orderId, cur);
   }
+  for (const v of out.values()) v.items.sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")));
   return out;
 }
 

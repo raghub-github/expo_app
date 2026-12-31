@@ -33,6 +33,16 @@ export type RiderEarningFailureEvent = {
   at: string | null;
 };
 
+/** One credit request an agent linked to the order (wallet_credit_requests). */
+export type RiderOrderManualCreditItem = {
+  ref: string;
+  amount: number;
+  status: "approved" | "pending";
+  /** The agent's reason, as entered. */
+  reason: string | null;
+  at: string | null;
+};
+
 export type RiderOrderSettlementInput = {
   delivered: boolean;
   /** Cancelled / failed order. */
@@ -48,6 +58,8 @@ export type RiderOrderSettlementInput = {
   manualRefs: string[];
   /** Pending (unreviewed) credit requests linked to this order. */
   manualPending: number;
+  /** Each linked request, so a "Test" credit is never folded silently into a total. */
+  manualItems?: RiderOrderManualCreditItem[];
   /** Engine-recorded payout for the order, when one exists. */
   expectedAmount: number | null;
   deliveredAt: string | null;
@@ -71,6 +83,10 @@ export type RiderOrderSettlement = {
   ledgerRefs: string[];
   creditedAt: string | null;
   failureReason: string | null;
+  /** Automatic (engine) ledger refs only. */
+  automaticRefs: string[];
+  /** Linked manual credit requests, approved and pending. */
+  manualItems: RiderOrderManualCreditItem[];
 };
 
 /** After this long without an automatic credit a delivered order needs a look. */
@@ -116,6 +132,8 @@ export function resolveRiderOrderSettlement(input: RiderOrderSettlementInput): R
     manualAmount,
     manualPendingAmount,
     ledgerRefs: [...input.automaticRefs, ...input.manualRefs],
+    automaticRefs: [...input.automaticRefs],
+    manualItems: (input.manualItems ?? []).map((m) => ({ ...m })),
   };
 
   if (automaticNet != null && automaticNet < 0) {

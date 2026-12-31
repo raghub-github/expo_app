@@ -83,6 +83,11 @@ function settlementHintTitle(s: RiderOrderSettlement | null | undefined): string
   if (s.expectedAmount != null) parts.push(`Expected ₹${s.expectedAmount.toFixed(2)}`);
   if (s.manualAmount > 0) parts.push(`Manual credit ₹${s.manualAmount.toFixed(2)}`);
   if (s.manualPendingAmount > 0) parts.push(`Awaiting approval ₹${s.manualPendingAmount.toFixed(2)}`);
+  // Each linked credit on its own, with the agent's reason (a "Test" credit stays visible).
+  for (const m of s.manualItems ?? []) {
+    const reason = m.reason?.trim() ? ` "${m.reason.trim().slice(0, 60)}"` : "";
+    parts.push(`${m.ref} ₹${m.amount.toFixed(2)} ${m.status === "approved" ? "credited" : "awaiting approval"}${reason}`);
+  }
   if (s.remainingAmount != null && s.remainingAmount > 0) parts.push(`Remaining ₹${s.remainingAmount.toFixed(2)}`);
   if (s.ledgerRefs.length > 0) parts.push(`Ref ${s.ledgerRefs.join(", ")}`);
   if (s.creditedAt) parts.push(`Credited ${new Date(s.creditedAt).toLocaleString()}`);
