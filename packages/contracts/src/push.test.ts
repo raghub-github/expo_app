@@ -6,6 +6,8 @@ import {
   rolePushTopic,
   PushRegisterBodySchema,
   PushUnregisterBodySchema,
+  PUSH_OS_NAME_MAX,
+  normalizePushOsName,
 } from "./push.js";
 
 describe("push contracts", () => {
@@ -18,6 +20,35 @@ describe("push contracts", () => {
       store_id: 12,
     });
     assert.equal(parsed.success, true);
+  });
+
+  it("keeps the registration when an OEM build reports a long os_name", () => {
+    // Shape of a real OEM Build.VERSION.BASE_OS fingerprint (synthetic values), 70+ characters.
+    const fingerprint = "BRAND/model_xx/device:13/TP1A.220905.001/1700000000000:user/release-keys";
+    assert.ok(fingerprint.length > 30);
+    const parsed = PushRegisterBodySchema.safeParse({
+      expo_push_token: "ExponentPushToken[abc]",
+      device_type: "android",
+      os_name: fingerprint,
+    });
+    assert.equal(parsed.success, true);
+    assert.equal(normalizePushOsName(fingerprint)?.length, PUSH_OS_NAME_MAX);
+  });
+
+  it("normalises os_name for storage", () => {
+    assert.equal(normalizePushOsName("  Android  "), "Android");
+    assert.equal(normalizePushOsName("   "), null);
+    assert.equal(normalizePushOsName(null), null);
+    assert.equal(normalizePushOsName(undefined), null);
+  });
+
+  it("still rejects an absurd os_name (oversized payload guard)", () => {
+    const parsed = PushRegisterBodySchema.safeParse({
+      expo_push_token: "ExponentPushToken[abc]",
+      device_type: "android",
+      os_name: "x".repeat(257),
+    });
+    assert.equal(parsed.success, false);
   });
 
   it("accepts unregister body", () => {

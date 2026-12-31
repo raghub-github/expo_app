@@ -5,6 +5,7 @@ import {
   PushRegisterBodySchema,
   PushUnregisterBodySchema,
   isExpoPushTokenString,
+  normalizePushOsName,
 } from "@gatimitra/contracts";
 import { getDb, getSql } from "../../db/client.js";
 import { getEnv } from "../../config/env.js";
@@ -217,7 +218,7 @@ export async function pushRoutes(app: FastifyInstance) {
           device_type,
           device_model,
           device_brand,
-          os_name,
+          os_name: rawOsName,
           os_version,
           app_version,
           locale,
@@ -228,6 +229,8 @@ export async function pushRoutes(app: FastifyInstance) {
           previous_expo_push_token,
           previous_native_push_token,
         } = parsed.data;
+        /** Stored trimmed; the contract accepts long OEM fingerprints so registration never fails on them. */
+        const os_name = normalizePushOsName(rawOsName);
         const userId = req.auth!.sub;
         const db = getDb();
         const now = new Date();
