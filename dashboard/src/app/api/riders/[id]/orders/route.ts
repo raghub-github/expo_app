@@ -9,6 +9,7 @@ import { getDb } from "@/lib/db/client";
 import { riders, orders } from "@/lib/db/schema";
 import { eq, and, desc, gte, lte, sql } from "drizzle-orm";
 import { listRiderOrdersPaginated } from "@/lib/riders/rider-orders-query";
+import type { RiderOrderSettlement } from "@/lib/riders/rider-order-settlement-status";
 
 export const runtime = "nodejs";
 
@@ -32,6 +33,7 @@ type RiderOrderUiRow = {
   paymentStatus?: string | null;
   riderAssignmentStatus?: string | null;
   riderRideUnassigned?: boolean;
+  earningSettlement?: RiderOrderSettlement | null;
 };
 
 function mapLegacyOrderRow(row: typeof orders.$inferSelect): RiderOrderUiRow {
@@ -68,6 +70,7 @@ function mapCoreOrderRow(row: {
   paymentStatus?: string | null;
   riderAssignmentStatus?: string | null;
   riderRideUnassigned?: boolean;
+  earningSettlement?: RiderOrderSettlement | null;
 }): RiderOrderUiRow {
   const externalRef =
     (row.formattedOrderId?.trim() || null) ||
@@ -98,6 +101,7 @@ function mapCoreOrderRow(row: {
     paymentStatus: row.paymentStatus ?? null,
     riderAssignmentStatus: row.riderAssignmentStatus ?? null,
     riderRideUnassigned: row.riderRideUnassigned ?? false,
+    earningSettlement: row.earningSettlement ?? null,
   };
 }
 
@@ -176,6 +180,7 @@ export async function GET(
               paymentStatus: row.paymentStatus,
               riderAssignmentStatus: row.riderAssignmentStatus,
               riderRideUnassigned: row.riderRideUnassigned,
+              earningSettlement: row.earningSettlement ?? null,
             })
           ),
           total: result.total,

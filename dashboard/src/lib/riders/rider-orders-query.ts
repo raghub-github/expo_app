@@ -8,6 +8,7 @@ import { eq, and, desc, gte, lte, sql, or, ilike } from "drizzle-orm";
 import type { InferSelectModel } from "drizzle-orm";
 import { formatRiderOrderDisplayId } from "@/lib/riders/format-rider-order-display-id";
 import { enrichRiderOrdersWithEarnings } from "@/lib/riders/rider-order-earnings";
+import type { RiderOrderSettlement } from "@/lib/riders/rider-order-settlement-status";
 import { enrichRiderOrdersWithAssignmentStatus } from "@/lib/riders/rider-order-assignment-status";
 
 export { formatRiderOrderDisplayId };
@@ -65,6 +66,8 @@ export type RiderRecentOrderRow = {
   assignmentRiderEarning?: string | number | null;
   assignmentTipAmount?: string | number | null;
   acceptPayoutSnapshot?: unknown;
+  actualDeliveryTime?: Date | string | null;
+  earningSettlement?: RiderOrderSettlement;
 };
 
 function parseFromBound(from: string): string {
@@ -132,6 +135,7 @@ function mapCoreRow(row: {
   adminRiderPaymentClearedAt?: Date | string | null;
   createdAt: Date;
   updatedAt: Date;
+  actualDeliveryTime?: Date | null;
   formattedOrderId: string | null;
   orderId: string | null;
   externalRef: string | null;
@@ -165,6 +169,7 @@ function mapCoreRow(row: {
     adminRiderPaymentClearedAt: row.adminRiderPaymentClearedAt ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt ?? null,
+    actualDeliveryTime: row.actualDeliveryTime ?? null,
     formattedOrderId,
     orderId,
     externalRef,
@@ -251,6 +256,7 @@ async function listFromOrdersCore(
       adminRiderPaymentClearedAt: ordersRide.adminRiderPaymentClearedAt,
       createdAt: ordersCore.createdAt,
       updatedAt: ordersCore.updatedAt,
+      actualDeliveryTime: ordersCore.actualDeliveryTime,
       formattedOrderId: ordersCore.formattedOrderId,
       orderId: ordersCore.orderId,
       externalRef: ordersCore.externalRef,
@@ -383,6 +389,7 @@ export async function listRiderOrdersPaginated(
         adminRiderPaymentClearedAt: ordersRide.adminRiderPaymentClearedAt,
         createdAt: ordersCore.createdAt,
         updatedAt: ordersCore.updatedAt,
+        actualDeliveryTime: ordersCore.actualDeliveryTime,
         formattedOrderId: ordersCore.formattedOrderId,
         orderId: ordersCore.orderId,
         externalRef: ordersCore.externalRef,

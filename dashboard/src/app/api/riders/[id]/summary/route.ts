@@ -905,6 +905,7 @@ export async function GET(
           earningCreditPending: order.earningCreditPending ?? false,
           walletLedgerTitle: order.walletLedgerTitle ?? null,
           walletLedgerReason: order.walletLedgerReason ?? null,
+          earningSettlement: order.earningSettlement ?? null,
           createdAt:
             order.createdAt instanceof Date
               ? order.createdAt.toISOString()

@@ -19,6 +19,7 @@ import type { RiderListEntry, RiderSummary } from '@/types/rider-dashboard';
 import { ONBOARDING_STAGE_LABELS } from '@/types/rider-dashboard';
 import { formatRiderOrderDisplayId } from '@/lib/riders/format-rider-order-display-id';
 import { resolveRiderOrderWalletEntryType } from '@/lib/riders/rider-wallet-credit-display';
+import type { RiderOrderSettlement } from '@/lib/riders/rider-order-settlement-status';
 import { buildTicketDetailHref } from '@/lib/tickets/ticket-path-utils';
 import { formatRiderOrderStatusDisplayLabel, resolveRiderDashboardOrderStatusKey, resolveRiderDashboardOrderStatusLabel, type RiderDashboardOrderStatusInput } from '@/lib/riders/rider-order-status-display';
 import {
@@ -1578,8 +1579,24 @@ export default function RidersPage() {
                           </tr>
                         </thead>
                         <tbody className="bg-white divide-y divide-gray-100">
-                          {displayedOrders.map((order: { id: number; orderType: string; status: string; fareAmount?: number | string | null; riderEarning?: number; walletCredited?: boolean; walletDebited?: boolean; hasLedgerEntry?: boolean; earningCreditPending?: boolean; walletLedgerTitle?: string | null; walletLedgerReason?: string | null; createdAt: string; formattedOrderId?: string | null; orderId?: string | null; externalRef?: string | null; displayOrderId?: string | null }) => {
+                          {displayedOrders.map((order: { id: number; orderType: string; status: string; fareAmount?: number | string | null; riderEarning?: number; walletCredited?: boolean; walletDebited?: boolean; hasLedgerEntry?: boolean; earningCreditPending?: boolean; walletLedgerTitle?: string | null; walletLedgerReason?: string | null; createdAt: string; formattedOrderId?: string | null; orderId?: string | null; externalRef?: string | null; displayOrderId?: string | null; earningSettlement?: RiderOrderSettlement | null }) => {
                             const extra = approvedExtraByOrderId.get(order.id) ?? 0;
+                            const settlement = order.earningSettlement ?? null;
+                            const paidManually = settlement?.status === "manual_adjustment";
+                            const settlementTitle = settlement
+                              ? [
+                                  settlement.label,
+                                  settlement.expectedAmount != null ? `Expected ₹${settlement.expectedAmount.toFixed(2)}` : null,
+                                  settlement.manualAmount > 0 ? `Manual credit ₹${settlement.manualAmount.toFixed(2)}` : null,
+                                  settlement.remainingAmount != null && settlement.remainingAmount > 0
+                                    ? `Remaining ₹${settlement.remainingAmount.toFixed(2)}`
+                                    : null,
+                                  settlement.ledgerRefs.length > 0 ? `Ref ${settlement.ledgerRefs.join(", ")}` : null,
+                                  settlement.failureReason,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")
+                              : undefined;
                             const earning = Number(order.riderEarning || 0);
                             const totalAmount = earning + extra;
                             const walletEntry = orderWalletEntryType(order, extra);
@@ -1627,22 +1644,51 @@ export default function RidersPage() {
                                         className={`text-xs font-bold tabular-nums ${
                                           isDebit
                                             ? "text-red-700"
-                                            : isPendingCredit || noLedger
-                                              ? "text-amber-700 line-through decoration-amber-600/70"
-                                              : "text-emerald-700"
+                                            : paidManually
+                                              ? "text-sky-700"
+                                              : isPendingCredit || noLedger
+                                                ? "text-amber-700 line-through decoration-amber-600/70"
+                                                : "text-emerald-700"
                                         }`}
                                       >
                                         {isDebit ? `−₹${totalAmount.toFixed(2)}` : `₹${totalAmount.toFixed(2)}`}
                                       </span>
                                       {isPendingCredit ? (
-                                        <p className="text-[9px] text-amber-600 font-medium">pending</p>
+                                        <p
+                                          className={`text-[9px] font-medium ${
+                                            settlement?.status === "failed" || settlement?.status === "needs_review"
+                                              ? "text-red-700"
+                                              : paidManually || settlement?.status === "partially_credited"
+                                                ? "text-sky-700"
+                                                : "text-amber-600"
+                                          }`}
+                                          title={settlementTitle}
+                                        >
+                                          {settlement?.label ?? "pending"}
+                                        </p>
                                       ) : null}
                                       {extra > 0 && (
-                                        <p className="text-[9px] text-emerald-600 font-medium">+₹{extra.toFixed(2)}</p>
+                                        <p className="text-[9px] text-emerald-600 font-medium">
+                                          {settlement?.manual ? "manual " : ""}+₹{extra.toFixed(2)}
+                                        </p>
                                       )}
                                     </>
                                   ) : (
-                                    <span className="text-xs text-gray-400">—</span>
+                                    <>
+                                      <span className="text-xs text-gray-400">—</span>
+                                      {settlement && isPendingCredit && settlement.status !== "not_applicable" ? (
+                                        <p
+                                          className={`text-[9px] font-medium ${
+                                            settlement.status === "failed" || settlement.status === "needs_review"
+                                              ? "text-red-700"
+                                              : "text-amber-600"
+                                          }`}
+                                          title={settlementTitle}
+                                        >
+                                          {settlement.label}
+                                        </p>
+                                      ) : null}
+                                    </>
                                   )}
                                 </td>
                                 <td className="px-3 py-2 align-top min-w-[200px] max-w-[260px]">
