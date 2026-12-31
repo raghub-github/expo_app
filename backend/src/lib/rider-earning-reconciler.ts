@@ -136,6 +136,28 @@ export async function reconcileUncreditedFoodEarningsOnce(
 let timer: NodeJS.Timeout | null = null;
 let running = false;
 
+/**
+ * Hourly proof of life. A pass that finds nothing logs nothing, so without this a
+ * stopped reconciler and an idle one look the same in the logs.
+ */
+const HEARTBEAT_EVERY_MS = 60 * 60 * 1000;
+const heartbeat = { runs: 0, checked: 0, credited: 0, lastLogAt: Date.now() };
+
+function noteRun(checked: number, credited: number): void {
+  heartbeat.runs += 1;
+  heartbeat.checked += checked;
+  heartbeat.credited += credited;
+  const now = Date.now();
+  if (now - heartbeat.lastLogAt < HEARTBEAT_EVERY_MS) return;
+  console.info(
+    `[rider-earning-reconciler] heartbeat: ${heartbeat.runs} runs, ${heartbeat.checked} checked, ${heartbeat.credited} credited in the last ${Math.round((now - heartbeat.lastLogAt) / 60000)} min`
+  );
+  heartbeat.runs = 0;
+  heartbeat.checked = 0;
+  heartbeat.credited = 0;
+  heartbeat.lastLogAt = now;
+}
+
 async function pollOnce(): Promise<void> {
   if (running) return;
   running = true;
@@ -146,6 +168,7 @@ async function pollOnce(): Promise<void> {
         LOCK_TTL_MS,
         async () => {
           const r = await reconcileUncreditedFoodEarningsOnce();
+          noteRun(r.checked, r.credited);
           if (r.checked > 0) {
             console.info(
               `[rider-earning-reconciler] checked ${r.checked}, credited ${r.credited}, not credited ${JSON.stringify(r.notCredited)}`

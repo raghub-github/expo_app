@@ -96,3 +96,28 @@ test("rows without a job are untouched", () => {
   assert.equal(ledgerJobBreakdownLine(e, t), null);
   assert.equal(isZeroWalletJobEntry(e), false);
 });
+
+test("a dashboard-approved credit is a Manual Credit, not a negative-wallet settlement", () => {
+  const forOrder = entry(null, {
+    entryType: "manual_add",
+    category: "food",
+    serviceType: "food",
+    amount: 20,
+    ref: "credit_req_7",
+    refType: "wallet_credit_request",
+    description: "Order delivered",
+    orderPublicId: "GMF100001",
+  });
+  assert.equal(ledgerTransactionTitle(forOrder, t), "Manual Credit · Order Earning");
+  const general = entry(null, {
+    entryType: "manual_add",
+    amount: 29,
+    ref: "credit_req_8",
+    refType: null,
+    orderPublicId: null,
+  });
+  assert.equal(ledgerTransactionTitle(general, t), "Manual Credit");
+  // A negative-wallet recovery keeps its own title.
+  const recovery = entry(null, { entryType: "manual_add", amount: 50, ref: "pay_x", refType: "negative_wallet_recovery", orderPublicId: null });
+  assert.equal(ledgerTransactionTitle(recovery, t), "Negative wallet settlement");
+});

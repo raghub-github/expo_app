@@ -159,6 +159,17 @@ export function ledgerTransactionTitle(entry: RiderLedgerEntry, t: TFunction): s
   if (entryType === "withdrawal" || entry.refType?.toLowerCase() === "withdrawal") {
     return t("ledger.titleWithdrawal", "Withdrawal to Bank");
   }
+  // A credit an agent approved in the dashboard (wallet_credit_requests). It is
+  // money paid to the rider, not a negative-wallet settlement; say whether it was
+  // for an order. The dashboard shows the same credit as "Manual credit".
+  if (
+    entryType === "manual_add" &&
+    (entry.refType?.toLowerCase() === "wallet_credit_request" || /^credit_req_\d+$/i.test(entry.ref ?? ""))
+  ) {
+    return entry.orderPublicId
+      ? t("ledger.titleManualOrderCredit", "Manual Credit · Order Earning")
+      : t("ledger.titleManualCredit", "Manual Credit");
+  }
   if (entryType === "manual_add" || entry.refType?.toLowerCase() === "negative_wallet_recovery") {
     if (/^wallet recharge/i.test(entry.description ?? "")) {
       return t("ledger.titleWalletRecharge", "Wallet Recharge");
