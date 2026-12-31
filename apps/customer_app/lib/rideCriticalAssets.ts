@@ -19,15 +19,13 @@ const prefetchedUris = new Set<string>();
 
 function prefetchUrisForAsset(item: AppAssetItem | undefined): void {
   if (!item) return;
-  const candidates = [item.proxyUrl, item.url];
-  for (const raw of candidates) {
-    const trimmed = raw?.trim();
-    if (!trimmed) continue;
-    const uri = toAbsoluteImageUrl(trimmed) ?? trimmed;
-    if (!uri || prefetchedUris.has(uri)) continue;
-    prefetchedUris.add(uri);
-    void Image.prefetch(uri, { cachePolicy: "memory-disk" }).catch(() => {});
-  }
+  // One URL per asset — the stable proxy URL; the signed one only when there is none.
+  const raw = item.proxyUrl?.trim() || item.url?.trim();
+  if (!raw) return;
+  const uri = toAbsoluteImageUrl(raw) ?? raw;
+  if (!uri || prefetchedUris.has(uri)) return;
+  prefetchedUris.add(uri);
+  void Image.prefetch(uri, { cachePolicy: "memory-disk" }).catch(() => {});
 }
 
 export async function prefetchCriticalRideAssetImages(

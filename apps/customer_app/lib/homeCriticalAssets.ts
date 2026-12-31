@@ -45,14 +45,12 @@ export const HOME_DEFERRED_ASSET_KEYS = [] as const;
 function collectUrisForAsset(item: AppAssetItem | undefined, into: string[]): void {
   if (!item) return;
   // Stable proxy URL hits expo-image disk cache; signed URLs rotate and miss.
-  const candidates = [item.proxyUrl, item.url];
-  for (const raw of candidates) {
-    const trimmed = raw?.trim();
-    if (!trimmed) continue;
-    const uri = toAbsoluteImageUrl(trimmed) ?? trimmed;
-    if (!uri || into.includes(uri)) continue;
-    into.push(uri);
-  }
+  // One URL per asset: the signed one is only a fallback when there is no proxy path.
+  const raw = item.proxyUrl?.trim() || item.url?.trim();
+  if (!raw) return;
+  const uri = toAbsoluteImageUrl(raw) ?? raw;
+  if (!uri || into.includes(uri)) return;
+  into.push(uri);
 }
 
 export function collectCriticalHomeAssetUris(assets: Record<string, AppAssetItem>): string[] {

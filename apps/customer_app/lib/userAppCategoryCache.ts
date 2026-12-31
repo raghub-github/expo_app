@@ -7,7 +7,7 @@ import {
   type UserAppCategoryItem,
   type UserAppCategoriesResponse,
 } from "@/services/userAppCategory.service";
-import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
+import { categoryImageDisplayUrl } from "@/lib/categoryImageUrl";
 import { markHeroMediaSessionReady } from "@/lib/prefetchGridFirstHeroMedia";
 import { rememberCategoryImageLastGood } from "@/lib/categoryImageLastGood";
 import { warmLocalCategoryImages } from "@/lib/categoryImageFileCache";
@@ -69,8 +69,8 @@ function collectCategoryImageUris(
 ): string[] {
   const uris: string[] = [];
   const push = (raw: string | null | undefined) => {
-    if (!raw?.trim()) return;
-    const uri = toAbsoluteImageUrl(raw) ?? raw;
+    // The same display-sized URL the rails paint, so the prefetch is a cache hit.
+    const uri = categoryImageDisplayUrl(raw);
     if (!uri || uris.includes(uri)) return;
     uris.push(uri);
   };
@@ -146,22 +146,24 @@ function rememberCategoryImagesFromResponse(
 ): void {
   const st = normalizeUserAppStoreType(storeType);
   const fileEntries: Array<{ cacheKey: string; imageUrl: string | null | undefined }> = [];
-  if (response.allTab?.imageUrl) {
+  const allTabUrl = categoryImageDisplayUrl(response.allTab?.imageUrl);
+  if (allTabUrl) {
     const allKeys = [
       categoryTabImageCacheKey(st, "all"),
       `classic-category-all:${st}`,
       `browse-category-all:${st}`,
     ];
     for (const cacheKey of allKeys) {
-      rememberCategoryImageLastGood(cacheKey, response.allTab.imageUrl);
-      fileEntries.push({ cacheKey, imageUrl: response.allTab.imageUrl });
+      rememberCategoryImageLastGood(cacheKey, allTabUrl);
+      fileEntries.push({ cacheKey, imageUrl: allTabUrl });
     }
   }
   for (const item of response.items ?? []) {
-    if (item.imageUrl) {
+    const itemUrl = categoryImageDisplayUrl(item.imageUrl);
+    if (itemUrl) {
       for (const cacheKey of categoryImageAliasKeys(st, item.id)) {
-        rememberCategoryImageLastGood(cacheKey, item.imageUrl);
-        fileEntries.push({ cacheKey, imageUrl: item.imageUrl });
+        rememberCategoryImageLastGood(cacheKey, itemUrl);
+        fileEntries.push({ cacheKey, imageUrl: itemUrl });
       }
     }
   }

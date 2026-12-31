@@ -147,34 +147,38 @@ export async function ensureLocalCategoryImage(
     }
   }
 
-  const inflightKey = `${key}::${remote}`;
-  const pending = downloadInFlight.get(inflightKey);
-  if (pending) return pending;
-
-  const task = (async (): Promise<string | null> => {
-    try {
-      await ensureDir();
-      const stem = stableFileStem(remote);
-      const dest = `${FileSystem.cacheDirectory}gm_category_imgs/${stem}`;
-      const already = await FileSystem.getInfoAsync(dest);
-      if (!already.exists) {
-        const result = await FileSystem.downloadAsync(remote, dest);
-        if (result.status < 200 || result.status >= 300) return null;
+  // One download per artwork. Every rail registers the same image under up to five
+  // alias keys; keying the in-flight map by alias started five parallel downloads
+  // of the same file (all saw "not on disk yet") on a fresh install.
+  let download = downloadInFlight.get(remote);
+  if (!download) {
+    download = (async (): Promise<string | null> => {
+      try {
+        await ensureDir();
+        const stem = stableFileStem(remote);
+        const dest = `${FileSystem.cacheDirectory}gm_category_imgs/${stem}`;
+        const already = await FileSystem.getInfoAsync(dest);
+        if (!already.exists) {
+          const result = await FileSystem.downloadAsync(remote, dest);
+          if (result.status < 200 || result.status >= 300) return null;
+        }
+        return dest;
+      } catch {
+        return null;
+      } finally {
+        downloadInFlight.delete(remote);
       }
-      memory.set(key, { remote, local: dest });
-      markHeroMediaSessionReady(dest);
-      markHeroMediaSessionReady(remote);
-      persistSoon();
-      return dest;
-    } catch {
-      return null;
-    } finally {
-      downloadInFlight.delete(inflightKey);
-    }
-  })();
+    })();
+    downloadInFlight.set(remote, download);
+  }
 
-  downloadInFlight.set(inflightKey, task);
-  return task;
+  const dest = await download;
+  if (!dest) return null;
+  memory.set(key, { remote, local: dest });
+  markHeroMediaSessionReady(dest);
+  markHeroMediaSessionReady(remote);
+  persistSoon();
+  return dest;
 }
 
 /** Warm local files for a category rail (All + items). */

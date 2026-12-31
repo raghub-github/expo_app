@@ -16,18 +16,19 @@ import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
 import { useSplashExitedFlag } from "@/lib/splashLifecycle";
 
 const RETRY_MS = [0, 2_000, 5_000, 10_000];
-const FOREGROUND_RELOAD_MIN_MS = 8_000;
+/** CMS art changes a few times a month; re-reading the list on every app switch was waste. */
+const FOREGROUND_RELOAD_MIN_MS = 15 * 60 * 1000;
 
 function prefetchRemainingAssetUrls(assets: Record<string, AppAssetItem>) {
   const uris: string[] = [];
   for (const item of Object.values(assets)) {
-    for (const raw of [item.proxyUrl, item.url]) {
-      const trimmed = raw?.trim();
-      if (!trimmed) continue;
-      const uri = toAbsoluteImageUrl(trimmed) ?? trimmed;
-      if (!uri || uris.includes(uri)) continue;
-      uris.push(uri);
-    }
+    // One URL per asset — the stable proxy URL the screens paint. Prefetching the
+    // signed URL as well downloaded every asset twice, and that URL rotated.
+    const raw = item.proxyUrl?.trim() || item.url?.trim();
+    if (!raw) continue;
+    const uri = toAbsoluteImageUrl(raw) ?? raw;
+    if (!uri || uris.includes(uri)) continue;
+    uris.push(uri);
   }
   // Bounded queue — unbounded Image.prefetch starved on-screen home tiles.
   enqueueImagePrefetch(uris, 80);
