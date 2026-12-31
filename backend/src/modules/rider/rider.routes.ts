@@ -3891,6 +3891,9 @@ export async function riderRoutes(app: FastifyInstance) {
           400: z.object({
             error: z.string(),
           }),
+          403: z.object({
+            error: z.string(),
+          }),
         },
       },
     },
@@ -3899,6 +3902,14 @@ export async function riderRoutes(app: FastifyInstance) {
         riderId: number;
         stage: "MOBILE_VERIFIED" | "KYC" | "PAYMENT" | "APPROVAL" | "ACTIVE";
       };
+      // Bind to the authenticated rider — a session may only move its own onboarding stage.
+      const authRiderId = parseRiderIdFromAuth(req.auth!.sub);
+      if (authRiderId == null) {
+        return (reply as any).status(403).send({ error: "Invalid rider session" });
+      }
+      if (riderId !== authRiderId) {
+        return (reply as any).status(403).send({ error: "Rider mismatch" });
+      }
       const db = getDb();
 
       const riderRows = await db.select().from(riders).where(eq(riders.id, riderId)).limit(1);

@@ -574,29 +574,43 @@ export function getEnv(): Env {
     }
   }
 
-  // Review-login bypass flags fail CLOSED: an unrecognised value (e.g. the typo "flase")
-  // parses to `false`, silently disabling the fixed-OTP bypass so review numbers get real
-  // (billable) SMS and the fixed OTP stops working. Surface such typos loudly instead of
-  // letting them look like an intentional "off".
+  warnReviewBypassFlagTypos();
+
+  return parsed.data;
+}
+
+const warnedReviewBypassTypos = new Set<string>();
+
+/**
+ * Review-login bypass flags fail CLOSED: an unrecognised value (e.g. the typo "flase") parses to
+ * `false`, silently disabling the fixed-OTP bypass so review numbers get real (billable) SMS and
+ * the fixed OTP stops working. Surface such typos loudly instead of letting them look like an
+ * intentional "off" — once per process for each flag value: getEnv() runs on many request paths,
+ * and repeating the same line thousands of times a day buried the rest of the log.
+ */
+export function warnReviewBypassFlagTypos(
+  source: Record<string, string | undefined> = process.env,
+  // eslint-disable-next-line no-console
+  warn: (message: string) => void = (message) => console.warn(message),
+): void {
   for (const flag of [
     "REVIEW_LOGIN_BYPASS_ENABLED",
     "RIDER_REVIEW_LOGIN_BYPASS_ENABLED",
     "GOOGLE_REVIEW_MODE",
   ]) {
-    const raw = process.env[flag];
+    const raw = source[flag];
     if (raw != null && raw.trim() !== "") {
       const v = raw.trim().toLowerCase();
-      if (!["true", "false", "1", "0"].includes(v)) {
-        // eslint-disable-next-line no-console
-        console.warn(
+      const key = `${flag}=${raw}`;
+      if (!["true", "false", "1", "0"].includes(v) && !warnedReviewBypassTypos.has(key)) {
+        warnedReviewBypassTypos.add(key);
+        warn(
           `[env] ${flag}="${raw}" is not a recognised boolean — treated as FALSE (bypass OFF). ` +
             `Did you mean "true"/"false"? A typo here disables the review fixed-OTP and sends real SMS.`
         );
       }
     }
   }
-
-  return parsed.data;
 }
 
 

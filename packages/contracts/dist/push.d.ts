@@ -36,6 +36,10 @@ export declare const PushRegisterBodySchema: z.ZodObject<{
     previous_native_push_token: z.ZodNullable<z.ZodOptional<z.ZodString>>;
 }, z.core.$strip>;
 export type PushRegisterBody = z.infer<typeof PushRegisterBodySchema>;
+/** Longest os_name kept on a push token row (the column is text; this keeps rows tidy). */
+export declare const PUSH_OS_NAME_MAX = 60;
+/** Trim a device-reported os_name for storage; blank becomes null. */
+export declare function normalizePushOsName(value: string | null | undefined): string | null;
 export declare const PushUnregisterBodySchema: z.ZodObject<{
     expo_push_token: z.ZodNullable<z.ZodOptional<z.ZodString>>;
     native_push_token: z.ZodNullable<z.ZodOptional<z.ZodString>>;

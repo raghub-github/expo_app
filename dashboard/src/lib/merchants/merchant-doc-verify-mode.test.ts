@@ -28,7 +28,7 @@ describe("merchant later-add verify modes", () => {
 
   it("keeps Verify GSTIN disabled until the GSTIN format is valid", () => {
     assert.equal(laterAddNumberFormatError("gst", "29ABCDE1234F1Z5"), "");
-    assert.match(laterAddNumberFormatError("gst", "06HBOP09557P1ZS"), /Invalid GSTIN/);
+    assert.match(laterAddNumberFormatError("gst", "29ABCD01234F1Z5"), /Invalid GSTIN/);
     assert.equal(normalizeLaterAddNumber("gst", "29 abcde1234f1z5"), "29ABCDE1234F1Z5");
   });
 });

@@ -104,10 +104,13 @@ const SCHEDULE_DUE_LOOKAHEAD_MS = 45_000;
  * and used to rewrite the same values (plus NOW() timestamps) on every evaluation: one new row
  * version on merchant_store_availability and one on merchant_stores each time, which Supabase
  * Realtime decodes and Partner Site refetches on. With this ON the cursor, the outside-hours
- * cleanup, the vacation close and the live-status columns are written only when a written value
- * changes; open/close decisions are unchanged. Switch: STORE_SCHEDULE_CONDITIONAL_WRITES, default
- * OFF (the unconditional writes) until the owner decides Q-SS-2; "on", "true" or "1" turns the
- * conditional writes on.
+ * cleanup and the live-status columns are written only when a written value changes; open/close
+ * decisions are unchanged. Switch: STORE_SCHEDULE_CONDITIONAL_WRITES, default OFF (the
+ * unconditional writes); "on", "true" or "1" turns the conditional writes on.
+ *
+ * The vacation close is conditional in BOTH modes (owner decision Q-SS-2, 2026-12-31): "Last: Auto
+ * closed" keeps the moment the store entered the auto-closed state and never follows the latest
+ * evaluation.
  */
 export function storeScheduleConditionalWritesEnabled(): boolean {
   const v = String(process.env.STORE_SCHEDULE_CONDITIONAL_WRITES ?? "").trim().toLowerCase();
@@ -1281,11 +1284,11 @@ async function evaluateAndPersistStoreScheduleState(
           last_toggled_at = ${new Date().toISOString()},
           updated_at = NOW()
         WHERE store_id = ${storeId}
-          -- Conditional (default): re-applying an identical vacation close is not a toggle, so
-          -- last_toggled_at keeps the moment the vacation close was applied.
+          -- Always conditional (both STORE_SCHEDULE_CONDITIONAL_WRITES modes): re-applying an
+          -- identical vacation close is not a toggle, so last_toggled_at ("Last: Auto closed")
+          -- keeps the moment the vacation close was applied instead of following every evaluation.
           AND (
-            NOT ${storeScheduleConditionalWritesEnabled()}::boolean
-            OR is_available IS DISTINCT FROM FALSE
+            is_available IS DISTINCT FROM FALSE
             OR is_accepting_orders IS DISTINCT FROM FALSE
             OR unavailable_reason IS DISTINCT FROM 'vacation'
             OR close_reason IS DISTINCT FROM 'Vacation mode active'
@@ -1432,7 +1435,12 @@ async function evaluateAndPersistStoreScheduleState(
       SET manual_close_until = NULL,
           close_reason = NULL,
           unavailable_reason = NULL,
-          last_toggle_type = NULL,
+          -- An automatic close keeps its marker, so "Last: Auto closed" (with the time the store
+          -- entered that state) stays instead of turning into "Closed by <last manual actor>".
+          last_toggle_type = CASE
+            WHEN UPPER(COALESCE(last_toggle_type, '')) IN ('AUTO_CLOSE', 'AUTO_OFF') THEN last_toggle_type
+            ELSE NULL
+          END,
           schedule_end_prompted_at = NULL,
           schedule_end_prompt_expires_at = NULL,
           updated_at = NOW()
@@ -1444,7 +1452,7 @@ async function evaluateAndPersistStoreScheduleState(
           OR manual_close_until IS NOT NULL
           OR close_reason IS NOT NULL
           OR unavailable_reason IS NOT NULL
-          OR last_toggle_type IS NOT NULL
+          OR (last_toggle_type IS NOT NULL AND UPPER(last_toggle_type) NOT IN ('AUTO_CLOSE', 'AUTO_OFF'))
           OR schedule_end_prompted_at IS NOT NULL
           OR schedule_end_prompt_expires_at IS NOT NULL
         )

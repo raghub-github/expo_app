@@ -6,8 +6,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync, existsSync } from "node:fs";
 
-const HISTORICAL = "483466A9gWqQENhMod699337aeP1";
-const histFp = createHash("sha256").update(HISTORICAL).digest("hex").slice(0, 16);
+// sha256 prefix (16 hex) of the historically leaked key. Only the fingerprint lives here:
+// never commit the key itself (rotate it in the MSG91 console; see OWNER_ACTIONS).
+const histFp = "3f666c2adb5465ce";
 
 function fp(v) {
   return createHash("sha256").update(v).digest("hex").slice(0, 16);
@@ -46,7 +47,9 @@ console.log(
   JSON.stringify(
     {
       historicalFingerprintPrefix: histFp,
-      workingTreeDocScrubbed: !readFileSync("MSG91_OTP_IMPLEMENTATION.md", "utf8").includes(HISTORICAL),
+      workingTreeDocScrubbed: !(readFileSync("MSG91_OTP_IMPLEMENTATION.md", "utf8").match(/[A-Za-z0-9]{20,40}/g) ?? []).some(
+        (token) => fp(token) === histFp,
+      ),
       envs: envs.map((e) => ({
         path: e.path,
         status: e.status,

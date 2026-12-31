@@ -74,3 +74,6 @@ dashboard/drizzle/0169_billing_pricing_rules_priority_unique.sql
 0665_search_functions_missing_columns.sql
 # Applied in production 2026-12-28 (approved), moved from pending-migrations.txt.
 0677_event_outbox_disposition_audit.sql
+# Already in production via 0439 (table only, 0439 itself cannot be replayed);
+# definition checked read-only against production 2026-12-31.
+0679_order_kot_print_events_table.sql

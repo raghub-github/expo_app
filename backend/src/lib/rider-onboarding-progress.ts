@@ -42,6 +42,7 @@ import {
 import { normalizeDlNumber } from "./rider-dl-registration-check.js";
 import { normalizeRcNumber } from "./rider-rc-registration-check.js";
 import { maskAadhaarNumber } from "./mask-aadhaar.js";
+import { strictVehicleDocsVerified } from "./rider-activation-rules.js";
 
 export {
   isOnboardingDocSkipped,
@@ -402,7 +403,7 @@ function readVehicleDocsSubmittedFor(docs: { docType: string; metadata: unknown 
   return submittedFor;
 }
 
-async function readRequiredDocsForVehicleChoice(
+export async function readRequiredDocsForVehicleChoice(
   vehicleChoice: string | null
 ): Promise<string[] | null> {
   if (!vehicleChoice) return null;
@@ -998,6 +999,19 @@ export async function getRiderOnboardingProgress(riderId: number): Promise<{
   // vehicleVerified = payment-ready AND no first-vehicle/KYC manual review pending.
   // (Skipped optional docs + second-vehicle RC uploads are ignored by the pending helper.)
   const vehicleFullyVerified = vehicleReadyForPayment && !onboardingManualPending;
+  // Promotion to ACTIVE additionally needs every mandatory vehicle document VERIFIED
+  // (rider-activation-rules.ts): "submitted" or a soft-skipped licence is not enough. A rider who
+  // is already ACTIVE keeps the previous evaluation here, so this rule never demotes anyone on
+  // its own; changing an existing rider is an admin action.
+  const alreadyActive =
+    String(rider.status ?? "").toUpperCase() === "ACTIVE" ||
+    String(rider.onboardingStage ?? "").toUpperCase() === "ACTIVE";
+  const mandatoryVehicleDocsVerified = strictVehicleDocsVerified({
+    docs,
+    filesByDocId,
+    vehicleType: vehicleChoice,
+    requiredDocs: configuredRequiredDocs,
+  });
 
   await healRiderOnboardingStageIfNeeded(riderId, {
     identitySubmitted: aadhaarComplete(docs, filesByDocId) && panSelfieComplete(docs, skipPan),
@@ -1006,7 +1020,9 @@ export async function getRiderOnboardingProgress(riderId: number): Promise<{
       panSelfieComplete(docs, skipPan) &&
       (skipPan || !panDoc || panVerified),
     vehicleReady: vehicleReadyForPayment,
-    vehicleVerified: vehicleFullyVerified,
+    vehicleVerified: alreadyActive
+      ? vehicleFullyVerified
+      : vehicleFullyVerified && mandatoryVehicleDocsVerified,
     paymentCompleted,
   }).catch(() => undefined);
 

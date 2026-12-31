@@ -98,6 +98,7 @@ export const RiderProfileSchema = z.object({
     approvalStatus: RiderApprovalStatusSchema,
     accountStatus: z.string(),
     onboardingStatus: z.string(),
+    /** Area manager assigned as this rider's team leader. Null when unassigned. */
     teamLeader: z
         .object({
         id: z.number().int(),
