@@ -492,9 +492,10 @@ describe("store schedule tick writes on real PostgreSQL", { skip }, () => {
     const r = await settleThenSteady("transition: closes outside its slot (after closing)", id);
     report[report.length - 1]!.firstTick = w;
     assert.equal(isOpen(r.final), false);
-    // Current behaviour, unchanged: the next outside-hours tick clears the close reason columns.
+    // The next outside-hours tick clears the close reason columns; the automatic-close marker stays
+    // so "Last: Auto closed" keeps showing (owner decision Q-SS-2).
     assert.equal(r.final.unavailable_reason, null);
-    assert.equal(r.final.last_toggle_type, null);
+    assert.equal(r.final.last_toggle_type, "AUTO_CLOSE");
     assert.equal(r.final.restriction_type, "schedule");
     assert.equal(r.final.status_reason_code, "schedule_closed_cleanup");
     assertQuiet(r, "transition: closes outside its slot");
@@ -518,6 +519,131 @@ describe("store schedule tick writes on real PostgreSQL", { skip }, () => {
       } finally {
         process.env.STORE_SCHEDULE_CONDITIONAL_WRITES = "on";
       }
+    });
+  }
+
+  // ── "Last: Auto closed" (owner decision Q-SS-2, 2026-12-31) ──────────────────────────────
+  // The merchant app header, the dashboard status card and the Partner Site show
+  // last_toggle_type + last_toggled_at. An automatic close keeps the moment the store entered the
+  // auto-closed state through every later evaluation, in both switch modes; a reopen and a later
+  // close each record their own time; a manual close keeps its own time and actor.
+
+  async function lastToggle(id: number): Promise<{ type: string | null; at: string | null; by: string | null }> {
+    const [r] = await sql<{ t: string | null; at: Date | string | null; by: string | null }[]>`
+      SELECT last_toggle_type AS t, last_toggled_at AS at, last_toggled_by_name AS by
+      FROM merchant_store_availability WHERE store_id = ${id}`;
+    assert.ok(r, `availability row for store ${id} missing`);
+    return { type: r.t, at: iso(r.at), by: r.by };
+  }
+  const pause = (ms: number) => new Promise((res) => setTimeout(res, ms));
+  async function setSlot(id: number, win: { start: string; end: string }) {
+    await sql`UPDATE merchant_store_operating_hours
+              SET monday_slot1_start = ${win.start}, monday_slot1_end = ${win.end}
+              WHERE store_id = ${id}`;
+  }
+  async function withSwitch(value: string | undefined, fn: () => Promise<void>) {
+    if (value === undefined) delete process.env.STORE_SCHEDULE_CONDITIONAL_WRITES;
+    else process.env.STORE_SCHEDULE_CONDITIONAL_WRITES = value;
+    try {
+      await fn();
+    } finally {
+      process.env.STORE_SCHEDULE_CONDITIONAL_WRITES = "on";
+    }
+  }
+  const REPEATS = 4;
+  const ms = (v: string | null) => new Date(v ?? 0).getTime();
+
+  for (const [mode, value] of [
+    ["switch unset, the production default", undefined],
+    ["switch on", "on"],
+  ] as const) {
+    test(`Last: Auto closed (${mode}): open -> auto-closed keeps its time; reopen; close again later`, async () => {
+      await withSwitch(value, async () => {
+        const id = await createStore(`last-auto-${value ?? "default"}`, OPEN, "outside", AVAIL_OPEN);
+        const t0 = Date.now();
+        await tick(id);
+        const closed = await lastToggle(id);
+        assert.equal(isOpen(await state(id)), false, "the schedule closes the store");
+        assert.equal(closed.type, "AUTO_CLOSE");
+        assert.ok(closed.at, "the auto-close time is recorded");
+        assert.ok(Math.abs(ms(closed.at) - t0) < 60_000, "the recorded time is this close");
+
+        // Repeated evaluations while closed (the 30 s tick, merchant polls): nothing moves.
+        await pause(1_100);
+        for (let i = 0; i < REPEATS; i++) {
+          await tick(id);
+          assert.deepEqual(await lastToggle(id), closed, `evaluation ${i + 1} while closed changed "Last: Auto closed"`);
+        }
+
+        // Reopen: the slot now covers the current time.
+        await setSlot(id, WITHIN);
+        await tick(id);
+        const opened = await lastToggle(id);
+        assert.ok(isOpen(await state(id)), "the schedule reopens the store");
+        assert.equal(opened.type, "AUTO_OPEN");
+        assert.ok(ms(opened.at) > ms(closed.at), "the reopen records a newer time");
+        await tick(id);
+        assert.deepEqual(await lastToggle(id), opened, "an evaluation while open does not move the time");
+
+        // Close again later: a new automatic close with its own time, then stable again.
+        await pause(1_100);
+        await setSlot(id, OUTSIDE);
+        await tick(id);
+        const closedAgain = await lastToggle(id);
+        assert.equal(isOpen(await state(id)), false, "the schedule closes the store again");
+        assert.equal(closedAgain.type, "AUTO_CLOSE");
+        assert.ok(ms(closedAgain.at) > ms(opened.at), "the second close records its own time");
+        await pause(1_100);
+        for (let i = 0; i < REPEATS; i++) {
+          await tick(id);
+          assert.deepEqual(await lastToggle(id), closedAgain, `second close, evaluation ${i + 1} changed "Last: Auto closed"`);
+        }
+      });
+    });
+
+    test(`Last: Auto closed (${mode}): a vacation close keeps the moment it was applied`, async () => {
+      await withSwitch(value, async () => {
+        const id = await createStore(`vacation-time-${value ?? "default"}`, OPEN, "within", AVAIL_OPEN);
+        await sql`
+          INSERT INTO merchant_store_scheduled_closures (store_id, reason, starts_at, ends_at, status)
+          VALUES (${id}, 'Synthetic vacation', date_trunc('second', NOW() - INTERVAL '1 hour'),
+                  date_trunc('second', NOW() + INTERVAL '2 days'), 'active')`;
+        await tick(id);
+        const applied = await lastToggle(id);
+        assert.equal(isOpen(await state(id)), false, "the vacation closes the store");
+        assert.equal(applied.type, "AUTO_CLOSE");
+        assert.ok(applied.at, "the vacation close time is recorded");
+        await pause(1_100);
+        for (let i = 0; i < REPEATS; i++) {
+          await tick(id);
+          assert.deepEqual(await lastToggle(id), applied, `vacation evaluation ${i + 1} changed "Last: Auto closed"`);
+        }
+      });
+    });
+
+    test(`Last: Closed by the merchant (${mode}): a manual close keeps its own time and actor`, async () => {
+      await withSwitch(value, async () => {
+        const until = new Date(Math.floor(Date.now() / 1000) * 1000 + 2 * 3_600_000).toISOString();
+        const closedAt = new Date(Math.floor(Date.now() / 1000) * 1000 - 15 * 60_000).toISOString();
+        const id = await createStore(`manual-time-${value ?? "default"}`, CLOSED, "within", {
+          ...AVAIL_CLOSED,
+          unavailable_reason: "manual_close",
+          close_reason: "Closed by merchant",
+          manual_close_until: until,
+          last_toggle_type: "MANUAL_CLOSE",
+          last_toggled_at: closedAt,
+          last_toggled_by_name: "Fixture Owner",
+        });
+        for (let i = 0; i < REPEATS; i++) {
+          await tick(id);
+          assert.deepEqual(
+            await lastToggle(id),
+            { type: "MANUAL_CLOSE", at: closedAt, by: "Fixture Owner" },
+            `evaluation ${i + 1} changed the manual close line`,
+          );
+        }
+        assert.equal(isOpen(await state(id)), false, "a manual close wins over the open slot");
+      });
     });
   }
 });
