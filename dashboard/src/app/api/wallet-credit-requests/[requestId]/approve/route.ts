@@ -24,6 +24,10 @@ import { getSystemUserByEmail } from "@/lib/db/operations/users";
 import { logActionByAuth } from "@/lib/audit/logger";
 import { applyFifoAllocation, loadWalletActiveFloor } from "@/lib/rider-negative-wallet-blocks";
 import { isWalletAtOrBelowFloor } from "@gatimitra/financial-rules";
+import {
+  automaticEarningConflictMessage,
+  findAutomaticEarningForOrder,
+} from "@/lib/riders/order-automatic-earning";
 
 export const runtime = "nodejs";
 
@@ -87,11 +91,28 @@ export async function POST(
         throw new Error("REQUEST_NOT_PENDING");
       }
 
+      // The order may have been credited automatically after this request was raised.
+      if (row.orderId != null) {
+        const auto = await findAutomaticEarningForOrder(tx, row.riderId, Number(row.orderId));
+        if (auto) {
+          throw Object.assign(new Error("ORDER_ALREADY_CREDITED"), {
+            detail: automaticEarningConflictMessage(auto),
+          });
+        }
+      }
+
       const riderId = row.riderId;
       const amount = Number(row.amount);
       const ref = `credit_req_${row.id}`;
 
-      let [wallet] = await tx.select().from(riderWallet).where(eq(riderWallet.riderId, riderId)).limit(1);
+      // Lock the wallet row: the balance read below is written back after the ledger
+      // insert, so a credit committed in between must wait instead of being overwritten.
+      let [wallet] = await tx
+        .select()
+        .from(riderWallet)
+        .where(eq(riderWallet.riderId, riderId))
+        .for("update")
+        .limit(1);
       if (!wallet) {
         await tx.insert(riderWallet).values({
           riderId,
@@ -104,7 +125,12 @@ export async function POST(
           penaltiesPersonRide: "0",
           totalWithdrawn: "0",
         });
-        [wallet] = await tx.select().from(riderWallet).where(eq(riderWallet.riderId, riderId)).limit(1);
+        [wallet] = await tx
+          .select()
+          .from(riderWallet)
+          .where(eq(riderWallet.riderId, riderId))
+          .for("update")
+          .limit(1);
       }
 
       const currentBalance = wallet ? Number(wallet.totalBalance) : 0;
@@ -206,6 +232,13 @@ export async function POST(
     }
     if (msg === "REQUEST_NOT_PENDING") {
       return NextResponse.json({ success: false, error: "Request is not pending" }, { status: 400 });
+    }
+    if (msg === "ORDER_ALREADY_CREDITED") {
+      const detail = (error as { detail?: string }).detail ?? "Order already credited automatically";
+      return NextResponse.json(
+        { success: false, error: detail, code: "ORDER_ALREADY_CREDITED" },
+        { status: 409 }
+      );
     }
     console.error("[POST /api/wallet-credit-requests/[requestId]/approve] Error:", error);
     return NextResponse.json(

@@ -333,6 +333,14 @@ export async function creditRiderOrderEarningOnDelivered(
   if (input.orderType === "parcel") {
     return { credited: false, deliveryCredited: false, tipCredited: false, error: "postpaid_settlement_ssot" };
   }
+  // Food rider pay comes from the backend payout engine (rider_leg_pricing pre/post
+  // slabs + surge/waiting + tip), never from the customer's delivery fee. Crediting
+  // the customer fee here paid the wrong amount under the same ledger reference and
+  // blocked the correct posting. The backend's rider-earning reconciler posts food
+  // orders delivered from the dashboard within minutes, or records why it could not.
+  if (input.orderType === "food") {
+    return { credited: false, deliveryCredited: false, tipCredited: false, error: "backend_engine_ssot" };
+  }
   if (input.orderType === "person_ride") {
     const settled = await sql`SELECT settlement_id FROM orders_ride WHERE order_id = ${coreId} LIMIT 1`;
     if ((settled[0] as { settlement_id?: string | null } | undefined)?.settlement_id) {

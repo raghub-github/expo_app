@@ -11,6 +11,10 @@ import { eq, and, sql, isNull } from "drizzle-orm";
 import { getSystemUserIdFromAuthUser, hasDashboardAccess, hasAccessPointAction, isSuperAdmin } from "@/lib/permissions/engine";
 import { getSystemUserByEmail } from "@/lib/db/operations/users";
 import { logActionByAuth } from "@/lib/audit/logger";
+import {
+  automaticEarningConflictMessage,
+  findAutomaticEarningForOrder,
+} from "@/lib/riders/order-automatic-earning";
 
 export const runtime = "nodejs";
 
@@ -80,6 +84,18 @@ export async function POST(
     const [rider] = await db.select().from(riders).where(eq(riders.id, riderId)).limit(1);
     if (!rider) {
       return NextResponse.json({ success: false, error: "Rider not found" }, { status: 404 });
+    }
+
+    // An order the backend already paid automatically must not get a linked manual
+    // credit as well: that pays the rider twice. General adjustments (no order) stay open.
+    if (orderId != null && Number.isFinite(orderId) && orderId > 0) {
+      const auto = await findAutomaticEarningForOrder(db, riderId, orderId);
+      if (auto) {
+        return NextResponse.json(
+          { success: false, error: automaticEarningConflictMessage(auto), code: "ORDER_ALREADY_CREDITED" },
+          { status: 409 }
+        );
+      }
     }
 
     // Idempotency: same requester + idempotencyKey
