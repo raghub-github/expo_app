@@ -7,102 +7,12 @@ import {
   riders,
 } from "../db/schema.js";
 import { and, eq, inArray } from "drizzle-orm";
-
-type DocumentSide = "front" | "back";
-
-const COMPOSITE_BASE_TYPES = new Set(["aadhaar", "dl"]);
-
-function readSideVerification(metadata: unknown): Partial<Record<DocumentSide, { verified?: boolean; verificationStatus?: string }>> {
-  if (!metadata || typeof metadata !== "object") return {};
-  const raw = (metadata as Record<string, unknown>).sideVerification;
-  if (!raw || typeof raw !== "object") return {};
-  return raw as Partial<Record<DocumentSide, { verified?: boolean; verificationStatus?: string }>>;
-}
-
-function isSideVerified(metadata: unknown, side: DocumentSide): boolean {
-  const entry = readSideVerification(metadata)[side];
-  return entry?.verified === true || entry?.verificationStatus === "approved";
-}
-
-function isCompositeBaseType(docType: string): boolean {
-  return COMPOSITE_BASE_TYPES.has(docType);
-}
-
-function isCompositeDocSideComplete(
-  doc: { id: number; docType: string; verified?: boolean; metadata?: unknown },
-  side: DocumentSide,
-  filesByDocId: Map<number, { side?: string | null }[]>
-): boolean {
-  if (!isCompositeBaseType(doc.docType)) return false;
-  const files = filesByDocId.get(doc.id) ?? [];
-  const hasSide = files.some((f) => (f.side || "").toLowerCase() === side);
-  if (hasSide) {
-    if (isSideVerified(doc.metadata, side)) return true;
-    const sv = readSideVerification(doc.metadata);
-    if (Object.keys(sv).length === 0 && doc.verified) return true;
-    return false;
-  }
-  return Boolean(doc.verified);
-}
-
-function checkIdentityDocsVerified(
-  docs: { id: number; docType: string; verified?: boolean; metadata?: unknown }[],
-  filesByDocId: Map<number, { side?: string | null }[]>
-): boolean {
-  const aadhaarRow = docs.find((d) => d.docType === "aadhaar");
-  let hasAadhaar = false;
-  if (aadhaarRow) {
-    hasAadhaar =
-      isCompositeDocSideComplete(aadhaarRow, "front", filesByDocId) &&
-      isCompositeDocSideComplete(aadhaarRow, "back", filesByDocId);
-  } else {
-    const hasAadhaarFront = docs.some((d) => d.docType === "aadhaar_front" && d.verified);
-    const hasAadhaarBack = docs.some((d) => d.docType === "aadhaar_back" && d.verified);
-    const hasAadhaarSingle = docs.some((d) => d.docType === "aadhaar" && d.verified);
-    hasAadhaar = (hasAadhaarFront && hasAadhaarBack) || hasAadhaarSingle;
-  }
-
-  const hasSelfie = docs.some((d) => d.docType === "selfie" && d.verified);
-  const panDoc = docs.find((d) => d.docType === "pan");
-  const panOk = !panDoc || Boolean(panDoc.verified);
-  return hasAadhaar && hasSelfie && panOk;
-}
-
-function checkVehicleDocsVerified(
-  docs: { id: number; docType: string; verified?: boolean; metadata?: unknown }[],
-  vehicleType: string | null | undefined,
-  filesByDocId: Map<number, { side?: string | null }[]>
-): boolean {
-  const dlRow = docs.find((d) => d.docType === "dl");
-  let hasDL = false;
-  if (dlRow) {
-    hasDL =
-      isCompositeDocSideComplete(dlRow, "front", filesByDocId) &&
-      isCompositeDocSideComplete(dlRow, "back", filesByDocId);
-  } else {
-    const hasDLFront = docs.some((d) => d.docType === "dl_front" && d.verified);
-    const hasDLBack = docs.some((d) => d.docType === "dl_back" && d.verified);
-    const hasDLSingle = docs.some((d) => d.docType === "dl" && d.verified);
-    hasDL = (hasDLFront && hasDLBack) || hasDLSingle;
-  }
-
-  const hasRC = docs.some((d) => d.docType === "rc" && d.verified);
-  const hasRentalProof = docs.some((d) => d.docType === "rental_proof" && d.verified);
-  const hasEVProof = docs.some((d) => d.docType === "ev_proof" && d.verified);
-
-  if (!hasDL) return false;
-  if (!hasRC && !hasRentalProof) return false;
-
-  const isEV =
-    vehicleType?.toLowerCase().includes("ev") ||
-    vehicleType?.toLowerCase().includes("electric");
-
-  if (isEV && !hasEVProof && !hasRentalProof) {
-    return false;
-  }
-
-  return true;
-}
+import {
+  checkIdentityDocsVerified,
+  decideRiderActivation,
+  readVehicleChoiceFromDocs,
+  strictVehicleDocsVerified,
+} from "./rider-activation-rules.js";
 
 async function checkOnboardingPaymentCompleted(riderId: number): Promise<boolean> {
   const db = getDb();
@@ -180,69 +90,79 @@ export async function tryActivateRiderIfEligible(riderId: number): Promise<boole
     .where(eq(riderVehicles.riderId, riderId))
     .limit(1);
 
-  // Identity (aadhaar + selfie) is ALWAYS required — it is KYC, not a service gate.
+  // Every mandatory document must be VERIFIED before a rider goes live (rider-activation-rules.ts):
+  // identity, a driving licence, an RC or rental proof, EV / rental proof for EVs and every document
+  // the vehicle type's catalog entry requires. An onboarding soft-skip ("DL later") is not verified.
   const identityVerified = checkIdentityDocsVerified(allDocs, filesByDocId);
-  if (!identityVerified) return false;
-
-  // Onboarding gate.
-  //
-  // Policy-driven mode (§1, §6, §33): a rider may complete onboarding once they are eligible
-  // for AT LEAST ONE service (which implies they hold that service's required docs) or the
-  // zero-eligibility policy allows it — optional documents (e.g. DL for food) never block.
-  //
-  // In enforce mode this is the only gate. In shadow/off we still prefer the legacy DL+RC
-  // check, then fall back to the same eligibility count so Cashfree auto-verify riders are
-  // not stuck on "wait for admin" when they already qualify for a service. Infra errors fall
-  // back to the legacy gate only.
-  let onboardingGateMet: boolean;
+  const vehicleChoice = readVehicleChoiceFromDocs(allDocs);
+  let requiredDocs: string[] | null = null;
   try {
-    const { eligibilityEnforcementMode, resolveRiderAllServiceEligibilityAtLocation } = await import(
-      "../modules/rider-eligibility/riderEligibility.service.js"
-    );
-    const { allowOnboardingWithZeroEligibility } = await import(
-      "../modules/rider-eligibility/onboardingEligibility.service.js"
-    );
-    const resolveEligibilityGate = async (): Promise<boolean> => {
-      const [loc] = await db
-        .select({ state: riders.state, pincode: riders.pincode, lat: riders.lat, lon: riders.lon })
-        .from(riders)
-        .where(eq(riders.id, riderId))
-        .limit(1);
-      const { services } = await resolveRiderAllServiceEligibilityAtLocation({
-        riderId,
-        lat: loc?.lat ?? null,
-        lng: loc?.lon ?? null,
-        pincode: loc?.pincode ?? null,
-        state: loc?.state ?? null,
-      });
-      const eligibleCount = Object.values(services).filter((s) => s.eligible).length;
-      return eligibleCount > 0 || allowOnboardingWithZeroEligibility();
-    };
-
-    if (eligibilityEnforcementMode() === "enforce") {
-      onboardingGateMet = await resolveEligibilityGate();
-    } else {
-      // Shadow/off: keep legacy DL+RC gate, but if Cashfree auto-verify already makes the
-      // rider eligible for ≥1 service, activate instead of parking them on "wait for admin".
-      onboardingGateMet = checkVehicleDocsVerified(allDocs, vehicle?.vehicleType, filesByDocId);
-      if (!onboardingGateMet) {
-        onboardingGateMet = await resolveEligibilityGate();
-      }
-    }
+    const { readRequiredDocsForVehicleChoice } = await import("./rider-onboarding-progress.js");
+    requiredDocs = await readRequiredDocsForVehicleChoice(vehicleChoice ?? vehicle?.vehicleType ?? null);
   } catch {
-    onboardingGateMet = checkVehicleDocsVerified(allDocs, vehicle?.vehicleType, filesByDocId);
+    requiredDocs = null; // catalog unreadable: the long-standing DL + RC/rental (+EV) rule still applies
+  }
+  const vehicleDocsVerified = strictVehicleDocsVerified({
+    docs: allDocs,
+    filesByDocId,
+    vehicleType: [vehicle?.vehicleType, vehicleChoice].filter(Boolean).join(" ") || null,
+    requiredDocs,
+  });
+
+  // RIDER_ELIGIBILITY_MODE=enforce adds the service-eligibility gate on top of the document rule
+  // (it never replaces it). Infra errors leave the gate unevaluated; the document rule still holds.
+  let enforceEligibility = false;
+  let eligibilityGate: boolean | null = null;
+  if (identityVerified && vehicleDocsVerified) {
+    try {
+      const { eligibilityEnforcementMode, resolveRiderAllServiceEligibilityAtLocation } = await import(
+        "../modules/rider-eligibility/riderEligibility.service.js"
+      );
+      enforceEligibility = eligibilityEnforcementMode() === "enforce";
+      if (enforceEligibility) {
+        const { allowOnboardingWithZeroEligibility } = await import(
+          "../modules/rider-eligibility/onboardingEligibility.service.js"
+        );
+        const [loc] = await db
+          .select({ state: riders.state, pincode: riders.pincode, lat: riders.lat, lon: riders.lon })
+          .from(riders)
+          .where(eq(riders.id, riderId))
+          .limit(1);
+        const { services } = await resolveRiderAllServiceEligibilityAtLocation({
+          riderId,
+          lat: loc?.lat ?? null,
+          lng: loc?.lon ?? null,
+          pincode: loc?.pincode ?? null,
+          state: loc?.state ?? null,
+        });
+        const eligibleCount = Object.values(services).filter((s) => s.eligible).length;
+        eligibilityGate = eligibleCount > 0 || allowOnboardingWithZeroEligibility();
+      }
+    } catch {
+      eligibilityGate = null;
+    }
   }
 
-  if (!onboardingGateMet) return false;
+  const paymentCompleted = await checkOnboardingPaymentCompleted(riderId);
+  const decision = decideRiderActivation({
+    status: rider.status,
+    identityVerified,
+    vehicleDocsVerified,
+    enforceEligibility,
+    eligibilityGate,
+    manualReviewPending: manualPending,
+    paymentCompleted,
+  });
+
+  if (decision.action === "none") return false;
 
   // Manual first-vehicle / KYC doc review must finish before KYC APPROVED + ACTIVE.
-  if (manualPending) {
-    const paymentCompleted = await checkOnboardingPaymentCompleted(riderId);
+  if (decision.action === "manual_review") {
     await db
       .update(riders)
       .set({
         status: "INACTIVE",
-        onboardingStage: paymentCompleted ? "APPROVAL" : "PAYMENT",
+        onboardingStage: decision.onboardingStage,
         kycStatus: "REVIEW",
         updatedAt: new Date(),
       })
@@ -253,8 +173,7 @@ export async function tryActivateRiderIfEligible(riderId: number): Promise<boole
     return false;
   }
 
-  const paymentCompleted = await checkOnboardingPaymentCompleted(riderId);
-  if (!paymentCompleted) {
+  if (decision.action === "await_payment") {
     await db
       .update(riders)
       .set({
