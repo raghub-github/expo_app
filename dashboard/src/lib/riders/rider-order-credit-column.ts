@@ -25,12 +25,17 @@ export type RiderOrderCreditTone = "emerald" | "red" | "sky" | "amber" | "gray";
 export type RiderOrderCreditColumn = {
   badge: RiderOrderCreditBadge;
   tone: RiderOrderCreditTone;
-  /** Plain lines under the badge, most important first. */
+  /** Short lines under the badge (each at most CREDIT_LINE_MAX characters), most important first. */
   lines: string[];
+  /** The full story for the tooltip and CSV: skip reason, each agent's reason as entered. */
+  detail: string[];
 };
 
 /** The pre-settlement answer (resolveRiderOrderWalletEntryType). */
 export type LegacyWalletEntry = "Credit" | "Debit" | "Pending" | "—";
+
+/** Longest line shown in the table cell; longer text goes to `detail` (tooltip / CSV). */
+export const CREDIT_LINE_MAX = 40;
 
 const inr = (n: number) => `₹${n.toFixed(2)}`;
 
@@ -41,106 +46,126 @@ const LEGACY_TONE: Record<LegacyWalletEntry, RiderOrderCreditTone> = {
   "—": "gray",
 };
 
-function manualLines(s: RiderOrderSettlement, label = "Manual credit"): string[] {
+function clip(line: string): string {
+  return line.length <= CREDIT_LINE_MAX ? line : `${line.slice(0, CREDIT_LINE_MAX - 1).trimEnd()}…`;
+}
+
+/** The order's own earning: the recorded payout, else the pay-rule amount, else unknown. */
+function earningLine(s: RiderOrderSettlement): string {
+  if (s.expectedAmount != null) return `Order earning ${inr(s.expectedAmount)} (recorded)`;
+  if (s.ruleAmount != null) return `Order earning ${inr(s.ruleAmount)} (pay rule)`;
+  return "Order earning: not recorded";
+}
+
+/** How the money paid so far compares with the order's earning, when that is known. */
+function balanceLine(s: RiderOrderSettlement): string[] {
+  const earning = s.expectedAmount ?? s.ruleAmount;
+  if (earning == null) return [];
+  const diff = Math.round((earning - s.manualAmount) * 100) / 100;
+  if (diff > 0.005) return [`${inr(diff)} still due`];
+  if (diff < -0.005) return [`${inr(-diff)} above order earning`];
+  return ["Paid in full"];
+}
+
+function manualShortLines(s: RiderOrderSettlement, label = "Manual"): string[] {
+  return s.manualItems.map((m) =>
+    m.status === "approved" ? `${label} ${inr(m.amount)} · ${m.ref}` : `${label} ${inr(m.amount)} · awaiting approval`
+  );
+}
+
+function manualDetail(s: RiderOrderSettlement, label = "Manual credit"): string[] {
   return s.manualItems.map((m) => {
     const state = m.status === "approved" ? "credited" : "awaiting approval";
-    const reason = m.reason?.trim() ? ` · "${m.reason.trim().slice(0, 60)}"` : "";
+    const reason = m.reason?.trim() ? ` · "${m.reason.trim()}"` : "";
     return `${label} ${inr(m.amount)} · ${state} · ${m.ref}${reason}`;
   });
 }
 
-function expectedLine(s: RiderOrderSettlement): string {
-  if (s.expectedAmount == null) return "Expected earning: not recorded for this order";
-  const remaining = s.remainingAmount ?? 0;
-  return remaining > 0
-    ? `Expected ${inr(s.expectedAmount)} · outstanding ${inr(remaining)}`
-    : `Expected ${inr(s.expectedAmount)} · nothing outstanding`;
-}
-
-function automaticRefLine(s: RiderOrderSettlement): string[] {
-  return s.automaticRefs.length > 0 ? [`Ref ${s.automaticRefs.join(", ")}`] : [];
+function column(
+  badge: RiderOrderCreditBadge,
+  tone: RiderOrderCreditTone,
+  lines: string[],
+  detail: string[] = []
+): RiderOrderCreditColumn {
+  return { badge, tone, lines: lines.map(clip), detail: detail.filter((d) => d.trim().length > 0) };
 }
 
 export function describeRiderOrderCreditColumn(
   s: RiderOrderSettlement | null | undefined,
   legacy: LegacyWalletEntry
 ): RiderOrderCreditColumn {
-  if (!s) return { badge: legacy, tone: LEGACY_TONE[legacy], lines: [] };
+  if (!s) return column(legacy, LEGACY_TONE[legacy], []);
 
   switch (s.status) {
     case "debited":
-      return { badge: "Debit", tone: "red", lines: automaticRefLine(s) };
+      return column("Debit", "red", [], s.automaticRefs.length ? [`Ref ${s.automaticRefs.join(", ")}`] : []);
 
     case "credited":
-      return {
-        badge: "Credit",
-        tone: "emerald",
-        lines: [
-          `Order earning ${inr(s.automaticAmount)} · credited automatically`,
-          ...automaticRefLine(s),
-          ...manualLines(s, "Manual extra"),
-        ],
-      };
+      return column(
+        "Credit",
+        "emerald",
+        [`Order earning ${inr(s.automaticAmount)} · auto`, ...manualShortLines(s, "Manual extra")],
+        [
+          `Order earning ${inr(s.automaticAmount)} credited automatically`,
+          ...(s.automaticRefs.length ? [`Ref ${s.automaticRefs.join(", ")}`] : []),
+          ...manualDetail(s, "Manual extra"),
+        ]
+      );
 
     case "manual_adjustment":
     case "partially_credited":
-      return {
-        badge: s.status === "manual_adjustment" ? "Manual credit" : "Partially credited",
-        tone: "sky",
-        lines: [
-          "Order earning: not posted automatically",
+      return column(
+        s.status === "manual_adjustment" ? "Manual credit" : "Partially credited",
+        "sky",
+        [earningLine(s), ...manualShortLines(s), ...balanceLine(s)],
+        [
+          "Order earning not posted automatically: a manual credit is linked to this order",
+          ...(s.ruleAmount != null
+            ? [`Pay rule amount ${inr(s.ruleAmount)}: what the automatic credit would pay for this order`]
+            : []),
+          ...manualDetail(s),
           ...(s.failureReason ? [s.failureReason] : []),
-          ...manualLines(s),
-          expectedLine(s),
-        ],
-      };
+        ]
+      );
 
     case "pending": {
       const head =
         s.label === "Pending (awaiting ride payment)"
-          ? "Order earning: waiting for the ride payment"
+          ? "Waiting for the ride payment"
           : s.manualPendingAmount > 0
-            ? "Order earning: not posted automatically"
-            : "Order earning: pending";
-      return {
-        badge: "Pending",
-        tone: "amber",
-        lines: [head, ...manualLines(s), ...(s.expectedAmount != null ? [expectedLine(s)] : [])],
-      };
+            ? "Not posted automatically"
+            : "Order earning pending";
+      return column(
+        "Pending",
+        "amber",
+        [head, ...manualShortLines(s), ...(s.expectedAmount != null || s.ruleAmount != null ? [earningLine(s)] : [])],
+        [...manualDetail(s), ...(s.failureReason ? [s.failureReason] : [])]
+      );
     }
 
     case "failed":
-      return {
-        badge: "Credit failed",
-        tone: "red",
-        lines: [
-          s.failureReason ?? "The automatic credit attempt failed",
-          ...manualLines(s),
-          ...(s.expectedAmount != null ? [expectedLine(s)] : []),
-        ],
-      };
+      return column(
+        "Credit failed",
+        "red",
+        ["Automatic credit failed", ...manualShortLines(s), ...(s.expectedAmount != null ? [earningLine(s)] : [])],
+        [s.failureReason ?? "The automatic credit attempt failed", ...manualDetail(s)]
+      );
 
     case "needs_review":
-      return {
-        badge: "Needs review",
-        tone: "red",
-        lines: [
-          "Not credited — needs review",
-          ...(s.failureReason ? [s.failureReason] : []),
-          ...manualLines(s),
-          ...(s.expectedAmount != null ? [expectedLine(s)] : []),
-        ],
-      };
+      return column(
+        "Needs review",
+        "red",
+        ["Not credited — needs review", ...manualShortLines(s), ...(s.expectedAmount != null ? [earningLine(s)] : [])],
+        [...(s.failureReason ? [s.failureReason] : []), ...manualDetail(s)]
+      );
 
     case "not_applicable":
     default:
-      return legacy === "Debit"
-        ? { badge: "Debit", tone: "red", lines: [] }
-        : { badge: "—", tone: "gray", lines: [] };
+      return legacy === "Debit" ? column("Debit", "red", []) : column("—", "gray", []);
   }
 }
 
-/** One-line text for CSV export and tooltips. */
+/** One-line text for CSV export and tooltips: badge, the short lines, then the full detail. */
 export function riderOrderCreditColumnText(c: RiderOrderCreditColumn): string {
-  return [c.badge, ...c.lines].join(" · ");
+  return [c.badge, ...c.lines, ...c.detail].join(" · ");
 }

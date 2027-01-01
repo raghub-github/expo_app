@@ -317,6 +317,7 @@ jobs:
           src/modules/billing/billingLegacyEquivalence.pg.test.ts
           src/modules/merchant-partner/store-schedule-writes.pg.test.ts
           src/modules/merchant-partner/merchant-kot-print-audit.pg.test.ts
+          src/modules/merchant-partner/merchant-kot-auto-print.pg.test.ts
           src/modules/orders/order-store-lookup.pg.test.ts
           src/modules/realtime/customer-order-push.pg.test.ts
           src/modules/rides/ride-supply-freshness.pg.test.ts
@@ -399,6 +400,7 @@ jobs:
           src/modules/auth/otpSendGuard.redisDown.pg.test.ts
           src/modules/merchant-partner/store-schedule-writes.pg.test.ts
           src/modules/merchant-partner/merchant-kot-print-audit.pg.test.ts
+          src/modules/merchant-partner/merchant-kot-auto-print.pg.test.ts
           src/modules/orders/order-store-lookup.pg.test.ts
           src/modules/realtime/customer-order-push.pg.test.ts
           src/modules/rides/ride-supply-freshness.pg.test.ts

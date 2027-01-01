@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { AppText as Text } from "@/components/AppText";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { useAuth } from "@/context/AuthContext";
 import { useSelectedStore } from "@/context/SelectedStoreContext";
 import { GatiMitraMerchant, H_PADDING } from "@/constants/theme";
@@ -15,6 +15,7 @@ export default function PrinterSettingsScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [widthMm, setWidthMm] = useState<WidthOption>(80);
+  const [kotAutoPrint, setKotAutoPrint] = useState(false);
 
   const load = useCallback(async () => {
     if (!token || !selectedStore?.id) {
@@ -25,6 +26,7 @@ export default function PrinterSettingsScreen() {
     try {
       const s = await getStoreSettings(selectedStore.id, token);
       setWidthMm(s.thermal_printer_width_mm === 58 ? 58 : 80);
+      setKotAutoPrint(s.kot_auto_print === true);
     } catch {
       setWidthMm(80);
     } finally {
@@ -53,12 +55,49 @@ export default function PrinterSettingsScreen() {
     }
   };
 
+  const saveKotAutoPrint = async (next: boolean) => {
+    if (!token || !selectedStore?.id || saving) return;
+    setKotAutoPrint(next);
+    setSaving(true);
+    try {
+      const saved = await updateStoreSettings(selectedStore.id, { kot_auto_print: next }, token);
+      setKotAutoPrint(saved.kot_auto_print);
+    } catch {
+      setKotAutoPrint(!next);
+      void load();
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       {loading ? (
         <ActivityIndicator color={GatiMitraMerchant.primary} style={{ marginTop: 24 }} />
       ) : (
+        <>
         <View style={styles.card}>
+          <View style={styles.row}>
+            <View style={styles.rowText}>
+              <Text style={styles.rowLabel}>Auto print KOT</Text>
+              <Text style={styles.rowHint}>Print the kitchen ticket when an order is accepted</Text>
+            </View>
+            <Switch
+              value={kotAutoPrint}
+              disabled={saving}
+              onValueChange={(v) => void saveKotAutoPrint(v)}
+              trackColor={{ false: "#E5E7EB", true: GatiMitraMerchant.primary }}
+            />
+          </View>
+          {kotAutoPrint ? (
+            <Text style={styles.note}>
+              Prints on this phone while the app is open on screen. Each order prints once, even when the store is
+              open on several devices. You can always print again from the order.
+            </Text>
+          ) : null}
+        </View>
+        <Text style={styles.sectionLabel}>Paper width</Text>
+        <View style={styles.cardTight}>
           <OptionRow
             label="58mm"
             hint="Compact roll — narrower layout"
@@ -76,6 +115,7 @@ export default function PrinterSettingsScreen() {
           />
           {saving ? <Text style={styles.hint}>Saving…</Text> : null}
         </View>
+        </>
       )}
       {!loading && token && selectedStore?.id ? (
         <KotPrintingSection storeId={selectedStore.id} token={token} storePaperWidthMm={widthMm} />
@@ -124,6 +164,30 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: GatiMitraMerchant.border,
     overflow: "hidden",
+  },
+  cardTight: {
+    marginTop: 8,
+    backgroundColor: "#fff",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: GatiMitraMerchant.border,
+    overflow: "hidden",
+  },
+  sectionLabel: {
+    marginTop: 20,
+    fontSize: 13,
+    fontWeight: "700",
+    color: GatiMitraMerchant.textSecondary,
+    textTransform: "uppercase",
+    letterSpacing: 0.4,
+  },
+  note: {
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+    marginTop: -4,
+    fontSize: 12,
+    lineHeight: 17,
+    color: GatiMitraMerchant.textTertiary,
   },
   row: { flexDirection: "row", alignItems: "center", padding: 16, gap: 12 },
   radioOuter: {

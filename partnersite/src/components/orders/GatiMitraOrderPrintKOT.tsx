@@ -148,3 +148,15 @@ export function printOrderKot(
   auditKotPrint(order);
   printHtmlDocument(html);
 }
+
+/**
+ * Auto Print KOT: print an order whose print was already claimed and recorded by
+ * /api/food-orders/kot-auto-print/claim, so no second audit row is written.
+ */
+export function printClaimedOrderKot(
+  order: OrdersFoodRow | null | undefined,
+  store?: GatiMitraKotStoreInfo | null
+): void {
+  if (typeof document === 'undefined' || !order) return;
+  printHtmlDocument(buildKotHtml(order, store));
+}

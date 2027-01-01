@@ -396,6 +396,7 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
       {/* Settings */}
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Settings</Text>
+        <Text style={styles.hint}>While these printers serve the store, the phone-only Auto print KOT above pauses, so no order prints twice.</Text>
         <Toggle label="Print KOT automatically on accept" value={ov.settings.autoPrintEnabled} disabled={!isManager || !!busy} onChange={(v) => setSetting({ autoPrintEnabled: v })} />
         <Toggle
           label="Manager KOT (with amounts)"

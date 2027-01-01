@@ -32,7 +32,8 @@ function isPrintCancellation(err: unknown): boolean {
 
 export async function printOrderKot(
   order: OrderRecord,
-  ctx?: MerchantPrintStoreContext | KotPrintContext | null
+  ctx?: MerchantPrintStoreContext | KotPrintContext | null,
+  opts?: { alreadyRecorded?: boolean }
 ): Promise<void> {
   try {
     const { printKotFromRecord } = await import("@/lib/printKot");
@@ -40,11 +41,15 @@ export async function printOrderKot(
     // A unified incoming board can print an order from a store other than the
     // currently active outlet. Refresh KOT/token against the order's own store,
     // while keeping the shared Partner Site template and printer settings.
-    await printKotFromRecord(order, {
-      ...printContext,
-      storeId: order.merchantStoreId ?? printContext.storeId,
-      storeName: order.merchantStoreName?.trim() || printContext.storeName,
-    });
+    await printKotFromRecord(
+      order,
+      {
+        ...printContext,
+        storeId: order.merchantStoreId ?? printContext.storeId,
+        storeName: order.merchantStoreName?.trim() || printContext.storeName,
+      },
+      opts
+    );
   } catch (err) {
     if (isPrintCancellation(err)) return;
     Alert.alert(

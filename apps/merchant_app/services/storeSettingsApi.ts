@@ -10,6 +10,8 @@ export type StoreSettings = {
   self_delivery: boolean;
   auto_accept_orders: boolean;
   auto_accept_time_seconds: number;
+  /** "Auto print KOT" (merchant_store_settings.kot_auto_print). */
+  kot_auto_print: boolean;
   thermal_printer_width_mm: 58 | 80;
 };
 
@@ -33,6 +35,7 @@ export async function getStoreSettings(
       typeof data.auto_accept_time_seconds === "number"
         ? Math.max(0, Math.min(600, Math.floor(data.auto_accept_time_seconds)))
         : 30,
+    kot_auto_print: data.kot_auto_print === true,
     thermal_printer_width_mm: data.thermal_printer_width_mm === 58 ? 58 : 80,
   };
 }
@@ -47,6 +50,7 @@ export async function updateStoreSettings(
       | "self_delivery"
       | "auto_accept_orders"
       | "auto_accept_time_seconds"
+      | "kot_auto_print"
       | "thermal_printer_width_mm"
     >
   >,
@@ -71,6 +75,7 @@ export async function updateStoreSettings(
       typeof data.auto_accept_time_seconds === "number"
         ? Math.max(0, Math.min(600, Math.floor(data.auto_accept_time_seconds)))
         : 30,
+    kot_auto_print: data.kot_auto_print === true,
     thermal_printer_width_mm: data.thermal_printer_width_mm === 58 ? 58 : 80,
   };
 }
@@ -235,3 +240,36 @@ export async function updateCommunicationSettings(
 }
 
 
+
+export type KotAutoPrintClaim =
+  | { claimed: true; kotNumber: string | null }
+  | { claimed: false; reason: string; retry: boolean };
+
+/**
+ * Auto print KOT: ask the server for this order's print before printing. Exactly one
+ * device per order is answered `claimed: true` (phones, tablets and Partner Site tabs alike).
+ * `retry` marks answers worth asking again on the next orders refresh.
+ */
+export async function claimKotAutoPrint(
+  storeId: number,
+  ordersCoreId: number,
+  token: string
+): Promise<KotAutoPrintClaim> {
+  try {
+    const res = await authFetch(
+      `${getBase()}/v1/merchant-partner/stores/${storeId}/food-orders/kot-auto-print/claim`,
+      token,
+      { method: "POST", body: JSON.stringify({ order_id: ordersCoreId }) }
+    );
+    const data = (await res.json().catch(() => ({}))) as {
+      claimed?: boolean;
+      kot_number?: string | null;
+      reason?: string;
+    };
+    if (res.ok && data.claimed === true) return { claimed: true, kotNumber: data.kot_number ?? null };
+    const reason = data.reason || `http_${res.status}`;
+    return { claimed: false, reason, retry: res.status >= 500 || reason === "no_token" || reason === "error" };
+  } catch {
+    return { claimed: false, reason: "network", retry: true };
+  }
+}

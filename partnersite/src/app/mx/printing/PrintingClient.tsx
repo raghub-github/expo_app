@@ -404,7 +404,7 @@ export default function PrintingClient() {
               <div className="flex items-center gap-3 px-4 sm:px-6 lg:px-8 max-w-4xl mx-auto w-full min-w-0">
                 <MobileHamburgerButton />
                 <Link
-                  href={storeId ? `/mx/store-settings?storeId=${encodeURIComponent(storeId)}` : '/mx/store-settings'}
+                  href={storeId ? `/partners/store-settings?storeId=${encodeURIComponent(storeId)}&tab=operations` : '/partners/store-settings?tab=operations'}
                   className="hidden md:flex p-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 transition-colors shrink-0"
                   aria-label="Back to store settings"
                 >
@@ -421,8 +421,15 @@ export default function PrintingClient() {
                 <Loader2 size={24} className="animate-spin text-orange-500" />
               </div>
             ) : disabled ? (
-              <Card title="Automatic KOT printing">
-                <p className="text-sm text-gray-600">Automatic KOT printing is not switched on yet. You can still print a KOT from an order.</p>
+              <Card title="Printer setup">
+                <p className="text-sm text-gray-600">
+                  Managing Bluetooth, USB and Wi-Fi printers here is not switched on for your store yet.
+                </p>
+                <p className="mt-2 text-sm text-gray-600">
+                  <b>Auto Print KOT</b> in Store settings → Operations already works: while Partner Site is open, each accepted
+                  order&apos;s kitchen ticket prints through this browser&apos;s printer, once per order. You can always print a KOT
+                  from the order too.
+                </p>
               </Card>
             ) : !ov ? (
               <p className="text-sm text-red-600">{error ?? 'Could not load printing.'}</p>
@@ -431,6 +438,10 @@ export default function PrintingClient() {
                 <p className="text-sm text-gray-600">
                   Each accepted order prints a <b>Manager KOT</b> (with amounts) and then a <b>Kitchen KOT</b> (no amounts) on the default printer.
                   Accepting orders never waits for the printer.
+                </p>
+                <p className="text-xs text-gray-500">
+                  While these printers serve your store, the browser-only <b>Auto Print KOT</b> in Store settings pauses, so no order
+                  prints twice.
                 </p>
                 <p className="text-xs text-gray-500">
                   KOTs print only while the printer device has its printing open: this page open in a browser tab on the printer computer, or the

@@ -146,3 +146,5 @@ jobs:
           node --import tsx --test
           partnersite/src/lib/attachment-proxy-access.test.ts
           cxsite/lib/server/attachmentProxyAccess.test.ts
+      - name: Partner Site Auto Print KOT claim rules
+        run: node --import tsx --test partnersite/src/lib/kot-print/auto-print-claim.test.ts
