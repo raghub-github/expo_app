@@ -343,7 +343,7 @@ export function createPushPermissionController(
           device_type: deviceType(),
           native_push_token: native?.token ?? null,
           native_token_type: native?.type ?? null,
-          store_id: auth.storeId ?? null,
+          store_id: auth.storeId == null ? null : Number(auth.storeId),
           ...metadata,
           previous_expo_push_token: previousTokenToRetire(memoryExpo, expoToken),
           previous_native_push_token: previousTokenToRetire(memoryNative, native?.token ?? null),

@@ -70,3 +70,14 @@ describe("push contracts", () => {
     assert.equal(isExpoPushTokenString("ExponentPushToken[x]"), true);
   });
 });
+
+it("a store id sent as text by installed Partner apps is accepted as a number", () => {
+  const body = { expo_push_token: "ExponentPushToken[abcdefghij]", device_type: "android" as const };
+  assert.equal(PushRegisterBodySchema.parse({ ...body, store_id: "1026" }).store_id, 1026);
+  assert.equal(PushRegisterBodySchema.parse({ ...body, store_id: 12 }).store_id, 12);
+  assert.equal(PushRegisterBodySchema.parse({ ...body, store_id: null }).store_id, null);
+  assert.equal(PushRegisterBodySchema.parse(body).store_id, undefined);
+  for (const bad of ["", "abc", "1.5", "-3", "0", 0]) {
+    assert.equal(PushRegisterBodySchema.safeParse({ ...body, store_id: bad }).success, false, String(bad));
+  }
+});

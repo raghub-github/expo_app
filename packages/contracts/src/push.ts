@@ -12,8 +12,12 @@ export const PushRegisterBodySchema = z
     device_type: PushDeviceTypeSchema,
     native_push_token: z.string().min(8).optional().nullable(),
     native_token_type: NativePushTokenTypeSchema.optional().nullable(),
-    /** Merchant store context for `merchant_store_<id>` topic reconciliation. */
-    store_id: z.number().int().positive().optional().nullable(),
+    /**
+     * Merchant store context for `merchant_store_<id>` topic reconciliation. Installed Partner apps
+     * send it as text ("1026"): the store list answered bigint ids as strings. Refusing that left
+     * the device without a refreshed push token, so digits are accepted and turned into a number.
+     */
+    store_id: z.coerce.number().int().positive().optional().nullable(),
     device_model: z.string().max(120).optional().nullable(),
     device_brand: z.string().max(60).optional().nullable(),
     /**

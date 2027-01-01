@@ -315,7 +315,7 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
           const paidStatuses = new Set(["captured", "refunded", "partially_refunded"]);
           const paymentStatus = paidStatuses.has(rawStatus) ? "Completed" : "Pending";
             return {
-              id: s?.id,
+              id: s?.id != null ? Number(s.id) : s?.id,
               store_id: s?.store_id,
               store_name: s?.store_name,
               full_address: s?.full_address ?? "",
