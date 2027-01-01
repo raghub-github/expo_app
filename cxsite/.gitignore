@@ -26,8 +26,10 @@ public/img/
 !public/img/onlylogo.png
 # Synced from `img/` by scripts/sync-public-img.mjs (also whitelisted for local deploys).
 !public/img/dnscreen.png
+!public/img/dnscreen.webp
 !public/img/ride.png
 !public/img/bikeride-phone.png
+!public/img/bikeride-phone.webp
 
 # production
 /build

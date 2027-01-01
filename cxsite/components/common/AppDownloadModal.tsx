@@ -41,7 +41,7 @@ interface AppDownloadModalProps {
   onClose: () => void
   title?: string
   description?: string
-  /** `ride` → ride.png, `parcel` → parcel van art, `customer` → dnscreen.png. */
+  /** `ride` → ride.png, `parcel` → parcel van art, `customer` → dnscreen.webp. */
   variant?: 'ride' | 'customer' | 'parcel'
   /** Called after link is sent successfully (modal already closed). */
   onLinkSent?: () => void

@@ -16,13 +16,24 @@ const p = (q = '') => new URLSearchParams(q)
 describe('websiteDisplaySize', () => {
   it('caps still PNG/JPEG images at 1080 px by default', () => {
     for (const key of [
-      'user-app-categories/FOOD/1775651979249_8e234d38e63d.png',
       'app-static-assets/customer/home_brand/1.PNG',
       'merchant-menu/stores/12/item.jpg',
-      'docs/merchants/1/stores/GMMC0001/onboarding/assets/gallery/gallery_1.jpeg',
     ]) {
       assert.deepEqual(websiteDisplaySize(key, p()), { w: WEBSITE_MAX_IMAGE_WIDTH, q: WEBSITE_IMAGE_QUALITY }, key)
     }
+  })
+
+  it('gives dishes, tiles and store photos the size they are drawn at', () => {
+    assert.deepEqual(websiteDisplaySize('merchant-menu/stores/S1/items/I1/images/a.jpg', p()), { w: 640, q: 72 })
+    assert.deepEqual(websiteDisplaySize('user-app-categories/FOOD/1_a.png', p()), { w: 480, q: 82 })
+    assert.deepEqual(websiteDisplaySize('app-static-assets/customer/customer_search_pizza/1.png', p()), { w: 480, q: 82 })
+    for (const key of [
+      'docs/merchants/1/stores/GMMC0001/onboarding/assets/gallery/gallery_1.jpeg',
+      'docs/merchants/1/stores/GMMC0001/onboarding/assets/banner/banner',
+    ]) {
+      assert.deepEqual(websiteDisplaySize(key, p()), { w: 1080, q: 72 }, key)
+    }
+    assert.deepEqual(websiteDisplaySize('merchant-menu/stores/S1/items/I1/images/a.jpg', p('w=320')), { w: 320, q: 72 })
   })
 
   it('honours a requested width (snapped up to the backend ladder) and quality', () => {
@@ -36,7 +47,7 @@ describe('websiteDisplaySize', () => {
     for (const key of [
       'merchant-menu/a.webp',
       'app-static-assets/customer/anim.gif',
-      'docs/merchants/1/stores/GMMC0001/onboarding/assets/banner/banner',
+      'docs/merchants/1/stores/GMMC0001/onboarding/documents/scan',
       'docs/merchants/1/legal/agreement.pdf',
       '_derivatives/v1/w1080q82/merchant-menu/a.png.webp',
       '',

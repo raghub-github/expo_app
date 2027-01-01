@@ -12,7 +12,7 @@ export const CRITICAL_APP_ASSET_FALLBACKS: Record<string, string> = {
   [CX.auth.logoWithName]: BUNDLED('customer_auth_logo_with_name'),
   // Prefer bundled marketing screenshots so download modal / home stay correct in prod
   // even if CMS R2 assets are slow or outdated (synced from `img/` → `public/img/`).
-  [CX.home.brandBanner]: '/img/dnscreen.png',
+  [CX.home.brandBanner]: '/img/dnscreen.webp',
   [CX.home.serviceFood]: BUNDLED('customer_home_service_food'),
   [CX.home.serviceRide]: BUNDLED('customer_home_service_ride'),
   [CX.home.serviceParcel]: BUNDLED('customer_home_service_parcel'),

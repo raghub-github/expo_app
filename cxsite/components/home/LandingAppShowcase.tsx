@@ -159,7 +159,7 @@ export default function LandingAppShowcase() {
                     </div>
                     {/* eslint-disable-next-line @next/next/no-img-element -- synced public/img asset */}
                     <img
-                      src="/img/bikeride-phone.png"
+                      src="/img/bikeride-phone.webp"
                       alt="GatiMitra bike ride"
                       className="landing-app-showcase__phone-bike"
                       decoding="async"

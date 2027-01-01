@@ -9,8 +9,12 @@
  * Still raster images (PNG / JPEG) are now fetched as a WebP no wider than the
  * requested `w` (default 1080 px) through the backend's derivative cache
  * (GET /v1/attachments/proxy?key=…&w=…&q=…&f=webp). Anything else (WebP that may
- * be animated, GIF, SVG, PDF, keys without an extension) and `original=1` keep the
+ * be animated, GIF, SVG, PDF, most keys without an extension) and `original=1` keep the
  * original bytes, exactly as before.
+ *
+ * Dish photos, category tiles and app icons are only drawn small, so without a `w` they
+ * get a smaller default than banners (see defaultSizeFor). Store banners uploaded
+ * without a file extension are resized too: the backend looks at the bytes.
  */
 
 export type WebsiteDisplaySize = { w: number; q: number }
@@ -23,6 +27,20 @@ export const WEBSITE_MAX_IMAGE_WIDTH = 1080
 export const WEBSITE_IMAGE_QUALITY = 82
 
 const STILL_RASTER = /\.(png|jpe?g)$/i
+const STORE_MEDIA =
+  /^(?:docs\/){0,2}merchants\/[^/]+\/(?:draft\/onboarding|stores\/[^/]+(?:\/onboarding)?)\/assets\/(?:banners?|gallery|logo)\/[^/]+$/
+const HAS_EXTENSION = /\.[a-z0-9]{2,5}$/i
+const DISH_PHOTO = /^merchant-menu\/stores\/[^/]+\/items\/[^/]+\/images\/[^/]+$/
+const SMALL_TILE =
+  /^(?:user-app-categories\/|app-static-assets\/customer\/customer_(?:home_service|search|shop_product|ride_(?:auto|bike|cab|cab_premium|travel|map_[a-z]+))(?:_[a-z0-9_]+)?\/)/
+
+/** Size when the page asks for none: what the photo is drawn at, doubled for sharp screens. */
+function defaultSizeFor(key: string): WebsiteDisplaySize {
+  if (DISH_PHOTO.test(key)) return { w: 640, q: 72 }
+  if (SMALL_TILE.test(key)) return { w: 480, q: WEBSITE_IMAGE_QUALITY }
+  if (STORE_MEDIA.test(key)) return { w: WEBSITE_MAX_IMAGE_WIDTH, q: 72 }
+  return { w: WEBSITE_MAX_IMAGE_WIDTH, q: WEBSITE_IMAGE_QUALITY }
+}
 
 function snapWidth(px: number): number {
   for (const w of WIDTH_LADDER) if (px <= w) return w
@@ -38,12 +56,14 @@ export function websiteDisplaySize(
   if (original === '1' || original === 'true') return null
   const key = String(objectKey ?? '').trim().split(/[?#]/, 1)[0] ?? ''
   if (!key || key.includes('_derivatives/')) return null
-  if (!STILL_RASTER.test(key)) return null
+  const storePhotoWithoutExtension = STORE_MEDIA.test(key) && !HAS_EXTENSION.test(key)
+  if (!STILL_RASTER.test(key) && !storePhotoWithoutExtension) return null
 
+  const fallback = defaultSizeFor(key)
   const wRaw = Number(params.get('w'))
-  const w = Number.isFinite(wRaw) && wRaw > 0 ? snapWidth(Math.round(wRaw)) : WEBSITE_MAX_IMAGE_WIDTH
+  const w = Number.isFinite(wRaw) && wRaw > 0 ? snapWidth(Math.round(wRaw)) : fallback.w
   const qRaw = Number(params.get('q'))
-  const q = (QUALITIES as readonly number[]).includes(qRaw) ? qRaw : WEBSITE_IMAGE_QUALITY
+  const q = (QUALITIES as readonly number[]).includes(qRaw) ? qRaw : fallback.q
   return { w, q }
 }
 
