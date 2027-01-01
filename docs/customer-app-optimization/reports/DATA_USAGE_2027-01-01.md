@@ -71,8 +71,16 @@ store list only through navigation code and show no difference themselves.
 **Checked, no change needed (53 screens):** splash, login, OTP, consent, permissions, location
 entry, offers, profile and its settings pages, legal pages, devices, language, parcel and ride
 booking, fare and payment result pages, group order, store "about", shop, support list and new
-ticket. They show no store photos in these sizes, and their timers only drive on-screen countdowns
-or already slow down and pause in the background.
+ticket. Their timers only drive on-screen countdowns, or already slow down and pause in the
+background. Of these 53 screens, 18 do show an image:
+
+- 14 show app artwork and the ride home page shows a banner. Their code did not change; the server's
+  size limit covers the artwork.
+- Onboarding and ride booking use a store card that already asked for a display-sized photo.
+- The two profile pages show the customer's own photo. This work did not change how it loads.
+- Store "about" shows a preview of a photo the customer has just picked on the phone.
+
+(Some screens appear in more than one line.)
 
 **Kept on purpose:** the payment confirmation check every 2.5 seconds, live order tracking, and the
 full-size image viewers.
