@@ -162,12 +162,29 @@ function automaticEarningRefs(coreId: number): string[] {
   ];
 }
 
+/** What the automatic credit would pay for an order (previewRiderOrderEarning). */
+export type RiderOrderEarningPreview = {
+  total: number;
+  delivery: number;
+  tip: number;
+  dynamicIncentive: number;
+};
+
 export type CreditRiderOrderEarningResult = {
   credited: boolean;
   deliveryCredited: boolean;
   tipCredited: boolean;
   error?: string;
+  /** Set only by the read-only preview mode. */
+  preview?: RiderOrderEarningPreview;
 };
+
+/**
+ * "credit" posts (the normal path). "preview" runs the same resolution and returns the
+ * amount before the first write: no ledger row, no exception event, no order update, no
+ * referral evaluation.
+ */
+type EarningMode = "credit" | "preview";
 
 /** Eligibility outcomes that are expected and need no report. */
 const QUIET_INELIGIBLE = new Set(["not_delivered", "ride_payment_pending", "invalid_input"]);
@@ -204,8 +221,26 @@ export async function creditRiderOrderEarningOnDelivered(
   }
 }
 
-async function creditRiderOrderEarningOnDeliveredInner(
+/**
+ * What the automatic credit would pay for this order now — pay rules, frozen promise,
+ * tip and dynamic incentive — by the same code path as the credit, stopped before any
+ * write. Used to show the rule amount next to a manual credit that blocked the automatic
+ * one. Null when the order is not eligible or the amount cannot be resolved. Never writes.
+ */
+export async function previewRiderOrderEarning(
   input: CreditRiderOrderEarningInput
+): Promise<RiderOrderEarningPreview | null> {
+  try {
+    const result = await creditRiderOrderEarningOnDeliveredInner(input, "preview");
+    return result.preview ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function creditRiderOrderEarningOnDeliveredInner(
+  input: CreditRiderOrderEarningInput,
+  mode: EarningMode = "credit"
 ): Promise<CreditRiderOrderEarningResult> {
   const coreId = Number(input.ordersCoreId);
   const riderId = Number(input.riderId);
@@ -216,6 +251,9 @@ async function creditRiderOrderEarningOnDeliveredInner(
   const sql = getSql();
   const eligibility = await isRiderEligibleForDeliveryWalletCredit(coreId, riderId, sql);
   if (!eligibility.eligible) {
+    if (mode === "preview") {
+      return { credited: false, deliveryCredited: false, tipCredited: false, error: eligibility.error };
+    }
     void runReferralEvalAfterDelivery({ riderId, coreId, orderType: input.orderType });
     if (!QUIET_INELIGIBLE.has(eligibility.error)) {
       await recordRiderEarningException({
@@ -255,7 +293,8 @@ async function creditRiderOrderEarningOnDeliveredInner(
   // and nothing was posted automatically: posting now would pay the rider twice,
   // including a cash parcel's settlement. Report it for reconciliation instead.
   // postRiderOrderEarningLines repeats this check under the order lock.
-  {
+  // The preview mode skips it: it only reports the amount and writes nothing.
+  if (mode === "credit") {
     const autoRows = await sql<Array<{ ref: string }>>`
       SELECT ref FROM wallet_ledger
       WHERE rider_id = ${riderId} AND ref IN ${sql(automaticEarningRefs(coreId))}
@@ -264,6 +303,9 @@ async function creditRiderOrderEarningOnDeliveredInner(
     if (autoRows.length === 0) {
       const manual = await readOrderLinkedManualCredits(sql, riderId, coreId);
       if (hasOrderLinkedManualCredit(manual)) {
+        // What the pay rules give for this order, so the dashboard can show the order's
+        // own earning next to the manual credit. Read-only; null when not resolvable.
+        const rule = await previewRiderOrderEarning(input);
         await recordRiderEarningException({
           eventType: RIDER_EARNING_EVENT.MANUAL_CREDIT_EXISTS,
           orderIdText: input.orderIdText?.trim() || null,
@@ -272,6 +314,7 @@ async function creditRiderOrderEarningOnDeliveredInner(
           message: "order already has a manual wallet credit; automatic earning not posted",
           payload: {
             serviceType: input.orderType,
+            computedEarning: rule ? rule.total : null,
             approvedManualTotal: manual.approvedTotal,
             pendingManualTotal: manual.pendingTotal,
             manualLedgerRefs: manual.ledgerRefs,
@@ -649,6 +692,15 @@ async function creditRiderOrderEarningOnDeliveredInner(
 
   // A cash parcel still settles at a ₹0 earning: the rider holds the customer's cash.
   if (deliveryFee <= 0 && tipAmount <= 0 && dynamicIncentive <= 0 && !settleNetAgainstCash) {
+    if (mode === "preview") {
+      return {
+        credited: false,
+        deliveryCredited: false,
+        tipCredited: false,
+        error: "zero_earning",
+        preview: { total: 0, delivery: 0, tip: 0, dynamicIncentive: 0 },
+      };
+    }
     // A delivered order that pays the rider nothing means no pay rule covers its
     // distances (e.g. no 0–2 km post-pickup slab in the order's state). Report it:
     // the rider's money must not disappear without a trace.
@@ -674,6 +726,15 @@ async function creditRiderOrderEarningOnDeliveredInner(
   }
 
   const totalRiderEarningPreview = round2(deliveryFee + tipAmount + dynamicIncentive);
+  if (mode === "preview") {
+    // Stop before the first write (settlement breakdown, parcel settlement, ledger lines).
+    return {
+      credited: false,
+      deliveryCredited: false,
+      tipCredited: false,
+      preview: { total: totalRiderEarningPreview, delivery: deliveryFee, tip: tipAmount, dynamicIncentive },
+    };
+  }
   const acceptSnap = resolveAcceptedPayoutSnapshot({
     billingSnapshot: row.billing_snapshot,
   });

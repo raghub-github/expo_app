@@ -81,6 +81,7 @@ function settlementHintTitle(s: RiderOrderSettlement | null | undefined): string
   if (!s) return null;
   const parts: string[] = [s.label];
   if (s.expectedAmount != null) parts.push(`Expected ₹${s.expectedAmount.toFixed(2)}`);
+  if (s.ruleAmount != null) parts.push(`Pay rule ₹${s.ruleAmount.toFixed(2)} (what the automatic credit would pay)`);
   if (s.manualAmount > 0) parts.push(`Manual credit ₹${s.manualAmount.toFixed(2)}`);
   if (s.manualPendingAmount > 0) parts.push(`Awaiting approval ₹${s.manualPendingAmount.toFixed(2)}`);
   // Each linked credit on its own, with the agent's reason (a "Test" credit stays visible).
@@ -119,6 +120,21 @@ function formatOrderEarningDisplay(order: OrderRow): EarningDisplay {
     };
   }
   const settlement = order.earningSettlement ?? null;
+  // Paid by hand: the order's own earning (recorded, else the pay-rule amount) is the
+  // amount; the manual credit is in the hint.
+  const manualEarning =
+    settlement && (settlement.status === "manual_adjustment" || settlement.status === "partially_credited")
+      ? settlement.expectedAmount ?? settlement.ruleAmount
+      : null;
+  if (manualEarning != null) {
+    return {
+      label: `₹${manualEarning.toFixed(2)}`,
+      className: "font-medium text-slate-800 tabular-nums",
+      pendingHint: `${settlement!.label} ₹${settlement!.manualAmount.toFixed(2)}`,
+      hintClassName: settlementHintClass(settlement),
+      hintTitle: settlementHintTitle(settlement),
+    };
+  }
   if (entry === "—" || !hasAmount) {
     // No engine-recorded amount: still say where the earning stands (manual credit,
     // needs review, failed) instead of a bare dash.
