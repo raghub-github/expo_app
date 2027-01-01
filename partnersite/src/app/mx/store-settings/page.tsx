@@ -428,6 +428,7 @@ function StoreSettingsContent() {
   
   // Store Operations state
   const [autoAcceptOrders, setAutoAcceptOrders] = useState(false)
+  const [kotAutoPrint, setKotAutoPrint] = useState(false)
   const [autoAcceptTimeSeconds, setAutoAcceptTimeSeconds] = useState(30)
   const [avgPreparationTimeMinutes, setAvgPreparationTimeMinutes] = useState(30)
   const [preparationBufferMinutes, setPreparationBufferMinutes] = useState(0)
@@ -828,8 +829,10 @@ function StoreSettingsContent() {
       manualActivationLock: boolean
       licenseBlockedForOps: boolean
       thermalPrinterWidthMm: 58 | 80
+      kotAutoPrint?: boolean
     }) => {
       setAutoAcceptOrders(panel.autoAcceptOrders)
+      setKotAutoPrint(panel.kotAutoPrint === true)
       setAutoAcceptTimeSeconds(panel.autoAcceptTimeSeconds)
       setAvgPreparationTimeMinutes(panel.avgPreparationTimeMinutes)
       setPreparationBufferMinutes(panel.preparationBufferMinutes)
@@ -920,6 +923,7 @@ function StoreSettingsContent() {
             manualActivationLock: cached?.manualActivationLock ?? false,
             licenseBlockedForOps: cached?.licenseBlockedForOps ?? false,
             thermalPrinterWidthMm: panelPatch.thermalPrinterWidthMm ?? cached?.thermalPrinterWidthMm ?? 80,
+            kotAutoPrint: panelPatch.kotAutoPrint ?? cached?.kotAutoPrint ?? false,
           })
           writeCachedStoreOperationsPanel(storeId, panelPatch)
         }
@@ -1940,6 +1944,7 @@ function StoreSettingsContent() {
             storeId,
             auto_accept_orders: autoAcceptOrders,
             auto_accept_time_seconds: autoAcceptTimeSeconds,
+            kot_auto_print: kotAutoPrint,
             avg_preparation_time_minutes: avgPreparationTimeMinutes,
             preparation_buffer_minutes:
               typeof preparationBufferMinutes === 'number' && !isNaN(preparationBufferMinutes)
@@ -1959,7 +1964,10 @@ function StoreSettingsContent() {
           avgPreparationTimeMinutes,
           preparationBufferMinutes,
           thermalPrinterWidthMm,
+          kotAutoPrint,
         })
+        // The Auto Print KOT watcher re-reads the setting right away.
+        window.dispatchEvent(new CustomEvent('partner-store-settings-changed'))
         toast.success('✅ Store operations saved successfully!')
         return
       }
@@ -4379,6 +4387,8 @@ function StoreSettingsContent() {
               <StoreOperationsPanel
                 autoAcceptOrders={autoAcceptOrders}
                 onAutoAcceptOrdersChange={setAutoAcceptOrders}
+                kotAutoPrint={kotAutoPrint}
+                onKotAutoPrintChange={setKotAutoPrint}
                 avgPreparationTimeMinutes={avgPreparationTimeMinutes}
                 onAvgPreparationTimeMinutesChange={setAvgPreparationTimeMinutes}
                 preparationBufferMinutes={preparationBufferMinutes}
@@ -4391,7 +4401,7 @@ function StoreSettingsContent() {
                 }}
                 thermalPrinterWidthMm={thermalPrinterWidthMm}
                 onThermalPrinterWidthMmChange={setThermalPrinterWidthMm}
-                printingHref={storeId ? `/mx/printing?storeId=${encodeURIComponent(storeId)}` : '/mx/printing'}
+                printingHref={storeId ? `/partners/printing?storeId=${encodeURIComponent(storeId)}` : '/partners/printing'}
                 licenseBlockedForOps={licenseBlockedForOps}
                 isSaving={isSaving}
                 onSave={handleSaveSettings}

@@ -6,6 +6,8 @@ export type StoreOperationsPanelCache = {
   manualActivationLock: boolean;
   licenseBlockedForOps: boolean;
   thermalPrinterWidthMm: 58 | 80;
+  /** Store setting merchant_store_settings.kot_auto_print ("Auto Print KOT"). */
+  kotAutoPrint: boolean;
   fetchedAt: number;
 };
 
@@ -17,6 +19,7 @@ export const DEFAULT_STORE_OPERATIONS_PANEL: Omit<StoreOperationsPanelCache, 'fe
   manualActivationLock: false,
   licenseBlockedForOps: false,
   thermalPrinterWidthMm: 80,
+  kotAutoPrint: false,
 };
 
 const CACHE_KEY = (storeId: string) => `mx_store_ops_panel_v1_${storeId.trim()}`;
@@ -71,6 +74,9 @@ export function panelFieldsFromStoreSettings(
   }
   if (data.thermal_printer_width_mm === 58 || data.thermal_printer_width_mm === 80) {
     out.thermalPrinterWidthMm = data.thermal_printer_width_mm;
+  }
+  if (typeof data.kot_auto_print === 'boolean') {
+    out.kotAutoPrint = data.kot_auto_print;
   }
   return out;
 }

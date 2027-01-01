@@ -6,6 +6,9 @@ import { Briefcase, Clock, Printer, Save, Timer, Zap } from 'lucide-react';
 export type StoreOperationsPanelProps = {
   autoAcceptOrders: boolean;
   onAutoAcceptOrdersChange: (value: boolean) => void;
+  /** Store setting "Auto Print KOT" (merchant_store_settings.kot_auto_print). */
+  kotAutoPrint: boolean;
+  onKotAutoPrintChange: (value: boolean) => void;
   avgPreparationTimeMinutes: number;
   onAvgPreparationTimeMinutesChange: (value: number) => void;
   preparationBufferMinutes: number;
@@ -14,7 +17,7 @@ export type StoreOperationsPanelProps = {
   onManualActivationLockChange: (value: boolean) => void;
   thermalPrinterWidthMm: 58 | 80;
   onThermalPrinterWidthMmChange: (value: 58 | 80) => void;
-  /** Link to the KOT printers page (automatic printing, devices, reprints). */
+  /** Printer setup page: Bluetooth / USB / Wi-Fi printers, devices, queue and reprints. */
   printingHref?: string;
   licenseBlockedForOps: boolean;
   isSaving: boolean;
@@ -167,6 +170,8 @@ function NumericSettingCard({
 export function StoreOperationsPanel({
   autoAcceptOrders,
   onAutoAcceptOrdersChange,
+  kotAutoPrint,
+  onKotAutoPrintChange,
   avgPreparationTimeMinutes,
   onAvgPreparationTimeMinutesChange,
   preparationBufferMinutes,
@@ -220,6 +225,74 @@ export function StoreOperationsPanel({
           <Toggle checked={autoAcceptOrders} onChange={onAutoAcceptOrdersChange} />
         </div>
 
+        <div className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex min-w-0 flex-1 items-center gap-4">
+              <SettingIcon className="bg-indigo-50 text-indigo-700">
+                <Printer size={20} strokeWidth={2} />
+              </SettingIcon>
+              <div className="min-w-0">
+                <p className="font-semibold text-gray-900">Auto Print KOT</p>
+                <p className="mt-0.5 text-sm leading-snug text-gray-500">
+                  When an order is accepted, print the kitchen order ticket automatically on this device.
+                </p>
+              </div>
+            </div>
+            <Toggle checked={kotAutoPrint} onChange={onKotAutoPrintChange} />
+          </div>
+          {kotAutoPrint ? (
+            <p className="mt-3 text-xs leading-relaxed text-gray-500 sm:pl-[60px]">
+              Prints while Partner Site is open on this device. Each order prints once, even when the
+              store is open on several devices. You can always print again from the order.
+            </p>
+          ) : null}
+          <div className="mt-4 border-t border-gray-100 pt-4 sm:pl-[60px]">
+            <p className="text-sm font-medium text-gray-900">Paper width</p>
+            <p className="mt-0.5 text-xs leading-snug text-gray-500">
+              Kitchen order tickets adapt to your receipt printer. 80mm is the default for most thermal printers.
+            </p>
+            <fieldset className="mt-2 flex flex-wrap gap-4" disabled={licenseBlockedForOps}>
+              <legend className="sr-only">Thermal printer width</legend>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-gray-800">
+                <input
+                  type="radio"
+                  name="thermal-printer-width"
+                  className="h-4 w-4 border-gray-300 text-[#4F46E5] focus:ring-[#4F46E5]"
+                  checked={thermalPrinterWidthMm === 58}
+                  onChange={() => onThermalPrinterWidthMmChange(58)}
+                />
+                58mm
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-gray-800">
+                <input
+                  type="radio"
+                  name="thermal-printer-width"
+                  className="h-4 w-4 border-gray-300 text-[#4F46E5] focus:ring-[#4F46E5]"
+                  checked={thermalPrinterWidthMm === 80}
+                  onChange={() => onThermalPrinterWidthMmChange(80)}
+                />
+                80mm (default)
+              </label>
+            </fieldset>
+            {printingHref ? (
+              <a
+                href={printingHref}
+                className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-gray-200 px-3 py-2.5 transition-colors hover:border-indigo-200 hover:bg-indigo-50/40"
+              >
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-gray-900">Printer setup</span>
+                  <span className="block text-xs leading-snug text-gray-500">
+                    Bluetooth, USB and Wi-Fi printers, print queue and reprints
+                  </span>
+                </span>
+                <span className="shrink-0 text-sm font-medium text-[#4F46E5]" aria-hidden>
+                  →
+                </span>
+              </a>
+            ) : null}
+          </div>
+        </div>
+
         <NumericSettingCard
           icon={<Timer size={20} strokeWidth={2} />}
           iconClassName="bg-sky-50 text-sky-700"
@@ -267,48 +340,6 @@ export function StoreOperationsPanel({
             onChange={onManualActivationLockChange}
             disabled={licenseBlockedForOps}
           />
-        </div>
-
-        <div className="flex flex-col gap-3 rounded-xl border border-gray-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex min-w-0 flex-1 gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#EEF2FF]">
-              <Printer className="h-5 w-5 text-[#4F46E5]" aria-hidden />
-            </div>
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-gray-900">Thermal printer width</p>
-              <p className="mt-0.5 text-sm leading-snug text-gray-500">
-                Kitchen order tickets (KOT) adapt to your receipt printer. 80mm is the default for most thermal printers.
-              </p>
-              <fieldset className="mt-3 flex flex-wrap gap-4" disabled={licenseBlockedForOps}>
-                <legend className="sr-only">Thermal printer width</legend>
-                <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-gray-800">
-                  <input
-                    type="radio"
-                    name="thermal-printer-width"
-                    className="h-4 w-4 border-gray-300 text-[#4F46E5] focus:ring-[#4F46E5]"
-                    checked={thermalPrinterWidthMm === 58}
-                    onChange={() => onThermalPrinterWidthMmChange(58)}
-                  />
-                  58mm
-                </label>
-                <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-gray-800">
-                  <input
-                    type="radio"
-                    name="thermal-printer-width"
-                    className="h-4 w-4 border-gray-300 text-[#4F46E5] focus:ring-[#4F46E5]"
-                    checked={thermalPrinterWidthMm === 80}
-                    onChange={() => onThermalPrinterWidthMmChange(80)}
-                  />
-                  80mm (default)
-                </label>
-              </fieldset>
-              {printingHref ? (
-                <a href={printingHref} className="mt-3 inline-block text-sm font-medium text-[#4F46E5] hover:underline">
-                  Printers and automatic KOT printing →
-                </a>
-              ) : null}
-            </div>
-          </div>
         </div>
       </div>
     </div>

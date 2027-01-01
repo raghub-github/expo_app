@@ -370,17 +370,21 @@ export async function printKot(
 
 export async function printKotFromRecord(
   order: OrderRecord,
-  ctx?: KotPrintContext | null
+  ctx?: KotPrintContext | null,
+  opts?: { alreadyRecorded?: boolean }
 ): Promise<void> {
   if (!order) return;
   const ready = await ensureOrderKotPrintFields(order, ctx);
   const payload = orderRecordToKotPayload(ready, ctx);
-  auditKotPrint({
-    storeId: ctx?.storeId,
-    authToken: ctx?.authToken,
-    orderCoreId: ready.ordersCoreId,
-    kotNumber: payload.kotNumber,
-  });
+  // Auto Print KOT: the server claim already counted and recorded this print.
+  if (!opts?.alreadyRecorded) {
+    auditKotPrint({
+      storeId: ctx?.storeId,
+      authToken: ctx?.authToken,
+      orderCoreId: ready.ordersCoreId,
+      kotNumber: payload.kotNumber,
+    });
+  }
   await printHtml(buildSharedKotHtml(payload), {
     pageWidthMm: resolveKotPrintSpec(payload.printerWidthMm).paperMm,
   });
