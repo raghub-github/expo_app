@@ -836,7 +836,7 @@ export async function authRoutes(app: FastifyInstance) {
           const sub = s?.id != null ? subByStore.get(Number(s.id)) : null;
           const paymentStatus = sub?.payment_status === "PAID" ? "Completed" : "Pending";
           return {
-            id: s?.id,
+            id: s?.id != null ? Number(s.id) : s?.id,
             store_id: s?.store_id,
             store_name: s?.store_name,
             full_address: s?.full_address,
@@ -1467,7 +1467,7 @@ export async function authRoutes(app: FastifyInstance) {
             const sub = s?.id != null ? subByStore.get(Number(s.id)) : null;
             const paymentStatus = sub?.payment_status === "PAID" ? "Completed" : "Pending";
             return {
-              id: s?.id,
+              id: s?.id != null ? Number(s.id) : s?.id,
               store_id: s?.store_id,
               store_name: s?.store_name,
               full_address: s?.full_address,
@@ -2642,7 +2642,7 @@ export async function authRoutes(app: FastifyInstance) {
           const sub = s?.id != null ? subByStore.get(Number(s.id)) : null;
           const paymentStatus = sub?.payment_status === "PAID" ? "Completed" : "Pending";
           return {
-            id: s?.id,
+            id: s?.id != null ? Number(s.id) : s?.id,
             store_id: s?.store_id,
             store_name: s?.store_name,
             full_address: s?.full_address,
