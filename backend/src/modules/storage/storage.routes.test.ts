@@ -7,6 +7,9 @@ import assert from "node:assert/strict";
 import Fastify from "fastify";
 import fp from "fastify-plugin";
 import { defaultRiderUploadKey, riderIdFromAuth, scopeStorageKey } from "./storage-key-scope.js";
+import { deriveAttachmentSigningKey, verifyAttachmentSignature } from "../../lib/attachment-access-policy.js";
+
+const TEST_R2_SECRET = "test-r2-secret-for-signing-0123456789";
 
 test("scopeStorageKey: own folder only; order proofs on upload only; traversal refused", () => {
   assert.deepEqual(scopeStorageKey("read", "riders/1002/documents/dl/front.jpg", 1002), {
@@ -31,7 +34,7 @@ test("scopeStorageKey: own folder only; order proofs on upload only; traversal r
   assert.equal(defaultRiderUploadKey(1002, "../../merchant-menu", 5, "ab/c"), "riders/1002/merchant-menu/5-abc.jpg");
 });
 
-async function buildApp(t: TestContext) {
+async function buildApp(t: TestContext, opts: { signing?: boolean } = {}) {
   const calls: string[] = [];
   t.mock.module("../../plugins/auth.js", {
     namedExports: {
@@ -63,13 +66,19 @@ async function buildApp(t: TestContext) {
     },
   });
   t.mock.module("../../config/env.js", {
-    namedExports: { getEnv: () => ({ NODE_ENV: "production", API_BASE_URL: "https://api.example.com" }) },
+    namedExports: {
+      getEnv: () => ({ NODE_ENV: "production", API_BASE_URL: "https://api.example.com", R2_SECRET_KEY: TEST_R2_SECRET }),
+    },
   });
   const { storageRoutes } = await import(`./storage.routes.js?t=${Math.random()}`);
   const app = Fastify();
   const { validatorCompiler, serializerCompiler } = await import("fastify-type-provider-zod");
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
+  if (opts.signing) {
+    const { attachmentUrlSigning } = await import(`../../plugins/attachmentUrlSigning.js?t=${Math.random()}`);
+    await app.register(attachmentUrlSigning);
+  }
   await app.register(storageRoutes, { prefix: "/v1/storage" });
   t.after(() => app.close());
   return { app, calls };
@@ -143,4 +152,26 @@ test("the R2 debug route is not reachable in production", async (t) => {
   const { app } = await buildApp(t);
   const res = await app.inject({ method: "POST", url: "/v1/storage/test", headers: RIDER });
   assert.equal(res.statusCode, 404);
+});
+
+test("the upload response's proxyUrl comes back signed for the uploading rider", async (t) => {
+  // Installed rider apps show the just-uploaded document from this proxyUrl (no auth header on
+  // image loads), so it must carry a signature the proxy accepts.
+  const { app } = await buildApp(t, { signing: true });
+  const own = "riders/1002/documents/dl/front.jpg";
+  const up = multipart({ folder: "documents", key: own });
+  const res = await app.inject({ method: "POST", url: "/v1/storage/upload", headers: { ...RIDER, ...up.headers }, payload: up.payload });
+  assert.equal(res.statusCode, 200);
+  const { proxyUrl } = res.json() as { proxyUrl: string };
+  const q = new URL(`https://api.example.com${proxyUrl}`).searchParams;
+  assert.equal(q.get("key"), own);
+  const signingKey = deriveAttachmentSigningKey(TEST_R2_SECRET);
+  assert.ok(signingKey);
+  assert.equal(verifyAttachmentSignature(signingKey, own, q.get("exp"), q.get("sig"), Date.now()), true);
+
+  const proof = "orders/GMF100079/delivery-proof/1767000000000.jpg";
+  const pp = multipart({ folder: "orders", key: proof });
+  const r2 = await app.inject({ method: "POST", url: "/v1/storage/upload", headers: { ...RIDER, ...pp.headers }, payload: pp.payload });
+  const pq = new URL(`https://api.example.com${(r2.json() as { proxyUrl: string }).proxyUrl}`).searchParams;
+  assert.equal(verifyAttachmentSignature(signingKey, proof, pq.get("exp"), pq.get("sig"), Date.now()), true);
 });

@@ -283,9 +283,13 @@ function signedProxyQuery(
 ): string | null {
   const kept: string[] = [];
   let rawKey: string | null = null;
+  let hadSignature = false;
   for (const part of query.split("&")) {
     const name = part.split("=", 1)[0];
-    if (name === ATTACHMENT_SIGNATURE_PARAMS.exp || name === ATTACHMENT_SIGNATURE_PARAMS.sig) continue;
+    if (name === ATTACHMENT_SIGNATURE_PARAMS.exp || name === ATTACHMENT_SIGNATURE_PARAMS.sig) {
+      hadSignature = true;
+      continue;
+    }
     if (name === "key" && rawKey == null) rawKey = part.slice(4);
     kept.push(part);
   }
@@ -298,7 +302,9 @@ function signedProxyQuery(
   }
   const normalized = normalizeAttachmentKey(value);
   if (!normalized.ok || classifyAttachmentKey(normalized.key) !== "private") return null;
-  if (!mayReceiveSignedAttachmentUrl(normalized.key, requester)) return null;
+  // A signed URL can be stored (an app saves the URL it was given) and later read by someone
+  // else: a requester who may not see the object gets the URL without any signature.
+  if (!mayReceiveSignedAttachmentUrl(normalized.key, requester)) return hadSignature ? kept.join("&") : null;
   const { exp, sig } = signAttachmentKey(signingKey, normalized.key, nowMs);
   return `${kept.join("&")}&${ATTACHMENT_SIGNATURE_PARAMS.exp}=${exp}&${ATTACHMENT_SIGNATURE_PARAMS.sig}=${sig}`;
 }

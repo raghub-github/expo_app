@@ -241,6 +241,29 @@ test("signAttachmentUrlsInText signs only what the requester may see and leaves 
   assert.equal(signAttachmentUrlsInText(evil, KEY, rider, NOW), evil);
 });
 
+test("a stored signed URL loses its signature when read by someone who may not see the object", () => {
+  // Rider 1002's app saved the signed URL it was given; another rider or a customer reads it back.
+  const { exp, sig } = signAttachmentKey(KEY, RIDER_DL, NOW);
+  const stored = `/v1/attachments/proxy?key=${encodeURIComponent(RIDER_DL)}&exp=${exp}&sig=${sig}&w=200`;
+  const body = JSON.stringify({ u: stored });
+  for (const reader of [
+    { role: "rider", sub: "usr_1003" },
+    { role: "customer", sub: "GM100123" },
+    { role: null, sub: null },
+  ]) {
+    const out = (JSON.parse(signAttachmentUrlsInText(body, KEY, reader, NOW)) as { u: string }).u;
+    const q = new URL(`https://x${out}`).searchParams;
+    assert.equal(q.get("key"), RIDER_DL);
+    assert.equal(q.get("sig"), null, `no signature for ${String(reader.role)}`);
+    assert.equal(q.get("exp"), null);
+    assert.equal(q.get("w"), "200");
+  }
+  // The owner gets a fresh signature.
+  const own = (JSON.parse(signAttachmentUrlsInText(body, KEY, { role: "rider", sub: "usr_1002" }, NOW)) as { u: string }).u;
+  const oq = new URL(`https://x${own}`).searchParams;
+  assert.equal(verifyAttachmentSignature(KEY, RIDER_DL, oq.get("exp"), oq.get("sig"), NOW), true);
+});
+
 test("signedAttachmentQuery builds a query the verifier accepts", () => {
   const q = new URLSearchParams(signedAttachmentQuery(KEY, RIDER_DL, NOW));
   assert.equal(q.get("key"), RIDER_DL);
