@@ -73,7 +73,6 @@ test("store-front photos get the same 800 px file the app's list cards ask for",
     "docs/merchants/1/stores/GMMC0001/onboarding/assets/banner/banner_1",
     "docs/merchants/1/stores/GMMC0001/assets/banners/b.jpeg",
     "merchants/1/stores/GMMC0001/assets/gallery/g.webp",
-    "docs/docs/merchants/1/stores/GMMC0001/assets/gallery/g.jpeg",
     "merchants/1/draft/onboarding/assets/logo/l.png",
   ]) {
     assert.deepEqual(defaultDisplayResize(key), STOREFRONT_DISPLAY_CAP, key);

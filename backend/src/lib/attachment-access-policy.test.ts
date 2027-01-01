@@ -41,6 +41,16 @@ test("traversal is refused in every spelling, never cleaned into a different key
   assert.equal(rejected("docs/merchants/44/stores/GMMC1/onboarding/assets/banner/../../documents/pan.png"), "dot_segment");
 });
 
+test("a merchant path recorded with docs/ twice points at the real file and keeps its access class", () => {
+  const photo = normalizeAttachmentKey("docs/docs/merchants/44/stores/GMMC1/assets/gallery/g.jpeg");
+  assert.deepEqual(photo, { ok: true, key: "docs/merchants/44/stores/GMMC1/assets/gallery/g.jpeg" });
+  const pan = normalizeAttachmentKey("docs%2Fdocs%2Fmerchants/44/stores/GMMC1/onboarding/documents/pan.png");
+  assert.ok(pan.ok);
+  assert.equal(pan.key, "docs/merchants/44/stores/GMMC1/onboarding/documents/pan.png");
+  assert.equal(classifyAttachmentKey(pan.key), "private");
+  assert.deepEqual(normalizeAttachmentKey("docs/docs/other/x.png"), { ok: true, key: "docs/docs/other/x.png" });
+});
+
 test("malformed and smuggled keys are refused", () => {
   assert.equal(rejected(""), "missing");
   assert.equal(rejected("   "), "missing");
@@ -94,7 +104,6 @@ test("catalogue and store-front folders are public; KYC, bank, agreements and un
     "docs/merchants/44/assets/a.png",
     "docs/merchants/44/stores/GMMC1/onboarding/assets/banner/b.png",
     "docs/merchants/44/stores/GMMC1/onboarding/assets/gallery/g.png",
-    "docs/docs/merchants/44/stores/GMMC1/assets/gallery/g.jpeg",
     "docs/merchants/44/stores/GMMC1/onboarding/assets/logo/l.png",
     "docs/merchants/44/stores/GMMC1/assets/banners/b.png",
     "docs/merchants/44/stores/GMMC1/store-media/logo/l.png",

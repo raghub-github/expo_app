@@ -87,7 +87,9 @@ export function normalizeAttachmentKey(raw: unknown): NormalizedAttachmentKey {
     if (segment === "") return { ok: false, reason: "empty_segment" };
     if (segment === "." || segment === "..") return { ok: false, reason: "dot_segment" };
   }
-  return { ok: true, key };
+  // An old upload path recorded `docs/docs/merchants/…` for files stored under
+  // `docs/merchants/…`. The access decision is then made on the corrected key.
+  return { ok: true, key: key.replace(/^docs\/docs\/(?=merchants\/)/, "docs/") };
 }
 
 /** Catalogue, brand and campaign folders: every object in them is meant for the public. */
@@ -106,10 +108,10 @@ export const PUBLIC_ATTACHMENT_PREFIXES: readonly string[] = [
 /**
  * Store-front media a merchant publishes (logo, banner, gallery, offer art, menu item photos).
  * Everything else under a merchant folder — KYC documents, bank proofs, agreements, menu
- * reference uploads — is private. One old upload path wrote the `docs/` folder twice.
+ * reference uploads — is private.
  */
 const MERCHANT_PUBLIC_MEDIA = new RegExp(
-  "^(?:docs/){0,2}merchants/[^/]+/(?:" +
+  "^(?:docs/)?merchants/[^/]+/(?:" +
     "logo/|assets/|" +
     "draft/onboarding/(?:assets/(?:banner|gallery|logo)/|store-media/|store-media-gallery/)|" +
     "stores/[^/]+/(?:" +
