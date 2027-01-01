@@ -130,3 +130,21 @@ jobs:
         run: node --import tsx --test partnersite/src/lib/kot-print/proxy-rate-limit.test.ts
       - name: Partner Site Auto Print KOT claim rules
         run: node --import tsx --test partnersite/src/lib/kot-print/auto-print-claim.test.ts
+
+  attachment-access-tests:
+    name: attachment proxy access (partner site + website)
+    needs: install
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      # Public catalogue media vs private documents, traversal/encoding refusals, signatures,
+      # partner-site store checks. The backend proxy's own tests run in the backend suite.
+      - name: Partner Site and website attachment proxy access
+        run: >-
+          node --import tsx --test
+          partnersite/src/lib/attachment-proxy-access.test.ts
+          cxsite/lib/server/attachmentProxyAccess.test.ts

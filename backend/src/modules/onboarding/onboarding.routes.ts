@@ -6,6 +6,8 @@ import { riders, riderDocuments, riderOnboardingVehicleTypes, riderOnboardingDoc
 import { eq, and, asc } from "drizzle-orm";
 import { auth } from "../../plugins/auth.js";
 import { deleteFromR2, extractKeyFromSignedUrl } from "../../services/r2/r2Service.js";
+import { isRiderOwnedStorageKey } from "../../lib/rider-document-r2-keys.js";
+import { isOwnRiderRequest } from "../../lib/rider-auth-binding.js";
 import { buildRiderDigilockerReturnHtml } from "../../lib/rider-digilocker-return-html.js";
 import type { RiderDigilockerReturnPageKind } from "../../lib/rider-digilocker-return-html.js";
 import {
@@ -27,6 +29,13 @@ function parseRiderIdFromAuthSub(sub: string | undefined | null): number | null 
   if (match) return parseInt(match[1]!, 10);
   const asNum = parseInt(String(sub), 10);
   return Number.isFinite(asNum) && asNum > 0 ? asNum : null;
+}
+
+/** Onboarding acts only for the signed-in rider (see rider-auth-binding.ts). */
+const isOwnRider = isOwnRiderRequest;
+
+function forbiddenRiderError(): Error {
+  return Object.assign(new Error("Unable to access onboarding for this account."), { statusCode: 403 });
 }
 
 /** Prefer JWT rider; only accept body riderId when it matches the token (never trust foreign IDs). */
@@ -642,8 +651,7 @@ export async function onboardingRoutes(app: FastifyInstance) {
       }
 
       // Never allow writing into another rider's onboarding via a spoofed body.riderId.
-      const authRiderId = parseRiderIdFromAuthSub(req.auth?.sub);
-      if (authRiderId != null && authRiderId !== riderIdInt) {
+      if (!isOwnRider(req.auth, riderIdInt)) {
         return reply.code(403).send({
           error: "forbidden",
           message: "Unable to update onboarding for this account.",
@@ -1294,7 +1302,12 @@ export async function onboardingRoutes(app: FastifyInstance) {
           }
 
           // If new file uploaded and old file exists, delete old file from R2
-          if (oldSignedUrl && oldKey && oldKey !== extractKeyFromSignedUrl(signedUrl)) {
+          if (
+            oldSignedUrl &&
+            oldKey &&
+            oldKey !== extractKeyFromSignedUrl(signedUrl) &&
+            isRiderOwnedStorageKey(riderIdInt, oldKey)
+          ) {
             try {
               await deleteFromR2(oldKey);
             } catch (deleteError) {
@@ -1303,7 +1316,7 @@ export async function onboardingRoutes(app: FastifyInstance) {
           }
         } catch (dbError) {
           // Rollback: Delete new file from R2 if DB save failed
-          if (signedUrl && oldKey) {
+          if (signedUrl && oldKey && isRiderOwnedStorageKey(riderIdInt, oldKey)) {
             try {
               await deleteFromR2(oldKey);
             } catch (rollbackError) {
@@ -1435,7 +1448,7 @@ export async function onboardingRoutes(app: FastifyInstance) {
             // Delete old selfie from R2 if different
             if (oldSelfieUrl) {
               const oldKey = extractKeyFromSignedUrl(oldSelfieUrl);
-              if (oldKey && oldKey !== selfieKey) {
+              if (oldKey && oldKey !== selfieKey && isRiderOwnedStorageKey(riderIdInt, oldKey)) {
                 try {
                   await deleteFromR2(oldKey);
                 } catch (deleteError) {
@@ -1445,7 +1458,7 @@ export async function onboardingRoutes(app: FastifyInstance) {
             }
           } catch (dbError) {
             // Rollback: Delete new selfie from R2 if DB save failed
-            if (selfieKey) {
+            if (selfieKey && isRiderOwnedStorageKey(riderIdInt, selfieKey)) {
               try {
                 await deleteFromR2(selfieKey);
               } catch (rollbackError) {
@@ -1664,6 +1677,7 @@ export async function onboardingRoutes(app: FastifyInstance) {
       if (isNaN(riderIdInt)) {
         throw new Error("Invalid rider ID");
       }
+      if (!isOwnRider(req.auth, riderIdInt)) throw forbiddenRiderError();
 
       // Verify rider exists
       const riderRows = await db.select().from(riders).where(eq(riders.id, riderIdInt)).limit(1);
@@ -1801,6 +1815,7 @@ export async function onboardingRoutes(app: FastifyInstance) {
       if (isNaN(riderIdInt)) {
         throw new Error("Invalid rider ID");
       }
+      if (!isOwnRider(req.auth, riderIdInt)) throw forbiddenRiderError();
 
       const { resolveRiderOnboardingStatusForApp } = await import(
         "../../lib/rider-onboarding-status.js"
@@ -2316,6 +2331,9 @@ export async function onboardingRoutes(app: FastifyInstance) {
       const riderIdInt = parseInt(b.riderId, 10);
       if (!Number.isFinite(riderIdInt) || riderIdInt < 1) {
         return reply.code(400).send({ success: false, error: "invalid_rider_id" });
+      }
+      if (!isOwnRider(req.auth, riderIdInt)) {
+        return reply.code(403).send({ success: false, error: "forbidden" });
       }
 
       const db = getDb();
@@ -3093,6 +3111,9 @@ export async function onboardingRoutes(app: FastifyInstance) {
       const riderIdInt = parseInt(b.riderId, 10);
       if (!Number.isFinite(riderIdInt) || riderIdInt < 1) {
         return reply.code(400).send({ success: false, error: "invalid_rider_id" });
+      }
+      if (!isOwnRider(req.auth, riderIdInt)) {
+        return reply.code(403).send({ success: false, error: "forbidden" });
       }
       try {
         const { pollDigilockerForSubject } = await import("../verification/service.js");

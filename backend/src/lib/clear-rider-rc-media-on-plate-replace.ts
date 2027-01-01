@@ -74,13 +74,14 @@ export async function purgeRiderRcDocumentMedia(documentId: number): Promise<{
 }> {
   const sql = getSql();
   const rows = (await sql`
-    SELECT id, r2_key, file_url
+    SELECT id, rider_id, r2_key, file_url
     FROM public.rider_documents
     WHERE id = ${documentId}
       AND doc_type = 'rc'
     LIMIT 1
   `) as unknown as Array<{
     id: number;
+    rider_id: number;
     r2_key: string | null;
     file_url: string | null;
   }>;
@@ -96,7 +97,7 @@ export async function purgeRiderRcDocumentMedia(documentId: number): Promise<{
 
   // Delete bucket objects first so we still have keys if DB delete fails mid-way.
   if (keys.length > 0) {
-    await deleteReplacedR2Keys(keys, []);
+    await deleteReplacedR2Keys(keys, [], Number(row.rider_id));
   }
 
   await sql`

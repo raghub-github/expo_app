@@ -19,6 +19,12 @@
  * FAIL-OPEN: if sharp is unavailable, resize errors, or the cold-resize
  * concurrency cap is hit, we fall back to the original 302 — never a broken image
  * and never a request that melts the event loop.
+ *
+ * ACCESS (lib/attachment-access-policy.ts): catalogue and store-front folders are public;
+ * customer uploads with a UUID file name load by key; every other object (rider and merchant
+ * KYC, bank proofs, agreements, delivery proofs, unknown folders) needs the `exp`+`sig` the API
+ * adds to URLs it returns to someone allowed to see them. Malformed keys (traversal, encoded
+ * traversal, control characters, backslashes, empty segments) → 400; unsigned private → 403.
  */
 import type { FastifyInstance } from "fastify";
 import { planDerivativeRedirect } from "../lib/r2-derivative-redirect.js";
@@ -30,6 +36,8 @@ import {
   objectExists,
 } from "../services/r2/r2Service.js";
 import { getEnv } from "../config/env.js";
+import { decideAttachmentAccess } from "../lib/attachment-access-policy.js";
+import { attachmentSigningKey } from "../lib/attachment-signing-key.js";
 
 const CATEGORY_KEY_PREFIX = "user-app-categories/";
 const SIGNED_URL_TTL_SEC = 3600;
@@ -128,9 +136,12 @@ let warnedUnusablePublicBase = false;
 async function derivativeRedirect(
   key: string,
   log?: { warn: (obj: unknown, msg: string) => void },
+  opts?: { privateObject?: boolean },
 ): Promise<{ url: string; cacheControl: string }> {
   const pub = getEnv().R2_PUBLIC_BASE_URL;
   const plan = planDerivativeRedirect(pub, key);
+  // A derivative of a private object is never handed out as a permanent public URL.
+  if (opts?.privateObject) return { url: await signedUrlCached(key), cacheControl: "private, no-store" };
   if (plan.kind === "public") return { url: plan.url, cacheControl: plan.cacheControl };
   if (pub && !warnedUnusablePublicBase) {
     warnedUnusablePublicBase = true;
@@ -184,7 +195,9 @@ async function generateDerivative(args: {
 }
 
 export async function attachmentsRoutes(app: FastifyInstance) {
-  app.get<{ Querystring: { key?: string; w?: string; q?: string; f?: string; original?: string } }>(
+  app.get<{
+    Querystring: { key?: string; w?: string; q?: string; f?: string; original?: string; exp?: string; sig?: string };
+  }>(
     "/attachments/proxy",
     {
       // Own bucket, separate from the global API limit. A customer home screen
@@ -195,17 +208,26 @@ export async function attachmentsRoutes(app: FastifyInstance) {
       config: { rateLimit: { max: 3000, timeWindow: "1 minute" } },
     },
     async (req, reply) => {
-      const key = req.query?.key;
-      if (!key || typeof key !== "string") {
-        return reply.code(400).send({ error: "Missing key parameter" });
-      }
-      const decodedKey = (() => {
-        try {
-          return decodeURIComponent(key);
-        } catch {
-          return key;
+      const access = decideAttachmentAccess({
+        rawKey: req.query?.key,
+        exp: req.query?.exp,
+        sig: req.query?.sig,
+        signingKey: attachmentSigningKey(),
+        nowMs: Date.now(),
+      });
+      if (!access.allow) {
+        reply.header("Cache-Control", "no-store");
+        if (access.status === 400) {
+          return reply
+            .code(400)
+            .send({ error: access.reason === "missing" ? "Missing key parameter" : "Invalid key parameter" });
         }
-      })();
+        return reply.code(403).send({ error: "Forbidden" });
+      }
+      // The exact key that was classified is the key read from storage.
+      const decodedKey = access.key;
+      const privateObject = access.keyClass !== "public";
+      const originalCacheControl = privateObject ? "private, no-store" : cacheControlForKey(decodedKey);
 
       // Never resize a derivative (guards against accidental recursion).
       const explicitResize =
@@ -220,9 +242,7 @@ export async function attachmentsRoutes(app: FastifyInstance) {
       if (!wantsResize) {
         try {
           const signed = await signedUrlCached(decodedKey);
-          return reply
-            .header("Cache-Control", cacheControlForKey(decodedKey))
-            .redirect(signed, 302);
+          return reply.header("Cache-Control", originalCacheControl).redirect(signed, 302);
         } catch (e) {
           req.log.error(e, "attachments/proxy");
           return reply.code(500).send({ error: "Failed to load file" });
@@ -245,7 +265,7 @@ export async function attachmentsRoutes(app: FastifyInstance) {
       const fallbackToOriginal = async () => {
         try {
           const signed = await signedUrlCached(decodedKey);
-          return reply.header("Cache-Control", cacheControlForKey(decodedKey)).redirect(signed, 302);
+          return reply.header("Cache-Control", originalCacheControl).redirect(signed, 302);
         } catch (e) {
           req.log.error(e, "attachments/proxy fallback");
           return reply.code(500).send({ error: "Failed to load file" });
@@ -255,7 +275,7 @@ export async function attachmentsRoutes(app: FastifyInstance) {
       try {
         // 1) Already generated? Cheap HEAD → redirect.
         if (await objectExists(derivativeKey)) {
-          const target = await derivativeRedirect(derivativeKey, req.log);
+          const target = await derivativeRedirect(derivativeKey, req.log, { privateObject });
           return reply.header("Cache-Control", target.cacheControl).redirect(target.url, 302);
         }
 
@@ -290,7 +310,7 @@ export async function attachmentsRoutes(app: FastifyInstance) {
             }),
           ]);
           if (ready && (await objectExists(derivativeKey))) {
-            const target = await derivativeRedirect(derivativeKey, req.log);
+            const target = await derivativeRedirect(derivativeKey, req.log, { privateObject });
             return reply.header("Cache-Control", target.cacheControl).redirect(target.url, 302);
           }
         }

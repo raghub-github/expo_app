@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { attachmentDeniedResponse, authorizePartnerStorageUrl } from '@/lib/attachment-proxy-session';
 
 const s3Client = new S3Client({
   region: process.env.R2_REGION || 'auto',
@@ -61,6 +62,12 @@ export async function GET(req: NextRequest) {
     if (!objectKey) {
       return NextResponse.json({ error: 'Could not extract key from URL' }, { status: 400 });
     }
+
+    // Same rules as /api/attachments/proxy: public media for anyone, private files only for a
+    // signed-in user with access to the store.
+    const access = await authorizePartnerStorageUrl(objectKey);
+    if (!access.ok) return attachmentDeniedResponse(access);
+    objectKey = access.key;
 
     const command = new GetObjectCommand({
       Bucket: process.env.R2_BUCKET_NAME,

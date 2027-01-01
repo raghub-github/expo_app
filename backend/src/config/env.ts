@@ -138,6 +138,8 @@ export const EnvSchema = z.object({
   R2_ENDPOINT: z.preprocess(emptyToUndefined, z.string().url().optional()),
   R2_ACCOUNT_ID: z.preprocess(emptyToUndefined, z.string().min(10).optional()),
   R2_PUBLIC_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
+  /** Signs private attachment proxy URLs. Optional: defaults to a key derived from R2_SECRET_KEY. */
+  ATTACHMENT_URL_SIGNING_SECRET: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
 
   // Razorpay (backend-only)
   RAZORPAY_KEY_ID: z.preprocess(emptyToUndefined, z.string().min(10).optional()),

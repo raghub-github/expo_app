@@ -384,13 +384,15 @@ function r2LookupKeysFromSearch(search: string): string[] {
  * R2 stream to the response) is deliberate — see R2_CALL_TIMEOUT_MS.
  */
 export async function fetchAttachmentFromR2(
-  search: string
+  search: string,
+  allowKey: (key: string) => boolean = () => true
 ): Promise<{ body: Buffer; contentType: string } | null> {
   const client = getR2Client()
   const bucket = process.env.R2_BUCKET_NAME?.trim()
   if (!client || !bucket) return null
 
-  const keys = r2LookupKeysFromSearch(search)
+  // Lookup variants may only widen a request to objects of the same standing.
+  const keys = r2LookupKeysFromSearch(search).filter(allowKey)
   if (keys.length === 0) return null
 
   const tried = new Set<string>()
