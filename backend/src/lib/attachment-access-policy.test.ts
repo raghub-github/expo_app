@@ -94,6 +94,7 @@ test("catalogue and store-front folders are public; KYC, bank, agreements and un
     "docs/merchants/44/assets/a.png",
     "docs/merchants/44/stores/GMMC1/onboarding/assets/banner/b.png",
     "docs/merchants/44/stores/GMMC1/onboarding/assets/gallery/g.png",
+    "docs/docs/merchants/44/stores/GMMC1/assets/gallery/g.jpeg",
     "docs/merchants/44/stores/GMMC1/onboarding/assets/logo/l.png",
     "docs/merchants/44/stores/GMMC1/assets/banners/b.png",
     "docs/merchants/44/stores/GMMC1/store-media/logo/l.png",

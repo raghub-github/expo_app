@@ -110,15 +110,19 @@ export default function ReferralsScreen() {
   const { data, refetch, isLoading, isError, isFetching } = useQuery({
     queryKey: ["referral", "me"],
     queryFn: () => referralService.getMe(),
-    refetchInterval: 10_000,
+    // Rewards change after a friend's order, not within seconds. Returning to the app
+    // and the screen's own refresh still fetch at once.
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });
 
-  // Lightweight public config poll so amounts/FAQs stay in sync without waiting on /me.
+  // Public config (amounts, FAQs): edited by the team a few times a month.
   const { data: liveConfig, refetch: refetchConfig } = useQuery({
     queryKey: ["referral", "config", "customer"],
     queryFn: () => referralService.getConfig(),
-    refetchInterval: 8_000,
+    refetchInterval: 5 * 60_000,
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });
 

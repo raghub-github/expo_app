@@ -16,6 +16,7 @@ import {
   MerchantDarkPalette,
   useMerchantUiDark,
 } from "@/features/merchant-detail/merchantUiTheme";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 export type PastOrderItem = {
   menuItem: MenuItem;
@@ -126,7 +127,7 @@ export const StorePastOrderRow = React.memo(function StorePastOrderRow({
           <View style={[styles.thumbSlot, dark && styles.thumbSlotDark]} pointerEvents="none">
             {imageUri && !imageFailed ? (
               <Image
-                source={{ uri: imageUri }}
+                source={{ uri: displayImageUri(imageUri, IMAGE_SLOT_PT.menuItem) }}
                 style={styles.thumbImage}
                 contentFit="cover"
                 cachePolicy="memory-disk"

@@ -105,6 +105,7 @@ import {
   orderEtaPollMs,
   orderTrackingPollMs,
 } from "@/lib/orderLiveCadence";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const GREEN = GatiMitraColors.primaryMint;
 const LINK_BLUE = "#2563EB";
@@ -1243,7 +1244,7 @@ export default function OrderDetailsScreen() {
                 ) : isParcelDeliveryOrder ? (
                   <MaterialCommunityIcons name="package-variant-closed" size={22} color={GREEN} />
                 ) : bannerUri ? (
-                  <Image source={{ uri: bannerUri }} style={styles.restaurantLogoImg} resizeMode="cover" />
+                  <Image source={{ uri: displayImageUri(bannerUri, IMAGE_SLOT_PT.thumb) }} style={styles.restaurantLogoImg} resizeMode="cover" />
                 ) : (
                   <AppText style={styles.restaurantInitial}>{restaurantName.slice(0, 1).toUpperCase()}</AppText>
                 )}

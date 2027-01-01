@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   CATEGORY_DISPLAY_CAP,
   DISPLAY_CAP,
+  STOREFRONT_DISPLAY_CAP,
   defaultDisplayResize,
   displayCapSourceDecision,
 } from "./attachment-display-cap.js";
@@ -45,6 +46,17 @@ test("other CMS catalogue PNG/JPEG without a width get the 1080 px display cap",
   assert.equal(DISPLAY_CAP.fmt, "webp");
 });
 
+test("app icons and small tiles get the tile size, banners and heroes keep the large one", () => {
+  for (const name of ["home_service_food", "search_veg_meal", "shop_product_7", "ride_auto", "ride_cab_premium", "ride_map_cab"]) {
+    const key = `app-static-assets/customer/customer_${name}/1_a.png`;
+    assert.deepEqual(defaultDisplayResize(key), CATEGORY_DISPLAY_CAP, key);
+  }
+  for (const name of ["home_promo_offer", "home_brand_banner", "ride_banner", "ride_bottom_banner", "ride_waiting_hero", "store_long_distance_sheet"]) {
+    const key = `app-static-assets/customer/customer_${name}/1_a.png`;
+    assert.deepEqual(defaultDisplayResize(key), DISPLAY_CAP, key);
+  }
+});
+
 test("original=1 always returns the uploaded bytes", () => {
   const key = "user-app-categories/FOOD/a.png";
   assert.equal(defaultDisplayResize(key, { original: "1" }), null);
@@ -53,10 +65,32 @@ test("original=1 always returns the uploaded bytes", () => {
   assert.equal(defaultDisplayResize("app-static-assets/customer/a.png", { original: "1" }), null);
 });
 
-test("merchant uploads, menu photos, documents and derivatives are never capped", () => {
+test("store-front photos get the same 800 px file the app's list cards ask for", () => {
+  for (const key of [
+    "merchant-menu/stores/GMMC0001/items/ABC/images/0b1c.jpg",
+    "merchant-menu/stores/GMMC0001/items/ABC/images/0b1c.PNG",
+    "docs/merchants/1/stores/GMMC0001/onboarding/assets/banner/banner_1.png",
+    "docs/merchants/1/stores/GMMC0001/onboarding/assets/banner/banner_1",
+    "docs/merchants/1/stores/GMMC0001/assets/banners/b.jpeg",
+    "merchants/1/stores/GMMC0001/assets/gallery/g.webp",
+    "docs/docs/merchants/1/stores/GMMC0001/assets/gallery/g.jpeg",
+    "merchants/1/draft/onboarding/assets/logo/l.png",
+  ]) {
+    assert.deepEqual(defaultDisplayResize(key), STOREFRONT_DISPLAY_CAP, key);
+    assert.equal(defaultDisplayResize(key, { original: "1" }), null, `${key} original`);
+  }
+  assert.deepEqual(STOREFRONT_DISPLAY_CAP, { width: 800, quality: 72, fmt: "webp" });
+});
+
+test("menu-card scans, documents, store video and derivatives are never capped", () => {
   for (const key of [
     "merchant-menu/stores/12/item.png",
-    "docs/merchants/1/stores/GMMC0001/onboarding/assets/banner/banner.png",
+    "merchant-menu/stores/12/items/5/images/clip.mp4",
+    "docs/merchants/1/stores/GMMC0001/onboarding/menu/menu_page.jpg",
+    "docs/merchants/1/stores/GMMC0001/menu/page.png",
+    "docs/merchants/1/stores/GMMC0001/onboarding/documents/pan.jpg",
+    "docs/merchants/1/stores/GMMC0001/assets/gallery/tour.mp4",
+    "docs/merchants/1/stores/GMMC0001/assets/gallery/anim.gif",
     "merchants/1/documents/pan.jpg",
     "customers/profile-images/9/avatar.jpg",
     "tickets/attachments/77/photo.png",

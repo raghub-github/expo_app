@@ -1251,6 +1251,9 @@ export default function RideSearchingScreen() {
 
     void syncRideSearchStatus();
     const poll = setInterval(() => {
+      // In the background the push notification reports the captain; the resume listener
+      // below re-checks at once.
+      if (AppState.currentState === "background") return;
       void syncRideSearchStatus();
     }, RIDE_SEARCH_POLL_MS);
 

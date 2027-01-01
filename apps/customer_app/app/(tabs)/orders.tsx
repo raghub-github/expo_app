@@ -77,6 +77,7 @@ import { textIncludes } from "@/lib/safe-text";
 import { navigatePrimaryTab } from "@/lib/navigatePrimaryTab";
 import { useTabScreenDebug } from "@/lib/tabNavDebug";
 import { HomeAdsStrip } from "@/components/HomeAdsStrip";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const GREEN = GatiMitraColors.primaryMint;
 const ERROR = GatiMitraColors.errorRed;
@@ -230,7 +231,7 @@ function ActiveOrderCard({
       <View style={styles.orderCardHeader}>
         <View style={styles.orderThumb}>
           {bannerUri ? (
-            <Image source={{ uri: bannerUri }} style={styles.orderThumbImage} contentFit="cover" />
+            <Image source={{ uri: displayImageUri(bannerUri, IMAGE_SLOT_PT.thumb) }} style={styles.orderThumbImage} contentFit="cover" />
           ) : (
             <View style={styles.orderThumbFallback}>
               {isParcel ? (
@@ -432,7 +433,7 @@ function HistoryOrderCard({
       <View style={styles.orderCardHeader}>
         <View style={styles.orderThumb}>
           {bannerUri ? (
-            <Image source={{ uri: bannerUri }} style={styles.orderThumbImage} contentFit="cover" />
+            <Image source={{ uri: displayImageUri(bannerUri, IMAGE_SLOT_PT.thumb) }} style={styles.orderThumbImage} contentFit="cover" />
           ) : (
             <View style={styles.orderThumbFallback}>
               {isParcel ? (

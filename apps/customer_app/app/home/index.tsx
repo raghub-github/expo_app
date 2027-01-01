@@ -208,6 +208,7 @@ import {
   DiscoveryColors,
 } from "@/features/discovery-home";
 import { useDiscoveryFloatingChromeStore } from "@/store/discoveryFloatingChromeStore";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const PAGE_PAD = 16;
 const SECTION_GAP = 24;
@@ -1454,7 +1455,7 @@ export default function FoodMerchantsScreen() {
   useEffect(() => {
     if (!isClassicLayout || !classicMealsQuery.data?.length) return;
     const uris = classicMealsQuery.data
-      .map((item) => toAbsoluteImageUrl(item.imageUrl) ?? item.imageUrl?.trim() ?? "")
+      .map((item) => displayImageUri(toAbsoluteImageUrl(item.imageUrl), IMAGE_SLOT_PT.card) ?? "")
       .filter(Boolean)
       .slice(0, 12);
     if (uris.length === 0) return;

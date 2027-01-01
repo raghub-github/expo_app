@@ -42,6 +42,8 @@ import { AndroidBackHandler } from "@/components/AndroidBackHandler";
 import { StoreFonts } from "@/constants/storeTypography";
 import { displayNotificationTitle, formatNotificationDateTime } from "@/lib/notificationTime";
 import { siblingNotificationIds, resolveActiveOrderPath } from "@/lib/notificationDedupe";
+import { displayImageUri } from "@/lib/imageSizing";
+import { foodListCardPrefetchWidth } from "@/lib/imageEngine";
 
 const LORA = StoreFonts.loraRegular;
 const LORA_BOLD = StoreFonts.loraBold;
@@ -339,7 +341,7 @@ export default function NotificationDetailScreen() {
             {when ? <Text style={styles.time}>{when}</Text> : null}
             {item.image_url ? (
               <Image
-                source={{ uri: item.image_url }}
+                source={{ uri: displayImageUri(item.image_url, foodListCardPrefetchWidth()) }}
                 style={{ width: "100%", height: 180, borderRadius: 12, marginTop: 12, backgroundColor: "#e2e8f0" }}
                 contentFit="cover"
               />

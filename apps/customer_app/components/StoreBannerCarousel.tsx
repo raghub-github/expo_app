@@ -357,11 +357,14 @@ export function StoreBannerCarousel({
 
   /** Gallery may rotate only after at least one gallery URI is warm — banner stays first. */
   const [galleryReadyForSlideshow, setGalleryReadyForSlideshow] = useState(false);
-  const firstGalleryUri = galleryOnly[0] ?? "";
+  const galleryRotates = enableAutoRotate;
+  const firstGalleryUri = galleryOnly[0]
+    ? (sizedImageUrl(galleryOnly[0], Math.max(1, width)) ?? galleryOnly[0])
+    : "";
 
   useEffect(() => {
     setGalleryReadyForSlideshow(false);
-    if (!hasGallery || !firstGalleryUri) return;
+    if (!galleryRotates || !hasGallery || !firstGalleryUri) return;
     if (isHeroMediaSessionReady(firstGalleryUri)) {
       setGalleryReadyForSlideshow(true);
       return;
@@ -386,7 +389,11 @@ export function StoreBannerCarousel({
       cancelled = true;
       if (fallbackTimer) clearTimeout(fallbackTimer);
     };
-  }, [hasGallery, firstGalleryUri]);
+  }, [galleryRotates, hasGallery, firstGalleryUri]);
+
+  // A gallery that is neither swipeable nor auto-rotating is never shown: do not mount
+  // its slides, and do not download them either.
+  const galleryCanShow = enableSwipe || enableAutoRotate;
 
   const loopSlides = useMemo(() => {
     if (slides.length <= 1) return slides;
@@ -397,9 +404,7 @@ export function StoreBannerCarousel({
 
   slidesRef.current = slides;
   const dataKey = slides.join("|");
-  // A gallery that is neither swipeable nor auto-rotating must not mount every
-  // slide — that decoded full-width images for every visible restaurant card.
-  const showCarousel = slides.length > 1 && (enableSwipe || enableAutoRotate);
+  const showCarousel = slides.length > 1 && galleryCanShow;
   const useInfiniteLoop =
     enableInfiniteLoop ?? (showCarousel && (enableSwipe || enableAutoRotate));
   const stripSlides = useInfiniteLoop ? loopSlides : slides;
@@ -449,9 +454,12 @@ export function StoreBannerCarousel({
   // below-fold only warms the primary banner so visible heroes are not starved.
   useEffect(() => {
     if (slides.length === 0) return;
-    const limit = eager ? Math.min(3, slides.length) : 1;
-    void prefetchImagesNow(slides.slice(0, limit), limit);
-  }, [dataKey, slides, eager]);
+    const limit = eager && galleryCanShow ? Math.min(3, slides.length) : 1;
+    // Warm the display-width file the slide paints. The plain URL is the merchant's
+    // upload (693 KB on average) and would be downloaded as well as the painted file.
+    const uris = slides.slice(0, limit).map((u) => sizedImageUrl(u, Math.max(1, width)) ?? u);
+    void prefetchImagesNow(uris, limit);
+  }, [dataKey, slides, eager, galleryCanShow, width]);
 
   useLayoutEffect(() => {
     setActiveIndex(0);

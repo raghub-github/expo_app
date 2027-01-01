@@ -4,9 +4,10 @@
  * Without resize params: 302 → short-lived signed R2 URL of the original object
  * (memory-safe: Node never buffers the body).
  *
- * CMS catalogue images (category rail, app static art, home grid, home ads) asked
- * for WITHOUT a width get a WebP instead of the 1–3 MB upload: no wider than 480 px
- * for category tiles, 1080 px for the rest (see lib/attachment-display-cap.ts);
+ * CMS catalogue images (category rail, app static art, home grid, home ads)
+ * and store-front photos (banner, gallery, logo, dishes) asked for WITHOUT a width
+ * get a WebP instead of the 1–3 MB upload: no wider than 480 px for category tiles,
+ * 800 px for store-front photos, 1080 px for the rest (see lib/attachment-display-cap.ts);
  * `original=1` still returns the upload.
  *
  * With resize params: serve a small, cache-forever WebP/JPEG DERIVATIVE at the

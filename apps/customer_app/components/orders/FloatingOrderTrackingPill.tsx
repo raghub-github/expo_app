@@ -34,6 +34,7 @@ import { DiscoveryColors } from "@/features/discovery-home/discoveryTheme";
 import { getConfig } from "@/config/env";
 import { useLocationStore } from "@/store/locationStore";
 import { openGoogleMapsNavigation } from "@/lib/openGoogleMapsNavigation";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const FLOAT_CART_GREEN = "#137243";
 const FLOAT_CART_RADIUS = 10;
@@ -301,7 +302,7 @@ export function FloatingOrderTrackingPill({
             </View>
           ) : thumbUri && !thumbFailed ? (
             <Image
-              source={{ uri: thumbUri }}
+              source={{ uri: displayImageUri(thumbUri, IMAGE_SLOT_PT.thumb) }}
               style={styles.thumbImg}
               contentFit="cover"
               onError={() => setThumbFailed(true)}

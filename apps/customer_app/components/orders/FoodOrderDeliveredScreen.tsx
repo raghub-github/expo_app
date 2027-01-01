@@ -38,6 +38,7 @@ import {
 } from "@/lib/post-delivery-rating-tags";
 import { AppAssetImage } from "@/components/AppAssetImage";
 import { CX } from "@/lib/appAssetKeys";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const ZOMATO_GREEN_DARK = "#1C6A37";
 const ZOMATO_GREEN = "#2D9547";
@@ -606,7 +607,7 @@ export function FoodOrderDeliveredScreen({
           <View style={styles.restaurantRow}>
             <View style={styles.logo}>
               {bannerUri ? (
-                <Image source={{ uri: bannerUri }} style={styles.logoImg} contentFit="cover" />
+                <Image source={{ uri: displayImageUri(bannerUri, IMAGE_SLOT_PT.thumb) }} style={styles.logoImg} contentFit="cover" />
               ) : (
                 <AppText style={styles.logoInitial}>{restaurantName.slice(0, 1).toUpperCase()}</AppText>
               )}

@@ -21,6 +21,7 @@ import {
   pushRecentlyRemovedEntry,
   type RecentlyRemovedEntry,
 } from "@/lib/recentlyRemoved";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 function withAbsoluteImage(entry: RecentlyRemovedEntry): RecentlyRemovedEntry {
   const raw = String(entry.line.imageUrl ?? "").trim();
@@ -34,7 +35,7 @@ function prefetchEntryImages(entries: RecentlyRemovedEntry[]): void {
   const uris: string[] = [];
   for (const e of entries) {
     const u = String(e.line.imageUrl ?? "").trim();
-    if (u) uris.push(u);
+    if (u) uris.push(displayImageUri(u, IMAGE_SLOT_PT.menuItem) ?? u);
   }
   if (uris.length === 0) return;
   void Image.prefetch(uris).catch(() => {});

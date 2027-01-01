@@ -11,7 +11,7 @@ import { useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { navigateToMerchant } from "@/lib/navigateToMerchant";
 import { prefetchMerchantDetail } from "@/lib/prefetchMerchantDetail";
-import { warmMerchantHeroImage, prefetchMerchantHeroImageUri } from "@/lib/merchantHeroWarmCache";
+import { warmMerchantHeroImage } from "@/lib/merchantHeroWarmCache";
 import { useScrollSafePress } from "@/hooks/useScrollSafePress";
 import { useInstantPressScale } from "@/components/InstantPressable";
 import Animated from "react-native-reanimated";
@@ -156,8 +156,6 @@ function GMRestaurantCardV2Inner({
     onPressIn: () => {
       if (listingBlocked) return;
       warmMerchantHeroImage(merchant.id, bannerUri);
-      const firstGallery = galleryUris[0];
-      if (firstGallery) prefetchMerchantHeroImageUri(firstGallery);
       // Start menu network before navigation settles — kills menu_loading lag.
       prefetchMerchantDetail(queryClient, merchant.id);
     },

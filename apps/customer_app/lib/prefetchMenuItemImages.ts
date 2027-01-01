@@ -1,6 +1,6 @@
 import type { MenuItem } from "@/services/merchant.service";
 import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
-import { sizedImageUrl } from "@/lib/imageSizing";
+import { IMAGE_SLOT_PT, sizedImageUrl } from "@/lib/imageSizing";
 import {
   enqueueImagePrefetch,
   enqueueImagePrefetchFront,
@@ -15,7 +15,7 @@ export const MENU_EAGER_IMAGE_COUNT = 6;
 const PRIORITY_PREFETCH_COUNT = MENU_EAGER_IMAGE_COUNT;
 
 /** Matches StoreMenuItemRow thumbnail width so store-open hits memory-disk. */
-const MENU_ROW_IMAGE_WIDTH = 128;
+const MENU_ROW_IMAGE_WIDTH = IMAGE_SLOT_PT.menuItem;
 
 function resolveMenuImageUri(imageUrl: string | null | undefined): string | null {
   if (!imageUrl?.trim()) return null;

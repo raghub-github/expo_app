@@ -15,6 +15,7 @@ import { resolveItemDiet } from "@/lib/itemDiet";
 import { GatiMitraColors } from "@/constants/gatimitra";
 import { AppAssetImage } from "@/components/AppAssetImage";
 import { CX } from "@/lib/appAssetKeys";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 const BOOKMARK_GREEN = GatiMitraColors.primaryMint;
 
 type Props = {
@@ -49,7 +50,7 @@ export function BookmarkedDishCard({ item, onRemoved }: Props) {
       <View style={styles.imageWrap}>
         {item.imageUrl ? (
           <Image
-            source={{ uri: item.imageUrl }}
+            source={{ uri: displayImageUri(item.imageUrl, IMAGE_SLOT_PT.card) }}
             style={styles.image}
             contentFit="cover"
             cachePolicy="memory-disk"

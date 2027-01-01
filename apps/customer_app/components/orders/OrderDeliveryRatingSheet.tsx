@@ -34,6 +34,7 @@ import { useWalletBalance, WALLET_BALANCE_QUERY_KEY } from "@/hooks/useWalletBal
 import { useQueryClient } from "@tanstack/react-query";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { STORAGE_KEYS } from "@/constants";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const GREEN = GatiMitraColors.primaryMint;
 const MINT_DARK = GatiMitraColors.deepMintStart;
@@ -617,7 +618,7 @@ export function OrderDeliveryRatingSheet({
               <View style={styles.entityRow}>
                 {storeBannerUri ? (
                   <Image
-                    source={{ uri: storeBannerUri }}
+                    source={{ uri: displayImageUri(storeBannerUri, IMAGE_SLOT_PT.thumb) }}
                     style={styles.entityThumb}
                     resizeMode="cover"
                   />

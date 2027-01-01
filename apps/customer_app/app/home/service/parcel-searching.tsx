@@ -4,7 +4,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { View, StyleSheet, BackHandler, Pressable } from "react-native";
+import { AppState, View, StyleSheet, BackHandler, Pressable, type AppStateStatus } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
@@ -589,10 +589,18 @@ export default function ParcelSearchingScreen() {
       }
     };
     void poll();
-    const timer = setInterval(() => void poll(), 4_000);
+    const timer = setInterval(() => {
+      // In the background the push notification reports the rider; re-check on return.
+      if (AppState.currentState === "background") return;
+      void poll();
+    }, 4_000);
+    const sub = AppState.addEventListener("change", (next: AppStateStatus) => {
+      if (next === "active") void poll();
+    });
     return () => {
       alive = false;
       clearInterval(timer);
+      sub.remove();
     };
   }, [phase, orderId, openLiveParcelTracking, showSearchTimeoutApology]);
 

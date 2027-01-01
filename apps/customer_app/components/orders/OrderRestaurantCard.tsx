@@ -11,6 +11,7 @@ import { GatiMitraColors } from "@/constants/gatimitra";
 import { DietIndicator } from "@/components/store/DietIndicator";
 import { resolveOrderItemDiet } from "@/lib/reorderFromOrder";
 import type { OrderDetailLineItem } from "@/lib/order-item-customization-display";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const CARD = GatiMitraColors.cardSurface;
 const BORDER = GatiMitraColors.border;
@@ -84,7 +85,7 @@ export function OrderRestaurantCard({
       <View style={styles.restaurantRow}>
         <View style={styles.restaurantLogo}>
           {bannerUri ? (
-            <Image source={{ uri: bannerUri }} style={styles.restaurantLogoImg} resizeMode="cover" />
+            <Image source={{ uri: displayImageUri(bannerUri, IMAGE_SLOT_PT.thumb) }} style={styles.restaurantLogoImg} resizeMode="cover" />
           ) : (
             <CheckoutText style={styles.restaurantInitial}>{restaurantName.slice(0, 1).toUpperCase()}</CheckoutText>
           )}

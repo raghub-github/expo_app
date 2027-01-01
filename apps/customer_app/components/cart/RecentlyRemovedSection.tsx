@@ -27,6 +27,7 @@ import {
 import { restoreRecentlyRemovedEntry } from "@/lib/restoreRecentlyRemoved";
 import type { MenuItem } from "@/services/merchant.service";
 import { DiscoveryColors } from "@/features/discovery-home/discoveryTheme";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const MINT = "#2DB5A0";
 const CARD_GAP = 12;
@@ -93,7 +94,7 @@ const RecentlyRemovedCard = memo(function RecentlyRemovedCard({
       <View style={[styles.thumbWrap, isDark && styles.thumbWrapDark]}>
         {imageUri ? (
           <Image
-            source={{ uri: imageUri }}
+            source={{ uri: displayImageUri(imageUri, IMAGE_SLOT_PT.menuItem) }}
             style={styles.thumb}
             contentFit="cover"
             cachePolicy="memory-disk"
@@ -209,7 +210,7 @@ export const RecentlyRemovedSection = memo(function RecentlyRemovedSection({
       const raw = fromLine || fromMenu;
       const abs = raw ? toAbsoluteImageUrl(raw) ?? raw : null;
       map[entry.entryKey] = abs;
-      if (abs) prefetchUris.push(abs);
+      if (abs) prefetchUris.push(displayImageUri(abs, IMAGE_SLOT_PT.menuItem) ?? abs);
     }
     if (prefetchUris.length > 0) {
       void Image.prefetch(prefetchUris).catch(() => {});

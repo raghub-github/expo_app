@@ -20,6 +20,7 @@ import { orderService } from "@/services/order.service";
 import { useProfile } from "@/hooks/useProfile";
 import { useWalletBalance, WALLET_BALANCE_QUERY_KEY } from "@/hooks/useWalletBalance";
 import { useQueryClient } from "@tanstack/react-query";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const MINT = GatiMitraColors.primaryMint;
 const MINT_DARK = GatiMitraColors.deepMintStart;
@@ -257,7 +258,7 @@ export function FoodOrderTipSheet({
         >
           <View style={styles.avatarWrap}>
             {partnerPhotoUri ? (
-              <Image source={{ uri: partnerPhotoUri }} style={styles.avatar} />
+              <Image source={{ uri: displayImageUri(partnerPhotoUri, IMAGE_SLOT_PT.thumb) }} style={styles.avatar} />
             ) : (
               <View style={styles.avatarFallback}>
                 <AppText style={styles.avatarInitial}>{partnerName.slice(0, 1).toUpperCase()}</AppText>

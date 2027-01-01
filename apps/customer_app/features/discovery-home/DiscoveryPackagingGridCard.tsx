@@ -23,6 +23,7 @@ import { RATING_PILL_GREEN } from "@/lib/merchantOfferBadge";
 import { warmMerchantHeroImage } from "@/lib/merchantHeroWarmCache";
 import { useStoreBookmarkMutations, useStoreBookmarks } from "@/hooks/useStoreBookmarks";
 import { DiscoveryColors } from "./discoveryTheme";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 type Props = {
   merchant: MerchantSummary;
@@ -98,7 +99,7 @@ function DiscoveryPackagingGridCardInner({
       <View style={styles.imageWrap}>
         {showImage ? (
           <Image
-            source={{ uri: bannerUri! }}
+            source={{ uri: displayImageUri(bannerUri!, IMAGE_SLOT_PT.card) }}
             style={styles.image}
             contentFit="cover"
             cachePolicy="memory-disk"

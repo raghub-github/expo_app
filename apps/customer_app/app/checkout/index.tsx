@@ -250,6 +250,7 @@ import {
   buildCheckoutShareMessage,
   buildMerchantShareUrl,
 } from "@/lib/merchantShare";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 /** Wait before POST /billing/calculate after tip/donation slider moves. */
 const BILLING_INPUT_DEBOUNCE_MS = 400;
@@ -7261,7 +7262,7 @@ function CheckoutScreen() {
                         >
                           {m.imageUrl ? (
                             <Image
-                              source={{ uri: m.imageUrl }}
+                              source={{ uri: displayImageUri(m.imageUrl, IMAGE_SLOT_PT.menuItem) }}
                               style={[styles.upsellImage, { borderRadius: radius }]}
                               contentFit="cover"
                               cachePolicy="memory-disk"

@@ -14,6 +14,7 @@ import {
   MerchantDarkPalette,
   useMerchantUiDark,
 } from "@/features/merchant-detail/merchantUiTheme";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 export type StorePastOrdersSectionProps = {
   items: PastOrderItem[];
@@ -50,7 +51,7 @@ function StackedThumbnails({
             ]}
           >
             {uri ? (
-              <Image source={{ uri }} style={styles.thumbImage} contentFit="cover" />
+              <Image source={{ uri: displayImageUri(uri, IMAGE_SLOT_PT.menuItem) }} style={styles.thumbImage} contentFit="cover" />
             ) : (
               <MenuItemImagePlaceholder size="xs" />
             )}

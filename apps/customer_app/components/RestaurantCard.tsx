@@ -20,6 +20,8 @@ import { setStoreBookmark } from "@/services/merchant.service";
 import { useStoreBookmarkMutations, useStoreBookmarks } from "@/hooks/useStoreBookmarks";
 import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
 import { GatiMitraColors } from "@/constants/gatimitra";
+import { displayImageUri } from "@/lib/imageSizing";
+import { foodListCardPrefetchWidth } from "@/lib/imageEngine";
 
 const { width } = Dimensions.get("window");
 const PAD = 24;
@@ -128,7 +130,7 @@ export function RestaurantCard({ merchant }: RestaurantCardProps) {
         {hasImage ? (
           <>
             <Image
-              source={{ uri: heroUri! }}
+              source={{ uri: displayImageUri(heroUri!, foodListCardPrefetchWidth()) }}
               style={[styles.heroImage, !imageLoaded && styles.heroImageOpaque]}
               resizeMode="cover"
               onLoad={() => setImageLoaded(true)}
