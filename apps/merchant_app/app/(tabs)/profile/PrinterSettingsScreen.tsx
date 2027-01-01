@@ -16,6 +16,7 @@ export default function PrinterSettingsScreen() {
   const [saving, setSaving] = useState(false);
   const [widthMm, setWidthMm] = useState<WidthOption>(80);
   const [kotAutoPrint, setKotAutoPrint] = useState(false);
+  const [tickets, setTickets] = useState({ kot_merchant_ticket: true, kot_kitchen_ticket: true });
 
   const load = useCallback(async () => {
     if (!token || !selectedStore?.id) {
@@ -27,6 +28,7 @@ export default function PrinterSettingsScreen() {
       const s = await getStoreSettings(selectedStore.id, token);
       setWidthMm(s.thermal_printer_width_mm === 58 ? 58 : 80);
       setKotAutoPrint(s.kot_auto_print === true);
+      setTickets({ kot_merchant_ticket: s.kot_merchant_ticket, kot_kitchen_ticket: s.kot_kitchen_ticket });
     } catch {
       setWidthMm(80);
     } finally {
@@ -70,6 +72,20 @@ export default function PrinterSettingsScreen() {
     }
   };
 
+  const saveTicket = async (key: keyof typeof tickets, next: boolean) => {
+    if (!token || !selectedStore?.id || saving) return;
+    setTickets((t) => ({ ...t, [key]: next }));
+    setSaving(true);
+    try {
+      const saved = await updateStoreSettings(selectedStore.id, { [key]: next }, token);
+      setTickets({ kot_merchant_ticket: saved.kot_merchant_ticket, kot_kitchen_ticket: saved.kot_kitchen_ticket });
+    } catch {
+      void load();
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       {loading ? (
@@ -80,7 +96,7 @@ export default function PrinterSettingsScreen() {
           <View style={styles.row}>
             <View style={styles.rowText}>
               <Text style={styles.rowLabel}>Auto print KOT</Text>
-              <Text style={styles.rowHint}>Print the kitchen ticket when an order is accepted</Text>
+              <Text style={styles.rowHint}>Print an order&apos;s tickets when it is accepted</Text>
             </View>
             <Switch
               value={kotAutoPrint}
@@ -92,9 +108,26 @@ export default function PrinterSettingsScreen() {
           {kotAutoPrint ? (
             <Text style={styles.note}>
               Prints on this phone while the app is open on screen. Each order prints once, even when the store is
-              open on several devices. You can always print again from the order.
+              open on several devices. The phone&apos;s print window opens for each order: choose the printer there. If you
+              close it without printing, print again from the order.
             </Text>
           ) : null}
+          <View style={styles.divider} />
+          <TicketRow
+            label="Merchant ticket"
+            hint="Your usual order ticket, with customer and pickup details"
+            value={tickets.kot_merchant_ticket}
+            disabled={saving || (tickets.kot_merchant_ticket && !tickets.kot_kitchen_ticket)}
+            onChange={(v) => void saveTicket("kot_merchant_ticket", v)}
+          />
+          <View style={styles.divider} />
+          <TicketRow
+            label="Kitchen ticket"
+            hint="Items, add-ons and cooking notes only. No customer details, payment or prices"
+            value={tickets.kot_kitchen_ticket}
+            disabled={saving || (tickets.kot_kitchen_ticket && !tickets.kot_merchant_ticket)}
+            onChange={(v) => void saveTicket("kot_kitchen_ticket", v)}
+          />
         </View>
         <Text style={styles.sectionLabel}>Paper width</Text>
         <View style={styles.cardTight}>
@@ -121,6 +154,36 @@ export default function PrinterSettingsScreen() {
         <KotPrintingSection storeId={selectedStore.id} token={token} storePaperWidthMm={widthMm} />
       ) : null}
     </ScrollView>
+  );
+}
+
+function TicketRow({
+  label,
+  hint,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  value: boolean;
+  disabled: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <View style={styles.row}>
+      <View style={styles.rowText}>
+        <Text style={styles.rowLabel}>{label}</Text>
+        <Text style={styles.rowHint}>{hint}</Text>
+      </View>
+      <Switch
+        value={value}
+        disabled={disabled}
+        onValueChange={onChange}
+        accessibilityLabel={label}
+        trackColor={{ false: "#E5E7EB", true: GatiMitraMerchant.primary }}
+      />
+    </View>
   );
 }
 

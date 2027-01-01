@@ -1,14 +1,14 @@
 /**
  * Printing & KOT (automatic KOT printing engine). Shown inside Printer settings.
  *
- * Every accepted order gets one automatic print job with two tickets — MANAGER (with amounts) then
- * KITCHEN (no amounts) — printed by the device that hosts the store's default printer. Accepting
+ * Every accepted order prints a merchant ticket, then a kitchen ticket (no customer, payment or
+ * price), on the printer the store chose; with none chosen, on the printer connected most recently. Accepting
  * orders never waits for printing: with no printer, jobs queue and are never lost.
  *
  * Hidden entirely while the backend has the engine switched off.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, Modal, Platform, Pressable, StyleSheet, Switch, TextInput, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from "react-native";
 import * as Device from "expo-device";
 import Constants from "expo-constants";
 import { AppText as Text } from "@/components/AppText";
@@ -23,10 +23,25 @@ import {
 } from "@/services/kotPrintApi";
 import { kotPrintAgent, type AgentSnapshot, type HostedPrinterState } from "@/lib/kotPrint/printAgent";
 import { getOrCreateMerchantDeviceId } from "@/lib/merchantDeviceId";
-import { normalisePrinterProfile } from "@gatimitra/kot-print";
+import {
+  COPY_CHOICES,
+  CUT_CHOICES,
+  DARKNESS_CHOICES,
+  DARKNESS_METHOD_CHOICES,
+  FEED_CHOICES,
+  TEXT_CHOICES,
+  describeAttempt,
+  effectivePrinterProfile,
+  normalisePrinterProfile,
+  printerUsedWithoutDefault,
+  ticketNames,
+  type Choice,
+  type JobAttempt,
+  type PrinterProfile,
+} from "@gatimitra/kot-print";
 import { AddPrinterSheet, PRINTER_STATE_LABEL, type PrinterUiState } from "./AddPrinterSheet";
 import { NATIVE_TRANSPORTS, gmPrinter, isNativeTransport } from "@/lib/kotPrint/native/gmPrinter";
-import { localPrinters, publicCapabilities } from "@/lib/kotPrint/native/localPrinters";
+import { localPrinters } from "@/lib/kotPrint/native/localPrinters";
 import { nativeTargetFor, probePrinter, withPrinterLock, writeToTarget } from "@/lib/kotPrint/native/nativeAdapter";
 import { encodeSampleTicket } from "@/lib/kotPrint/native/sampleTicket";
 
@@ -43,7 +58,7 @@ const STATUS_LABEL: Record<string, string> = {
   PRINTER_ACKNOWLEDGED: "Printer confirmed",
   PARTIALLY_PRINTED: "Partly printed",
   FAILED: "Not printed",
-  OUTCOME_UNKNOWN: "Unknown — check the paper",
+  OUTCOME_UNKNOWN: "Outcome unknown — verify before reprint",
   CANCELLED_BEFORE_DISPATCH: "Cancelled",
   COMPLETED: "Printed",
 };
@@ -56,7 +71,8 @@ const ERROR_TEXT: Record<string, string> = {
   duplicate_risk_not_acknowledged: "This KOT may already have printed. Confirm before printing again.",
   device_revoked: "This phone was removed from printing by the owner or a manager.",
   printer_not_available: "That printer is not available.",
-  no_printer: "Choose a default printer first.",
+  no_printer: "No printer is connected. Connect one, or choose a default printer.",
+  ticket_printers_not_available: "Separate printers and copies are not available yet.",
   job_already_sent_to_printer: "This job was already sent to the printer and cannot be cancelled.",
 };
 
@@ -137,7 +153,7 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
   const addPrinter = (kind: "SYSTEM_DIALOG" | "SIMULATED") =>
     act(`add-${kind}`, async () => {
       const deviceId = await getOrCreateMerchantDeviceId();
-      const { printerId } = await kotPrintApi.addPrinter(storeId, token, {
+      await kotPrintApi.addPrinter(storeId, token, {
         // One printer of each software kind per phone; the key is not a hardware secret.
         localKey: `${kind.toLowerCase()}:${deviceId}`.slice(0, 128),
         displayName: kind === "SIMULATED" ? "Simulated printer (prints nothing)" : "System print dialog",
@@ -146,25 +162,23 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
         paperWidthMm: storePaperWidthMm,
         status: "CONNECTED",
       });
-      if (ov.settings.defaultPrinterId == null) await kotPrintApi.updateSettings(storeId, token, { defaultPrinterId: printerId });
     });
 
   const setSetting = (patch: Parameters<typeof kotPrintApi.updateSettings>[2]) => act("settings", () => kotPrintApi.updateSettings(storeId, token, patch));
 
-  // "Print again" always targets the current default printer: this is how a person moves a waiting
-  // KOT off an offline printer (failover is manual; the job itself never moves by itself).
+  // "Print again" uses the printer the store uses now for those tickets: this is how a person moves
+  // a waiting KOT off an offline printer (the job never moves to another printer by itself).
   const retry = (j: KotJobSummary) => {
     const risky = j.status === "PARTIALLY_PRINTED" || j.status === "OUTCOME_UNKNOWN";
-    const target = ov.settings.defaultPrinterId;
-    if (!risky) return void act(`retry-${j.id}`, () => kotPrintApi.retry(storeId, token, j.id, false, target));
+    if (!risky) return void act(`retry-${j.id}`, () => kotPrintApi.retry(storeId, token, j.id, false));
     Alert.alert(
       "Print again?",
       j.status === "PARTIALLY_PRINTED"
-        ? `Already printed: ${j.ticketsDone.join(", ") || "none"}. Only ${j.pendingTickets.join(", ")} will print. Check the printer first.`
+        ? `Already printed: ${ticketNames(j.ticketsDone) || "none"}. Only the ${ticketNames(j.pendingTickets)} will print. Check the printer first.`
         : "This KOT may already have printed. Printing again can make a duplicate KOT. Check the printer first.",
       [
         { text: "Don't print", style: "cancel" },
-        { text: "Print again", style: "destructive", onPress: () => void act(`retry-${j.id}`, () => kotPrintApi.retry(storeId, token, j.id, true, target)) },
+        { text: "Print again", style: "destructive", onPress: () => void act(`retry-${j.id}`, () => kotPrintApi.retry(storeId, token, j.id, true)) },
       ],
     );
   };
@@ -175,8 +189,8 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
     Alert.alert(
       "Reprint KOT?",
       stillWaiting
-        ? "This KOT has not printed yet and will still print when its printer is back, so a reprint makes a second copy. To print it on the default printer instead, use “Print on default printer” under Needs attention."
-        : "A new KOT marked REPRINT will print on the default printer.",
+        ? "This KOT has not printed yet and will still print when its printer is back, so a reprint makes a second copy. To print it now instead, use “Print now” under Needs attention."
+        : "A second copy marked REPRINT will print.",
       [
         { text: "Cancel", style: "cancel" },
         { text: "Both tickets", onPress: () => void act(`rp-${j.id}`, () => kotPrintApi.reprint(storeId, token, { ordersFoodId: j.ordersFoodId! })) },
@@ -213,7 +227,7 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
         Alert.alert(p.displayName, "This printer's connection details are not on this phone. Remove it and add it again.");
         return;
       }
-      const profile = normalisePrinterProfile(local.profile, p.paperWidthMm);
+      const profile = effectivePrinterProfile(p.capabilities, local.profile, p.paperWidthMm);
       const r = await withPrinterLock(local.localKey, async () => {
         // A kept-open link would hold the transport: close it, send the sample on a fresh link.
         await gmPrinter?.disconnect(local.localKey);
@@ -234,33 +248,24 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
       if (local) await withPrinterLock(local.localKey, async () => gmPrinter?.disconnect(local.localKey));
     });
 
-  const saveEdit = (p: KotPrinter, displayName: string, paperWidthMm: 58 | 80) =>
+  // Saved on the server, so the phone or computer of the printer uses it from its next KOT on.
+  const saveEdit = (p: KotPrinter, displayName: string, paperWidthMm: 58 | 80, profile: PrinterProfile | null) =>
     act(`edit-${p.id}`, async () => {
+      await kotPrintApi.updatePrinter(storeId, token, p.id, { displayName, paperWidthMm, ...(profile ? { profile } : {}) });
       const hostedHere = ov.thisDeviceId != null && p.hostDeviceId === ov.thisDeviceId;
       const local = hostedHere && isNativeTransport(p.connectionType) ? await localPrinters.byServerPrinter(storeId, p.id) : null;
-      if (local) {
-        // The host phone re-registers: name, width and the capability report stay consistent.
-        const updated = await localPrinters.update(local.localKey, { name: displayName, profile: normalisePrinterProfile(local.profile, paperWidthMm) });
-        await kotPrintApi.addPrinter(storeId, token, {
-          localKey: local.localKey,
-          displayName,
-          connectionType: local.connectionType,
-          paperWidthMm,
-          protocol: "ESC_POS",
-          capabilities: publicCapabilities(updated ?? local),
-          status: p.status,
-        });
-      } else {
-        await kotPrintApi.updatePrinter(storeId, token, p.id, { displayName, paperWidthMm });
-      }
+      if (local) await localPrinters.update(local.localKey, { name: displayName, ...(profile ? { profile } : {}) });
       setEditing(null);
     });
 
   const q = ov.queue;
-  const noPrinter = ov.settings.defaultPrinterId == null;
-  // D4: orders accepted on the website, by auto-accept or on another phone print on the default
+  const chosen = ov.settings.defaultPrinterId ?? ov.settings.managerPrinterId ?? ov.settings.kitchenPrinterId;
+  // Nothing chosen: the printer connected most recently prints.
+  const fallback = chosen == null ? printerUsedWithoutDefault(ov.printers, ov.devices) : null;
+  const noPrinter = chosen == null && !fallback;
+  // D4: orders accepted on the website, by auto-accept or on another phone print on the store's
   // printer only if its phone is allowed to ("Always allow"), since nobody is there to approve.
-  const defaultPrinter = ov.printers.find((p) => p.isDefault) ?? null;
+  const defaultPrinter = ov.printers.find((p) => p.id === (chosen ?? fallback?.id)) ?? null;
   const defaultHost = defaultPrinter ? ov.devices.find((d) => d.id === defaultPrinter.hostDeviceId) ?? null : null;
   const needsAuthorisation = !!defaultHost && !defaultHost.revoked && !defaultHost.remotePrintAllowed;
 
@@ -268,8 +273,8 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
     <View>
       <Text style={styles.sectionTitle}>Automatic KOT printing</Text>
       <Text style={styles.sub}>
-        Each accepted order prints a Manager KOT (with amounts) and then a Kitchen KOT (no amounts) on the default printer. Accepting orders never
-        waits for the printer.
+        Each accepted order prints a merchant ticket and then a kitchen ticket (items and notes only: no customer, payment or prices). Accepting
+        orders never waits for the printer.
       </Text>
       <Text style={styles.note}>
         KOTs print only while the printer phone has this app open on screen (or the website's printing page is open on the printer
@@ -363,6 +368,7 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
               isManager={isManager}
               busy={busy}
               hostedHere={hostedHere}
+              usedNow={fallback?.id === p.id}
               live={hostedHere ? agent?.printers[p.id] ?? null : null}
               onDefault={() => setSetting({ defaultPrinterId: p.id })}
               onTest={() => act(`test-${p.id}`, () => kotPrintApi.testPrint(storeId, token, p.id))}
@@ -396,22 +402,55 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
       {/* Settings */}
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Settings</Text>
-        <Text style={styles.hint}>While these printers serve the store, the phone-only Auto print KOT above pauses, so no order prints twice.</Text>
+        <Text style={styles.hint}>While these printers serve the store, the phone-only Auto print KOT above pauses, so no order prints twice. The merchant and kitchen ticket switches above apply here too.</Text>
         <Toggle label="Print KOT automatically on accept" value={ov.settings.autoPrintEnabled} disabled={!isManager || !!busy} onChange={(v) => setSetting({ autoPrintEnabled: v })} />
-        <Toggle
-          label="Manager KOT (with amounts)"
-          value={ov.settings.managerTicketEnabled}
-          disabled={!isManager || !!busy || (ov.settings.managerTicketEnabled && !ov.settings.kitchenTicketEnabled)}
-          onChange={(v) => setSetting({ managerTicketEnabled: v })}
-        />
-        <Toggle
-          label="Kitchen KOT (no amounts)"
-          value={ov.settings.kitchenTicketEnabled}
-          disabled={!isManager || !!busy || (ov.settings.kitchenTicketEnabled && !ov.settings.managerTicketEnabled)}
-          onChange={(v) => setSetting({ kitchenTicketEnabled: v })}
-        />
         <Toggle label="Staff can reprint KOTs" value={ov.settings.staffCanReprint} disabled={!isManager || !!busy} onChange={(v) => setSetting({ staffCanReprint: v })} />
-        <Text style={styles.note}>If the printer phone is offline, KOTs wait for it. Moving KOTs to another printer is manual (Print again on another printer).</Text>
+      </View>
+
+      {/* Which printer prints what */}
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Which printer is used</Text>
+        <Choices
+          label="Default printer"
+          value={ov.settings.defaultPrinterId}
+          options={[{ value: null, label: "Last connected" }, ...ov.printers.map((p) => ({ value: p.id, label: p.displayName }))]}
+          disabled={!isManager || !!busy}
+          onChange={(v) => setSetting({ defaultPrinterId: v })}
+        />
+        <Text style={styles.note}>
+          {ov.settings.defaultPrinterId != null
+            ? "Only this printer is used. While it is off or away, KOTs wait for it; they never move to another printer by themselves."
+            : fallback
+              ? `No default chosen: KOTs print on the printer that connected most recently, now ${fallback.displayName}.`
+              : "No default chosen and no printer is connected: KOTs wait until a printer connects."}
+        </Text>
+        {ov.settings.ticketPrintersSupported ? (
+          <>
+            {(
+              [
+                { title: "Merchant ticket", printer: "managerPrinterId", copies: "managerCopies" },
+                { title: "Kitchen ticket", printer: "kitchenPrinterId", copies: "kitchenCopies" },
+              ] as const
+            ).map((t) => (
+              <View key={t.printer}>
+                <Choices
+                  label={`${t.title}: printer`}
+                  value={ov.settings[t.printer]}
+                  options={[{ value: null, label: "Same as above" }, ...ov.printers.map((p) => ({ value: p.id, label: p.displayName }))]}
+                  disabled={!isManager || !!busy}
+                  onChange={(v) => setSetting({ [t.printer]: v })}
+                />
+                <Choices
+                  label={`${t.title}: copies`}
+                  value={ov.settings[t.copies]}
+                  options={COPY_CHOICES}
+                  disabled={!isManager || !!busy}
+                  onChange={(v) => setSetting({ [t.copies]: v })}
+                />
+              </View>
+            ))}
+          </>
+        ) : null}
       </View>
 
       {/* Devices */}
@@ -478,7 +517,7 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
                 ) : null}
                 {["FAILED", "PARTIALLY_PRINTED", "OUTCOME_UNKNOWN", "WAITING_FOR_PRINTER", "WAITING_FOR_DEVICE"].includes(j.status) && canReprint ? (
                   <Button
-                    label={j.status === "WAITING_FOR_DEVICE" || j.status === "WAITING_FOR_PRINTER" ? "Print on default printer" : "Print again"}
+                    label={j.status === "WAITING_FOR_DEVICE" || j.status === "WAITING_FOR_PRINTER" ? "Print now" : "Print again"}
                     small
                     busy={busy === `retry-${j.id}`}
                     onPress={() => retry(j)}
@@ -503,9 +542,11 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
         {jobs.slice(0, 15).map((j) => (
           <View key={j.id} style={styles.jobRow}>
             <JobLine j={j} />
-            {canReprint && j.ordersFoodId && j.kind !== "TEST_PRINT" ? (
-              <Button label="Reprint" small busy={busy === `rp-${j.id}`} onPress={() => reprint(j)} />
-            ) : null}
+            <JobAttempts storeId={storeId} token={token} jobId={j.id}>
+              {canReprint && j.ordersFoodId && j.kind !== "TEST_PRINT" ? (
+                <Button label="Reprint" small busy={busy === `rp-${j.id}`} onPress={() => reprint(j)} />
+              ) : null}
+            </JobAttempts>
           </View>
         ))}
       </View>
@@ -523,7 +564,6 @@ export function KotPrintingSection({ storeId, token, storePaperWidthMm }: Props)
         storeId={storeId}
         token={token}
         storePaperWidthMm={storePaperWidthMm}
-        makeDefault={ov.settings.defaultPrinterId == null}
         onAdded={() => void load()}
       />
       <EditPrinterModal printer={editing} busy={!!busy} onClose={() => setEditing(null)} onSave={saveEdit} />
@@ -545,9 +585,42 @@ function JobLine({ j }: { j: KotJobSummary }) {
       </Text>
       <Text style={styles.rowHint}>
         {statusText(j)}
-        {j.ticketsDone.length && j.ticketsDone.length < j.tickets.length ? ` (${j.ticketsDone.join(", ")} done)` : ""}
+        {j.ticketsDone.length && j.ticketsDone.length < j.tickets.length ? ` (${ticketNames(j.ticketsDone)} done)` : ""}
         {j.printerName ? ` · ${j.printerName}` : ""} · {new Date(j.createdAt).toLocaleTimeString()}
       </Text>
+    </View>
+  );
+}
+
+/** Who tried to print a KOT, on which printer, when, and what came of it (loaded when opened). */
+function JobAttempts({ storeId, token, jobId, children }: { storeId: number; token: string; jobId: string; children?: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const [attempts, setAttempts] = useState<JobAttempt[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const toggle = () => {
+    setOpen(!open);
+    if (open) return;
+    setFailed(false);
+    kotPrintApi.jobEvents(storeId, token, jobId).then(
+      (r) => setAttempts(r.attempts ?? []),
+      () => setFailed(true),
+    );
+  };
+  return (
+    <View>
+      <View style={styles.rowWrap}>
+        {children}
+        <Button label={open ? "Hide details" : "Details"} small onPress={toggle} />
+      </View>
+      {open ? (
+        <Text style={styles.note}>
+          {failed
+            ? "Could not load the details."
+            : attempts == null
+              ? "Loading…"
+              : `Job ${jobId}\n${attempts.length ? attempts.map((a) => describeAttempt(a, (iso) => new Date(iso).toLocaleTimeString())).join("\n") : "Not sent to a printer yet."}`}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -597,6 +670,8 @@ function PrinterRow(props: {
   isManager: boolean;
   busy: string | null;
   hostedHere: boolean;
+  /** No default chosen and this is the printer connected most recently. */
+  usedNow: boolean;
   live: HostedPrinterState | null;
   onDefault: () => void;
   onTest: () => void;
@@ -618,7 +693,7 @@ function PrinterRow(props: {
       <View style={{ flex: 1 }}>
         <Text style={styles.rowLabel}>
           {p.displayName}
-          {p.isDefault ? " · Default (automatic KOTs)" : ""}
+          {p.isDefault ? " · Default" : props.usedNow ? " · Used now" : ""}
         </Text>
         <Text style={styles.rowHint}>
           {TRANSPORT_LABEL[p.connectionType] ?? p.connectionType} · {p.paperWidthMm}mm · on {props.hostedHere ? "this phone" : p.hostDeviceName ?? p.hostPlatform} (
@@ -630,18 +705,21 @@ function PrinterRow(props: {
         </Text>
         {caps ? <Text style={styles.rowHint}>{caps}</Text> : null}
         <Text style={styles.rowHint}>
+          Last connected: {p.lastConnectedAt ? new Date(p.lastConnectedAt).toLocaleString() : "never"}
+        </Text>
+        <Text style={styles.rowHint}>
           Last successful print: {p.lastSuccessAt ? new Date(p.lastSuccessAt).toLocaleString() : "none yet"}
         </Text>
       </View>
       <View style={styles.rowWrap}>
-        {props.onCheck ? <Button label="Test connection" small busy={busy === `chk-${p.id}`} onPress={props.onCheck} /> : null}
+        {props.onCheck ? <Button label={state === "CONNECTED" || state === "SENT" ? "Test connection" : "Reconnect"} small busy={busy === `chk-${p.id}`} onPress={props.onCheck} /> : null}
         {props.onSample ? <Button label="Print sample" small busy={busy === `smp-${p.id}`} onPress={props.onSample} /> : null}
         {props.onDisconnect && live?.phase === "CONNECTED" ? <Button label="Disconnect" small busy={busy === `dc-${p.id}`} onPress={props.onDisconnect} /> : null}
         {isManager ? (
           <>
             {!p.isDefault ? <Button label="Make default" small busy={busy === "settings"} onPress={props.onDefault} /> : null}
             <Button label="Test print (KOT)" small busy={busy === `test-${p.id}`} onPress={props.onTest} />
-            <Button label="Rename / paper" small busy={busy === `edit-${p.id}`} onPress={props.onEdit} />
+            <Button label="Print settings" small busy={busy === `edit-${p.id}`} onPress={props.onEdit} />
             <Button label="Remove" small danger busy={busy === `rm-${p.id}`} onPress={props.onRemove} />
           </>
         ) : null}
@@ -650,39 +728,106 @@ function PrinterRow(props: {
   );
 }
 
-function EditPrinterModal(props: { printer: KotPrinter | null; busy: boolean; onClose: () => void; onSave: (p: KotPrinter, name: string, width: 58 | 80) => void }) {
+function EditPrinterModal(props: { printer: KotPrinter | null; busy: boolean; onClose: () => void; onSave: (p: KotPrinter, name: string, width: 58 | 80, profile: PrinterProfile | null) => void }) {
   const p = props.printer;
   const [name, setName] = useState("");
   const [width, setWidth] = useState<58 | 80>(80);
+  const [profile, setProfile] = useState<PrinterProfile>(() => normalisePrinterProfile(null, 80));
   useEffect(() => {
     if (p) {
       setName(p.displayName);
       setWidth(p.paperWidthMm);
+      setProfile(effectivePrinterProfile(p.capabilities, null, p.paperWidthMm));
     }
   }, [p]);
   if (!p) return null;
+  // Darkness, cut and feed are printer commands: the print dialog decides those itself.
+  const direct = p.connectionType !== "SYSTEM_DIALOG" && p.connectionType !== "BROWSER";
   const valid = name.trim().length > 0;
   return (
     <Modal visible transparent animationType="fade" onRequestClose={props.onClose}>
       <View style={styles.modalBackdrop}>
         <View style={styles.modalCard}>
-          <Text style={styles.cardTitle}>Printer name and paper</Text>
+          <ScrollView keyboardShouldPersistTaps="handled">
+          <Text style={styles.cardTitle}>Print settings</Text>
           <TextInput value={name} onChangeText={setName} maxLength={80} style={styles.input} />
           <View style={styles.rowWrap}>
             {([58, 80] as const).map((w) => (
-              <Pressable key={w} onPress={() => setWidth(w)} style={[styles.choice, width === w && styles.choiceOn]}>
+              <Pressable
+                key={w}
+                onPress={() => {
+                  if (w === width) return;
+                  setWidth(w);
+                  setProfile(normalisePrinterProfile(null, w));
+                }}
+                style={[styles.choice, width === w && styles.choiceOn]}
+              >
                 <Text style={styles.rowLabel}>{w} mm</Text>
               </Pressable>
             ))}
           </View>
-          <Text style={styles.note}>Changing the paper width resets column and cutter settings to that width's defaults.</Text>
+          <Text style={styles.note}>Changing the paper width resets the settings below to that width&apos;s defaults.</Text>
+          {direct ? (
+            <>
+              <Choices label="Text" value={profile.unicodeRaster} options={TEXT_CHOICES} onChange={(v) => setProfile({ ...profile, unicodeRaster: v })} />
+              <Choices label="Print darkness" value={profile.density} options={DARKNESS_CHOICES} onChange={(v) => setProfile({ ...profile, density: v })} />
+              {profile.density !== 0 ? (
+                <>
+                  <Choices
+                    label="Darkness method"
+                    value={profile.densityCommand}
+                    options={DARKNESS_METHOD_CHOICES}
+                    onChange={(v) => setProfile({ ...profile, densityCommand: v })}
+                  />
+                  <Text style={styles.note}>If the darkness does not change on paper, try the other method. Some printers ignore both.</Text>
+                </>
+              ) : null}
+              <Choices label="Paper feed before the cut" value={profile.feedLines} options={FEED_CHOICES} onChange={(v) => setProfile({ ...profile, feedLines: v })} />
+              <Choices label="Cut" value={profile.cut} options={CUT_CHOICES} onChange={(v) => setProfile({ ...profile, cut: v })} />
+            </>
+          ) : (
+            <Text style={styles.note}>This printer uses the print dialog: darkness, feed and cut are set there.</Text>
+          )}
           <View style={styles.rowWrap}>
             <Button label="Cancel" small danger onPress={props.onClose} />
-            <Button label="Save" small busy={props.busy} onPress={() => (valid ? props.onSave(p, name.trim(), width) : undefined)} />
+            <Button label="Save" small busy={props.busy} onPress={() => (valid ? props.onSave(p, name.trim(), width, direct ? profile : null) : undefined)} />
           </View>
+          </ScrollView>
         </View>
       </View>
     </Modal>
+  );
+}
+
+/** One choice out of a few, as tappable chips. */
+function Choices<T extends string | number | boolean | null>(props: {
+  label: string;
+  value: T;
+  options: readonly Choice<T>[];
+  disabled?: boolean;
+  onChange: (v: T) => void;
+}) {
+  return (
+    <View style={{ marginTop: 10 }}>
+      <Text style={styles.rowLabel}>{props.label}</Text>
+      <View style={styles.rowWrap}>
+        {props.options.map((o) => {
+          const on = o.value === props.value;
+          return (
+            <Pressable
+              key={String(o.value)}
+              disabled={props.disabled || on}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: on, disabled: !!props.disabled }}
+              onPress={() => props.onChange(o.value)}
+              style={[styles.choice, on && styles.choiceOn, props.disabled && { opacity: 0.5 }]}
+            >
+              <Text style={styles.rowHint}>{o.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
   );
 }
 
@@ -734,7 +879,7 @@ const styles = StyleSheet.create({
   ok: { color: "#15803D" },
   warn: { color: "#B45309" },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", padding: 24 },
-  modalCard: { backgroundColor: "#fff", borderRadius: 14, padding: 16 },
+  modalCard: { backgroundColor: "#fff", borderRadius: 14, padding: 16, maxHeight: "90%" },
   input: { borderWidth: 1, borderColor: GatiMitraMerchant.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, color: GatiMitraMerchant.textPrimary },
   choice: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: GatiMitraMerchant.border },
   choiceOn: { borderColor: GatiMitraMerchant.primary, borderWidth: 2 },

@@ -30,6 +30,13 @@ export function buildTicketDocuments(
   return out;
 }
 
+/** Copies per ticket, 1…3; anything else prints one. */
+export type TicketCopies = Partial<Record<KotTicketKind, number>>;
+export function copiesOf(copies: TicketCopies | null | undefined, ticket: KotTicketKind): number {
+  const n = copies?.[ticket];
+  return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 3 ? n : 1;
+}
+
 export type TicketPayload = {
   ticket: KotTicketKind;
   bytes: Uint8Array;
@@ -40,7 +47,7 @@ export type TicketPayload = {
 export function renderEscPosBundle(
   snapshot: KotSnapshotV1,
   tickets: readonly KotTicketKind[],
-  opts: BundleOptions & { caps: EscPosCapabilities; rasterizer?: TextRasterizer; cutBetweenTickets?: boolean },
+  opts: BundleOptions & { caps: EscPosCapabilities; rasterizer?: TextRasterizer; cutBetweenTickets?: boolean; copies?: TicketCopies | null },
 ): TicketPayload[] {
   const docs = buildTicketDocuments(snapshot, tickets, opts);
   return docs.map((doc, i) => {
@@ -51,9 +58,18 @@ export function renderEscPosBundle(
       : opts.cutBetweenTickets && opts.caps.cut !== "none"
         ? encodeCut(opts.caps)
         : encodeSeparator(opts.caps);
-    const bytes = new Uint8Array(r.bytes.length + tail.length);
-    bytes.set(r.bytes, 0);
-    bytes.set(tail, r.bytes.length);
+    // All copies of a ticket are one payload: the ticket counts as printed only when every copy was sent.
+    const n = copiesOf(opts.copies, doc.kind);
+    const again = n > 1 && i === 0 ? encodeTicketEscPos(doc, { caps: opts.caps, rasterizer: opts.rasterizer }).bytes : r.bytes;
+    const between = opts.caps.cut === "none" ? encodeSeparator(opts.caps) : encodeCut(opts.caps);
+    const parts: Uint8Array[] = [];
+    for (let c = 0; c < n; c++) parts.push(c === 0 ? r.bytes : again, c === n - 1 ? tail : between);
+    const bytes = new Uint8Array(parts.reduce((t, p) => t + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      bytes.set(p, at);
+      at += p.length;
+    }
     return { ticket: doc.kind, bytes, unencodable: r.unencodable, warnings: r.warnings };
   });
 }

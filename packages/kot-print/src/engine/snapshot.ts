@@ -91,7 +91,7 @@ export type KotSnapshotV1 = {
   };
 };
 
-/** What the kitchen ticket may know. No money, no customer phone, no handover codes. */
+/** What the kitchen ticket may know. No money, no customer details, no handover codes. */
 export type KitchenTicketInput = {
   store: { name: string | null };
   order: {
@@ -103,7 +103,6 @@ export type KitchenTicketInput = {
     acceptedAt: string | null;
     scheduledSummary: string | null;
     vegNonVeg: string | null;
-    customerName: string | null;
   };
   items: KotSnapshotItem[];
   orderNotes: string[];
@@ -266,7 +265,6 @@ export function toKitchenTicketInput(s: KotSnapshotV1): KitchenTicketInput {
       acceptedAt: s.order.acceptedAt,
       scheduledSummary: s.order.scheduledSummary,
       vegNonVeg: s.order.vegNonVeg,
-      customerName: s.order.customerName,
     },
     items: s.items.map((it) => ({
       name: it.name,

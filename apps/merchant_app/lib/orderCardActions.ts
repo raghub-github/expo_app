@@ -33,7 +33,7 @@ function isPrintCancellation(err: unknown): boolean {
 export async function printOrderKot(
   order: OrderRecord,
   ctx?: MerchantPrintStoreContext | KotPrintContext | null,
-  opts?: { alreadyRecorded?: boolean }
+  opts?: { alreadyRecorded?: boolean; tickets?: readonly ("MERCHANT" | "KITCHEN")[] }
 ): Promise<void> {
   try {
     const { printKotFromRecord } = await import("@/lib/printKot");

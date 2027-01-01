@@ -12,7 +12,7 @@
  * Same discipline as KotJobRunner: ledger entry before the dispatch gate, final report kept in
  * the ledger until the server acknowledges it.
  */
-import { buildTicketDocuments } from "./bundle";
+import { buildTicketDocuments, copiesOf } from "./bundle";
 import { renderTicketsHtml } from "./html";
 import {
   finishDispatch,
@@ -65,7 +65,7 @@ export async function runDocumentJob(deps: DocumentRunnerDeps, jobId: string): P
     const docs = buildTicketDocuments(snapshot, tickets, { printedAt: nowIso(), reprint: job.reprint });
     if (docs.length === 0) throw new Error("No tickets to print");
     title = `KOT ${snapshot.order.kotNumber ?? snapshot.order.publicOrderId}`;
-    html = renderTicketsHtml(docs, deps.paperWidthMm, title);
+    html = renderTicketsHtml(docs.flatMap((d) => Array.from({ length: copiesOf(job.copies, d.kind) }, () => d)), deps.paperWidthMm, title);
   } catch (e) {
     const reason = (e as Error).name === "KotSnapshotError" ? "SNAPSHOT_INVALID" : "RENDER_FAILED";
     await safeReport(deps.api, jobId, gen, { type: "RELEASE", reason, errorMessage: String((e as Error).message).slice(0, 300) });

@@ -12,7 +12,22 @@ How an automatic KOT reaches exactly one printer when a store uses several phone
 - **Printers** (`store_printers`): each printer belongs to one host device. The device stores a device-local key
   for it (never a Bluetooth address, PIN or pairing secret). Several printers per device and per store are
   allowed.
-- **Store settings** (`store_print_settings`): the **default printer** receives every automatic KOT.
+- **Store settings** (`store_print_settings`): the **default printer**, and with migration 0683 a separate
+  printer and number of copies for the merchant and the kitchen ticket.
+
+## Which printer
+
+1. **Chosen in the settings** (the ticket's own printer, otherwise the default): only that printer is used. While
+   it is away its jobs wait for it.
+2. **Nothing chosen:** the printer that is connected now and connected most recently. Printers that may print the
+   order without asking, and direct printers before print dialogs, come first. A printer that worked before and
+   comes back counts as newly connected. A simulated printer is never picked.
+3. **Nothing connected:** the job waits (`NO_PRINTER_CONNECTED`) and prints when a printer connects.
+
+The choice is made before a claim and never changes while a job is being printed. "Connected" means the host
+device said so in its last heartbeat (90 s); a printer that was only paired once is not connected. When the two
+tickets have the same printer there is one job with both tickets; with different printers there are two jobs,
+each with its own claim, attempts and result.
 
 ## Routing rule
 
@@ -20,8 +35,8 @@ The sweep (every 5 s) routes each new job with one pure function, `decideRoute()
 
 | Condition (checked in this order) | Job status | Reason |
 | --- | --- | --- |
-| No default printer | WAITING_FOR_PRINTER | NO_DEFAULT_PRINTER |
-| Default printer removed, or its device revoked | WAITING_FOR_PRINTER | PRINTER_UNAVAILABLE |
+| No printer chosen and none connected | WAITING_FOR_PRINTER | NO_PRINTER_CONNECTED |
+| Chosen printer removed, or its device revoked | WAITING_FOR_PRINTER | PRINTER_UNAVAILABLE |
 | Automatic job past its print window: more than 30 minutes since it was created or a person last released it | WAITING_FOR_APPROVAL | AUTO_PRINT_WINDOW_PASSED |
 | Automatic job, and the printer's device did not accept the order, has no "Always allow" grant and no one-time approval for this job | WAITING_FOR_APPROVAL | REMOTE_PRINT_NOT_ALLOWED |
 | Printer's device offline (no heartbeat for 90 s) | WAITING_FOR_DEVICE | PRINTER_DEVICE_OFFLINE |
@@ -37,7 +52,8 @@ not, both the merchant app and the website show "Automatic KOTs need this printe
 its jobs pending and visible; nothing is lost and nothing prints unasked.
 
 Once routed, a job stays with its printer. Waiting jobs move on by themselves only when their own cause goes
-away: a default printer is set (for jobs that had none), the printer's device comes back online, or an
+away: a printer is chosen or connects (for jobs that had none, or whose unchosen printer went away before
+anything was sent), the printer's device comes back online, or an
 owner/manager approves. They never move to a different printer by themselves. If the cause goes away only after
 the job's 30-minute print window, the job asks a person ("Print now") instead of printing by itself.
 
@@ -83,14 +99,14 @@ waiting count and can:
 
 - bring the device or printer back (its jobs continue by themselves);
 - choose another default printer: **new** KOTs go there;
-- move a waiting KOT with **"Print on default printer"** (a retry that targets the current default printer).
+- move a waiting KOT with **"Print now"** (a retry on the printer the store uses now for those tickets).
   The same job moves, so the old printer will not print it later. A retry counts as a person's approval for
   that printer;
-- for FAILED / PARTIALLY_PRINTED / OUTCOME_UNKNOWN: "Print again" on the default printer (with a duplicate
+- for FAILED / PARTIALLY_PRINTED / OUTCOME_UNKNOWN: "Print again" on the printer in use now (with a duplicate
   warning where paper may already exist), confirm the paper is fine, or reprint.
 
 A reprint of a KOT that is still waiting makes a second copy (the waiting job still prints when its printer is
-back); the apps warn about this and point to "Print on default printer" instead.
+back); the apps warn about this and point to "Print now" instead.
 
 Removing a printer or revoking a device sends its unsent jobs back to WAITING_FOR_PRINTER. Jobs already
 dispatching are not touched.
@@ -107,7 +123,7 @@ dispatching are not touched.
 | Two devices claim the same job | One wins; the other gets nothing |
 | Host device offline | WAITING_FOR_DEVICE; prints when it is back |
 | Host comes back after the job was routed | Its heartbeat moves its waiting jobs to CREATED |
-| Default printer changed while jobs wait | New KOTs go to the new default. Waiting KOTs stay with their printer until a person uses "Print on default printer" (tested: the old device does not print the moved job) |
+| Default printer changed while jobs wait | New KOTs go to the new default. Waiting KOTs stay with their printer until a person uses "Print now" (tested: the old device does not print the moved job) |
 | Store switching in the app | The agent follows the selected store: it heartbeats and polls only for that store. The phone must be registered, and its printer added, for each store it prints for |
 | One merchant, several stores | Devices, printers, settings and jobs are per store; a device must register for each store separately |
 | Device revoked while holding a claim | It cannot claim or report any more. Its unsent jobs wait for another printer; a job it was printing becomes OUTCOME_UNKNOWN when the dispatch lease expires |

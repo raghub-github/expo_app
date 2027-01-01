@@ -15,7 +15,7 @@ Built once by the backend (`kot-print.snapshot.ts`) when the job is first routed
 | `order.ordersCoreId` | Internal reference | yes | no |
 | `order.orderType`, `scheduledSummary`, `vegNonVeg` | Delivery / pickup / dine-in, schedule, veg mix | yes | yes |
 | `order.placedAt`, `acceptedAt` | Times (printed in IST) | yes | yes |
-| `order.customerName` | Customer name | yes | yes (owner decision D2) |
+| `order.customerName` | Customer name | yes | **never** |
 | `items[]` | Name, quantity, variants, add-ons, cooking notes | yes | yes |
 | `orderNotes[]`, `packaging` | Restaurant notes, cutlery instruction | yes | yes |
 | `contact.customerPhone` | Customer phone | yes | **never** |
@@ -45,7 +45,7 @@ details, items with details, notes, counts, footer). They differ only in the cop
 items each with its amount (and "offer (was …)" when the bill shows a strike-through), notes, counts, then
 Item total / Packaging / Discount / Taxes / **TOTAL**, then the pickup OTP and QR (delivery orders only).
 
-**Kitchen KOT** — "KITCHEN COPY": store name, order details (no payment), customer name, items with
+**Kitchen KOT** — "KITCHEN COPY": store name, order details (no payment, no customer), items with
 variants, add-ons and cooking notes, notes, counts. No amounts of any kind.
 
 **Reprint** — every ticket of a MANUAL_REPRINT job carries a REPRINT marker in the header.

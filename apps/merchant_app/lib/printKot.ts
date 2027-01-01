@@ -6,12 +6,14 @@
 
 import {
   buildKotHtml as buildSharedKotHtml,
+  buildKotTicketsHtml,
   deriveCrnFromOrderId,
   formatKotRestaurantAddress,
   getUtensilsCustomerLabel,
   isKotSelfPickupOrderType,
   normalizeThermalPrinterWidthMm,
   resolveKotPrintSpec,
+  type KotHtmlTicket,
   type KotLineItem,
   type KotPrintPayload,
   type ThermalPrinterWidthMm,
@@ -371,7 +373,8 @@ export async function printKot(
 export async function printKotFromRecord(
   order: OrderRecord,
   ctx?: KotPrintContext | null,
-  opts?: { alreadyRecorded?: boolean }
+  /** Auto Print KOT: the claim already recorded the print; `tickets` are the ones the store chose. */
+  opts?: { alreadyRecorded?: boolean; tickets?: readonly KotHtmlTicket[] }
 ): Promise<void> {
   if (!order) return;
   const ready = await ensureOrderKotPrintFields(order, ctx);
@@ -385,7 +388,8 @@ export async function printKotFromRecord(
       kotNumber: payload.kotNumber,
     });
   }
-  await printHtml(buildSharedKotHtml(payload), {
+  await printHtml(opts?.tickets ? buildKotTicketsHtml(payload, opts.tickets) : buildSharedKotHtml(payload), {
     pageWidthMm: resolveKotPrintSpec(payload.printerWidthMm).paperMm,
+    waitForTurn: opts?.alreadyRecorded === true,
   });
 }

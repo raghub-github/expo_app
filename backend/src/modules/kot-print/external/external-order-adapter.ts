@@ -8,7 +8,7 @@
  * The rule that keeps printing single: a third-party source never creates print jobs. When it
  * accepts a GatiMitra order it goes through the normal acceptance path (the same one the merchant
  * app uses), which writes orders_food; the database trigger then creates the one automatic KOT
- * job, with the unique index kot_print_jobs_one_auto_per_order_uq as the final guard. A
+ * job, with the unique AUTO_ACCEPT indexes on kot_print_jobs as the final guard. A
  * GatiMitra acceptance plus a third-party acceptance of the same order therefore yields one job.
  *
  * What an adapter must provide:

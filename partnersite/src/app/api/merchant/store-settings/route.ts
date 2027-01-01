@@ -1,3 +1,4 @@
+import { mergeTicketToggles, ticketTogglesFromRow, type TicketToggles } from '@/lib/kot-print/auto-print-tickets';
 import { assertStoreAccess, storeAccessDeniedResponse } from '@/lib/auth/assert-store-access';
 import { fetchBackend } from '@/lib/fetch-backend';
 import { NextRequest, NextResponse } from 'next/server';
@@ -32,6 +33,17 @@ async function resolveStoreId(db: ReturnType<typeof getSupabase>, storeIdParam: 
   return data.id as number;
 }
 
+/** Merchant / kitchen ticket choice; a failed read falls back to printing both. */
+async function readTicketToggles(db: ReturnType<typeof getSupabase>, internalId: number): Promise<TicketToggles> {
+  const { data, error } = await db
+    .from('store_print_settings')
+    .select('manager_ticket_enabled, kitchen_ticket_enabled')
+    .eq('store_id', internalId)
+    .maybeSingle();
+  if (error) console.warn('[store-settings] ticket choice not read:', error.message);
+  return ticketTogglesFromRow(data);
+}
+
 /**
  * GET /api/merchant/store-settings?storeId=GMMC1001
  * Returns store settings from merchant_store_settings.
@@ -50,11 +62,14 @@ export async function GET(req: NextRequest) {
 
     // Light read for the Auto Print KOT watcher (polled while the partner site is open).
     if (searchParams.get('lite') === 'kot') {
-      const { data, error } = await db
-        .from('merchant_store_settings')
-        .select('kot_auto_print, thermal_printer_width_mm')
-        .eq('store_id', internalId)
-        .maybeSingle();
+      const [{ data, error }, tickets] = await Promise.all([
+        db
+          .from('merchant_store_settings')
+          .select('kot_auto_print, thermal_printer_width_mm')
+          .eq('store_id', internalId)
+          .maybeSingle(),
+        readTicketToggles(db, internalId),
+      ]);
       if (error && error.code !== 'PGRST116') {
         return NextResponse.json({ error: 'Could not load printer settings' }, { status: 500 });
       }
@@ -62,12 +77,13 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({
         kot_auto_print: row?.kot_auto_print === true,
         thermal_printer_width_mm: row?.thermal_printer_width_mm === 58 ? 58 : 80,
+        ...tickets,
         // Platform staff viewing a store never print on the merchant's behalf.
         can_auto_print: storeAccess.isPlatformStaff !== true,
       });
     }
 
-    const [settingsResult, storeResult] = await Promise.all([
+    const [settingsResult, storeResult, ticketToggles] = await Promise.all([
       db
         .from('merchant_store_settings')
         .select(
@@ -101,6 +117,7 @@ export async function GET(req: NextRequest) {
         )
         .eq('store_id', storeId)
         .maybeSingle(),
+      readTicketToggles(db, internalId),
     ]);
 
     const { data: settingsData, error: settingsError } = settingsResult;
@@ -226,6 +243,7 @@ export async function GET(req: NextRequest) {
       thermal_printer_width_mm:
         (settingsData as any)?.thermal_printer_width_mm === 58 ? 58 : 80,
       kot_auto_print: (settingsData as any)?.kot_auto_print === true,
+      ...ticketToggles,
 
       ...(preparationBufferMinutes !== undefined && { preparation_buffer_minutes: preparationBufferMinutes }),
       avg_preparation_time_minutes: avgPreparationTimeMinutes,
@@ -280,6 +298,10 @@ export async function PATCH(req: NextRequest) {
       typeof body.order_notification_sound === 'boolean' ? body.order_notification_sound : undefined;
     const auto_accept_orders = typeof body.auto_accept_orders === 'boolean' ? body.auto_accept_orders : undefined;
     const kot_auto_print = typeof body.kot_auto_print === 'boolean' ? body.kot_auto_print : undefined;
+    const ticketPatch: Partial<TicketToggles> = {
+      ...(typeof body.kot_merchant_ticket === 'boolean' && { kot_merchant_ticket: body.kot_merchant_ticket }),
+      ...(typeof body.kot_kitchen_ticket === 'boolean' && { kot_kitchen_ticket: body.kot_kitchen_ticket }),
+    };
     const auto_accept_time_seconds =
       typeof body.auto_accept_time_seconds === 'number' &&
       Number.isFinite(body.auto_accept_time_seconds) &&
@@ -368,6 +390,7 @@ export async function PATCH(req: NextRequest) {
       auto_accept_orders !== undefined ||
       auto_accept_time_seconds !== undefined ||
       kot_auto_print !== undefined ||
+      Object.keys(ticketPatch).length > 0 ||
       cash_handling_enabled !== undefined ||
       online_payment_enabled !== undefined ||
       max_concurrent_orders !== undefined ||
@@ -467,6 +490,27 @@ export async function PATCH(req: NextRequest) {
         .eq('id', internalId)
         .maybeSingle();
       if (storeRow) storeBefore = storeRow as Record<string, unknown>;
+    }
+
+    let ticketsBefore: TicketToggles | null = null;
+    let ticketsAfter: TicketToggles | null = null;
+    if (Object.keys(ticketPatch).length > 0) {
+      ticketsBefore = await readTicketToggles(db, internalId);
+      ticketsAfter = mergeTicketToggles(ticketsBefore, ticketPatch);
+      if (!ticketsAfter) {
+        return NextResponse.json({ error: 'Keep at least one ticket switched on.' }, { status: 400 });
+      }
+      const { error: ticketErr } = await db.from('store_print_settings').upsert(
+        {
+          store_id: internalId,
+          manager_ticket_enabled: ticketsAfter.kot_merchant_ticket,
+          kitchen_ticket_enabled: ticketsAfter.kot_kitchen_ticket,
+          updated_by: 'partner_site',
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'store_id' }
+      );
+      if (ticketErr) return NextResponse.json({ error: 'Could not save the ticket choice' }, { status: 500 });
     }
 
     let settingsBefore: {
@@ -682,6 +726,20 @@ export async function PATCH(req: NextRequest) {
         old_value: settingsBefore ? { kot_auto_print: settingsBefore.kot_auto_print === true } : null,
         new_value: { kot_auto_print },
         audit_metadata: { description: 'Auto Print KOT setting updated' },
+      });
+    }
+    if (
+      ticketsBefore &&
+      ticketsAfter &&
+      (ticketsBefore.kot_merchant_ticket !== ticketsAfter.kot_merchant_ticket ||
+        ticketsBefore.kot_kitchen_ticket !== ticketsAfter.kot_kitchen_ticket)
+    ) {
+      await logMerchantAudit(db, {
+        ...auditBase,
+        action_field: 'KOT_TICKETS',
+        old_value: ticketsBefore,
+        new_value: ticketsAfter,
+        audit_metadata: { description: 'KOT tickets to print updated' },
       });
     }
     if (auto_accept_orders === true) {

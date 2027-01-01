@@ -89,8 +89,8 @@ test("ESC/POS status: no reply or a partial reply is never confirmation", () => 
 });
 
 test("profiles: defaults, presets and caps", () => {
-  assert.deepEqual(profileToEscPosCaps(defaultPrinterProfile(58)), { columns: 32, dotsPerLine: 384, qr: "raster", cut: "none", bigText: true });
-  assert.deepEqual(profileToEscPosCaps(defaultPrinterProfile(80)), { columns: 48, dotsPerLine: 576, qr: "raster", cut: "partial", bigText: true });
+  assert.deepEqual(profileToEscPosCaps(defaultPrinterProfile(58)), { columns: 32, dotsPerLine: 384, qr: "raster", cut: "none", bigText: true, density: 0, densityCommand: "GS_K", feedLines: null });
+  assert.deepEqual(profileToEscPosCaps(defaultPrinterProfile(80)), { columns: 48, dotsPerLine: 576, qr: "raster", cut: "partial", bigText: true, density: 0, densityCommand: "GS_K", feedLines: null });
   assert.equal(cellDots(defaultPrinterProfile(58)), 12);
   assert.equal(cellDots(defaultPrinterProfile(80)), 12);
   for (const p of PRINTER_PROFILE_PRESETS) {
@@ -104,12 +104,12 @@ test("profiles: unsafe or foreign values fall back to the paper width's defaults
   assert.deepEqual(normalisePrinterProfile("x", 58), d58);
   assert.deepEqual(normalisePrinterProfile({ ...defaultPrinterProfile(80) }, 58), d58, "an 80 mm profile on a 58 mm printer is ignored");
   const p = normalisePrinterProfile(
-    { columns: 500, dotsPerLine: 390, cut: "guillotine", qr: "pdf417", bigText: "yes", unicodeRaster: 1, chunkSize: 5, chunkDelayMs: 10_000, keepConnected: "true" },
+    { columns: 500, dotsPerLine: 390, cut: "guillotine", qr: "pdf417", bigText: "yes", unicodeRaster: 1, chunkSize: 5, chunkDelayMs: 10_000, keepConnected: "true", density: 9, densityCommand: "DROP", feedLines: 99 },
     58,
   );
   assert.deepEqual(p, d58);
-  const ok = normalisePrinterProfile({ columns: 42, dotsPerLine: 512, cut: "full", qr: "native", bigText: false, unicodeRaster: false, chunkSize: 256, chunkDelayMs: 5, keepConnected: true }, 80);
-  assert.deepEqual(ok, { paperWidthMm: 80, columns: 42, dotsPerLine: 512, cut: "full", qr: "native", bigText: false, unicodeRaster: false, chunkSize: 256, chunkDelayMs: 5, keepConnected: true });
+  const ok = normalisePrinterProfile({ columns: 42, dotsPerLine: 512, cut: "full", qr: "native", bigText: false, unicodeRaster: false, chunkSize: 256, chunkDelayMs: 5, keepConnected: true, density: 2, densityCommand: "ESC_7", feedLines: 0 }, 80);
+  assert.deepEqual(ok, { paperWidthMm: 80, columns: 42, dotsPerLine: 512, cut: "full", qr: "native", bigText: false, unicodeRaster: false, chunkSize: 256, chunkDelayMs: 5, keepConnected: true, density: 2, densityCommand: "ESC_7", feedLines: 0 });
 });
 
 test("profile caps drive the encoder: no cutter means no cut command, 42 columns wrap at 42", () => {

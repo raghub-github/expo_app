@@ -429,6 +429,7 @@ function StoreSettingsContent() {
   // Store Operations state
   const [autoAcceptOrders, setAutoAcceptOrders] = useState(false)
   const [kotAutoPrint, setKotAutoPrint] = useState(false)
+  const [kotTickets, setKotTickets] = useState({ merchant: true, kitchen: true })
   const [autoAcceptTimeSeconds, setAutoAcceptTimeSeconds] = useState(30)
   const [avgPreparationTimeMinutes, setAvgPreparationTimeMinutes] = useState(30)
   const [preparationBufferMinutes, setPreparationBufferMinutes] = useState(0)
@@ -830,9 +831,12 @@ function StoreSettingsContent() {
       licenseBlockedForOps: boolean
       thermalPrinterWidthMm: 58 | 80
       kotAutoPrint?: boolean
+      kotMerchantTicket?: boolean
+      kotKitchenTicket?: boolean
     }) => {
       setAutoAcceptOrders(panel.autoAcceptOrders)
       setKotAutoPrint(panel.kotAutoPrint === true)
+      setKotTickets({ merchant: panel.kotMerchantTicket !== false, kitchen: panel.kotKitchenTicket !== false })
       setAutoAcceptTimeSeconds(panel.autoAcceptTimeSeconds)
       setAvgPreparationTimeMinutes(panel.avgPreparationTimeMinutes)
       setPreparationBufferMinutes(panel.preparationBufferMinutes)
@@ -924,6 +928,8 @@ function StoreSettingsContent() {
             licenseBlockedForOps: cached?.licenseBlockedForOps ?? false,
             thermalPrinterWidthMm: panelPatch.thermalPrinterWidthMm ?? cached?.thermalPrinterWidthMm ?? 80,
             kotAutoPrint: panelPatch.kotAutoPrint ?? cached?.kotAutoPrint ?? false,
+            kotMerchantTicket: panelPatch.kotMerchantTicket ?? cached?.kotMerchantTicket ?? true,
+            kotKitchenTicket: panelPatch.kotKitchenTicket ?? cached?.kotKitchenTicket ?? true,
           })
           writeCachedStoreOperationsPanel(storeId, panelPatch)
         }
@@ -1945,6 +1951,8 @@ function StoreSettingsContent() {
             auto_accept_orders: autoAcceptOrders,
             auto_accept_time_seconds: autoAcceptTimeSeconds,
             kot_auto_print: kotAutoPrint,
+            kot_merchant_ticket: kotTickets.merchant,
+            kot_kitchen_ticket: kotTickets.kitchen,
             avg_preparation_time_minutes: avgPreparationTimeMinutes,
             preparation_buffer_minutes:
               typeof preparationBufferMinutes === 'number' && !isNaN(preparationBufferMinutes)
@@ -1965,6 +1973,8 @@ function StoreSettingsContent() {
           preparationBufferMinutes,
           thermalPrinterWidthMm,
           kotAutoPrint,
+          kotMerchantTicket: kotTickets.merchant,
+          kotKitchenTicket: kotTickets.kitchen,
         })
         // The Auto Print KOT watcher re-reads the setting right away.
         window.dispatchEvent(new CustomEvent('partner-store-settings-changed'))
@@ -4389,6 +4399,8 @@ function StoreSettingsContent() {
                 onAutoAcceptOrdersChange={setAutoAcceptOrders}
                 kotAutoPrint={kotAutoPrint}
                 onKotAutoPrintChange={setKotAutoPrint}
+                kotTickets={kotTickets}
+                onKotTicketsChange={setKotTickets}
                 avgPreparationTimeMinutes={avgPreparationTimeMinutes}
                 onAvgPreparationTimeMinutesChange={setAvgPreparationTimeMinutes}
                 preparationBufferMinutes={preparationBufferMinutes}

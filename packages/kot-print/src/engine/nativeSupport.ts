@@ -136,6 +136,11 @@ export type PrinterProfile = {
   chunkDelayMs: number | null;
   /** Keep the link open between jobs (mains-powered printers); default closes it after each job. */
   keepConnected: boolean;
+  /** Print darkness, -2…3; 0 = the printer's own setting (no command is sent). */
+  density: number;
+  densityCommand: "GS_K" | "ESC_7";
+  /** Blank lines before the cut or tear-off; null = default. */
+  feedLines: number | null;
 };
 
 export type PrinterProfilePreset = { id: string; label: string; profile: PrinterProfile };
@@ -153,6 +158,9 @@ export function defaultPrinterProfile(paperWidthMm: 58 | 80): PrinterProfile {
     chunkSize: null,
     chunkDelayMs: null,
     keepConnected: false,
+    density: 0,
+    densityCommand: "GS_K",
+    feedLines: null,
   };
 }
 
@@ -197,11 +205,33 @@ export function normalisePrinterProfile(input: unknown, paperWidthMm: 58 | 80): 
     chunkSize: x.chunkSize === null ? null : intIn(x.chunkSize, 20, 16384),
     chunkDelayMs: x.chunkDelayMs === null ? null : intIn(x.chunkDelayMs, 0, 200),
     keepConnected: typeof x.keepConnected === "boolean" ? x.keepConnected : false,
+    density: intIn(x.density, -2, 3) ?? 0,
+    densityCommand: oneOf(x.densityCommand, ["GS_K", "ESC_7"] as const, d.densityCommand),
+    feedLines: intIn(x.feedLines, 0, 12),
   };
 }
 
+/**
+ * The profile to print with: the one saved on the server (it can be changed from any of the store's
+ * devices) over the one saved on this device, for the printer's current paper width.
+ */
+export function effectivePrinterProfile(serverCapabilities: unknown, local: unknown, paperWidthMm: 58 | 80): PrinterProfile {
+  const c = serverCapabilities && typeof serverCapabilities === "object" ? (serverCapabilities as Record<string, unknown>).profile : null;
+  const usable = !!c && typeof c === "object" && (c as Record<string, unknown>).paperWidthMm === paperWidthMm;
+  return normalisePrinterProfile(usable ? c : local, paperWidthMm);
+}
+
 export function profileToEscPosCaps(p: PrinterProfile): EscPosCapabilities {
-  return { columns: p.columns, dotsPerLine: p.dotsPerLine, qr: p.qr, cut: p.cut, bigText: p.bigText };
+  return {
+    columns: p.columns,
+    dotsPerLine: p.dotsPerLine,
+    qr: p.qr,
+    cut: p.cut,
+    bigText: p.bigText,
+    density: p.density,
+    densityCommand: p.densityCommand,
+    feedLines: p.feedLines,
+  };
 }
 
 /** Dots per character cell, for rasterising text at the same size as text mode. */

@@ -7,7 +7,8 @@ export type {
   KotPrintSpec,
 } from "./types";
 export { resolveKotPrintSpec } from "./types";
-export { buildKotHtml, deriveCrnFromOrderId, isKotSelfPickupOrderType } from "./buildKotHtml";
+export { buildKotHtml, buildKotTicketsHtml, deriveCrnFromOrderId, isKotSelfPickupOrderType, toKitchenKotPayload } from "./buildKotHtml";
+export type { KotHtmlTicket } from "./buildKotHtml";
 export { pickupTokenToQrDataUri, pickupTokenToQrMatrix, pickupTokenToQrTableHtml } from "./qr";
 export { formatKotRestaurantAddress, normalizeThermalPrinterWidthMm } from "./format";
 export type { KotAddressInput } from "./format";

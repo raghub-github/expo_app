@@ -5,7 +5,8 @@ BLOCKED, PENDING APPROVAL, NOT VERIFIED.
 
 | Item | Status |
 | --- | --- |
-| Database layer (migration 0678) | IMPLEMENTED, TESTED (PostgreSQL integration tests). Not applied in production: PENDING APPROVAL |
+| Database layer (migration 0678) | IMPLEMENTED, TESTED (PostgreSQL integration tests). Applied in production; the engine is off |
+| Separate ticket printers (migration 0683) | IMPLEMENTED, TESTED. Not applied in production: PENDING APPROVAL |
 | Backend service, sweep, HTTP API (merchant app + Partner Site scopes) | IMPLEMENTED, TESTED. Off unless `KOT_PRINT_ENGINE=on` |
 | Ticket snapshot, Manager + Kitchen templates, ESC/POS encoder, job runners | IMPLEMENTED, TESTED (simulated printer only) |
 | Merchant app: printing settings, print agent (system print dialog, simulated printer) | IMPLEMENTED, typechecked, bundled for Android and iOS (`expo export`). NOT VERIFIED on a device; not in any app build yet |
@@ -94,7 +95,7 @@ an existing bill-line helper so the snapshot shows the same amounts as the merch
 | --- | --- |
 | `store_print_devices` | Devices (app installs, browsers) registered for a store: platform, name, last heartbeat, revoked |
 | `store_printers` | Printers, each attached to one host device: connection type, protocol, paper width, status. Stores a device-local key, never a Bluetooth address, PIN or pairing secret |
-| `store_print_settings` | Per store: automatic printing on/off, Manager / Kitchen ticket on/off, default printer, failover policy (MANUAL), staff may reprint |
+| `store_print_settings` | Per store: automatic printing on/off, Manager / Kitchen ticket on/off, default printer, failover policy (MANUAL), staff may reprint; with 0683 a printer and copies per ticket |
 | `store_print_remote_grants` | "Always allow" grants: this device may print orders accepted elsewhere. Revocable, audited |
 | `kot_print_jobs` | One row per logical print job (AUTO_ACCEPT, MANUAL_REPRINT, TEST_PRINT): tickets, tickets done, status, target printer/device, claim generation, lease, immutable snapshot |
 | `kot_print_job_attempts` | One row per claim / dispatch attempt with outcome, error code and tickets written |
@@ -191,10 +192,10 @@ need the owner's confirmation.
 | # | Decision | Implemented |
 | --- | --- | --- |
 | D1 | Manager KOT | The existing KOT design and money block: item amounts, offers, charges, taxes, total and payment |
-| D2 | Kitchen KOT | No phone, OTP, QR, payment or any amount. Keeps customer name, order id, items, quantities, customisations, add-ons, instructions and delivery / prep details |
+| D2 | Kitchen KOT | No customer name, phone or address, OTP, QR, payment or any amount. Keeps order id, items, quantities, customisations, add-ons, instructions and delivery / prep details |
 | D3 | Automatic printing | Global flag OFF until approved. Once on, KOTs print only for stores with a configured, authorised route (default printer + allowed device). A store without one keeps its jobs pending (WAITING_FOR_PRINTER / WAITING_FOR_APPROVAL) and the app and website show a warning banner |
 | D4 | Remote printing | Prints without a person only on the device that accepted the order, or on a device with "Always allow" (persistent, store-level, revocable), or after a one-time approval. Website and auto-accept acceptances have no accepting device, so they need "Always allow" on the printer's device; both apps show a banner with an "Always allow" button for the default printer's device. Without it, jobs wait for approval |
-| D5 | Failover | Manual only. A job never moves to another printer by itself; "Print on default printer" moves a waiting job to the current default, and an uncertain (partial / unknown) job needs a duplicate-risk confirmation |
+| D5 | Failover | Manual only. A job never moves to another printer by itself; "Print now" moves a waiting job to the printer in use now, and an uncertain (partial / unknown) job needs a duplicate-risk confirmation |
 | D6 | Reprint | Owner and managers; staff only when "Staff can reprint" is on (default off). Every reprint is its own MANUAL_REPRINT job with its own attempts and events |
 | D7 | Scope | Food orders only (`orders_food`). Parcel and person-ride orders have no `orders_food` row and get no KOT job |
 | D8 | Order state | An unsent automatic job is cancelled when the order becomes CANCELLED, DELIVERED, RTO, READY_FOR_PICKUP or OUT_FOR_DELIVERY (reasons ORDER_CANCELLED / ORDER_FINISHED / ORDER_PROGRESSED). Jobs already dispatching, sent, partly printed, unknown, failed or done are never cancelled; attempts and events are kept. Manual reprints are not cancelled |
@@ -220,6 +221,7 @@ need the owner's confirmation.
 | Path | What |
 | --- | --- |
 | `backend/drizzle/0678_kot_print_engine.sql` (+ `_rollback.sql`) | Schema, trigger, guards |
+| `backend/drizzle/0683_kot_ticket_printers.sql` (+ `_rollback.sql`) | Separate printer and copies per ticket; two automatic jobs when the printers differ. Optional: without it the backend answers `ticketPrintersSupported: false` and everything else works |
 | `backend/src/modules/kot-print/kot-print.service.ts` | Settings, devices, printers, routing, claims, reports, retries, reprints, sweep |
 | `backend/src/modules/kot-print/kot-print.routes.ts` | HTTP routes (merchant and internal scopes) |
 | `backend/src/modules/kot-print/kot-print.snapshot.ts` | Builds the v1 ticket snapshot from the order |
