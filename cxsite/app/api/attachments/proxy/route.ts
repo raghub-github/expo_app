@@ -15,6 +15,7 @@ import {
   websiteDisplaySize,
   type WebsiteDisplaySize,
 } from '@/lib/server/websiteImageDisplaySize'
+import { decideWebsiteAttachment, websiteAttachmentSigningKey } from '@/lib/server/attachmentProxyAccess'
 
 const PARTNER_ORIGIN =
   process.env.NEXT_PUBLIC_PARTNER_URL?.replace(/\/$/, '') || 'https://partner.gatimitra.com'
@@ -42,16 +43,25 @@ const REDIRECT_HEADERS = {
   'Cache-Control': 'private, max-age=300',
 }
 
-function bytesResponse(a: CachedAttachment): NextResponse {
+const PRIVATE_CACHE_CONTROL = 'private, no-store'
+
+function bytesResponse(a: CachedAttachment, privateObject = false): NextResponse {
   // Zero-copy view over the cached Buffer (Node Buffers are never SharedArrayBuffer-backed).
   const view = new Uint8Array(a.body.buffer as ArrayBuffer, a.body.byteOffset, a.body.byteLength)
   return new NextResponse(view, {
     status: 200,
     headers: {
       'Content-Type': a.contentType,
-      ...CACHE_HEADERS,
+      ...(privateObject ? { 'Cache-Control': PRIVATE_CACHE_CONTROL } : CACHE_HEADERS),
     },
   })
+}
+
+function deniedResponse(status: 400 | 403): NextResponse {
+  return NextResponse.json(
+    { error: status === 400 ? 'Invalid key parameter' : 'Forbidden' },
+    { status, headers: { 'Cache-Control': 'no-store' } }
+  )
 }
 
 function upstreamProxyUrls(search: string): string[] {
@@ -65,6 +75,8 @@ function upstreamProxyUrls(search: string): string[] {
 
 /** Last resort when R2 credentials are missing / the key is absent there. */
 async function fetchFromUpstreams(search: string): Promise<CachedAttachment | null> {
+  // `search` is the canonical query built after the access decision (key, plus the backend
+  // signature for a private object) — upstream proxies enforce the same policy.
   for (const target of upstreamProxyUrls(search)) {
     try {
       const upstream = await fetch(target, {
@@ -153,19 +165,27 @@ async function redirectToSignedOrUpstream(search: string, key: string): Promise<
  * streaming leaked an R2 socket every time a visitor left mid-download, and
  * after enough of those the whole site's images hung (prod, Nov–Dec 2026).
  * Category/CMS keys fall back to a signed 302 if the buffered read fails.
+ *
+ * ACCESS (lib/server/attachment-access-policy.ts): catalogue and store-front media are public;
+ * UUID customer uploads load by key; every other object needs the backend's URL signature.
+ * Malformed/traversal keys → 400, unsigned private → 403. After the decision everything below
+ * works on ONE canonical key — the key that was checked is the key that is read.
  */
 export async function GET(request: NextRequest) {
   const url = new URL(request.url)
   const forceRedirect = url.searchParams.get('redirect') === '1'
-  url.searchParams.delete('inline')
-  url.searchParams.delete('redirect')
-  const search = url.search
+  const access = decideWebsiteAttachment(url.searchParams, websiteAttachmentSigningKey(), Date.now())
+  if (!access.allow) return deniedResponse(access.status)
+
+  const search = access.search
   const cacheKey = search
   const objectKey = r2KeyFromProxySearch(search)
+  const privateObject = access.keyClass !== 'public'
+  const allowKey = access.allowCandidate
 
   try {
     // Still PNG/JPEG: serve a display-sized WebP instead of the multi-MB upload.
-    const display = forceRedirect ? null : websiteDisplaySize(objectKey, url.searchParams)
+    const display = forceRedirect || privateObject ? null : websiteDisplaySize(objectKey, url.searchParams)
     if (objectKey && display) {
       const sized = await bytesCache.load(displaySizeCacheKey(cacheKey, display), () =>
         fetchDisplaySizedFromBackend(objectKey, display)
@@ -175,17 +195,17 @@ export async function GET(request: NextRequest) {
 
     if (objectKey && shouldRedirectAttachmentToR2(objectKey)) {
       if (!forceRedirect) {
-        const loaded = await bytesCache.load(cacheKey, () => fetchAttachmentFromR2(search))
-        if (loaded) return bytesResponse(loaded)
+        const loaded = await bytesCache.load(cacheKey, () => fetchAttachmentFromR2(search, allowKey))
+        if (loaded) return bytesResponse(loaded, privateObject)
       }
       const redirected = await redirectToSignedOrUpstream(search, objectKey)
       if (redirected) return redirected
     }
 
     const loaded = await bytesCache.load(cacheKey, async () => {
-      return (await fetchAttachmentFromR2(search)) ?? (await fetchFromUpstreams(search))
+      return (await fetchAttachmentFromR2(search, allowKey)) ?? (await fetchFromUpstreams(search))
     })
-    if (loaded) return bytesResponse(loaded)
+    if (loaded) return bytesResponse(loaded, privateObject)
 
     return NextResponse.json({ error: 'Attachment not found' }, {
       status: 404,

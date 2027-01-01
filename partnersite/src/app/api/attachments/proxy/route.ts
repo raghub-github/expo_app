@@ -8,11 +8,26 @@
  * Every request fetches the object from R2 using server credentials and streams it to the client.
  * There is no signed URL sent to the client — so no expiry. Access is effectively "auto-renewed"
  * on every view (images, PDFs, CSV, contracts, etc.). Use this URL format in the DB for all attachments.
+ *
+ * ACCESS (lib/attachment-proxy-access.ts): store-front and catalogue media are public; KYC,
+ * bank proofs, agreements and other private files need a signed-in user with access to the store
+ * (or the backend's URL signature). Rider KYC and verification files are never served here
+ * unsigned. Private responses are `private, no-store`.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
 import { isPublicR2CdnBase, normalizeR2ObjectKey } from "@/lib/r2";
+import { signedAttachmentQuery } from "@/lib/attachment-access-policy";
+import {
+  authorizePartnerAttachment,
+  candidateAllowed,
+  partnerAttachmentSigningKey,
+} from "@/lib/attachment-proxy-access";
+import { partnerSessionChecks } from "@/lib/attachment-proxy-session";
+
+const PRIVATE_CACHE_CONTROL = "private, no-store";
+const PUBLIC_CACHE_CONTROL = "public, max-age=86400, stale-while-revalidate=604800";
 
 function getR2Client(): S3Client {
   const endpoint = process.env.R2_ENDPOINT || "";
@@ -450,11 +465,17 @@ function isAllowedR2Url(decodedUrl: string): boolean {
 async function fallbackViaBackendProxy(
   key: string,
   rangeHeader: string | null,
+  privateObject = false,
 ): Promise<NextResponse | null> {
   const base = (process.env.GATIMITRA_BACKEND_API_URL || "").trim().replace(/\/+$/, "");
   if (!base || !key.trim()) return null;
   try {
-    const url = `${base}/v1/attachments/proxy?key=${encodeURIComponent(key.trim())}`;
+    // Only reached after this route authorised the request; the backend checks the signature.
+    const signingKey = privateObject ? partnerAttachmentSigningKey() : null;
+    const query = signingKey
+      ? signedAttachmentQuery(signingKey, key.trim(), Date.now())
+      : `key=${encodeURIComponent(key.trim())}`;
+    const url = `${base}/v1/attachments/proxy?${query}`;
     const res = await fetch(url, {
       redirect: "manual",
       headers: rangeHeader ? { Range: rangeHeader } : undefined,
@@ -462,15 +483,21 @@ async function fallbackViaBackendProxy(
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get("location");
       if (loc) {
-        return NextResponse.redirect(loc, 302);
+        const redirect = NextResponse.redirect(loc, 302);
+        if (privateObject) redirect.headers.set("Cache-Control", PRIVATE_CACHE_CONTROL);
+        return redirect;
       }
     }
     if (!res.ok || !res.body) return null;
     const headers = new Headers();
     const contentType = res.headers.get("content-type") ?? "application/octet-stream";
     headers.set("Content-Type", contentType);
-    headers.set("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400");
-    headers.set("Access-Control-Allow-Origin", "*");
+    if (privateObject) {
+      headers.set("Cache-Control", PRIVATE_CACHE_CONTROL);
+    } else {
+      headers.set("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400");
+      headers.set("Access-Control-Allow-Origin", "*");
+    }
     headers.set("X-Attachment-Fallback", "backend-proxy");
     if (contentType.toLowerCase().startsWith("image/")) {
       headers.set("Content-Disposition", "inline");
@@ -536,11 +563,32 @@ export async function GET(request: NextRequest) {
     }
     key = normalizeR2ObjectKey(key);
 
+    const access = await authorizePartnerAttachment({
+      rawKey: key,
+      exp: request.nextUrl.searchParams.get("exp"),
+      sig: request.nextUrl.searchParams.get("sig"),
+      signingKey: partnerAttachmentSigningKey(),
+      nowMs: Date.now(),
+      checks: partnerSessionChecks,
+    });
+    if (!access.ok) {
+      return NextResponse.json(
+        { error: access.error },
+        { status: access.status, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    // The exact key that was authorised is the key read from storage.
+    key = access.key;
+    const privateObject = access.keyClass !== "public";
+    const cacheControl = privateObject ? PRIVATE_CACHE_CONTROL : PUBLIC_CACHE_CONTROL;
+    const allowCandidate = (candidate: string) => candidateAllowed(access, candidate);
+
     const publicBase = process.env.R2_PUBLIC_BASE_URL?.trim().replace(/\/+$/, "");
     const usePublicRedirect =
       process.env.R2_PROXY_USE_PUBLIC_REDIRECT === "true" ||
       process.env.R2_PROXY_USE_PUBLIC_REDIRECT === "1";
     if (
+      !privateObject &&
       usePublicRedirect &&
       publicBase &&
       isPublicR2CdnBase(publicBase) &&
@@ -559,13 +607,13 @@ export async function GET(request: NextRequest) {
       !process.env.R2_ENDPOINT
     ) {
       // Partner Site often lacks direct R2 creds; Merchant App still works via Fastify.
-      const viaBackend = await fallbackViaBackendProxy(key.trim(), rangeHeader);
+      const viaBackend = await fallbackViaBackendProxy(key.trim(), rangeHeader, privateObject);
       if (viaBackend) return viaBackend;
       return NextResponse.json({ error: "R2 not configured" }, { status: 500 });
     }
 
     const client = getR2Client();
-    const candidates = expandR2LookupCandidates(key.trim());
+    const candidates = expandR2LookupCandidates(key.trim()).filter(allowCandidate);
     let lastError: unknown = null;
 
     for (const objectKey of candidates) {
@@ -583,7 +631,7 @@ export async function GET(request: NextRequest) {
         const contentType = response.ContentType ?? "application/octet-stream";
         const headers = new Headers();
         headers.set("Content-Type", contentType);
-        headers.set("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800");
+        headers.set("Cache-Control", cacheControl);
         headers.set("Accept-Ranges", "bytes");
         const lowerType = contentType.toLowerCase();
         if (lowerType.includes("pdf") || lowerType.startsWith("image/")) {
@@ -596,7 +644,7 @@ export async function GET(request: NextRequest) {
         if (response.ContentRange) {
           headers.set("Content-Range", response.ContentRange);
         }
-        headers.set("Access-Control-Allow-Origin", "*");
+        if (!privateObject) headers.set("Access-Control-Allow-Origin", "*");
         const status = rangeHeader && response.ContentRange ? 206 : 200;
         return new NextResponse(response.Body as unknown as BodyInit, {
           status,
@@ -619,7 +667,7 @@ export async function GET(request: NextRequest) {
     const trimmed = key.trim();
     if (trimmed.startsWith(bucket + "/")) {
       const inner = trimmed.slice(bucket.length + 1);
-      for (const objectKey of expandR2LookupCandidates(inner)) {
+      for (const objectKey of expandR2LookupCandidates(inner).filter(allowCandidate)) {
         try {
           const cmd = new GetObjectCommand({
             Bucket: bucket,
@@ -632,7 +680,7 @@ export async function GET(request: NextRequest) {
               response.ContentType ?? "application/octet-stream";
             const headers = new Headers();
             headers.set("Content-Type", contentType);
-            headers.set("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800");
+            headers.set("Cache-Control", cacheControl);
             headers.set("Accept-Ranges", "bytes");
             const lowerType = contentType.toLowerCase();
             if (lowerType.includes("pdf") || lowerType.startsWith("image/")) {
@@ -645,7 +693,7 @@ export async function GET(request: NextRequest) {
             if (response.ContentRange) {
               headers.set("Content-Range", response.ContentRange);
             }
-            headers.set("Access-Control-Allow-Origin", "*");
+            if (!privateObject) headers.set("Access-Control-Allow-Origin", "*");
             const status = rangeHeader && response.ContentRange ? 206 : 200;
             return new NextResponse(response.Body as unknown as BodyInit, {
               status,
@@ -671,7 +719,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const viaBackend = await fallbackViaBackendProxy(key.trim(), rangeHeader);
+    const viaBackend = await fallbackViaBackendProxy(key.trim(), rangeHeader, privateObject);
     if (viaBackend) return viaBackend;
 
     // Image URLs (loaded via <img>): return a placeholder 200 so the browser

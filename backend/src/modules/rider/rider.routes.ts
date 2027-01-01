@@ -123,6 +123,7 @@ import { attachmentsProxyUrlFromKey } from "../../utils/attachments-proxy-url.js
 import {
   collectDocumentR2Keys,
   deleteReplacedR2Keys,
+  isRiderOwnedStorageKey,
 } from "../../lib/rider-document-r2-keys.js";
 import { getRiderOnboardingProgress } from "../../lib/rider-onboarding-progress.js";
 import { resolveRcSaveVerification, isRcRealPhotoUrl, isRcElectronicStubUrl, resolveRcVerificationState } from "../../lib/rider-rc-verification-state.js";
@@ -3490,7 +3491,7 @@ export async function riderRoutes(app: FastifyInstance) {
               .where(eq(riders.id, riderId));
           }
 
-          await deleteReplacedR2Keys(previousR2Keys, nextR2Keys());
+          await deleteReplacedR2Keys(previousR2Keys, nextR2Keys(), riderId);
 
           return {
             documentId,
@@ -3854,7 +3855,7 @@ export async function riderRoutes(app: FastifyInstance) {
         }
 
         if (rcSave?.kind !== "manual_review") {
-          await deleteReplacedR2Keys(previousR2Keys, nextR2Keys());
+          await deleteReplacedR2Keys(previousR2Keys, nextR2Keys(), riderId);
         }
 
         return {
@@ -3863,6 +3864,8 @@ export async function riderRoutes(app: FastifyInstance) {
         };
       } catch (error) {
         for (const key of rollbackKeys) {
+          // Keys came from the request body: only ever roll back the rider's own uploads.
+          if (!isRiderOwnedStorageKey(riderId, key)) continue;
           try {
             await deleteFromR2(key);
             console.log(`[Rollback] Deleted R2 file: ${key}`);
@@ -3970,19 +3973,26 @@ export async function riderRoutes(app: FastifyInstance) {
     async (req) => {
       const { documentId } = req.body as { documentId: number };
       const db = getDb();
+      const authRiderId = req.auth?.role === "rider" ? parseRiderIdFromAuth(req.auth.sub) : null;
 
-      // Get document
-      const docs = await db
-        .select()
-        .from(riderDocuments)
-        .where(eq(riderDocuments.id, documentId))
-        .limit(1);
+      // Get document — only the calling rider's own.
+      const docs =
+        authRiderId == null
+          ? []
+          : await db
+              .select()
+              .from(riderDocuments)
+              .where(and(eq(riderDocuments.id, documentId), eq(riderDocuments.riderId, authRiderId)))
+              .limit(1);
 
       if (docs.length === 0) {
         throw new Error("Document not found");
       }
 
       const doc = docs[0]!;
+      if (!isRiderOwnedStorageKey(authRiderId!, doc.r2Key)) {
+        throw new Error("R2 key not found. Cannot regenerate URL. Please re-upload the document.");
+      }
 
       // Check if we have the R2 key
       if (!doc.r2Key) {

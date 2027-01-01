@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getR2SignedUrl, extractR2KeyFromUrl } from "@/lib/r2";
+import { attachmentDeniedResponse, authorizePartnerStorageUrl } from "@/lib/attachment-proxy-session";
 
 /**
  * GET /api/r2/signed-url?url=... or ?key=...
@@ -29,8 +30,12 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Could not resolve R2 key" }, { status: 400 });
     }
 
+    // A signed-in user is not enough: private files need access to their store (proxy rules).
+    const access = await authorizePartnerStorageUrl(key);
+    if (!access.ok) return attachmentDeniedResponse(access);
+
     const expiresIn = Math.min(86400 * 7, Math.max(3600, Number(req.nextUrl.searchParams.get("expires")) || 86400 * 7));
-    const signedUrl = await getR2SignedUrl(key, expiresIn);
+    const signedUrl = await getR2SignedUrl(access.key, expiresIn);
     return NextResponse.json({ signedUrl });
   } catch (e) {
     console.error("[r2/signed-url]", e);

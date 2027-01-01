@@ -5,6 +5,7 @@ import { auth } from "../../plugins/auth.js";
 import { uploadToR2, getR2SignedUrl, deleteFromR2 } from "../../services/r2/r2Service.js";
 import { attachmentsProxyUrlFromKeyForApi } from "../../utils/attachments-proxy-url.js";
 import { getEnv } from "../../config/env.js";
+import { defaultRiderUploadKey, riderIdFromAuth, scopeStorageKey } from "./storage-key-scope.js";
 
 /**
  * Cloudflare R2 Storage Routes
@@ -15,6 +16,9 @@ import { getEnv } from "../../config/env.js";
  * IMPORTANT: All operations are transactional with Supabase.
  * If R2 upload fails, Supabase won't be updated.
  * If Supabase update fails, R2 upload will be rolled back.
+ *
+ * ACCESS: riders only, and only their own `riders/<id>/` keys (plus new order proof photos on
+ * upload) — see storage-key-scope.ts. Any other caller or key → 403.
  */
 
 export async function storageRoutes(app: FastifyInstance) {
@@ -33,11 +37,14 @@ export async function storageRoutes(app: FastifyInstance) {
             proxyUrl: z.string(),
           }),
           400: z.object({ error: z.string() }),
+          403: z.object({ error: z.string() }),
           500: z.object({ error: z.string(), message: z.string() }),
         },
       },
     },
     async (req, reply) => {
+      const riderId = riderIdFromAuth(req.auth);
+      if (riderId == null) return reply.code(403).send({ error: "Forbidden" });
       try {
         let folder = "documents";
         let key: string | null = null;
@@ -64,10 +71,11 @@ export async function storageRoutes(app: FastifyInstance) {
         }
 
         if (!key) {
-          const timestamp = Date.now();
-          const random = Math.random().toString(36).substring(7);
-          key = `${folder}/${timestamp}-${random}.jpg`;
+          key = defaultRiderUploadKey(riderId, folder, Date.now(), Math.random().toString(36).substring(2));
         }
+        const scope = scopeStorageKey("upload", key, riderId);
+        if (!scope.ok) return reply.code(scope.status).send({ error: scope.error });
+        key = scope.key;
 
         if (fileBuffer.length > 10 * 1024 * 1024) {
           return reply.code(400).send({ error: "File size exceeds 10MB limit" });
@@ -110,6 +118,8 @@ export async function storageRoutes(app: FastifyInstance) {
           200: z.object({
             signedUrl: z.string(),
           }),
+          400: z.object({ error: z.string() }),
+          403: z.object({ error: z.string() }),
           500: z.object({
             error: z.string(),
             message: z.string(),
@@ -120,7 +130,10 @@ export async function storageRoutes(app: FastifyInstance) {
     async (req, reply) => {
       try {
         const { key, expiresIn } = req.body as { key: string; expiresIn: number };
-        const signedUrl = await getR2SignedUrl(key, expiresIn);
+        const scope = scopeStorageKey("read", key, riderIdFromAuth(req.auth));
+        if (!scope.ok) return reply.code(scope.status).send({ error: scope.error });
+        const ttl = Math.min(3600, Math.max(60, Math.trunc(Number(expiresIn) || 3600)));
+        const signedUrl = await getR2SignedUrl(scope.key, ttl);
         return reply.send({ signedUrl });
       } catch (error) {
         return reply.code(500).send({
@@ -144,6 +157,8 @@ export async function storageRoutes(app: FastifyInstance) {
             success: z.boolean(),
             message: z.string(),
           }),
+          400: z.object({ error: z.string() }),
+          403: z.object({ error: z.string() }),
           500: z.object({
             error: z.string(),
             message: z.string(),
@@ -154,7 +169,9 @@ export async function storageRoutes(app: FastifyInstance) {
     async (req, reply) => {
       try {
         const { key } = req.body as { key: string };
-        await deleteFromR2(key);
+        const scope = scopeStorageKey("delete", key, riderIdFromAuth(req.auth));
+        if (!scope.ok) return reply.code(scope.status).send({ error: scope.error });
+        await deleteFromR2(scope.key);
         return reply.send({
           success: true,
           message: "File deleted successfully",
@@ -183,6 +200,10 @@ export async function storageRoutes(app: FastifyInstance) {
               region: z.string(),
             }).optional(),
           }),
+          404: z.object({
+            success: z.boolean(),
+            message: z.string(),
+          }),
           500: z.object({
             success: z.boolean(),
             message: z.string(),
@@ -191,8 +212,9 @@ export async function storageRoutes(app: FastifyInstance) {
       },
     },
     async (req, reply) => {
+      // Bucket/endpoint details are for local debugging only.
+      if (getEnv().NODE_ENV === "production") return reply.code(404).send({ success: false, message: "Not found" });
       try {
-        const { getEnv } = await import("../../config/env.js");
         const env = getEnv();
         
         // Test if we can create the client (this validates credentials)
