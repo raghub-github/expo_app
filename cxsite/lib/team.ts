@@ -98,7 +98,7 @@ export const GATIMITRA_TEAM: TeamMember[] = [
 export const GATIMITRA_STORY = {
   foundedYear: 2025,
   foundedPlace: 'Nawada, Bihar',
-  aboutImage: '/team/about-story.png',
+  aboutImage: '/team/about-story.webp',
   headline: 'Delivering Excellence Across All Services',
   summary:
     'GatiMitra is revolutionizing local services in India through technology, innovation, and a commitment to excellence. We provide fast, reliable services for Food Delivery, Ride Booking, and Parcel/Courier Delivery — all in one unified platform.',

@@ -173,7 +173,7 @@ export default function LandingFoodPromise() {
           <div className="landing-food-promise__hero-image">
             {/* eslint-disable-next-line @next/next/no-img-element -- synced public/img asset */}
             <img
-              src="/img/dnscreen.png"
+              src="/img/dnscreen.webp"
               alt="GatiMitra app"
               className="landing-food-promise__hero-shot"
               width={320}

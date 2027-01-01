@@ -3,7 +3,7 @@ export const CUSTOMER_PLAY_STORE_URL =
   'https://play.google.com/store/apps/details?id=com.gatimitra.customer&pcampaignid=web_share'
 
 /** Static paths (copied from `img/` → `public/img/` by scripts/sync-public-img.mjs). */
-export const CUSTOMER_APP_SCREEN_IMG = '/img/dnscreen.png'
+export const CUSTOMER_APP_SCREEN_IMG = '/img/dnscreen.webp'
 export const RIDE_APP_SCREEN_IMG = '/img/ride.png'
 /** Parcel marketing hero — local fallback when CMS asset unavailable. */
 export const PARCEL_HERO_FALLBACK_IMG = '/img/parcel-van.jpg'

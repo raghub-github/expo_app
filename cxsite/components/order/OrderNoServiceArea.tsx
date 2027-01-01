@@ -31,7 +31,7 @@ export default function OrderNoServiceArea({ onTryDifferentLocation }: Props) {
             <div className="flex w-full items-center justify-center">
               {/* eslint-disable-next-line @next/next/no-img-element -- synced public/img asset */}
               <img
-                src="/img/bikeride-phone.png"
+                src="/img/bikeride-phone.webp"
                 alt=""
                 className="mx-auto h-auto w-full max-w-[min(92vw,420px)] object-contain object-center sm:max-w-[min(80vw,480px)]"
                 decoding="async"
