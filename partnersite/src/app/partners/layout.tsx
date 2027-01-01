@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { usePathname } from "next/navigation";
 import { PartnerPendingNewOrdersBar } from "@/components/PartnerPendingNewOrdersBar";
 import { PartnerAcceptanceTimeoutSync } from "@/components/PartnerAcceptanceTimeoutSync";
+import { PartnerKotAutoPrint } from "@/components/PartnerKotAutoPrint";
 import { PartnerShellWarmup } from "@/components/PartnerShellWarmup";
 import { PartnerMerchantQueryFocusSync } from "@/components/PartnerMerchantQueryFocusSync";
 import { GlobalToaster } from "@/components/GlobalToaster";
@@ -67,6 +68,7 @@ export default function PartnersLayout({ children }: { children: React.ReactNode
       <MerchantWalletFreezeLive />
       <MerchantStoreDelistLive />
       <PartnerAcceptanceTimeoutSync />
+      <PartnerKotAutoPrint />
       <Suspense fallback={null}>
         <PartnerPendingNewOrdersBar />
       </Suspense>

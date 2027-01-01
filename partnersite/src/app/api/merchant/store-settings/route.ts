@@ -48,6 +48,25 @@ export async function GET(req: NextRequest) {
     const internalId = await resolveStoreId(db, storeId);
     if (internalId === null) return NextResponse.json({ error: 'Store not found' }, { status: 404 });
 
+    // Light read for the Auto Print KOT watcher (polled while the partner site is open).
+    if (searchParams.get('lite') === 'kot') {
+      const { data, error } = await db
+        .from('merchant_store_settings')
+        .select('kot_auto_print, thermal_printer_width_mm')
+        .eq('store_id', internalId)
+        .maybeSingle();
+      if (error && error.code !== 'PGRST116') {
+        return NextResponse.json({ error: 'Could not load printer settings' }, { status: 500 });
+      }
+      const row = (data ?? null) as { kot_auto_print?: boolean; thermal_printer_width_mm?: number } | null;
+      return NextResponse.json({
+        kot_auto_print: row?.kot_auto_print === true,
+        thermal_printer_width_mm: row?.thermal_printer_width_mm === 58 ? 58 : 80,
+        // Platform staff viewing a store never print on the merchant's behalf.
+        can_auto_print: storeAccess.isPlatformStaff !== true,
+      });
+    }
+
     const [settingsResult, storeResult] = await Promise.all([
       db
         .from('merchant_store_settings')
@@ -70,6 +89,7 @@ export async function GET(req: NextRequest) {
             'delivery_priority',
             'show_floating_orders',
             'thermal_printer_width_mm',
+            'kot_auto_print',
           ].join(',')
         )
         .eq('store_id', internalId)
@@ -205,6 +225,7 @@ export async function GET(req: NextRequest) {
       show_floating_orders: (settingsData as any)?.show_floating_orders ?? true,
       thermal_printer_width_mm:
         (settingsData as any)?.thermal_printer_width_mm === 58 ? 58 : 80,
+      kot_auto_print: (settingsData as any)?.kot_auto_print === true,
 
       ...(preparationBufferMinutes !== undefined && { preparation_buffer_minutes: preparationBufferMinutes }),
       avg_preparation_time_minutes: avgPreparationTimeMinutes,
@@ -258,6 +279,7 @@ export async function PATCH(req: NextRequest) {
     const order_notification_sound =
       typeof body.order_notification_sound === 'boolean' ? body.order_notification_sound : undefined;
     const auto_accept_orders = typeof body.auto_accept_orders === 'boolean' ? body.auto_accept_orders : undefined;
+    const kot_auto_print = typeof body.kot_auto_print === 'boolean' ? body.kot_auto_print : undefined;
     const auto_accept_time_seconds =
       typeof body.auto_accept_time_seconds === 'number' &&
       Number.isFinite(body.auto_accept_time_seconds) &&
@@ -345,6 +367,7 @@ export async function PATCH(req: NextRequest) {
       order_notification_sound !== undefined ||
       auto_accept_orders !== undefined ||
       auto_accept_time_seconds !== undefined ||
+      kot_auto_print !== undefined ||
       cash_handling_enabled !== undefined ||
       online_payment_enabled !== undefined ||
       max_concurrent_orders !== undefined ||
@@ -451,13 +474,14 @@ export async function PATCH(req: NextRequest) {
       self_delivery?: boolean;
       platform_delivery?: boolean;
       auto_accept_orders?: boolean;
+      kot_auto_print?: boolean;
       preparation_buffer_minutes?: number | null;
       settings_metadata?: unknown;
     } | null = null;
     if (hasDeliveryPayload || hasOperationsPayload) {
       const { data: existing } = await db
         .from('merchant_store_settings')
-        .select('id, self_delivery, platform_delivery, auto_accept_orders, auto_accept_time_seconds, preparation_buffer_minutes, settings_metadata')
+        .select('id, self_delivery, platform_delivery, auto_accept_orders, auto_accept_time_seconds, kot_auto_print, preparation_buffer_minutes, settings_metadata')
         .eq('store_id', internalId)
         .maybeSingle();
       settingsBefore = existing ?? null;
@@ -470,6 +494,7 @@ export async function PATCH(req: NextRequest) {
       if (platform_delivery !== undefined) payload.platform_delivery = platform_delivery;
       if (auto_accept_orders !== undefined) payload.auto_accept_orders = auto_accept_orders;
       if (auto_accept_time_seconds !== undefined) payload.auto_accept_time_seconds = auto_accept_time_seconds;
+      if (kot_auto_print !== undefined) payload.kot_auto_print = kot_auto_print;
       if (order_notification_enabled !== undefined) payload.order_notification_enabled = order_notification_enabled;
       if (order_notification_sound !== undefined) payload.order_notification_sound = order_notification_sound;
       if (cash_handling_enabled !== undefined) payload.cash_handling_enabled = cash_handling_enabled;
@@ -648,6 +673,15 @@ export async function PATCH(req: NextRequest) {
         old_value: settingsBefore ? { auto_accept_orders: settingsBefore.auto_accept_orders } : null,
         new_value: { auto_accept_orders },
         audit_metadata: { description: 'Auto-accept orders setting updated' },
+      });
+    }
+    if (kot_auto_print !== undefined) {
+      await logMerchantAudit(db, {
+        ...auditBase,
+        action_field: 'KOT_AUTO_PRINT',
+        old_value: settingsBefore ? { kot_auto_print: settingsBefore.kot_auto_print === true } : null,
+        new_value: { kot_auto_print },
+        audit_metadata: { description: 'Auto Print KOT setting updated' },
       });
     }
     if (auto_accept_orders === true) {

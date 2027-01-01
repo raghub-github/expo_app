@@ -9622,7 +9622,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
             self_delivery,
             thermal_printer_width_mm,
             auto_accept_orders,
-            auto_accept_time_seconds
+            auto_accept_time_seconds,
+            kot_auto_print
           FROM merchant_store_settings
           WHERE store_id = ${storeId}
           LIMIT 1
@@ -9636,6 +9637,7 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
                 thermal_printer_width_mm?: number | null;
                 auto_accept_orders?: boolean | null;
                 auto_accept_time_seconds?: number | null;
+                kot_auto_print?: boolean | null;
               }
             | undefined) ?? null;
         const showFloating = row?.show_floating_orders !== false;
@@ -9656,6 +9658,7 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
           thermal_printer_width_mm: thermalPrinterWidthMm,
           auto_accept_orders: autoAcceptOrders,
           auto_accept_time_seconds: autoAcceptTimeSeconds,
+          kot_auto_print: row?.kot_auto_print === true,
         });
       });
 
@@ -9669,6 +9672,7 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
           thermal_printer_width_mm?: 58 | 80;
           auto_accept_orders?: boolean;
           auto_accept_time_seconds?: number;
+          kot_auto_print?: boolean;
         };
       }>(
         "/stores/:storeId/settings",
@@ -9695,6 +9699,7 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
             thermal_printer_width_mm?: 58 | 80;
             auto_accept_orders?: boolean;
             auto_accept_time_seconds?: number;
+            kot_auto_print?: boolean;
           };
           const hasFloating = typeof body.show_floating_orders === "boolean";
           const hasPlatform = typeof body.platform_delivery === "boolean";
@@ -9702,6 +9707,7 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
           const hasThermal =
             body.thermal_printer_width_mm === 58 || body.thermal_printer_width_mm === 80;
           const hasAutoAccept = typeof body.auto_accept_orders === "boolean";
+          const hasKotAutoPrint = typeof body.kot_auto_print === "boolean";
           const hasAutoAcceptDelay =
             typeof body.auto_accept_time_seconds === "number" &&
             Number.isFinite(body.auto_accept_time_seconds) &&
@@ -9713,7 +9719,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
             !hasSelf &&
             !hasThermal &&
             !hasAutoAccept &&
-            !hasAutoAcceptDelay
+            !hasAutoAcceptDelay &&
+            !hasKotAutoPrint
           ) {
             return reply.code(400).send({
               error: "invalid_body",
@@ -9730,7 +9737,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
               self_delivery,
               thermal_printer_width_mm,
               auto_accept_orders,
-              auto_accept_time_seconds
+              auto_accept_time_seconds,
+              kot_auto_print
             FROM merchant_store_settings
             WHERE store_id = ${storeId}
             LIMIT 1
@@ -9744,6 +9752,7 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
                 thermal_printer_width_mm: number | null;
                 auto_accept_orders: boolean | null;
                 auto_accept_time_seconds: number | null;
+                kot_auto_print: boolean | null;
               }
             | undefined;
 
@@ -9753,6 +9762,7 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
           const oldSelf = existing?.self_delivery === true;
           const oldThermal = existing?.thermal_printer_width_mm === 58 ? 58 : 80;
           const oldAutoAccept = existing?.auto_accept_orders === true;
+          const oldKotAutoPrint = existing?.kot_auto_print === true;
           const oldAutoAcceptDelay = Math.max(
             0,
             Math.min(600, Math.floor(Number(existing?.auto_accept_time_seconds ?? 30) || 0))
@@ -9763,6 +9773,7 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
           const nextSelf = hasSelf ? body.self_delivery === true : oldSelf;
           const nextThermal = hasThermal ? body.thermal_printer_width_mm! : oldThermal;
           const nextAutoAccept = hasAutoAccept ? body.auto_accept_orders === true : oldAutoAccept;
+          const nextKotAutoPrint = hasKotAutoPrint ? body.kot_auto_print === true : oldKotAutoPrint;
           const nextAutoAcceptDelay = hasAutoAcceptDelay
             ? Math.floor(body.auto_accept_time_seconds!)
             : oldAutoAcceptDelay;
@@ -9776,7 +9787,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
                 self_delivery,
                 thermal_printer_width_mm,
                 auto_accept_orders,
-                auto_accept_time_seconds
+                auto_accept_time_seconds,
+                kot_auto_print
               )
               VALUES (
                 ${storeId},
@@ -9785,7 +9797,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
                 ${nextSelf},
                 ${nextThermal},
                 ${nextAutoAccept},
-                ${nextAutoAcceptDelay}
+                ${nextAutoAcceptDelay},
+                ${nextKotAutoPrint}
               )
             `;
           } else {
@@ -9798,6 +9811,7 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
                 thermal_printer_width_mm = ${nextThermal},
                 auto_accept_orders = ${nextAutoAccept},
                 auto_accept_time_seconds = ${nextAutoAcceptDelay},
+                kot_auto_print = ${nextKotAutoPrint},
                 updated_at = NOW()
               WHERE id = ${existing.id}
             `;
@@ -9826,6 +9840,7 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
               thermal_printer_width_mm: oldThermal,
               auto_accept_orders: oldAutoAccept,
               auto_accept_time_seconds: oldAutoAcceptDelay,
+              kot_auto_print: oldKotAutoPrint,
             },
             {
               show_floating_orders: nextShowFloating,
@@ -9834,6 +9849,7 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
               thermal_printer_width_mm: nextThermal,
               auto_accept_orders: nextAutoAccept,
               auto_accept_time_seconds: nextAutoAcceptDelay,
+              kot_auto_print: nextKotAutoPrint,
             },
             { section: "store_settings", route: "PATCH /merchant-partner/stores/:storeId/settings" }
           );
@@ -9847,6 +9863,7 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
             thermal_printer_width_mm: nextThermal,
             auto_accept_orders: nextAutoAccept,
             auto_accept_time_seconds: nextAutoAcceptDelay,
+            kot_auto_print: nextKotAutoPrint,
           });
         }
       );
@@ -10140,6 +10157,54 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
           req.log.warn({ err, storeId, orderId }, "[kot-print] audit failed");
         }
         return reply.send({ ok: true });
+      });
+
+      /**
+       * POST /merchant-partner/stores/:storeId/food-orders/kot-auto-print/claim — Auto Print KOT.
+       * Answers { claimed: true } to exactly one device per order (see merchant-kot-auto-print.ts);
+       * the app prints only then. Same store scope as the manual KOT audit above.
+       */
+      protectedApp.post<{
+        Params: { storeId: string };
+        Body: { order_id?: number };
+      }>("/stores/:storeId/food-orders/kot-auto-print/claim", async (req, reply) => {
+        if (req.auth?.role !== "merchant" || !req.auth?.sub) {
+          return reply.code(401).send({ error: "merchant_required" });
+        }
+        const storeId = Number(req.params.storeId);
+        const orderId = Number(req.body?.order_id);
+        if (!Number.isInteger(storeId) || storeId < 1 || !Number.isInteger(orderId) || orderId < 1) {
+          return reply.code(400).send({ error: "invalid_request" });
+        }
+        const { denyUnlessStoreInScope } = await import("./merchant-staff-access.js");
+        if (denyUnlessStoreInScope(reply, req.auth, storeId)) return;
+        const sql = getSql();
+        const parentId = await getPartnerParentId(sql, req.auth.sub);
+        if (parentId == null) return reply.code(404).send({ error: "partner_not_found" });
+        const storeRows = await sql`
+          SELECT id FROM merchant_stores
+          WHERE id = ${storeId} AND parent_id = ${parentId} AND deleted_at IS NULL
+          LIMIT 1
+        `;
+        if (storeRows.length === 0) return reply.code(404).send({ error: "store_not_found" });
+        try {
+          const { claimMerchantKotAutoPrint } = await import("./merchant-kot-auto-print.js");
+          const { ensureMerchantKotPrintFields } = await import("./merchant-food-orders.service.js");
+          const result = await claimMerchantKotAutoPrint(sql, {
+            storeId,
+            orderCoreId: orderId,
+            ensureToken: (sid, coreId) => ensureMerchantKotPrintFields(sql, sid, { ordersCoreId: coreId }),
+          });
+          return reply.send(
+            result.claimed
+              ? { claimed: true, kot_number: result.kotNumber }
+              : { claimed: false, reason: result.reason }
+          );
+        } catch (err) {
+          req.log.warn({ err, storeId, orderId }, "[kot-auto-print] claim failed");
+          // Fail closed: no claim, no print. The merchant can still print from the order.
+          return reply.code(503).send({ claimed: false, reason: "error" });
+        }
       });
 
       /** GET /merchant-partner/stores/:storeId/food-orders/:orderId/kot-fields — token + KOT number for print. */

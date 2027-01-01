@@ -128,3 +128,5 @@ jobs:
         run: npm test --workspace=@gatimitra/kot-print
       - name: Partner Site KOT proxy request budget
         run: node --import tsx --test partnersite/src/lib/kot-print/proxy-rate-limit.test.ts
+      - name: Partner Site Auto Print KOT claim rules
+        run: node --import tsx --test partnersite/src/lib/kot-print/auto-print-claim.test.ts
