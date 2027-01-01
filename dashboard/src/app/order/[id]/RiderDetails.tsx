@@ -37,6 +37,7 @@ import {
 import { useToast } from "@/context/ToastContext";
 import { riderDeliveryMilestoneLabel } from "@/lib/riders/rider-order-status-display";
 import { OrderMixedText, OrderNum } from "@/components/orders/orders-typography";
+import { OrderRiderEarningRow } from "@/components/riders/OrderRiderEarningRow";
 import { formatIstDateTimeParts } from "@/lib/format-ist-datetime";
 
 /** Matches dispatch wave offer window — agent can retry manual assign after this. */
@@ -1417,6 +1418,12 @@ export default function RiderDetails({
         </div>
 
         <div className="flex flex-col gap-2.5">
+          {hasAssignedRider && order.orderId != null ? (
+            <OrderRiderEarningRow
+              orderCoreId={order.orderId}
+              orderStatus={order.currentStatus ?? order.status}
+            />
+          ) : null}
           <div
             className={`grid gap-2.5 ${
               order.orderId ? "grid-cols-1 md:grid-cols-[minmax(0,1fr)_12.5rem]" : "grid-cols-1"

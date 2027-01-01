@@ -21,6 +21,8 @@ export const RIDER_EARNING_EVENT = {
   CREDIT_FAILED: "RIDER_EARNING_CREDIT_FAILED",
   /** Delivered, but the rider is not eligible (unassigned, assignment not completed...). */
   NOT_ELIGIBLE: "RIDER_EARNING_NOT_ELIGIBLE",
+  /** An older order's ledger row already uses this order's reference (reused internal number). */
+  LEDGER_REF_CONFLICT: "RIDER_EARNING_LEDGER_REF_CONFLICT",
 } as const;
 
 export type RiderEarningEventType = (typeof RIDER_EARNING_EVENT)[keyof typeof RIDER_EARNING_EVENT];
@@ -33,6 +35,7 @@ export const RIDER_EARNING_QUIET_EVENTS: readonly RiderEarningEventType[] = [
   RIDER_EARNING_EVENT.NO_PAY_RULE,
   RIDER_EARNING_EVENT.MANUAL_CREDIT_EXISTS,
   RIDER_EARNING_EVENT.NOT_ELIGIBLE,
+  RIDER_EARNING_EVENT.LEDGER_REF_CONFLICT,
 ];
 
 export async function recordRiderEarningException(args: {

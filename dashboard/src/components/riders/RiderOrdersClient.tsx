@@ -23,12 +23,15 @@ import {
 import Link from "next/link";
 import { MoreVertical } from "lucide-react";
 import { resolveRiderDashboardOrderStatusLabel } from "@/lib/riders/rider-order-status-display";
-import {
-  isOrderDeliveredForRiderWalletCredit,
-  resolveRiderOrderWalletEntryType,
-} from "@/lib/riders/rider-wallet-credit-display";
+import { resolveRiderOrderWalletEntryType } from "@/lib/riders/rider-wallet-credit-display";
 import { formatRiderOrderDisplayId } from "@/lib/riders/format-rider-order-display-id";
 import type { RiderOrderSettlement } from "@/lib/riders/rider-order-settlement-status";
+import {
+  describeRiderOrderAmount,
+  describeRiderOrderCreditColumn,
+  riderOrderCreditColumnText,
+} from "@/lib/riders/rider-order-credit-column";
+import { RiderOrderAmountCell, RiderOrderCreditCell } from "./RiderOrderEarningCells";
 
 interface RiderInfo {
   id: number;
@@ -68,104 +71,38 @@ function formatOrderStatusLabel(order: OrderRow): string {
   });
 }
 
-type EarningDisplay = {
-  label: string;
-  className: string;
-  pendingHint?: string | null;
-  hintClassName?: string;
-  hintTitle?: string | null;
-};
-
-/** Tooltip for a not-yet-credited order: why, what was paid by hand, what remains. */
-function settlementHintTitle(s: RiderOrderSettlement | null | undefined): string | null {
-  if (!s) return null;
-  const parts: string[] = [s.label];
-  if (s.expectedAmount != null) parts.push(`Expected ₹${s.expectedAmount.toFixed(2)}`);
-  if (s.ruleAmount != null) parts.push(`Pay rule ₹${s.ruleAmount.toFixed(2)} (what the automatic credit would pay)`);
-  if (s.manualAmount > 0) parts.push(`Manual credit ₹${s.manualAmount.toFixed(2)}`);
-  if (s.manualPendingAmount > 0) parts.push(`Awaiting approval ₹${s.manualPendingAmount.toFixed(2)}`);
-  // Each linked credit on its own, with the agent's reason (a "Test" credit stays visible).
-  for (const m of s.manualItems ?? []) {
-    const reason = m.reason?.trim() ? ` "${m.reason.trim().slice(0, 60)}"` : "";
-    parts.push(`${m.ref} ₹${m.amount.toFixed(2)} ${m.status === "approved" ? "credited" : "awaiting approval"}${reason}`);
-  }
-  if (s.remainingAmount != null && s.remainingAmount > 0) parts.push(`Remaining ₹${s.remainingAmount.toFixed(2)}`);
-  if (s.ledgerRefs.length > 0) parts.push(`Ref ${s.ledgerRefs.join(", ")}`);
-  if (s.creditedAt) parts.push(`Credited ${new Date(s.creditedAt).toLocaleString()}`);
-  if (s.failureReason) parts.push(s.failureReason);
-  return parts.join(" · ");
-}
-
-function settlementHintClass(s: RiderOrderSettlement | null | undefined): string {
-  if (s?.status === "failed" || s?.status === "needs_review") return "text-red-700";
-  if (s?.status === "manual_adjustment" || s?.status === "partially_credited") return "text-sky-700";
-  return "text-amber-700";
-}
-
-/** Credit only after delivered; otherwise Pending (strikethrough). Same gate as wallet engine. */
-function formatOrderEarningDisplay(order: OrderRow): EarningDisplay {
+/** Pre-settlement fallback for a row without an earningSettlement. */
+function legacyEarningLabel(order: OrderRow): { label: string; className: string } {
   const amount = Number(order.riderEarning);
   const hasAmount = Number.isFinite(amount) && amount > 0;
-  const absLabel = hasAmount ? `₹${amount.toFixed(2)}` : "—";
   const entry = resolveRiderOrderWalletEntryType(order);
-
-  if (entry === "Credit") {
-    return { label: absLabel, className: "font-medium text-emerald-700 tabular-nums", pendingHint: null };
-  }
-  if (entry === "Debit") {
-    return {
-      label: hasAmount ? `−₹${amount.toFixed(2)}` : "—",
-      className: "font-medium text-red-700 tabular-nums",
-      pendingHint: null,
-    };
-  }
-  const settlement = order.earningSettlement ?? null;
-  // Paid by hand: the order's own earning (recorded, else the pay-rule amount) is the
-  // amount; the manual credit is in the hint.
-  const manualEarning =
-    settlement && (settlement.status === "manual_adjustment" || settlement.status === "partially_credited")
-      ? settlement.expectedAmount ?? settlement.ruleAmount
-      : null;
-  if (manualEarning != null) {
-    return {
-      label: `₹${manualEarning.toFixed(2)}`,
-      className: "font-medium text-slate-800 tabular-nums",
-      pendingHint: `${settlement!.label} ₹${settlement!.manualAmount.toFixed(2)}`,
-      hintClassName: settlementHintClass(settlement),
-      hintTitle: settlementHintTitle(settlement),
-    };
-  }
-  if (entry === "—" || !hasAmount) {
-    // No engine-recorded amount: still say where the earning stands (manual credit,
-    // needs review, failed) instead of a bare dash.
-    const showStatus =
-      entry !== "—" &&
-      settlement != null &&
-      settlement.status !== "not_applicable" &&
-      settlement.status !== "credited";
-    return {
-      label: "—",
-      className: "font-medium text-gray-400",
-      pendingHint: showStatus ? settlement.label : null,
-      hintClassName: settlementHintClass(settlement),
-      hintTitle: showStatus ? settlementHintTitle(settlement) : null,
-    };
-  }
-
-  const showPending =
-    order.earningCreditPending === true ||
-    !isOrderDeliveredForRiderWalletCredit(order) ||
-    order.walletCredited !== true;
-
+  if (!hasAmount || entry === "—") return { label: "—", className: "font-medium text-gray-400" };
+  if (entry === "Debit") return { label: `−₹${amount.toFixed(2)}`, className: "font-medium text-red-700 tabular-nums" };
+  if (entry === "Credit") return { label: `₹${amount.toFixed(2)}`, className: "font-medium text-emerald-700 tabular-nums" };
   return {
-    label: absLabel,
-    className: showPending
-      ? "font-medium text-amber-700/80 tabular-nums line-through decoration-amber-600/70"
-      : "font-medium text-gray-500 tabular-nums line-through decoration-gray-400",
-    pendingHint: showPending ? (settlement?.label ?? "Pending") : null,
-    hintClassName: settlementHintClass(settlement),
-    hintTitle: showPending ? settlementHintTitle(settlement) : null,
+    label: `₹${amount.toFixed(2)}`,
+    className: "font-medium text-amber-700/80 tabular-nums line-through decoration-amber-600/70",
   };
+}
+
+/** Expected earning, what was paid, what is due, and each linked credit. */
+function OrderEarning({ order, align }: { order: OrderRow; align: "left" | "right" }) {
+  const settlement = order.earningSettlement ?? null;
+  if (!settlement) {
+    const legacy = legacyEarningLabel(order);
+    return <span className={legacy.className}>{legacy.label}</span>;
+  }
+  const column = describeRiderOrderCreditColumn(settlement, resolveRiderOrderWalletEntryType(order));
+  return (
+    <div className={`flex max-w-full flex-col gap-1 ${align === "right" ? "items-end text-right" : "items-start"}`}>
+      <RiderOrderAmountCell
+        view={describeRiderOrderAmount(settlement)}
+        align={align}
+        title={riderOrderCreditColumnText(column)}
+      />
+      <RiderOrderCreditCell column={column} align={align} />
+    </div>
+  );
 }
 
 export function RiderOrdersClient() {
@@ -198,7 +135,6 @@ export function RiderOrdersClient() {
   const [addPenaltyForm, setAddPenaltyForm] = useState({ reason: "", penaltyPercent: 100 });
   const [addAmountForOrder, setAddAmountForOrder] = useState<{ orderId: number; serviceType: string } | null>(null);
   const [pendingCreditOrderIds, setPendingCreditOrderIds] = useState<Set<number>>(new Set());
-  const [approvedExtraByOrderId, setApprovedExtraByOrderId] = useState<Map<number, number>>(new Map());
   const [openMenuOrderId, setOpenMenuOrderId] = useState<number | null>(null);
 
   const orderFilterChips: FilterChipItem[] = useMemo(() => {
@@ -297,20 +233,9 @@ export function RiderOrdersClient() {
     { skip: riderId == null } as any
   );
 
-  const {
-    data: approvedCredits,
-  } = useGetRiderWalletCreditRequestsQuery(
-    riderId ? { riderId, status: "approved", limit: 100 } : ({ riderId: 0, status: "approved", limit: 100 } as any),
-    { skip: riderId == null } as any
-  );
-
   const pendingCreditRows = useMemo(
     () => (Array.isArray(pendingCredits) ? pendingCredits : []),
     [pendingCredits]
-  );
-  const approvedCreditRows = useMemo(
-    () => (Array.isArray(approvedCredits) ? approvedCredits : []),
-    [approvedCredits]
   );
 
   const [addPenaltyMutation, { isLoading: addPenaltyMutating }] = useAddRiderPenaltyMutation();
@@ -379,20 +304,6 @@ export function RiderOrdersClient() {
     }
     setPendingCreditOrderIds(ids);
   }, [pendingCreditRows]);
-
-  useEffect(() => {
-    if (approvedCreditRows.length === 0) {
-      setApprovedExtraByOrderId(new Map());
-      return;
-    }
-    const map = new Map<number, number>();
-    for (const r of approvedCreditRows) {
-      if (r.orderId == null) continue;
-      const amt = Number(r.amount) || 0;
-      map.set(r.orderId, (map.get(r.orderId) ?? 0) + amt);
-    }
-    setApprovedExtraByOrderId(map);
-  }, [approvedCreditRows]);
 
   const { data: riderAccess } = useRiderAccessQuery();
   const canAddPenaltyForService = useCallback(
@@ -566,7 +477,6 @@ export function RiderOrdersClient() {
                       <p className="px-3 py-6 text-center text-gray-600 text-xs">No orders found.</p>
                     ) : (
                       orders.map((o) => {
-                        const earning = formatOrderEarningDisplay(o);
                         return (
                         <div key={o.id} className="rounded-lg border border-gray-200 bg-white p-3 shadow-sm ring-1 ring-gray-900/5">
                           <div className="flex justify-between items-start gap-2">
@@ -595,23 +505,9 @@ export function RiderOrdersClient() {
                           </div>
                           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
                             <span className="text-gray-600">Order value: <span className="font-medium text-gray-900">₹{o.fareAmount ?? "—"}</span></span>
-                            <span className="text-gray-600">Earning: <span className={earning.className}>{earning.label}</span></span>
-                            {earning.pendingHint ? (
-                              <span
-                                className={`text-[10px] font-semibold ${earning.hintClassName ?? "text-amber-700"}`}
-                                title={earning.hintTitle ?? undefined}
-                              >
-                                {earning.pendingHint}
-                              </span>
-                            ) : null}
-                            {(approvedExtraByOrderId.get(o.id) ?? 0) > 0 && (
-                              <span
-                                className="inline-flex items-center rounded-md bg-green-50 px-1.5 py-0.5 text-[10px] font-semibold text-green-700 border border-green-200"
-                                title={o.earningSettlement?.manual ? "Paid by a manual credit linked to this order; no automatic earning was posted" : "Approved extra amount for this order"}
-                              >
-                                {o.earningSettlement?.manual ? "Manual" : "Extra"} +₹{(approvedExtraByOrderId.get(o.id) ?? 0).toFixed(2)}
-                              </span>
-                            )}
+                          </div>
+                          <div className="mt-1.5">
+                            <OrderEarning order={o} align="left" />
                           </div>
                           <p className="mt-1.5 text-[10px] text-gray-500">{new Date(o.createdAt).toLocaleString()}</p>
                         </div>
@@ -638,7 +534,6 @@ export function RiderOrdersClient() {
                       <tr><td colSpan={7} className="px-3 py-6 text-center text-gray-600 text-xs">No orders found.</td></tr>
                     ) : (
                       orders.map((o) => {
-                        const earning = formatOrderEarningDisplay(o);
                         return (
                         <tr key={o.id} className="relative hover:bg-gray-50/50">
                           <td className="px-3 py-2 text-xs font-mono font-medium text-gray-900">
@@ -665,18 +560,8 @@ export function RiderOrdersClient() {
                               : "—"}
                           </td>
                           <td className="px-3 py-2 text-xs text-right">
-                            <div className="flex flex-col items-end leading-tight">
-                              <span className={earning.className}>
-                                {earning.label}
-                              </span>
-                              {earning.pendingHint ? (
-                                <span
-                                  className={`mt-0.5 text-[10px] font-semibold ${earning.hintClassName ?? "text-amber-700"}`}
-                                  title={earning.hintTitle ?? undefined}
-                                >
-                                  {earning.pendingHint}
-                                </span>
-                              ) : null}
+                            <div className="ml-auto flex max-w-[240px] flex-col items-end leading-tight">
+                              <OrderEarning order={o} align="right" />
                               {o.walletLedgerTitle ? (
                                 <span
                                   className="mt-0.5 text-[10px] font-medium text-gray-700 max-w-[180px] truncate"
@@ -689,14 +574,6 @@ export function RiderOrdersClient() {
                                   {o.walletLedgerTitle}
                                 </span>
                               ) : null}
-                              {(approvedExtraByOrderId.get(o.id) ?? 0) > 0 && (
-                                <span
-                                  className="mt-0.5 inline-flex items-center rounded-md bg-green-50 px-1.5 py-0.5 text-[10px] font-semibold text-green-700 border border-green-200"
-                                  title={o.earningSettlement?.manual ? "Paid by a manual credit linked to this order; no automatic earning was posted" : "Approved extra amount for this order"}
-                                >
-                                  {o.earningSettlement?.manual ? "Manual" : "Extra"} +₹{(approvedExtraByOrderId.get(o.id) ?? 0).toFixed(2)}
-                                </span>
-                              )}
                             </div>
                           </td>
                           <td className="px-3 py-2 text-[11px] text-gray-600 tabular-nums">{new Date(o.createdAt).toLocaleString()}</td>

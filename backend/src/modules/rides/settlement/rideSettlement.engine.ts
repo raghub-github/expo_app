@@ -593,6 +593,7 @@ export async function postOnlineRideSettlement(
       });
 
       let walletBalanceBefore: number | null = null;
+      let walletConflict: string | null = null;
       if (input.riderId != null && input.riderId > 0) {
         const moved = await applySettlementWalletMovement(tx, {
           riderId: input.riderId,
@@ -619,6 +620,7 @@ export async function postOnlineRideSettlement(
         });
         walletBalanceBefore = moved.balanceBefore;
         walletBalanceAfter = moved.balanceAfter;
+        walletConflict = moved.conflict;
         if (moved.posted === "credit") {
           await markRideEarningOnOrder(tx, input.orderCoreId, result.riderEarnings);
         }
@@ -629,7 +631,7 @@ export async function postOnlineRideSettlement(
         settlement: common,
         walletBalanceBefore,
         walletBalanceAfter,
-        reconciliationReason: disagreement,
+        reconciliationReason: walletConflict ?? disagreement,
         extraMetadata: {
           paidBy: paidByOffer ? "offer" : "customer",
           ...(result.promiseTopUp > 0 ? { promiseTopUp: result.promiseTopUp } : {}),
@@ -952,7 +954,7 @@ export async function postCashRideSettlement(
         settlement: common,
         walletBalanceBefore: moved.balanceBefore,
         walletBalanceAfter: moved.balanceAfter,
-        reconciliationReason: disagreement,
+        reconciliationReason: moved.conflict ?? disagreement,
         extraMetadata: result.promiseTopUp > 0 ? { promiseTopUp: result.promiseTopUp } : undefined,
       });
 

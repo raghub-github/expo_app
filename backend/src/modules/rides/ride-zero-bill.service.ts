@@ -167,8 +167,12 @@ export async function completeZeroBillRideForRider(input: {
 export async function hasLegacyRideDeliveryCredit(orderCorePk: number, riderId: number): Promise<boolean> {
   const sql = getSql();
   const rows = await sql<Array<{ ok: number }>>`
-    SELECT 1 AS ok FROM wallet_ledger
-    WHERE rider_id = ${riderId} AND ref = ${`rider_earn:delivery:${orderCorePk}`}
+    SELECT 1 AS ok FROM wallet_ledger l
+    WHERE l.rider_id = ${riderId} AND l.ref = ${`rider_earn:delivery:${orderCorePk}`}
+      -- Not an older order's row that used the same internal number.
+      AND (l.metadata->>'orderIdText' IS NULL
+           OR l.metadata->>'orderIdText' = COALESCE(
+             (SELECT c.order_id FROM orders_core c WHERE c.id = ${orderCorePk}), l.metadata->>'orderIdText'))
     LIMIT 1
   `;
   return rows.length > 0;

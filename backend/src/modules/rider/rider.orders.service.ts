@@ -72,6 +72,11 @@ import {
   fetchLedgerEarningsByCoreIds,
   resolveRiderOrderEarnings,
 } from "../../lib/rider-order-earning-resolve.js";
+import {
+  applyRiderOrderManualSettlement,
+  loadRiderOrderManualSettlements,
+  type RiderOrderManualSettlementDto,
+} from "../../lib/rider-order-manual-settlement.js";
 import type { DispatchServiceType } from "../../lib/order-assignment-engine.js";
 import { computePrePickupAllowanceForPickup } from "../../lib/pre-pickup-pay.js";
 import {
@@ -218,6 +223,11 @@ export type RiderOrderSummary = {
    * Never invent differences in the app — only render this payload.
    */
   settlementBreakdown?: RiderSettlementBreakdownDto | null;
+  /**
+   * Set when this delivered order was paid by an admin's wallet credit instead of the
+   * automatic earning: what was expected, what was paid, and what is still due.
+   */
+  manualSettlement?: RiderOrderManualSettlementDto;
   higherDispatchPriority?: boolean;
   merchantName?: string | null;
   itemCount?: number;
@@ -2441,12 +2451,17 @@ async function fetchPersonRideOrderHistory(
   const coreIds = rideRows
     .map((r) => Number((r as { coreId?: unknown }).coreId))
     .filter((id) => Number.isFinite(id) && id > 0);
-  const ledgerMap = await fetchLedgerEarningsByCoreIds(riderId, coreIds);
+  const [ledgerMap, manualMap] = await Promise.all([
+    fetchLedgerEarningsByCoreIds(riderId, coreIds),
+    loadRiderOrderManualSettlements(riderId, coreIds),
+  ]);
 
   const orders = rideRows
     .filter((r) => r.orderId)
-    .map((r) =>
-      mapRideRowWithStatus(
+    .map((r) => {
+      const coreId = Number((r as { coreId?: unknown }).coreId);
+      const auto = ledgerMap.get(coreId) ?? null;
+      const mapped = mapRideRowWithStatus(
         {
           ...r,
           customerTipAmount: r.tipAmount,
@@ -2463,11 +2478,12 @@ async function fetchPersonRideOrderHistory(
         },
         r.status,
         r.currentStatus,
-        ledgerMap.get(Number((r as { coreId?: unknown }).coreId)) ?? null,
+        auto,
         (r as { riderAssignmentStatus?: string | null }).riderAssignmentStatus,
         (r as { riderRideUnassigned?: boolean }).riderRideUnassigned === true
-      )
-    );
+      );
+      return applyRiderOrderManualSettlement(mapped, manualMap.get(coreId), auto);
+    });
 
   return {
     orders,
@@ -2552,17 +2568,23 @@ async function fetchFoodOrderHistory(
   const foodCoreIds = foodRows
     .map((r) => Number((r as { coreId?: unknown }).coreId))
     .filter((id) => Number.isFinite(id) && id > 0);
-  const foodLedgerMap = await fetchLedgerEarningsByCoreIds(riderId, foodCoreIds);
+  const [foodLedgerMap, foodManualMap] = await Promise.all([
+    fetchLedgerEarningsByCoreIds(riderId, foodCoreIds),
+    loadRiderOrderManualSettlements(riderId, foodCoreIds),
+  ]);
 
   const orders = foodRows
     .filter((r) => r.orderId)
-    .map((r) =>
-      mapFoodRowWithStatus(
+    .map((r) => {
+      const coreId = Number((r as { coreId?: unknown }).coreId);
+      const auto = foodLedgerMap.get(coreId) ?? null;
+      const mapped = mapFoodRowWithStatus(
         r as FoodRowWithStatus,
-        foodLedgerMap.get(Number((r as { coreId?: unknown }).coreId)) ?? null,
+        auto,
         (r as { riderAssignmentStatus?: string | null }).riderAssignmentStatus
-      )
-    );
+      );
+      return applyRiderOrderManualSettlement(mapped, foodManualMap.get(coreId), auto);
+    });
 
   return {
     orders,
@@ -2632,17 +2654,23 @@ async function fetchParcelOrderHistory(
   const parcelCoreIds = parcelRows
     .map((r) => Number((r as { coreId?: unknown }).coreId))
     .filter((id) => Number.isFinite(id) && id > 0);
-  const parcelLedgerMap = await fetchLedgerEarningsByCoreIds(riderId, parcelCoreIds);
+  const [parcelLedgerMap, parcelManualMap] = await Promise.all([
+    fetchLedgerEarningsByCoreIds(riderId, parcelCoreIds),
+    loadRiderOrderManualSettlements(riderId, parcelCoreIds),
+  ]);
 
   const orders = parcelRows
     .filter((r) => r.orderId)
-    .map((r) =>
-      mapParcelRowWithStatus(
+    .map((r) => {
+      const coreId = Number((r as { coreId?: unknown }).coreId);
+      const auto = parcelLedgerMap.get(coreId) ?? null;
+      const mapped = mapParcelRowWithStatus(
         r as ParcelRowWithStatus,
-        parcelLedgerMap.get(Number((r as { coreId?: unknown }).coreId)) ?? null,
+        auto,
         (r as { riderAssignmentStatus?: string | null }).riderAssignmentStatus
-      )
-    );
+      );
+      return applyRiderOrderManualSettlement(mapped, parcelManualMap.get(coreId), auto);
+    });
 
   return {
     orders,
@@ -4162,7 +4190,12 @@ export async function getFoodOrderForRider(
 
   const ledgerTotal = await fetchLedgerEarningForCoreId(riderId, row.coreId);
   const activeAssignment = await loadActiveRiderAssignmentMilestones(db, row.coreId, riderId);
-  const summary = mapFoodRowWithStatus(row, ledgerTotal, null, activeAssignment);
+  const manual = (await loadRiderOrderManualSettlements(riderId, [Number(row.coreId)])).get(Number(row.coreId));
+  const summary = applyRiderOrderManualSettlement(
+    mapFoodRowWithStatus(row, ledgerTotal, null, activeAssignment),
+    manual,
+    ledgerTotal
+  );
   const foodItems = await loadRiderFoodOrderItems(db, row.coreId, row.foodItemsJson);
   const merchantFeedbackSubmitted = await loadRiderMerchantFeedbackSubmitted(
     db,
@@ -4258,10 +4291,15 @@ export async function getParcelOrderForRider(
   }
 
   const ledgerTotal = await fetchLedgerEarningForCoreId(riderId, row.coreId);
+  const manual = (await loadRiderOrderManualSettlements(riderId, [Number(row.coreId)])).get(Number(row.coreId));
   return attachRiderOrderDistanceBreakdown(
     riderId,
     row.coreId,
-    mapParcelRowWithStatus(row as ParcelRowWithStatus, ledgerTotal)
+    applyRiderOrderManualSettlement(
+      mapParcelRowWithStatus(row as ParcelRowWithStatus, ledgerTotal),
+      manual,
+      ledgerTotal
+    )
   );
 }
 
@@ -4362,7 +4400,13 @@ export async function getRideOrderForRider(
     row.coreId,
     mapRideRowWithStatus(row, row.status, row.currentStatus, ledgerTotal)
   );
-  const enriched = await enrichRideOrderSummary(withDistances, row);
+  const manual = (await loadRiderOrderManualSettlements(riderId, [Number(row.coreId)])).get(Number(row.coreId));
+  // Last, so no later step overwrites the hand-paid total.
+  const enriched = applyRiderOrderManualSettlement(
+    await enrichRideOrderSummary(withDistances, row),
+    manual,
+    ledgerTotal
+  );
   const passengerRating = await loadPassengerRatingForOrder(db, row.coreId);
   const withRating =
     passengerRating != null ? { ...enriched, passengerRating } : enriched;

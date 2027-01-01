@@ -22,6 +22,7 @@
  * "credited", never a flag in memory.
  */
 import type { Sql, TransactionSql } from "postgres";
+import { ledgerRowBelongsToOrder } from "./rider-ledger-order-match.js";
 
 export type RiderOrderEarningComponent = "delivery" | "tip" | "dynamic_incentive";
 
@@ -52,7 +53,9 @@ export type PostRiderOrderEarningResult =
       /** Lines that were already in the ledger (idempotent repeat). */
       existingRefs: string[];
     }
-  | { status: "manual_credit_exists"; manual: OrderLinkedManualCredits };
+  | { status: "manual_credit_exists"; manual: OrderLinkedManualCredits }
+  /** A reference is taken by another order (reused internal number). Nothing was posted. */
+  | { status: "ref_conflict"; ref: string; otherOrderIdText: string | null };
 
 type Queryable = Sql | TransactionSql;
 
@@ -116,6 +119,8 @@ export async function postRiderOrderEarningLines(
     lines: RiderOrderEarningLine[];
     /** Ref whose presence means the order's earning was already posted automatically. */
     deliveryRef: string;
+    /** orders_core.order_id: a row that names another order is not this order's. */
+    orderIdText?: string | null;
   },
 ): Promise<PostRiderOrderEarningResult> {
   const lines = args.lines
@@ -128,11 +133,17 @@ export async function postRiderOrderEarningLines(
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${riderOrderEarningLockKey(args.orderCoreId)}, 0))`;
 
     const checkRefs = [...new Set([...refs, args.deliveryRef])];
-    const existingRows = await tx<Array<{ ref: string }>>`
-      SELECT ref FROM wallet_ledger
+    const existingRows = await tx<Array<{ ref: string; order_id_text: string | null }>>`
+      SELECT ref, metadata->>'orderIdText' AS order_id_text FROM wallet_ledger
       WHERE rider_id = ${args.riderId}
         AND ref IN ${tx(checkRefs)}
     `;
+    // The unique index on the reference stops a second row, so an older order's row
+    // blocks this one. Report it instead of calling this order "already posted".
+    const taken = existingRows.find((r) => !ledgerRowBelongsToOrder(r.order_id_text, args.orderIdText));
+    if (taken) {
+      return { status: "ref_conflict", ref: taken.ref, otherOrderIdText: taken.order_id_text } as const;
+    }
     const existing = new Set(existingRows.map((r) => r.ref));
 
     // Nothing posted automatically yet: an order-linked manual credit means an

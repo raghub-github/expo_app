@@ -3,6 +3,8 @@
  * Keep in sync with backend `rider-wallet-ledger-app.ts`.
  */
 
+import { ledgerRowBelongsToOrder } from "@/lib/riders/ledger-order-match";
+
 export type LedgerOrderCoreRow = {
   id: number;
   orderType?: string | null;
@@ -85,6 +87,18 @@ export function formatOrderPublicIdFromCoreRow(row: LedgerOrderCoreRow): string 
   if (external && isDisplayableOrderPublicId(external)) return external;
 
   return null;
+}
+
+/**
+ * The orders_core row for a ledger row, unless the ledger row names another order.
+ * orders_core ids were reused once, so a row found by id alone can be a later order.
+ */
+export function coreRowForLedger(
+  metadata: Record<string, unknown> | null | undefined,
+  coreRow: LedgerOrderCoreRow | null | undefined
+): LedgerOrderCoreRow | null {
+  if (!coreRow) return null;
+  return ledgerRowBelongsToOrder(metadata, coreRow.orderId) ? coreRow : null;
 }
 
 export function resolveOrderPublicIdFromLedger(input: {

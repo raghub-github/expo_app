@@ -402,6 +402,8 @@ export async function settleParcelOnDelivery(args: {
     const legacy = await sql<Array<{ amount: string }>>`
       SELECT amount FROM wallet_ledger
       WHERE rider_id = ${args.riderId} AND ref = ${deliveryRef}
+        -- Not an older order's row that used the same internal number.
+        AND (metadata->>'orderIdText' IS NULL OR metadata->>'orderIdText' = ${args.orderIdText})
       LIMIT 1
     `;
     if (legacy[0]) {
@@ -439,6 +441,7 @@ export async function settleParcelOnDelivery(args: {
       });
 
       let balanceBefore: number | null = null;
+      let walletConflict: string | null = null;
       if (postWallet) {
         const moved = await applySettlementWalletMovement(tx, {
           riderId: args.riderId,
@@ -465,6 +468,7 @@ export async function settleParcelOnDelivery(args: {
         });
         balanceBefore = moved.balanceBefore;
         walletBalanceAfter = moved.balanceAfter;
+        walletConflict = moved.conflict;
       } else {
         const bal = await tx<Array<{ total_balance: string | null }>>`
           SELECT total_balance FROM rider_wallet WHERE rider_id = ${args.riderId}
@@ -477,7 +481,7 @@ export async function settleParcelOnDelivery(args: {
         settlement: s,
         walletBalanceBefore: balanceBefore,
         walletBalanceAfter,
-        reconciliationReason: legacyReason,
+        reconciliationReason: legacyReason ?? walletConflict,
         extraMetadata: {
           tipCreditedSeparately: true,
           walletPostedBy: postWallet ? "settlement" : s.method === "online" ? "itemized_credits" : "none",

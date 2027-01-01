@@ -621,7 +621,8 @@ export function RightSidebar({
     // Queue pages must open the full list — never pin the last-searched rider.
     if (
       href === "/dashboard/riders/pending-onboarding" ||
-      href === "/dashboard/riders/pending-actions"
+      href === "/dashboard/riders/pending-actions" ||
+      href === "/dashboard/riders/earning-review"
     ) {
       return href;
     }

@@ -14,6 +14,7 @@ import {
   resolveOrderWalletLedgerLabel,
 } from "@/lib/riders/rider-ledger-display";
 import { extractOrderCoreIdFromLedger } from "@/lib/riders/rider-ledger-resolve";
+import { ledgerRowBelongsToOrder } from "@/lib/riders/ledger-order-match";
 import { isOrderDeliveredForRiderWalletCredit } from "@/lib/riders/rider-wallet-credit-display";
 import {
   extractGatiCashAppliedFromBilling,
@@ -30,6 +31,10 @@ type Db = ReturnType<typeof getDb>;
 
 export type EnrichableRiderOrder = {
   id: number;
+  /** orders_core.order_id ("GM…"), never reused; tells apart rows of a reused core id. */
+  orderId?: string | null;
+  /** The rider the order ended up with (orders_core.rider_id). */
+  riderId?: number | null;
   orderType?: string;
   status?: string;
   fareAmount?: string | number | null;
@@ -310,6 +315,7 @@ export async function enrichRiderOrdersWithEarnings<T extends EnrichableRiderOrd
     Array<{ entryType: string; ref: string | null }>
   >();
   const ledgerLatestAtByCoreId = new Map<number, string>();
+  const orderTextByCoreId = new Map(orders.map((o) => [o.id, o.orderId ?? null] as const));
   for (const entry of ledgerEntries) {
     const meta =
       entry.metadata != null && typeof entry.metadata === "object"
@@ -317,6 +323,8 @@ export async function enrichRiderOrdersWithEarnings<T extends EnrichableRiderOrd
         : null;
     const coreId = extractOrderCoreIdFromLedger(entry.ref, meta);
     if (coreId == null || !Number.isFinite(coreId)) continue;
+    // A row of an older order that used the same core id is not this order's money.
+    if (!ledgerRowBelongsToOrder(meta, orderTextByCoreId.get(coreId))) continue;
     const amount = Math.abs(Number(entry.amount));
     if (!Number.isFinite(amount) || amount <= 0) continue;
     const entryType = String(entry.entryType ?? "");
@@ -381,9 +389,13 @@ export async function enrichRiderOrdersWithEarnings<T extends EnrichableRiderOrd
         (ledgerNet != null && ledgerNet > 0 && !delivered));
 
     const manual = manualByCoreId.get(order.id);
+    // Listed here because this rider was once assigned, but another rider carried it: with
+    // no money for this rider there is nothing missing either.
+    const carriedByOther =
+      order.riderId != null && Number(order.riderId) !== riderId && !hasLedgerEntry && !manual;
     const earningSettlement = resolveRiderOrderSettlement({
-      delivered,
-      terminalNoPayout: isTerminalNoPayout,
+      delivered: delivered && !carriedByOther,
+      terminalNoPayout: isTerminalNoPayout || carriedByOther,
       automaticNet: ledgerNet,
       automaticCreditedAt: ledgerLatestAtByCoreId.get(order.id) ?? null,
       automaticRefs: (ledgerEntriesByCoreId.get(order.id) ?? [])
@@ -481,6 +493,11 @@ async function loadOrderLinkedManualCredits(
         inArray(walletCreditRequests.status, ["pending", "approved"])
       )
     );
+  const reversedByRequestId = await loadManualCreditReversals(
+    db,
+    riderId,
+    rows.filter((r) => r.status === "approved").map((r) => r.id)
+  );
   for (const r of rows) {
     if (r.orderId == null) continue;
     const amount = Number(r.amount);
@@ -489,11 +506,19 @@ async function loadOrderLinkedManualCredits(
       out.get(r.orderId) ?? { approvedTotal: 0, pendingTotal: 0, approvedAt: null, refs: [], items: [] };
     const ref = `credit_req_${r.id}`;
     if (r.status === "approved") {
-      cur.approvedTotal = round2(cur.approvedTotal + amount);
+      const reversedAmount = Math.min(round2(amount), reversedByRequestId.get(r.id) ?? 0);
+      cur.approvedTotal = round2(cur.approvedTotal + amount - reversedAmount);
       cur.refs.push(ref);
       const at = toIsoOrNull(r.reviewedAt);
       if (at && (!cur.approvedAt || at > cur.approvedAt)) cur.approvedAt = at;
-      cur.items.push({ ref, amount: round2(amount), status: "approved", reason: r.reason ?? null, at });
+      cur.items.push({
+        ref,
+        amount: round2(amount),
+        status: "approved",
+        reason: r.reason ?? null,
+        at,
+        ...(reversedAmount > 0 ? { reversedAmount } : {}),
+      });
     } else {
       cur.pendingTotal = round2(cur.pendingTotal + amount);
       cur.items.push({
@@ -507,6 +532,32 @@ async function loadOrderLinkedManualCredits(
     out.set(r.orderId, cur);
   }
   for (const v of out.values()) v.items.sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")));
+  return out;
+}
+
+/**
+ * Amount taken back from approved credit requests: a manual_deduct ledger row whose
+ * reference is reverse_credit_req_<request id>. Without it a reversed credit would still
+ * count as money the rider received for the order.
+ */
+async function loadManualCreditReversals(
+  db: Db,
+  riderId: number,
+  requestIds: number[]
+): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  if (requestIds.length === 0) return out;
+  const refs = requestIds.map((id) => `reverse_credit_req_${id}`);
+  const rows = await db
+    .select({ ref: walletLedger.ref, amount: walletLedger.amount })
+    .from(walletLedger)
+    .where(and(eq(walletLedger.riderId, riderId), inArray(walletLedger.ref, refs)));
+  for (const r of rows) {
+    const id = Number(String(r.ref ?? "").replace("reverse_credit_req_", ""));
+    const amount = Math.abs(Number(r.amount));
+    if (!Number.isFinite(id) || !Number.isFinite(amount)) continue;
+    out.set(id, round2((out.get(id) ?? 0) + amount));
+  }
   return out;
 }
 

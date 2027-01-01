@@ -36,6 +36,7 @@ import {
   type RiderOrderEarningLine,
 } from "./rider-order-earning-posting.js";
 import { RIDER_EARNING_EVENT, recordRiderEarningException } from "./rider-earning-exceptions.js";
+import { ledgerRefConflictMessage, ledgerRowBelongsToOrder } from "./rider-ledger-order-match.js";
 
 export type RiderOrderWalletServiceType = "food" | "parcel" | "person_ride";
 
@@ -295,11 +296,13 @@ async function creditRiderOrderEarningOnDeliveredInner(
   // postRiderOrderEarningLines repeats this check under the order lock.
   // The preview mode skips it: it only reports the amount and writes nothing.
   if (mode === "credit") {
-    const autoRows = await sql<Array<{ ref: string }>>`
-      SELECT ref FROM wallet_ledger
-      WHERE rider_id = ${riderId} AND ref IN ${sql(automaticEarningRefs(coreId))}
-      LIMIT 1
+    const refRows = await sql<Array<{ ref: string; order_id_text: string | null; order_text: string | null }>>`
+      SELECT l.ref, l.metadata->>'orderIdText' AS order_id_text,
+        (SELECT c.order_id FROM orders_core c WHERE c.id = ${coreId}) AS order_text
+      FROM wallet_ledger l
+      WHERE l.rider_id = ${riderId} AND l.ref IN ${sql(automaticEarningRefs(coreId))}
     `;
+    const autoRows = refRows.filter((r) => ledgerRowBelongsToOrder(r.order_id_text, r.order_text));
     if (autoRows.length === 0) {
       const manual = await readOrderLinkedManualCredits(sql, riderId, coreId);
       if (hasOrderLinkedManualCredit(manual)) {
@@ -827,7 +830,19 @@ async function creditRiderOrderEarningOnDeliveredInner(
         serviceType,
         lines,
         deliveryRef: deliveryRef(coreId),
+        orderIdText: row.order_id?.trim() || null,
       });
+      if (posting.status === "ref_conflict") {
+        await recordRiderEarningException({
+          eventType: RIDER_EARNING_EVENT.LEDGER_REF_CONFLICT,
+          orderIdText,
+          orderCoreId: coreId,
+          riderId,
+          message: ledgerRefConflictMessage(posting.ref, posting.otherOrderIdText),
+          payload: { serviceType, computedEarning: totalRiderEarningPreview, ref: posting.ref },
+        });
+        return { credited: false, deliveryCredited, tipCredited: false, error: "ledger_ref_conflict" };
+      }
       if (posting.status === "manual_credit_exists") {
         await recordRiderEarningException({
           eventType: RIDER_EARNING_EVENT.MANUAL_CREDIT_EXISTS,

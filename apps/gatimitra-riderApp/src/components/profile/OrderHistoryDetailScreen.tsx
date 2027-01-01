@@ -29,6 +29,7 @@ import {
   rideHistoryStatusTone,
   resolveOrderDistanceBreakdown,
 } from "@/src/lib/rider-ride-history-display";
+import { RiderManualSettlementCard } from "@/src/components/orders/RiderManualSettlementCard";
 
 const GREEN = colors.success[600];
 
@@ -173,6 +174,12 @@ export function OrderHistoryDetailScreen() {
               </Text>
             ) : null}
           </View>
+
+          <RiderManualSettlementCard
+            settlement={order.manualSettlement}
+            t={t}
+            formatTime={formatRideHistoryListDate}
+          />
 
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>
