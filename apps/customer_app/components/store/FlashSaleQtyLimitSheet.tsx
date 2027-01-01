@@ -15,6 +15,7 @@ import type { ItemDiet } from "@/lib/itemDiet";
 import { StoreFonts } from "@/constants/storeTypography";
 import { StoreTheme } from "@/constants/storeTheme";
 import { GatiMitraColors } from "@/constants/gatimitra";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const CTA_HEIGHT = 56;
 const STEPPER_WIDTH = 132;
@@ -101,7 +102,7 @@ export function FlashSaleQtyLimitSheet({
               <View style={styles.headerImageWrap}>
                 {showThumb ? (
                   <Image
-                    source={{ uri: imageUri! }}
+                    source={{ uri: displayImageUri(imageUri!, IMAGE_SLOT_PT.menuItem) }}
                     style={styles.headerImage}
                     contentFit="cover"
                     cachePolicy="memory-disk"

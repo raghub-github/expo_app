@@ -106,10 +106,10 @@ export const PUBLIC_ATTACHMENT_PREFIXES: readonly string[] = [
 /**
  * Store-front media a merchant publishes (logo, banner, gallery, offer art, menu item photos).
  * Everything else under a merchant folder — KYC documents, bank proofs, agreements, menu
- * reference uploads — is private.
+ * reference uploads — is private. One old upload path wrote the `docs/` folder twice.
  */
 const MERCHANT_PUBLIC_MEDIA = new RegExp(
-  "^(?:docs/)?merchants/[^/]+/(?:" +
+  "^(?:docs/){0,2}merchants/[^/]+/(?:" +
     "logo/|assets/|" +
     "draft/onboarding/(?:assets/(?:banner|gallery|logo)/|store-media/|store-media-gallery/)|" +
     "stores/[^/]+/(?:" +

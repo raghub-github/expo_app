@@ -37,6 +37,7 @@ import {
   GrocerySheetProductCarousel,
   groceryCarouselBottomInset,
 } from "./GrocerySheetProductCarousel";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 /**
  * Item detail bottom sheet.
@@ -360,7 +361,7 @@ export function StoreMenuItemDetailSheet({
                   <View style={styles.compactThumbWrap}>
                     {hasImage ? (
                       <Image
-                        source={{ uri: imageUri! }}
+                        source={{ uri: displayImageUri(imageUri!, IMAGE_SLOT_PT.menuItem) }}
                         style={styles.compactThumb}
                         contentFit="cover"
                         cachePolicy="memory-disk"
@@ -383,7 +384,7 @@ export function StoreMenuItemDetailSheet({
                     <View style={styles.heroWrap}>
                       {hasImage ? (
                         <Image
-                          source={{ uri: imageUri! }}
+                          source={{ uri: displayImageUri(imageUri!, IMAGE_SLOT_PT.card) }}
                           style={styles.heroImage}
                           contentFit="contain"
                           cachePolicy="memory-disk"

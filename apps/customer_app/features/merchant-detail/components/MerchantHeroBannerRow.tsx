@@ -17,6 +17,8 @@ import { prefetchMerchantHeroImageUri, getWarmMerchantHeroUri } from "@/lib/merc
 import {
   markHeroMediaSessionReady,
 } from "@/lib/prefetchGridFirstHeroMedia";
+import { displayImageUri } from "@/lib/imageSizing";
+import { foodListCardPrefetchWidth } from "@/lib/imageEngine";
 
 /** Same soft/white shell as grocery & food grid-first before hero media paints. */
 const HERO_SHELL = GatiMitraColors.softBackground;
@@ -176,7 +178,7 @@ export const MerchantHeroBannerRow = React.memo(
           <>
             {showPoster ? (
               <Image
-                source={{ uri: posterUri! }}
+                source={{ uri: displayImageUri(posterUri, foodListCardPrefetchWidth()) }}
                 style={[styles.image, { height: totalHeight }]}
                 contentFit="cover"
                 cachePolicy="memory-disk"
@@ -215,7 +217,7 @@ export const MerchantHeroBannerRow = React.memo(
           </>
         ) : showPoster ? (
           <Image
-            source={{ uri: posterUri! }}
+            source={{ uri: displayImageUri(posterUri, foodListCardPrefetchWidth()) }}
             style={[styles.image, { height: totalHeight }]}
             contentFit="cover"
             cachePolicy="memory-disk"

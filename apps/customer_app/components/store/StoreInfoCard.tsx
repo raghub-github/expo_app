@@ -14,6 +14,7 @@ import {
 import { MerchantDarkPalette, useMerchantUiDark } from "@/features/merchant-detail/merchantUiTheme";
 import { formatMerchantDistanceKm } from "@/lib/merchantDistance";
 import { PureVegPill } from "@/components/home/PureVegStoreTag";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 export type StoreInfoCardProps = {
   name: string;
@@ -272,7 +273,7 @@ export function StoreHeroLogo({ logoUrl }: { logoUrl?: string | null; name?: str
   if (!logoUrl) return null;
   return (
     <View style={logoStyles.wrap} pointerEvents="none">
-      <Image source={{ uri: logoUrl }} style={logoStyles.logo} resizeMode="cover" />
+      <Image source={{ uri: displayImageUri(logoUrl, IMAGE_SLOT_PT.thumb) }} style={logoStyles.logo} resizeMode="cover" />
     </View>
   );
 }

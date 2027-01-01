@@ -1,38 +1,21 @@
 import type { MerchantSummary } from "@/services/merchant.service";
-import { enqueueImagePrefetch } from "@/lib/prefetchQueue";
 import { foodListCardPrefetchWidth, foodRailCardPrefetchWidth, prefetchMerchantPrimaryBanners } from "@/lib/imageEngine";
-import { resolveMerchantGalleryUris, resolveMerchantBannerUri } from "@/lib/merchantBanner";
+import { resolveMerchantBannerUri } from "@/lib/merchantBanner";
 import { warmMerchantHeroImage, prefetchMerchantHeroImageUri } from "@/lib/merchantHeroWarmCache";
 import { readSyncMerchantsList } from "@/lib/merchantsListCache";
 import { useLocationStore } from "@/store/locationStore";
 import { useDietaryPreferenceStore } from "@/store/dietaryPreferenceStore";
 
 /**
- * Banner-first warm for list screens.
- * Primary banners go through the high-priority image engine; gallery queues later.
+ * Warm the primary banners for list screens. Gallery photos are not warmed: list cards
+ * only ever show the banner, so those downloads were never displayed.
  */
-const MAX_GALLERY_MERCHANTS = 12;
-const MAX_GALLERY_URIS = 24;
-
 export function prefetchMerchantBanners(merchants: MerchantSummary[]) {
   for (const m of merchants.slice(0, 16)) {
     const banner = resolveMerchantBannerUri(m);
     if (banner) warmMerchantHeroImage(m.id, banner);
   }
   prefetchMerchantPrimaryBanners(merchants, { limit: 24 });
-
-  const gallery: string[] = [];
-  for (const m of merchants.slice(0, MAX_GALLERY_MERCHANTS)) {
-    gallery.push(...resolveMerchantGalleryUris(m));
-  }
-  if (gallery.length === 0) return;
-  if (typeof requestAnimationFrame === "function") {
-    requestAnimationFrame(() => {
-      setTimeout(() => enqueueImagePrefetch(gallery, MAX_GALLERY_URIS), 400);
-    });
-  } else {
-    setTimeout(() => enqueueImagePrefetch(gallery, MAX_GALLERY_URIS), 400);
-  }
 }
 
 /** Jump visible store banners to the front — Food tap / food-home mount. */

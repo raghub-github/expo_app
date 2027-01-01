@@ -24,6 +24,8 @@ import { GatiMitraColors } from "@/constants/gatimitra";
 import { StoreTheme } from "@/constants/storeTheme";
 import { HEADER_IMAGE_HEIGHT } from "@/features/merchant-detail/constants/layout";
 import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
+import { displayImageUri } from "@/lib/imageSizing";
+import { foodListCardPrefetchWidth } from "@/lib/imageEngine";
 
 const GREEN = "#22C55E";
 const GREEN_LIGHT = "#4ADE80";
@@ -111,7 +113,7 @@ export function CartOutsideDeliveryRangeScreen({
           <View style={[styles.heroWrap, { height: HEADER_IMAGE_HEIGHT + insets.top }]}>
             {bannerUri ? (
               <Image
-                source={{ uri: bannerUri }}
+                source={{ uri: displayImageUri(bannerUri, foodListCardPrefetchWidth()) }}
                 style={StyleSheet.absoluteFill}
                 resizeMode="cover"
               />

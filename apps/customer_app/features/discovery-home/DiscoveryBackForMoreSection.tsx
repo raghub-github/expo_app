@@ -27,6 +27,7 @@ import { isMerchantCurrentlyOpen } from "@/lib/merchantListing";
 import { formatMerchantDistanceKm } from "@/lib/merchantDistance";
 import { useStoreStatusStore } from "@/store/storeStatusStore";
 import { DiscoveryColors, DISCOVERY_PAGE_PAD } from "./discoveryTheme";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const CARD_W = 148;
 const IMAGE_H = 148;
@@ -97,7 +98,7 @@ function BackForMoreCard({
       <View style={styles.imageWrap}>
         {showImage ? (
           <Image
-            source={{ uri: uri! }}
+            source={{ uri: displayImageUri(uri!, IMAGE_SLOT_PT.card) }}
             style={styles.image}
             contentFit="cover"
             cachePolicy="memory-disk"

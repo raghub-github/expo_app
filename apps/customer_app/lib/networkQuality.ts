@@ -102,7 +102,9 @@ export function getAdaptiveImagePolicy(tier: NetworkTier = getNetworkTier()): Ad
     case "3g":
       return { quality: 60, maxDpr: 1.5, prefetchInFlight: 4, prefetchBatchLimit: 8 };
     case "wifi":
-      return { quality: 82, maxDpr: 2, prefetchInFlight: 12, prefetchBatchLimit: 24 };
+      // Same quality as 4G: the quality is part of the image URL, so a different one
+      // here made every photo cached on Wi-Fi download again on mobile data.
+      return { quality: 72, maxDpr: 2, prefetchInFlight: 12, prefetchBatchLimit: 24 };
     case "4g":
     default:
       return { quality: 72, maxDpr: 2, prefetchInFlight: 8, prefetchBatchLimit: 16 };

@@ -5,6 +5,8 @@ import { GatiMitraColors } from "@/constants/gatimitra";
 import { HEADER_IMAGE_HEIGHT, SCREEN_WIDTH_EXPORT } from "../constants/layout";
 import { prefetchMerchantHeroImageUri } from "@/lib/merchantHeroWarmCache";
 import { markHeroMediaSessionReady } from "@/lib/prefetchGridFirstHeroMedia";
+import { displayImageUri } from "@/lib/imageSizing";
+import { foodListCardPrefetchWidth } from "@/lib/imageEngine";
 
 const HERO_SHELL = GatiMitraColors.softBackground;
 
@@ -29,7 +31,7 @@ export const MerchantFixedHeroLayer = React.memo(
         <View style={styles.shell} />
         {uri ? (
           <Image
-            source={{ uri }}
+            source={{ uri: displayImageUri(uri, foodListCardPrefetchWidth()) }}
             style={styles.image}
             contentFit="cover"
             cachePolicy="memory-disk"

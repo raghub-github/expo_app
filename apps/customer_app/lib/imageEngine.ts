@@ -6,10 +6,7 @@
 import { Dimensions } from "react-native";
 import { Image } from "expo-image";
 import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
-import {
-  collectMerchantBannerUris,
-  resolveMerchantBannerUri,
-} from "@/lib/merchantBanner";
+import { resolveMerchantBannerUri } from "@/lib/merchantBanner";
 import { resolveMerchantFoodHeroPrimaryUri } from "@/lib/merchantHeroMedia";
 import { markHeroMediaSessionReady } from "@/lib/prefetchGridFirstHeroMedia";
 import { enqueueImagePrefetch, enqueueImagePrefetchFront } from "@/lib/prefetchQueue";
@@ -138,9 +135,8 @@ export function prefetchMerchantPrimaryBanners(
 }
 
 /**
- * Prefetch list-card heroes as soon as merchant rows arrive.
- * 1) All primary banners immediately (instant cards)
- * 2) Gallery after a short delay (ok to lag)
+ * Prefetch list-card banners as soon as merchant rows arrive. Galleries are not
+ * prefetched: list cards only show the banner.
  */
 export function prefetchMerchantCardImages(
   merchants: Array<{
@@ -149,27 +145,10 @@ export function prefetchMerchantCardImages(
     galleryImages?: string[];
     imageUrl?: string | null;
   }>,
-  opts?: { width?: number; gallery?: boolean }
+  opts?: { width?: number }
 ): void {
-  const list = merchants as MerchantSummary[];
   const width = opts?.width ?? foodListCardPrefetchWidth();
-  prefetchMerchantPrimaryBanners(list, { limit: 8, width });
-  if (opts?.gallery === false) return;
-
-  // Gallery second-class — never steal bandwidth from banners on first paint.
-  if (typeof requestAnimationFrame === "function") {
-    requestAnimationFrame(() => {
-      setTimeout(() => {
-        const galleryUrls: Array<string | null | undefined> = [];
-        for (const m of list.slice(0, 24)) {
-          const collected = collectMerchantBannerUris(m);
-          // Skip index 0 (primary banner) — already warmed above. Size the rest.
-          for (let i = 1; i < collected.length; i++) galleryUrls.push(sizedImageUrl(collected[i], width));
-        }
-        prefetchImages(galleryUrls, { priority: "low", limit: 48 });
-      }, 350);
-    });
-  }
+  prefetchMerchantPrimaryBanners(merchants as MerchantSummary[], { limit: 8, width });
 }
 
 /**

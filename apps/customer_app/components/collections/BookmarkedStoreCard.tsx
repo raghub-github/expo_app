@@ -16,6 +16,7 @@ import { MerchantRatingBadge } from "@/components/home/MerchantRatingBadge";
 import { GatiMitraColors } from "@/constants/gatimitra";
 import { AppAssetImage } from "@/components/AppAssetImage";
 import { CX } from "@/lib/appAssetKeys";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 const BOOKMARK_GREEN = GatiMitraColors.primaryMint;
 
 type Props = {
@@ -53,7 +54,7 @@ export function BookmarkedStoreCard({ merchant, onRemoved }: Props) {
       <View style={styles.imageWrap}>
         {imageUri ? (
           <Image
-            source={{ uri: imageUri }}
+            source={{ uri: displayImageUri(imageUri, IMAGE_SLOT_PT.card) }}
             style={styles.image}
             contentFit="cover"
             cachePolicy="memory-disk"

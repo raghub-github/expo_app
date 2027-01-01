@@ -69,6 +69,8 @@ import { useScreenChromeStore } from "@/store/screenChromeStore";
 import { resolveTopSafeInset, STATUS_BAR_TO_HEADER_GAP } from "@/constants/layout";
 import { parseGroceryMenuCategorySlug } from "@/lib/groceryMenuCategorySlug";
 import { anyTextIncludes, textIncludes } from "@/lib/safe-text";
+import { displayImageUri } from "@/lib/imageSizing";
+import { foodListCardPrefetchWidth } from "@/lib/imageEngine";
 
 const { width, height: WINDOW_HEIGHT } = Dimensions.get("window");
 /** Cuisines bottom sheet height (~72% screen): taller drawer, still leaves header/chips visible. */
@@ -675,7 +677,7 @@ export default function CategoryBrowseScreen() {
         >
           <View style={styles.featuredImageWrap}>
             {featuredHero ? (
-              <Image source={{ uri: featuredHero }} style={styles.featuredImage} resizeMode="cover" />
+              <Image source={{ uri: displayImageUri(featuredHero, foodListCardPrefetchWidth()) }} style={styles.featuredImage} resizeMode="cover" />
             ) : fallback ? (
               <Image source={fallback} style={styles.featuredImage} resizeMode="cover" />
             ) : null}

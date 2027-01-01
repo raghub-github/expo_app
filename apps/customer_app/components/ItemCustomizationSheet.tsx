@@ -72,6 +72,7 @@ import {
   normalizeOrderItemSpecialInstructions,
   ORDER_ITEM_SPECIAL_INSTRUCTIONS_MAX_LENGTH,
 } from "@/lib/order-item-special-instructions";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const SHEET_MAX_HEIGHT_RATIO = 0.84;
 const CTA_HEIGHT = 56;
@@ -312,7 +313,7 @@ function CustomizationOptionRow({
               {showThumb ? (
                 <>
                   <Image
-                    source={{ uri: absImage! }}
+                    source={{ uri: displayImageUri(absImage!, IMAGE_SLOT_PT.menuItem) }}
                     style={styles.optionThumbImage}
                     resizeMode="cover"
                     onError={() => setImageFailed(true)}
@@ -954,7 +955,7 @@ export function ItemCustomizationSheet({
                   <View style={[styles.headerImageWrap, dark && styles.headerImageWrapDark]}>
                     {itemPhotoUrl ? (
                       <Image
-                        source={{ uri: itemPhotoUrl }}
+                        source={{ uri: displayImageUri(itemPhotoUrl, IMAGE_SLOT_PT.menuItem) }}
                         style={styles.headerImage}
                         resizeMode="cover"
                       />

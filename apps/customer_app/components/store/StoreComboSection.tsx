@@ -8,6 +8,7 @@ import type { MenuItem } from "@/services/merchant.service";
 import { StoreTheme } from "@/constants/storeTheme";
 import { StoreMenuAddButton } from "./StoreMenuCartControls";
 import { MenuItemImagePlaceholder } from "./MenuItemImagePlaceholder";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 export type ComboPair = {
   id: string;
@@ -140,7 +141,7 @@ function ComboImage({
       style={styles.comboImageWrap}
     >
       {uri && !failed ? (
-        <Image source={{ uri }} style={styles.comboImage} resizeMode="cover" onError={() => setFailed(true)} />
+        <Image source={{ uri: displayImageUri(uri, IMAGE_SLOT_PT.menuItem) }} style={styles.comboImage} resizeMode="cover" onError={() => setFailed(true)} />
       ) : (
         <MenuItemImagePlaceholder size="sm" />
       )}

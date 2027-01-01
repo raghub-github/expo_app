@@ -8,6 +8,7 @@ import { StoreTheme } from "@/constants/storeTheme";
 import type { CartItem } from "@/store/cartStore";
 import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
 import { MerchantDarkPalette, useMerchantUiDark } from "@/features/merchant-detail/merchantUiTheme";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 export const STORE_MERCHANT_SHEET_H_MARGIN = 12;
 export const STORE_MERCHANT_SHEET_BOTTOM_GAP = 8;
@@ -173,7 +174,7 @@ function Thumb({
         <MaterialCommunityIcons name="room-service-outline" size={16} color="#FFFFFF" />
       ) : showImage ? (
         <Image
-          source={{ uri }}
+          source={{ uri: displayImageUri(uri, IMAGE_SLOT_PT.menuItem) }}
           style={styles.thumbImg}
           resizeMode="cover"
           onError={() => setFailed(true)}

@@ -15,6 +15,7 @@ import {
   formatPhoneLine,
 } from "@/lib/addressGeo";
 import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const BRAND = "#14B8A6";
 const TITLE_DARK = "#111827";
@@ -183,7 +184,7 @@ export function SavedAddressLocationCard({
           accessibilityLabel="View address photo"
         >
           <Image
-            source={{ uri: doorImageUri }}
+            source={{ uri: displayImageUri(doorImageUri, IMAGE_SLOT_PT.thumb) }}
             style={styles.doorThumb}
             contentFit="cover"
             cachePolicy="memory-disk"

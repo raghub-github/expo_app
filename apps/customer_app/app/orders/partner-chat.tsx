@@ -30,6 +30,7 @@ import {
   type PersonRideCustomerQuickReply,
 } from "@/lib/person-ride-customer-chat-quick-replies";
 import { useLocationStore } from "@/store/locationStore";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const MINT = GatiMitraColors.primaryMint;
 const TEXT = GatiMitraColors.textPrimaryNew;
@@ -316,7 +317,7 @@ export default function OrderPartnerChatScreen() {
           <View style={styles.headerCenter}>
             <View style={styles.headerAvatar}>
               {partnerPhoto ? (
-                <Image source={{ uri: partnerPhoto }} style={styles.headerAvatarImg} />
+                <Image source={{ uri: displayImageUri(partnerPhoto, IMAGE_SLOT_PT.thumb) }} style={styles.headerAvatarImg} />
               ) : (
                 <AppText style={styles.headerAvatarText}>{partnerName.slice(0, 1).toUpperCase()}</AppText>
               )}

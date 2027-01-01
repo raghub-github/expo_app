@@ -12,6 +12,7 @@ import { StoreMenuInstantCartControl } from "./StoreMenuCartControls";
 import { getItemDiet, getSellingPrice } from "./storeMenuUtils";
 import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
 import { useMenuItemCartQty } from "@/hooks/useMenuItemCartQty";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 export const PAIRING_SECTION_TITLE = "Perfect with your favourite side";
 
@@ -69,7 +70,7 @@ function PairingCard({
         <View style={styles.imageWrap}>
           {showImage ? (
             <Image
-              source={{ uri: imageUri! }}
+              source={{ uri: displayImageUri(imageUri!, IMAGE_SLOT_PT.menuItem) }}
               style={styles.image}
               contentFit="cover"
               cachePolicy="memory-disk"

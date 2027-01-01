@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { MenuItem } from "@/services/merchant.service";
 import { isMerchantBrandOrPlaceholderImageUrl } from "@/lib/merchantHeroMedia";
 import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 export const GROCERY_CAROUSEL_VISUAL_HEIGHT = 96;
 const VISIBLE_SLOTS = 5;
@@ -112,7 +113,7 @@ function CarouselRow({ item, index, itemStride, scrollX, onPress }: CarouselRowP
           <View style={styles.thumb}>
             {imageUri ? (
               <Image
-                source={{ uri: imageUri }}
+                source={{ uri: displayImageUri(imageUri, IMAGE_SLOT_PT.menuItem) }}
                 style={styles.thumbImage}
                 contentFit="contain"
                 cachePolicy="memory-disk"

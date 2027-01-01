@@ -18,6 +18,7 @@ import { MerchantDarkPalette, useMerchantUiDark } from "@/features/merchant-deta
 import { resolveMerchantCarouselBannerUri } from "@/lib/merchantBanner";
 import { warmMerchantHeroImage } from "@/lib/merchantHeroWarmCache";
 import { navigateToMerchant } from "@/lib/navigateToMerchant";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 export type StoreFooterSectionProps = {
   similarMerchants: MerchantSummary[];
@@ -113,7 +114,7 @@ function SimilarRestaurantCard({
       <View style={[styles.restImageWrap, { width: imageSize, height: imageSize }]}>
         {uri ? (
           <Image
-            source={{ uri }}
+            source={{ uri: displayImageUri(uri, IMAGE_SLOT_PT.menuItem) }}
             style={styles.restImage}
             contentFit="cover"
             cachePolicy="memory-disk"

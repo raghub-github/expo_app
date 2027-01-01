@@ -27,6 +27,7 @@ import {
   RIDE_CAPTAIN_RATING_TAGS,
   defaultTagsForRating,
 } from "@/lib/post-delivery-rating-tags";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const MINT_DARK = GatiMitraColors.deepMintStart;
 const TEXT = GatiMitraColors.textPrimaryNew;
@@ -187,7 +188,7 @@ export function RideCaptainRatingSheet({
               <AppText style={styles.headline}>{headline}</AppText>
               <View style={styles.captainIdentity}>
                 {captainPhotoUri ? (
-                  <Image source={{ uri: captainPhotoUri }} style={styles.captainPhoto} />
+                  <Image source={{ uri: displayImageUri(captainPhotoUri, IMAGE_SLOT_PT.thumb) }} style={styles.captainPhoto} />
                 ) : (
                   <View style={styles.captainPhotoFallback}>
                     <Ionicons name="person" size={22} color="#6B7280" />

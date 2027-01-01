@@ -21,6 +21,7 @@ import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
 import type { FoodItemUnderPrice } from "@/services/foodHomeItemsUnderPrice.service";
 import { GMSkeleton } from "@/components/ShimmerSkeleton";
 import { ClassicFoodImagePlaceholder } from "@/components/home/ClassicFoodImagePlaceholder";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 type Props = {
   title: string;
@@ -113,7 +114,7 @@ function UnderPriceItemCard({
         <View style={styles.imageClip} pointerEvents="none">
           {uri ? (
             <Image
-              source={{ uri }}
+              source={{ uri: displayImageUri(uri, IMAGE_SLOT_PT.card) }}
               style={styles.image}
               contentFit="cover"
               cachePolicy="memory-disk"

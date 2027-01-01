@@ -52,6 +52,7 @@ import { tryNavigateToFoodCheckout } from "@/lib/cartCheckoutGate";
 import { useFloatingDockUiStore } from "@/store/floatingDockUiStore";
 import { useDiscoveryLayout } from "@/hooks/useDiscoveryLayout";
 import { DiscoveryColors } from "@/features/discovery-home/discoveryTheme";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 /** Shown instead of multi-cart checkout until the feature exists. */
 const CHECKOUT_ALL_COMING_SOON = "Checkout all functionality coming soon";
@@ -683,7 +684,7 @@ export function GlobalFloatingCart() {
           <View style={[styles.gmThumb, compact && styles.gmThumbCompact]}>
             {resolvedThumbUri && !floatThumbLoadFailed ? (
               <Image
-                source={{ uri: resolvedThumbUri }}
+                source={{ uri: displayImageUri(resolvedThumbUri, IMAGE_SLOT_PT.thumb) }}
                 style={styles.gmThumbImg}
                 contentFit="cover"
                 cachePolicy="memory-disk"
@@ -1007,7 +1008,7 @@ function AllCartsSheetModal({
                         <View style={[styles.sheetCartThumb, isClosed && styles.sheetCartThumbClosed]}>
                           {row.thumbUri && !thumbFailed ? (
                             <Image
-                              source={{ uri: row.thumbUri }}
+                              source={{ uri: displayImageUri(row.thumbUri, IMAGE_SLOT_PT.thumb) }}
                               style={styles.gmThumbImg}
                               contentFit="cover"
                               cachePolicy="memory-disk"

@@ -11,6 +11,7 @@ import type { MenuItem } from "@/services/merchant.service";
 import { toAbsoluteImageUrl } from "@/utils/mediaUrl";
 import { MerchantDarkPalette, useMerchantUiDark } from "@/features/merchant-detail/merchantUiTheme";
 import { NATURAL_HORIZONTAL_SCROLL_PROPS } from "@/lib/naturalScrollProps";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 type Props = {
   store: StoreFoodItemsUnderPrice;
@@ -88,7 +89,7 @@ function MealsUnderPriceItemCard({
       <TouchableOpacity activeOpacity={0.94} onPress={onPressItem}>
         <View style={[styles.imageWrap, dark && styles.imageWrapDark, { height: imageHeight }]}>
           {uri ? (
-            <Image source={{ uri }} style={styles.image} contentFit="cover" cachePolicy="memory-disk" />
+            <Image source={{ uri: displayImageUri(uri, IMAGE_SLOT_PT.card) }} style={styles.image} contentFit="cover" cachePolicy="memory-disk" />
           ) : (
             <View style={[styles.imagePlaceholder, dark && styles.imagePlaceholderDark]}>
               <Ionicons name="restaurant-outline" size={28} color={dark ? MerchantDarkPalette.textDim : "#9CA3AF"} />

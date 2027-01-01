@@ -11,6 +11,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { GatiMitraColors } from "@/constants/gatimitra";
 import { FOOD_TIP_PRESETS } from "@/components/orders/FoodOrderTipSheet";
 import { PartnerChatUnreadBadge } from "@/components/orders/PartnerChatUnreadBadge";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const CARD = GatiMitraColors.cardSurface;
 const BORDER = GatiMitraColors.border;
@@ -103,7 +104,7 @@ export function DeliveryPartnerTrackingCard({
       <View style={styles.partnerHeader}>
         <View style={styles.partnerAvatar}>
           {riderPhotoUri ? (
-            <Image source={{ uri: riderPhotoUri }} style={styles.partnerAvatarImg} />
+            <Image source={{ uri: displayImageUri(riderPhotoUri, IMAGE_SLOT_PT.thumb) }} style={styles.partnerAvatarImg} />
           ) : (
             <CheckoutText style={styles.partnerAvatarText}>{riderName.slice(0, 1).toUpperCase()}</CheckoutText>
           )}

@@ -79,6 +79,7 @@ import {
 } from "@/lib/ride-pickup-wait";
 import { pollIntervalWithBackoff, queryRetryDelay } from "@/lib/query-poll-backoff";
 import { buildActiveRideTripFareBreakdown, resolveRideVehicleImage } from "@/lib/ride-order-display";
+import { IMAGE_SLOT_PT, displayImageUri } from "@/lib/imageSizing";
 
 const ACCENT_BLUE = "#4285F4";
 const BANNER_NAVY = "#1B3A6B";
@@ -1063,7 +1064,7 @@ export function RideAcceptedTrackingScreen({
                 </View>
                 <View style={styles.avatarWrap}>
                   {photoUri ? (
-                    <Image source={{ uri: photoUri }} style={styles.avatar} />
+                    <Image source={{ uri: displayImageUri(photoUri, IMAGE_SLOT_PT.thumb) }} style={styles.avatar} />
                   ) : (
                     <View style={styles.avatarFallback}>
                       <AppText style={styles.avatarInitial}>{riderName.slice(0, 1).toUpperCase()}</AppText>
@@ -1191,7 +1192,7 @@ export function RideAcceptedTrackingScreen({
               </View>
               <View style={styles.avatarWrap}>
                 {photoUri ? (
-                  <Image source={{ uri: photoUri }} style={styles.avatar} />
+                  <Image source={{ uri: displayImageUri(photoUri, IMAGE_SLOT_PT.thumb) }} style={styles.avatar} />
                 ) : (
                   <View style={styles.avatarFallback}>
                     <AppText style={styles.avatarInitial}>{riderName.slice(0, 1).toUpperCase()}</AppText>
