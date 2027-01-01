@@ -2,20 +2,38 @@
 
 Status: IMPLEMENTED, built and typechecked. **NOT VERIFIED** with a real printer in any browser.
 
-## What it does
+## Two ways a browser prints
+
+| | Auto Print KOT (Store settings → Operations) | Printers & KOT page (print engine) |
+| --- | --- | --- |
+| Switched on | By the merchant, works today | Only when the backend enables the engine for the store |
+| Which computer prints | The first open Partner Site tab or phone that claims the order | The device that hosts the chosen printer |
+| Once per order | One conditional update on the order's print counter | Job, claim, lease and device ledger |
+| How it prints | The browser's print window, both tickets in one document | The print window, or USB directly |
+| Knows the result | No | No for the print window; transport result for USB |
+
+**Why a print window opens.** A website can only ask the browser to print. Chrome, Edge, Firefox and Safari
+then show their own window, and no website code can skip it. Chrome skips it only when it was *started* with
+`--kiosk-printing`: everything printed in that window then goes to the computer's default printer. Store
+settings shows the steps (a desktop shortcut with its own browser profile, so normal Chrome windows are not
+affected). Opening the window is not proof of a print: a merchant who closes it prints again from the order.
+Auto Print KOT opens one window at a time and claims the next order only after the last window closed.
+
+## What the page does
 
 On **Printers & KOT** (`/mx/printing`) a store member can:
 
 - **Use this browser for printing**: registers this browser profile as a print device for the store (a random
   id kept in this browser's local storage).
 - **Add this browser as a printer**: a printer of type `BROWSER` hosted by this browser, with the paper width
-  chosen (58 / 80 mm). An owner or manager can make it the default printer.
+  chosen (58 / 80 mm). It prints when it is the default printer, or when no default is chosen and it is the
+  printer connected most recently.
 - While the page is **open in a visible tab**, the agent polls every 5 s, claims jobs addressed to this browser,
   renders the Manager and Kitchen tickets as HTML in a hidden frame and opens the browser's print dialog for each.
   With Chrome or Edge started with `--kiosk-printing`, the dialog is skipped and the ticket goes to the
   computer's default printer.
 - Test print, Manager / Kitchen ticket switches, remote-print authorisation ("Print once", "Always allow"),
-  pending and problem jobs ("Needs attention"), "Print on default printer" (manual failover), reprint, and
+  pending and problem jobs ("Needs attention"), "Print now" (manual failover), reprint, and
   "Paper is fine" confirmation.
 
 ## What it reports (honest status)
