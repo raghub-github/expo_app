@@ -9,7 +9,7 @@
 import { getConfig } from "@/config/env";
 import { authFetch } from "@/services/authFetch";
 import { getOrCreateMerchantDeviceId } from "@/lib/merchantDeviceId";
-import type { ClaimedJob, DeviceReport, ReportAck } from "@gatimitra/kot-print";
+import type { ClaimedJob, DeviceReport, JobAttempt, PrinterProfile, ReportAck } from "@gatimitra/kot-print";
 
 export class KotPrintApiError extends Error {
   constructor(
@@ -34,6 +34,12 @@ export type KotSettings = {
   defaultPrinterId: number | null;
   failoverPolicy: "MANUAL";
   staffCanReprint: boolean;
+  /** Separate printers and copies per ticket; only usable when `ticketPrintersSupported`. */
+  managerPrinterId: number | null;
+  kitchenPrinterId: number | null;
+  managerCopies: number;
+  kitchenCopies: number;
+  ticketPrintersSupported: boolean;
   updatedAt: string | null;
 };
 
@@ -94,7 +100,9 @@ export type KotJobSummary = {
   publicOrderId: string | null;
   kotNumber: string | null;
   reprintOfJobId: string | null;
+  printerId: number | null;
   printerName: string | null;
+  transport: string | null;
   deviceName: string | null;
   attempts: number;
   createdAt: string;
@@ -127,7 +135,7 @@ export function newRequestId(): string {
 
 export const kotPrintApi = {
   overview: (storeId: number, token: string) => call<KotOverview>(storeId, token, "GET", "/overview"),
-  updateSettings: (storeId: number, token: string, patch: Partial<Omit<KotSettings, "failoverPolicy" | "updatedAt">>) =>
+  updateSettings: (storeId: number, token: string, patch: Partial<Omit<KotSettings, "failoverPolicy" | "updatedAt" | "ticketPrintersSupported">>) =>
     call<{ settings: KotSettings }>(storeId, token, "PUT", "/settings", patch),
 
   registerDevice: (storeId: number, token: string, body: { platform: "android" | "ios" | "web"; appVersion?: string | null; deviceName?: string | null; capabilities?: Record<string, unknown> }) =>
@@ -153,8 +161,8 @@ export const kotPrintApi = {
       capabilities?: Record<string, unknown>;
     },
   ) => call<{ printerId: number }>(storeId, token, "POST", "/printers", body),
-  /** Rename / change paper width from any device of the store (owner or manager). */
-  updatePrinter: (storeId: number, token: string, printerId: number, patch: { displayName?: string; paperWidthMm?: 58 | 80 }) =>
+  /** Rename, change the paper or the print settings from any device of the store (owner or manager). */
+  updatePrinter: (storeId: number, token: string, printerId: number, patch: { displayName?: string; paperWidthMm?: 58 | 80; profile?: PrinterProfile }) =>
     call<{ ok: true }>(storeId, token, "PUT", `/printers/${printerId}`, patch),
   removePrinter: (storeId: number, token: string, printerId: number) => call<{ ok: true }>(storeId, token, "DELETE", `/printers/${printerId}`),
   testPrint: (storeId: number, token: string, printerId: number) =>
@@ -168,15 +176,15 @@ export const kotPrintApi = {
     const qs = p.toString();
     return call<{ jobs: KotJobSummary[] }>(storeId, token, "GET", `/jobs${qs ? `?${qs}` : ""}`);
   },
-  jobEvents: (storeId: number, token: string, jobId: string) => call<{ events: KotJobEvent[] }>(storeId, token, "GET", `/jobs/${jobId}/events`),
+  jobEvents: (storeId: number, token: string, jobId: string) => call<{ events: KotJobEvent[]; attempts: JobAttempt[] }>(storeId, token, "GET", `/jobs/${jobId}/events`),
   approve: (storeId: number, token: string, jobId: string, mode: "ONCE" | "ALWAYS") => call<{ ok: true }>(storeId, token, "POST", `/jobs/${jobId}/approve`, { mode }),
-  /** Same job again (only tickets not yet printed). `printerId` moves it to that printer (manual failover). */
-  retry: (storeId: number, token: string, jobId: string, acknowledgeDuplicateRisk: boolean, printerId?: number | null) =>
-    call<{ ok: true }>(storeId, token, "POST", `/jobs/${jobId}/retry`, { acknowledgeDuplicateRisk, ...(printerId != null ? { printerId } : {}) }),
+  /** Same job again (only tickets not yet printed), on the printer the store uses now for those tickets. */
+  retry: (storeId: number, token: string, jobId: string, acknowledgeDuplicateRisk: boolean) =>
+    call<{ ok: true }>(storeId, token, "POST", `/jobs/${jobId}/retry`, { acknowledgeDuplicateRisk, useConfiguredPrinter: true }),
   cancel: (storeId: number, token: string, jobId: string) => call<{ ok: true }>(storeId, token, "POST", `/jobs/${jobId}/cancel`),
   confirmPrinted: (storeId: number, token: string, jobId: string) => call<{ ok: true }>(storeId, token, "POST", `/jobs/${jobId}/confirm-printed`),
   reprint: (storeId: number, token: string, body: { ordersFoodId: number; tickets?: KotTicket[]; printerId?: number | null }) =>
-    call<{ jobId: string }>(storeId, token, "POST", "/reprint", { ...body, requestId: newRequestId() }),
+    call<{ jobId: string; jobIds: string[] }>(storeId, token, "POST", "/reprint", { ...body, requestId: newRequestId() }),
 
   // Device side (this device hosts a printer).
   deviceJobs: (storeId: number, token: string) => call<{ jobs: Array<{ jobId: string; jobKind: string; status: string; printerId: number | null }> }>(storeId, token, "GET", "/device/jobs"),

@@ -7,9 +7,11 @@
 
 import {
   buildKotHtml as buildSharedKotHtml,
+  buildKotTicketsHtml,
   deriveCrnFromOrderId,
   formatKotRestaurantAddress,
   normalizeThermalPrinterWidthMm,
+  type KotHtmlTicket,
   type KotLineItem,
   type KotPrintPayload,
   getUtensilsCustomerLabel,
@@ -146,17 +148,21 @@ export function printOrderKot(
   if (typeof document === 'undefined' || !order) return;
   const html = buildKotHtml(order, store);
   auditKotPrint(order);
-  printHtmlDocument(html);
+  void printHtmlDocument(html);
 }
 
 /**
  * Auto Print KOT: print an order whose print was already claimed and recorded by
  * /api/food-orders/kot-auto-print/claim, so no second audit row is written.
+ *
+ * Prints the tickets the store chose (merchant and/or kitchen ticket) as one document, so a
+ * browser that shows its print window shows it once per order. Resolves when that window closes.
  */
 export function printClaimedOrderKot(
   order: OrdersFoodRow | null | undefined,
-  store?: GatiMitraKotStoreInfo | null
-): void {
-  if (typeof document === 'undefined' || !order) return;
-  printHtmlDocument(buildKotHtml(order, store));
+  store: GatiMitraKotStoreInfo | null | undefined,
+  tickets: readonly KotHtmlTicket[]
+): Promise<void> {
+  if (typeof document === 'undefined' || !order) return Promise.resolve();
+  return printHtmlDocument(buildKotTicketsHtml(orderToKotPayload(order, store), tickets));
 }

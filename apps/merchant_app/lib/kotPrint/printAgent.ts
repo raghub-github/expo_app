@@ -26,7 +26,7 @@ import {
   KotJobRunner,
   SimulatedPrinter,
   defaultEscPosCapabilities,
-  normalisePrinterProfile,
+  effectivePrinterProfile,
   profileToEscPosCaps,
   pruneLedger,
   recoverInterruptedDispatches,
@@ -287,9 +287,10 @@ class KotPrintAgent {
     const local = await this.localFor(storeId, printer);
     if (!local || !isNativeTransport(printer.connectionType)) return { result: "NOT_CLAIMED" };
     const type = printer.connectionType;
-    // The server's paper width wins (it may have been changed from another device); a profile saved
-    // for the other width falls back to that width's defaults.
-    const profile = normalisePrinterProfile(local.profile, printer.paperWidthMm);
+    // The settings saved on the server win (they can be changed from another device); this phone's
+    // copy follows them, because the connection (chunk size, delay) is opened from it.
+    const profile = effectivePrinterProfile(printer.capabilities, local.profile, printer.paperWidthMm);
+    if (JSON.stringify(profile) !== JSON.stringify(local.profile)) await localPrinters.update(local.localKey, { profile });
     return withPrinterLock(local.localKey, async () => {
       const adapter = new NativePrinterAdapter(type);
       this.setPrinter(printer.id, "PRINTING", null);

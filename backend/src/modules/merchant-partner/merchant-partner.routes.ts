@@ -5,6 +5,7 @@ import { SignJWT } from "jose";
 import { getSql } from "../../db/client.js";
 import { getEnv } from "../../config/env.js";
 import { logStoreActivity } from "../../lib/store-activity-feed.js";
+import { readTicketToggles, saveTicketToggles } from "../kot-print/ticket-toggles.js";
 import { syncedGeneratedOfferTitle } from "../../lib/merchant-offer-title.js";
 import { auth } from "../../plugins/auth.js";
 import { writeDeviceSessionCache, invalidateDeviceSessionCache } from "../../lib/device-session-cache.js";
@@ -9640,6 +9641,7 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
                 kot_auto_print?: boolean | null;
               }
             | undefined) ?? null;
+        const tickets = await readTicketToggles(sql, storeId);
         const showFloating = row?.show_floating_orders !== false;
         const platformDelivery = row?.platform_delivery !== false;
         const selfDelivery = row?.self_delivery === true;
@@ -9659,6 +9661,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
           auto_accept_orders: autoAcceptOrders,
           auto_accept_time_seconds: autoAcceptTimeSeconds,
           kot_auto_print: row?.kot_auto_print === true,
+          kot_merchant_ticket: tickets.merchantTicket,
+          kot_kitchen_ticket: tickets.kitchenTicket,
         });
       });
 
@@ -9673,6 +9677,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
           auto_accept_orders?: boolean;
           auto_accept_time_seconds?: number;
           kot_auto_print?: boolean;
+          kot_merchant_ticket?: boolean;
+          kot_kitchen_ticket?: boolean;
         };
       }>(
         "/stores/:storeId/settings",
@@ -9700,6 +9706,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
             auto_accept_orders?: boolean;
             auto_accept_time_seconds?: number;
             kot_auto_print?: boolean;
+            kot_merchant_ticket?: boolean;
+            kot_kitchen_ticket?: boolean;
           };
           const hasFloating = typeof body.show_floating_orders === "boolean";
           const hasPlatform = typeof body.platform_delivery === "boolean";
@@ -9708,6 +9716,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
             body.thermal_printer_width_mm === 58 || body.thermal_printer_width_mm === 80;
           const hasAutoAccept = typeof body.auto_accept_orders === "boolean";
           const hasKotAutoPrint = typeof body.kot_auto_print === "boolean";
+          const hasTickets =
+            typeof body.kot_merchant_ticket === "boolean" || typeof body.kot_kitchen_ticket === "boolean";
           const hasAutoAcceptDelay =
             typeof body.auto_accept_time_seconds === "number" &&
             Number.isFinite(body.auto_accept_time_seconds) &&
@@ -9720,13 +9730,39 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
             !hasThermal &&
             !hasAutoAccept &&
             !hasAutoAcceptDelay &&
-            !hasKotAutoPrint
+            !hasKotAutoPrint &&
+            !hasTickets
           ) {
             return reply.code(400).send({
               error: "invalid_body",
               message:
                 "At least one store setting field is required",
             });
+          }
+
+          const parentRow = await getParentForAudit(sql, parentId);
+          const auditCtx = getAuditContext(req, parentRow, parentId);
+          const oldTickets = await readTicketToggles(sql, storeId);
+          let nextTickets = oldTickets;
+          if (hasTickets) {
+            const saved = await saveTicketToggles(
+              sql,
+              storeId,
+              {
+                merchantTicket:
+                  typeof body.kot_merchant_ticket === "boolean" ? body.kot_merchant_ticket : undefined,
+                kitchenTicket:
+                  typeof body.kot_kitchen_ticket === "boolean" ? body.kot_kitchen_ticket : undefined,
+              },
+              "merchant_app"
+            );
+            if (!saved) {
+              return reply.code(400).send({
+                error: "at_least_one_ticket_required",
+                message: "Keep at least one ticket switched on.",
+              });
+            }
+            nextTickets = saved;
           }
 
           const existingRows = await sql`
@@ -9824,8 +9860,6 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
             void syncOrderAutoAcceptForStore(storeId, req.log);
           }
 
-          const parentRow = await getParentForAudit(sql, parentId);
-          const auditCtx = getAuditContext(req, parentRow, parentId);
           await insertAuditLog(
             sql,
             "STORE",
@@ -9841,6 +9875,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
               auto_accept_orders: oldAutoAccept,
               auto_accept_time_seconds: oldAutoAcceptDelay,
               kot_auto_print: oldKotAutoPrint,
+              kot_merchant_ticket: oldTickets.merchantTicket,
+              kot_kitchen_ticket: oldTickets.kitchenTicket,
             },
             {
               show_floating_orders: nextShowFloating,
@@ -9850,6 +9886,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
               auto_accept_orders: nextAutoAccept,
               auto_accept_time_seconds: nextAutoAcceptDelay,
               kot_auto_print: nextKotAutoPrint,
+              kot_merchant_ticket: nextTickets.merchantTicket,
+              kot_kitchen_ticket: nextTickets.kitchenTicket,
             },
             { section: "store_settings", route: "PATCH /merchant-partner/stores/:storeId/settings" }
           );
@@ -9864,6 +9902,8 @@ export async function merchantPartnerRoutes(app: FastifyInstance) {
             auto_accept_orders: nextAutoAccept,
             auto_accept_time_seconds: nextAutoAcceptDelay,
             kot_auto_print: nextKotAutoPrint,
+            kot_merchant_ticket: nextTickets.merchantTicket,
+            kot_kitchen_ticket: nextTickets.kitchenTicket,
           });
         }
       );

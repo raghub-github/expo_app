@@ -10,6 +10,8 @@ import {
 } from '@/lib/partner-selected-store';
 import { useMerchantSession } from '@/context/MerchantSessionContext';
 import { fetchPartnerApi } from '@/lib/partner-fetch';
+import { ticketsToPrint } from '@/lib/kot-print/auto-print-tickets';
+import type { KotHtmlTicket } from '@gatimitra/kot-print';
 
 const SETTINGS_POLL_MS = 30_000;
 const ORDERS_POLL_MS = 8_000;
@@ -32,7 +34,10 @@ type ClaimAnswer = { claimed?: boolean; reason?: string };
 /**
  * Auto Print KOT (Store settings → Operations). While the partner site is open in a
  * visible tab and the store's setting is on, every order accepted from now on gets its
- * kitchen ticket printed through this browser's print dialog.
+ * tickets (merchant and/or kitchen, as the store chose) printed through this browser.
+ *
+ * A website cannot print without the browser's own print window. Chrome skips that window only
+ * when it was started for printing (--kiosk-printing; the steps are in Store settings).
  *
  * Each order prints on one device only: before printing, the server claims the print
  * (/api/food-orders/kot-auto-print/claim). Another tab, another browser, the Merchant
@@ -49,6 +54,7 @@ export function PartnerKotAutoPrint({ restaurantId }: { restaurantId?: string })
   const busyRef = useRef(false);
   const enabledRef = useRef(false);
   const widthRef = useRef<58 | 80>(80);
+  const ticketsRef = useRef<KotHtmlTicket[]>(['MERCHANT', 'KITCHEN']);
   const sessionReady =
     !!merchantSession && !merchantSession.isLoading && merchantSession.isAuthenticated;
 
@@ -81,6 +87,8 @@ export function PartnerKotAutoPrint({ restaurantId }: { restaurantId?: string })
         const settings = (await res.json().catch(() => ({}))) as {
           kot_auto_print?: boolean;
           thermal_printer_width_mm?: number;
+          kot_merchant_ticket?: boolean;
+          kot_kitchen_ticket?: boolean;
           can_auto_print?: boolean;
         };
         if (!res.ok) return;
@@ -93,6 +101,7 @@ export function PartnerKotAutoPrint({ restaurantId }: { restaurantId?: string })
         }
         enabledRef.current = enabled;
         widthRef.current = settings.thermal_printer_width_mm === 58 ? 58 : 80;
+        ticketsRef.current = ticketsToPrint(settings);
       } catch {
         /* next poll retries */
       }
@@ -151,11 +160,16 @@ export function PartnerKotAutoPrint({ restaurantId }: { restaurantId?: string })
           seenRef.current.add(id);
           triesRef.current.delete(id);
           if (outcome === 'print') {
-            printClaimedOrderKot(order, {
-              storeName: order.restaurant_name ?? null,
-              storePhone: order.restaurant_phone ?? null,
-              thermalPrinterWidthMm: widthRef.current,
-            });
+            // One print window at a time: the next order is claimed after this one closes.
+            await printClaimedOrderKot(
+              order,
+              {
+                storeName: order.restaurant_name ?? null,
+                storePhone: order.restaurant_phone ?? null,
+                thermalPrinterWidthMm: widthRef.current,
+              },
+              ticketsRef.current
+            );
           }
         }
       } catch {

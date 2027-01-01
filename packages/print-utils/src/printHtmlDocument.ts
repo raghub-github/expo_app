@@ -1,9 +1,17 @@
 /**
  * Print HTML via a hidden same-origin iframe (never popup-blocked).
  * Used by Partner Site and Merchant App web builds.
+ *
+ * Resolves when the browser's print window has closed (printed or cancelled: browsers do
+ * not say which), so automatic prints can open one window at a time.
  */
-export function printHtmlDocument(html: string): void {
-  if (typeof document === "undefined") return;
+export function printHtmlDocument(html: string): Promise<void> {
+  if (typeof document === "undefined") return Promise.resolve();
+
+  let done: () => void = () => undefined;
+  const closed = new Promise<void>((resolve) => {
+    done = resolve;
+  });
 
   const iframe = document.createElement("iframe");
   iframe.setAttribute("aria-hidden", "true");
@@ -25,6 +33,7 @@ export function printHtmlDocument(html: string): void {
     } catch {
       /* ignore */
     }
+    done();
   };
 
   let printed = false;
@@ -56,4 +65,5 @@ export function printHtmlDocument(html: string): void {
     frameDoc.close();
     setTimeout(triggerPrint, 400);
   }
+  return closed;
 }

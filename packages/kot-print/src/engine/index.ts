@@ -63,6 +63,19 @@ export {
   profileToEscPosCaps,
 } from "./nativeSupport";
 export type { EscPosStatus, EscPosStatusRaw, PrinterProfile, PrinterProfilePreset } from "./nativeSupport";
+export {
+  COPY_CHOICES,
+  CUT_CHOICES,
+  DARKNESS_CHOICES,
+  DARKNESS_METHOD_CHOICES,
+  FEED_CHOICES,
+  TEXT_CHOICES,
+  TICKET_LABEL,
+  describeAttempt,
+  printerUsedWithoutDefault,
+  ticketNames,
+} from "./printerSettings";
+export type { Choice, JobAttempt } from "./printerSettings";
 export type { DocumentPrintResult, DocumentPrinter, DocumentRunnerDeps } from "./documentRunner";
 export type {
   ClaimedJob,

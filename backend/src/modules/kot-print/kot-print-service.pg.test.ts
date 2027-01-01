@@ -61,6 +61,7 @@ import {
   type KotActor,
   type KotRole,
 } from "./kot-print.service.js";
+import { readTicketToggles, saveTicketToggles } from "./ticket-toggles.js";
 import { hmacHex, processExternalOrderDelivery } from "./external/external-order-adapter.js";
 import { mockPosAdapter } from "./external/mock-adapters.js";
 
@@ -1213,5 +1214,17 @@ describe("KOT print engine service on real PostgreSQL", { skip }, () => {
     const away = (await listPrinters(sql, store)).find((p) => p.id === one.printerId)!;
     assert.equal(away.status, "UNKNOWN");
     assert.match(away.statusDetail!, /offline/);
+  });
+
+  test("the Auto Print KOT ticket choice and the engine settings are one setting, and one ticket always stays on", async () => {
+    const { store, one } = await twoPrinterStore("TOGG");
+    await sql`DELETE FROM store_print_settings WHERE store_id = ${store}`;
+    assert.deepEqual(await readTicketToggles(sql, store), { merchantTicket: true, kitchenTicket: true }, "never chosen: both");
+    assert.deepEqual(await saveTicketToggles(sql, store, { kitchenTicket: false }, "test"), { merchantTicket: true, kitchenTicket: false });
+    assert.equal((await getSettings(sql, store)).kitchenTicketEnabled, false, "the engine sees it");
+    assert.equal(await saveTicketToggles(sql, store, { merchantTicket: false }, "test"), null, "both off is refused");
+    await updateSettings(sql, actor("OWNER", one.a.deviceId, store), { defaultPrinterId: one.printerId });
+    assert.deepEqual(await saveTicketToggles(sql, store, { merchantTicket: false, kitchenTicket: true }, "test"), { merchantTicket: false, kitchenTicket: true });
+    assert.equal((await getSettings(sql, store)).defaultPrinterId, one.printerId, "other settings are kept");
   });
 });
