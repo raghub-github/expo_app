@@ -11,3 +11,4 @@
 0670_billing_config_cache_versions.sql
 0671_otp_send_ledger.sql
 0678_kot_print_engine.sql
+0682_notification_reminder_sends.sql
