@@ -526,6 +526,7 @@ async function loadLatestRiderEarningExceptions(
     const result = await db.execute(dsql`
       SELECT DISTINCT ON (payload->>'orderCoreId')
         payload->>'orderCoreId' AS order_core_id,
+        payload->>'computedEarning' AS computed_earning,
         event_type,
         failure_message,
         created_at
@@ -541,10 +542,12 @@ async function loadLatestRiderEarningExceptions(
     for (const r of rows) {
       const coreId = Number(r.order_core_id);
       if (!Number.isFinite(coreId)) continue;
+      const computed = r.computed_earning != null ? Number(r.computed_earning) : NaN;
       out.set(coreId, {
         eventType: String(r.event_type ?? ""),
         message: r.failure_message != null ? String(r.failure_message) : null,
         at: toIsoOrNull(r.created_at),
+        computedEarning: Number.isFinite(computed) ? computed : null,
       });
     }
   } catch (err) {

@@ -15,6 +15,11 @@
  * snapshot / assignment / orders_core.rider_earning). The customer's delivery fee
  * is NOT the rider's earning (rider pay is the leg-slab engine), so it is never
  * used as an expected amount; when nothing was recorded, expected is unknown.
+ *
+ * The rule amount is what the backend's pay rules give for the order, reported with the
+ * "manual credit exists" event (payload.computedEarning, previewRiderOrderEarning). It is
+ * shown next to a manual credit so the order's own earning is visible, but it never
+ * changes the status: only a recorded payout decides "partially credited".
  */
 
 export type RiderOrderSettlementStatus =
@@ -31,6 +36,8 @@ export type RiderEarningFailureEvent = {
   eventType: string;
   message: string | null;
   at: string | null;
+  /** MANUAL_CREDIT_EXISTS only: what the pay rules give for the order (₹). */
+  computedEarning?: number | null;
 };
 
 /** One credit request an agent linked to the order (wallet_credit_requests). */
@@ -62,6 +69,8 @@ export type RiderOrderSettlementInput = {
   manualItems?: RiderOrderManualCreditItem[];
   /** Engine-recorded payout for the order, when one exists. */
   expectedAmount: number | null;
+  /** Pay-rule amount the backend reported for the order (failureEvent.computedEarning). */
+  ruleAmount?: number | null;
   deliveredAt: string | null;
   now: Date;
   ridePaymentBlocked: boolean;
@@ -72,6 +81,8 @@ export type RiderOrderSettlement = {
   status: RiderOrderSettlementStatus;
   label: string;
   expectedAmount: number | null;
+  /** Pay-rule amount for the order when no payout was recorded; display only. */
+  ruleAmount: number | null;
   creditedAmount: number;
   automaticAmount: number;
   manualAmount: number;
@@ -125,9 +136,15 @@ export function resolveRiderOrderSettlement(input: RiderOrderSettlementInput): R
   const manualAmount = round2(Math.max(0, input.manualApproved));
   const manualPendingAmount = round2(Math.max(0, input.manualPending));
   const failureReason = describeRiderEarningFailure(input.failureEvent);
+  const ruleRaw = input.ruleAmount ?? input.failureEvent?.computedEarning ?? null;
+  const ruleAmount =
+    expected == null && ruleRaw != null && Number.isFinite(Number(ruleRaw)) && Number(ruleRaw) > 0
+      ? round2(Number(ruleRaw))
+      : null;
 
   const base = {
     expectedAmount: expected,
+    ruleAmount,
     automaticAmount,
     manualAmount,
     manualPendingAmount,

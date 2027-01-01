@@ -1592,6 +1592,7 @@ export default function RidersPage() {
                               ? [
                                   settlement.label,
                                   settlement.expectedAmount != null ? `Expected ₹${settlement.expectedAmount.toFixed(2)}` : null,
+                                  settlement.ruleAmount != null ? `Pay rule ₹${settlement.ruleAmount.toFixed(2)}` : null,
                                   settlement.manualAmount > 0 ? `Manual credit ₹${settlement.manualAmount.toFixed(2)}` : null,
                                   settlement.remainingAmount != null && settlement.remainingAmount > 0
                                     ? `Remaining ₹${settlement.remainingAmount.toFixed(2)}`
@@ -1611,6 +1612,12 @@ export default function RidersPage() {
                             const noLedger = !order.walletCredited && !order.walletDebited && !order.hasLedgerEntry;
                             const ledgerTitle = order.walletLedgerTitle?.trim() || null;
                             const ledgerReason = order.walletLedgerReason?.trim() || null;
+                            // Paid by hand: show the order's own earning (recorded, else the pay-rule
+                            // amount) as the amount, with the manual credit under it.
+                            const manualOrderEarning =
+                              paidManually || settlement?.status === "partially_credited"
+                                ? settlement?.expectedAmount ?? settlement?.ruleAmount ?? null
+                                : null;
                             return (
                               <tr key={order.id} className="hover:bg-gray-50/60 transition-colors">
                                 <td className="px-3 py-1.5">
@@ -1644,7 +1651,21 @@ export default function RidersPage() {
                                   />
                                 </td>
                                 <td className="px-3 py-1.5 whitespace-nowrap leading-tight">
-                                  {totalAmount > 0 ? (
+                                  {manualOrderEarning != null ? (
+                                    <>
+                                      <span className="text-xs font-bold tabular-nums text-slate-800" title={settlementTitle}>
+                                        ₹{manualOrderEarning.toFixed(2)}
+                                      </span>
+                                      <p className="text-[9px] font-medium text-slate-500">
+                                        {settlement?.expectedAmount != null ? "order earning" : "order earning (pay rule)"}
+                                      </p>
+                                      {(settlement?.manualAmount ?? 0) > 0 ? (
+                                        <p className="text-[9px] font-medium text-sky-700">
+                                          manual +₹{(settlement?.manualAmount ?? 0).toFixed(2)}
+                                        </p>
+                                      ) : null}
+                                    </>
+                                  ) : totalAmount > 0 ? (
                                     <>
                                       <span
                                         className={`text-xs font-bold tabular-nums ${
@@ -1706,7 +1727,7 @@ export default function RidersPage() {
                                         title={riderOrderCreditColumnText(creditColumn)}
                                       >
                                         {creditColumn.lines.map((line, i) => (
-                                          <li key={i} className="text-[10px] leading-snug text-slate-600">
+                                          <li key={i} className="truncate text-[10px] leading-snug text-slate-600">
                                             {line}
                                           </li>
                                         ))}
@@ -1714,7 +1735,7 @@ export default function RidersPage() {
                                     ) : null}
                                     {ledgerTitle ? (
                                       <p
-                                        className="text-[11px] leading-snug text-slate-800 font-semibold"
+                                        className="truncate text-[11px] leading-snug text-slate-800 font-semibold"
                                         title={ledgerTitle}
                                       >
                                         {ledgerTitle}
@@ -1722,7 +1743,7 @@ export default function RidersPage() {
                                     ) : null}
                                     {ledgerReason ? (
                                       <p
-                                        className="text-[10px] leading-snug text-slate-500"
+                                        className="line-clamp-2 break-words text-[10px] leading-snug text-slate-500"
                                         title={ledgerReason}
                                       >
                                         {ledgerReason}
