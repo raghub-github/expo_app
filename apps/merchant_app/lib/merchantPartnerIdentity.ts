@@ -30,6 +30,13 @@ function parseAccessRole(raw: unknown): MerchantAccessRole | undefined {
   return undefined;
 }
 
+/** Database ids as numbers: older sessions stored them as text, and ids are compared with ===. */
+function withNumericId(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object") return raw;
+  const id = (raw as { id?: unknown }).id;
+  return typeof id === "string" && /^\d+$/.test(id) ? { ...raw, id: Number(id) } : raw;
+}
+
 export function parsePartnerData(raw: unknown): MerchantIdentityPartner | null {
   if (!raw || typeof raw !== "object") return null;
   const p = raw as Partial<MerchantIdentityPartner> & Record<string, unknown>;
@@ -51,8 +58,8 @@ export function parsePartnerData(raw: unknown): MerchantIdentityPartner | null {
     ? p.permissions.filter((x): x is string => typeof x === "string")
     : undefined;
   return {
-    parent: p.parent as MerchantIdentityParent,
-    childStores: Array.isArray(p.childStores) ? p.childStores : [],
+    parent: withNumericId(p.parent) as MerchantIdentityParent,
+    childStores: Array.isArray(p.childStores) ? p.childStores.map(withNumericId) : [],
     activeDevices: typeof p.activeDevices === "number" ? p.activeDevices : 0,
     ...(accessRole ? { accessRole } : {}),
     ...(staffId !== undefined ? { staffId } : {}),

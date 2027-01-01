@@ -24,7 +24,7 @@ export declare const PushRegisterBodySchema: z.ZodObject<{
         fcm: "fcm";
         apns: "apns";
     }>>>;
-    store_id: z.ZodNullable<z.ZodOptional<z.ZodNumber>>;
+    store_id: z.ZodNullable<z.ZodOptional<z.ZodCoercedNumber<unknown>>>;
     device_model: z.ZodNullable<z.ZodOptional<z.ZodString>>;
     device_brand: z.ZodNullable<z.ZodOptional<z.ZodString>>;
     os_name: z.ZodNullable<z.ZodOptional<z.ZodString>>;

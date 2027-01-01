@@ -547,7 +547,12 @@ async function getMerchantStoreScopedNativeFcmTokens(
       FROM public.native_device_push_tokens nd
       WHERE nd.token_type = 'fcm'
         AND lower(nd.role) = 'merchant'
-        AND nd.store_id = ${storeId}
+        -- Devices of this store, and the owner's devices not yet linked to any store.
+        AND (nd.store_id = ${storeId} OR (nd.store_id IS NULL AND nd.user_id IN (
+          SELECT mp.parent_merchant_id::text
+          FROM public.merchant_stores ms
+          INNER JOIN public.merchant_parents mp ON mp.id = ms.parent_id
+          WHERE ms.id = ${storeId} AND ms.deleted_at IS NULL)))
         AND lower(coalesce(nd.platform, '')) <> 'web'
         AND lower(coalesce(nd.source, '')) NOT IN ('partnersite', 'browser', 'dashboard')
     `;
