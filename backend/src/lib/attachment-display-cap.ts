@@ -79,7 +79,7 @@ export function defaultDisplayResize(
   query: { original?: unknown } = {},
 ): DisplayResize | null {
   if (isOriginalRequested(query.original)) return null;
-  const k = String(key ?? "").trim().replace(/^\/+/, "").replace(/^(?:docs\/){1,2}/, "");
+  const k = String(key ?? "").trim().replace(/^\/+/, "").replace(/^docs\//, "");
   if (!k || k.startsWith("_derivatives/")) return null;
   // Ignore any query/fragment that slipped into the key before testing the extension.
   const path = k.split(/[?#]/, 1)[0] ?? "";
