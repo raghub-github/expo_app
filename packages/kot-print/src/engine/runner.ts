@@ -20,7 +20,7 @@
  *     A dispatched job only becomes claimable again through a person's retry on the server.
  */
 import { PrinterError, type PrinterAdapter } from "./adapter";
-import { renderEscPosBundle, type TicketPayload } from "./bundle";
+import { renderEscPosBundle, type TicketCopies, type TicketPayload } from "./bundle";
 import type { EscPosCapabilities, TextRasterizer } from "./escpos";
 import { KOT_TICKET_ORDER, parseKotSnapshot, type KotTicketKind } from "./snapshot";
 
@@ -33,6 +33,8 @@ export type ClaimedJob = {
   snapshot: unknown;
   reprint: boolean;
   printerLocalKey: string;
+  /** Copies per ticket; a server without this setting sends nothing and one copy prints. */
+  copies?: TicketCopies | null;
 };
 
 export type DispatchOutcome =
@@ -252,6 +254,7 @@ export class KotJobRunner {
         caps: this.deps.caps,
         rasterizer: this.deps.rasterizer,
         cutBetweenTickets: this.deps.cutBetweenTickets,
+        copies: job.copies,
       });
     } catch (e) {
       const reason = (e as Error).name === "KotSnapshotError" ? "SNAPSHOT_INVALID" : "RENDER_FAILED";

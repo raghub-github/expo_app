@@ -126,10 +126,12 @@ jobs:
       # runner against the simulated printer. Proves job logic only, not real printer hardware.
       - name: Ticket, ESC/POS and job-runner tests
         run: npm test --workspace=@gatimitra/kot-print
+      - name: Print window tests (one window per order)
+        run: node --import tsx --test packages/print-utils/src/printHtmlDocument.test.ts
       - name: Partner Site KOT proxy request budget
         run: node --import tsx --test partnersite/src/lib/kot-print/proxy-rate-limit.test.ts
       - name: Partner Site Auto Print KOT claim rules
-        run: node --import tsx --test partnersite/src/lib/kot-print/auto-print-claim.test.ts
+        run: node --import tsx --test partnersite/src/lib/kot-print/auto-print-claim.test.ts partnersite/src/lib/kot-print/auto-print-tickets.test.ts
 
   attachment-access-tests:
     name: attachment proxy access (partner site + website)

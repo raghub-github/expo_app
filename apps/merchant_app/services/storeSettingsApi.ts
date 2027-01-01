@@ -12,6 +12,9 @@ export type StoreSettings = {
   auto_accept_time_seconds: number;
   /** "Auto print KOT" (merchant_store_settings.kot_auto_print). */
   kot_auto_print: boolean;
+  /** Tickets each order prints; the server keeps at least one on. */
+  kot_merchant_ticket: boolean;
+  kot_kitchen_ticket: boolean;
   thermal_printer_width_mm: 58 | 80;
 };
 
@@ -36,6 +39,8 @@ export async function getStoreSettings(
         ? Math.max(0, Math.min(600, Math.floor(data.auto_accept_time_seconds)))
         : 30,
     kot_auto_print: data.kot_auto_print === true,
+    kot_merchant_ticket: data.kot_merchant_ticket !== false,
+    kot_kitchen_ticket: data.kot_kitchen_ticket !== false,
     thermal_printer_width_mm: data.thermal_printer_width_mm === 58 ? 58 : 80,
   };
 }
@@ -51,6 +56,8 @@ export async function updateStoreSettings(
       | "auto_accept_orders"
       | "auto_accept_time_seconds"
       | "kot_auto_print"
+      | "kot_merchant_ticket"
+      | "kot_kitchen_ticket"
       | "thermal_printer_width_mm"
     >
   >,
@@ -76,6 +83,8 @@ export async function updateStoreSettings(
         ? Math.max(0, Math.min(600, Math.floor(data.auto_accept_time_seconds)))
         : 30,
     kot_auto_print: data.kot_auto_print === true,
+    kot_merchant_ticket: data.kot_merchant_ticket !== false,
+    kot_kitchen_ticket: data.kot_kitchen_ticket !== false,
     thermal_printer_width_mm: data.thermal_printer_width_mm === 58 ? 58 : 80,
   };
 }

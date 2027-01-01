@@ -38,7 +38,6 @@ type Props = {
   storeId: number;
   token: string;
   storePaperWidthMm: 58 | 80;
-  makeDefault: boolean;
   onAdded: () => void;
 };
 
@@ -384,7 +383,6 @@ export function AddPrinterSheet(props: Props) {
           status: tested && (ui === "CONNECTED" || ui === "SENT") ? "CONNECTED" : "UNKNOWN",
         });
         await localPrinters.linkServer(localKey, props.storeId, printerId);
-        if (props.makeDefault) await kotPrintApi.updateSettings(props.storeId, props.token, { defaultPrinterId: printerId });
       } catch (e) {
         setUi("CONNECT_FAILED");
         setNote(e instanceof KotPrintApiError ? `Could not save the printer (${e.code}).` : "Network problem — the printer was not saved. Try again.");

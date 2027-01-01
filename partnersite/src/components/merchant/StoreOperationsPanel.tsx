@@ -9,6 +9,9 @@ export type StoreOperationsPanelProps = {
   /** Store setting "Auto Print KOT" (merchant_store_settings.kot_auto_print). */
   kotAutoPrint: boolean;
   onKotAutoPrintChange: (value: boolean) => void;
+  /** Tickets each order prints; at least one stays on. */
+  kotTickets: { merchant: boolean; kitchen: boolean };
+  onKotTicketsChange: (value: { merchant: boolean; kitchen: boolean }) => void;
   avgPreparationTimeMinutes: number;
   onAvgPreparationTimeMinutesChange: (value: number) => void;
   preparationBufferMinutes: number;
@@ -52,6 +55,45 @@ function Toggle({
       />
       <div className="h-6 w-11 rounded-full bg-gray-200 after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:border after:border-gray-300 after:bg-white after:transition-all after:content-[''] peer-checked:bg-emerald-600 peer-checked:after:translate-x-full peer-checked:after:border-white peer-focus:outline-none" />
     </label>
+  );
+}
+
+const KOT_TICKETS = [
+  { key: 'merchant', label: 'Merchant ticket', hint: 'Your usual order ticket, with customer and pickup details.' },
+  {
+    key: 'kitchen',
+    label: 'Kitchen ticket',
+    hint: 'Items, add-ons and cooking notes only. No customer details, payment or prices.',
+  },
+] as const;
+
+const KIOSK_TARGET =
+  '"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --kiosk-printing --user-data-dir="%LOCALAPPDATA%\\GatiMitraPrint" https://partner.gatimitra.com';
+
+/** Why the browser asks before each print, and how a shop computer can print without asking. */
+function KioskPrintingHelp() {
+  return (
+    <details className="rounded-lg border border-gray-200 px-3 py-2">
+      <summary className="cursor-pointer font-medium text-gray-800">Does a print window open for every order?</summary>
+      <div className="mt-2 space-y-2">
+        <p>
+          Chrome shows its print window before any website prints, and a website cannot skip it. If you close that
+          window without printing, print the ticket again from the order.
+        </p>
+        <p>To print straight away on your shop computer (Windows):</p>
+        <ol className="list-decimal space-y-1 pl-4">
+          <li>In Windows settings, make your receipt printer the default printer.</li>
+          <li>Right-click the desktop, choose New, then Shortcut, and paste this as the location:</li>
+        </ol>
+        <code className="block select-all break-all rounded bg-gray-50 px-2 py-1.5 text-[11px] text-gray-800">
+          {KIOSK_TARGET}
+        </code>
+        <p>
+          Open Partner Site from that shortcut, sign in once and leave it open. Everything printed in that window goes
+          to the default printer without asking.
+        </p>
+      </div>
+    </details>
   );
 }
 
@@ -172,6 +214,8 @@ export function StoreOperationsPanel({
   onAutoAcceptOrdersChange,
   kotAutoPrint,
   onKotAutoPrintChange,
+  kotTickets,
+  onKotTicketsChange,
   avgPreparationTimeMinutes,
   onAvgPreparationTimeMinutesChange,
   preparationBufferMinutes,
@@ -234,18 +278,44 @@ export function StoreOperationsPanel({
               <div className="min-w-0">
                 <p className="font-semibold text-gray-900">Auto Print KOT</p>
                 <p className="mt-0.5 text-sm leading-snug text-gray-500">
-                  When an order is accepted, print the kitchen order ticket automatically on this device.
+                  When an order is accepted, print its tickets automatically on this device.
                 </p>
               </div>
             </div>
             <Toggle checked={kotAutoPrint} onChange={onKotAutoPrintChange} />
           </div>
           {kotAutoPrint ? (
-            <p className="mt-3 text-xs leading-relaxed text-gray-500 sm:pl-[60px]">
-              Prints while Partner Site is open on this device. Each order prints once, even when the
-              store is open on several devices. You can always print again from the order.
-            </p>
+            <div className="mt-3 space-y-2 text-xs leading-relaxed text-gray-500 sm:pl-[60px]">
+              <p>
+                Prints while Partner Site is open on this device. Each order prints once, even when the
+                store is open on several devices. You can always print again from the order.
+              </p>
+              <KioskPrintingHelp />
+            </div>
           ) : null}
+          <div className="mt-4 border-t border-gray-100 pt-4 sm:pl-[60px]">
+            <p className="text-sm font-medium text-gray-900">Tickets to print</p>
+            <div className="mt-2 flex flex-col gap-2">
+              {KOT_TICKETS.map(({ key, label, hint }) => {
+                const lastOne = kotTickets[key] && !kotTickets[key === 'merchant' ? 'kitchen' : 'merchant'];
+                return (
+                  <label key={key} className="inline-flex cursor-pointer items-start gap-2 text-sm text-gray-800">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4 rounded border-gray-300 text-[#4F46E5] focus:ring-[#4F46E5]"
+                      checked={kotTickets[key]}
+                      disabled={licenseBlockedForOps || lastOne}
+                      onChange={(e) => onKotTicketsChange({ ...kotTickets, [key]: e.target.checked })}
+                    />
+                    <span>
+                      {label}
+                      <span className="block text-xs leading-snug text-gray-500">{hint}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
           <div className="mt-4 border-t border-gray-100 pt-4 sm:pl-[60px]">
             <p className="text-sm font-medium text-gray-900">Paper width</p>
             <p className="mt-0.5 text-xs leading-snug text-gray-500">

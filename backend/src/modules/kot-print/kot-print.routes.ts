@@ -33,6 +33,7 @@ import {
   getSettings,
   grantRemotePrint,
   heartbeat,
+  jobAttempts,
   jobEvents,
   listDevices,
   listGrants,
@@ -64,6 +65,10 @@ const SettingsBody = z
     kitchenTicketEnabled: z.boolean().optional(),
     defaultPrinterId: id.nullable().optional(),
     staffCanReprint: z.boolean().optional(),
+    managerPrinterId: id.nullable().optional(),
+    kitchenPrinterId: id.nullable().optional(),
+    managerCopies: z.number().int().min(1).max(3).optional(),
+    kitchenCopies: z.number().int().min(1).max(3).optional(),
   })
   .strict();
 
@@ -109,13 +114,33 @@ const PrinterBody = z
   })
   .strict();
 
+/** Mirrors PrinterProfile in @gatimitra/kot-print (the backend image does not ship that package). */
+const ProfileBody = z
+  .object({
+    paperWidthMm: z.union([z.literal(58), z.literal(80)]),
+    columns: z.number().int().min(24).max(64),
+    dotsPerLine: z.number().int().min(256).max(640),
+    cut: z.enum(["full", "partial", "none"]),
+    qr: z.enum(["native", "raster", "none"]),
+    bigText: z.boolean(),
+    unicodeRaster: z.boolean(),
+    chunkSize: z.number().int().min(20).max(16384).nullable(),
+    chunkDelayMs: z.number().int().min(0).max(200).nullable(),
+    keepConnected: z.boolean(),
+    density: z.number().int().min(-2).max(3),
+    densityCommand: z.enum(["GS_K", "ESC_7"]),
+    feedLines: z.number().int().min(0).max(12).nullable(),
+  })
+  .strict();
+
 const PrinterPatchBody = z
   .object({
     displayName: z.string().trim().min(1).max(80).optional(),
     paperWidthMm: z.union([z.literal(58), z.literal(80)]).optional(),
+    profile: ProfileBody.optional(),
   })
   .strict()
-  .refine((b) => b.displayName !== undefined || b.paperWidthMm !== undefined, "nothing to change");
+  .refine((b) => b.displayName !== undefined || b.paperWidthMm !== undefined || b.profile !== undefined, "nothing to change");
 
 const ReportBody = z
   .object({
@@ -280,12 +305,19 @@ function registerRouteTable(r: FastifyInstance, resolve: (req: FastifyRequest) =
       .parse(req.query ?? {});
     return { jobs: await listJobs(sql(), a.storeId, { status: q.status, limit: q.limit, ordersFoodId: q.orders_food_id ?? null }) };
   });
-  route("GET", "/jobs/:jobId/events", async (req, a) => ({ events: await jobEvents(sql(), a.storeId, id.parse(params(req).jobId)) }));
+  // The job's audit trail: state changes, and each attempt with its device, printer, transport and times.
+  route("GET", "/jobs/:jobId/events", async (req, a) => {
+    const jobId = id.parse(params(req).jobId);
+    const [events, attempts] = await Promise.all([jobEvents(sql(), a.storeId, jobId), jobAttempts(sql(), a.storeId, jobId)]);
+    return { events, attempts };
+  });
   route("POST", "/jobs/:jobId/approve", async (req, a) =>
     approveRemotePrint(sql(), a, id.parse(params(req).jobId), z.object({ mode: z.enum(["ONCE", "ALWAYS"]) }).parse(req.body ?? {}).mode),
   );
   route("POST", "/jobs/:jobId/retry", async (req, a) => {
-    const b = z.object({ acknowledgeDuplicateRisk: z.boolean().optional(), printerId: id.nullish() }).strict().parse(req.body ?? {});
+    const b = z
+      .object({ acknowledgeDuplicateRisk: z.boolean().optional(), printerId: id.nullish(), useConfiguredPrinter: z.boolean().optional() })
+      .strict().parse(req.body ?? {});
     return retryJob(sql(), a, id.parse(params(req).jobId), b);
   });
   route("POST", "/jobs/:jobId/cancel", async (req, a) => cancelJob(sql(), a, id.parse(params(req).jobId)));

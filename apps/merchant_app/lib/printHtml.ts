@@ -8,6 +8,8 @@ const RECEIPT_PAGE_HEIGHT_PT = Math.round(297 * PT_PER_MM);
 export type PrintHtmlOptions = {
   /** Thermal roll width, so the receipt keeps its physical size on paper. */
   pageWidthMm?: number | null;
+  /** Automatic prints wait for an open print window; a second tap on a button is ignored. */
+  waitForTurn?: boolean;
 };
 
 /**
@@ -15,6 +17,7 @@ export type PrintHtmlOptions = {
  * first one is still laying out can take the whole process down.
  */
 let printInFlight = false;
+let turn: Promise<void> = Promise.resolve();
 
 /**
  * Print HTML using the same pipeline everywhere:
@@ -23,11 +26,18 @@ let printInFlight = false;
  */
 export async function printHtml(html: string, options?: PrintHtmlOptions): Promise<void> {
   if (Platform.OS === "web" && typeof document !== "undefined") {
-    printHtmlDocument(html);
+    await printHtmlDocument(html);
     return;
   }
-  if (printInFlight) return;
+  while (printInFlight) {
+    if (!options?.waitForTurn) return;
+    await turn;
+  }
   printInFlight = true;
+  let release: () => void = () => undefined;
+  turn = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   try {
     const Print = await import("expo-print");
     const widthMm = options?.pageWidthMm ?? null;
@@ -43,5 +53,6 @@ export async function printHtml(html: string, options?: PrintHtmlOptions): Promi
     await Print.printAsync({ uri: file.uri });
   } finally {
     printInFlight = false;
+    release();
   }
 }

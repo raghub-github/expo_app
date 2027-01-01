@@ -19,8 +19,9 @@ function isKitchenOrder(order: OrderRecord): boolean {
 
 /**
  * Auto print KOT (Profile → Printer settings). While the app is open on screen and the
- * store's setting is on, every order accepted from now on gets its kitchen ticket printed
- * on this device (system print dialog: AirPrint on iOS, the Android print service).
+ * store's setting is on, every order accepted from now on gets its tickets (merchant and/or
+ * kitchen, as the store chose) printed on this device, both in one system print window
+ * (AirPrint on iOS, the Android print service).
  *
  * Each order prints on one device only: the server claims the print first
  * (claimKotAutoPrint). Another phone, a Partner Site tab or an earlier manual print makes
@@ -38,6 +39,7 @@ export function KotAutoPrintSync() {
   const busyRef = useRef(false);
   const [enabled, setEnabled] = useState(false);
   const [settingsReady, setSettingsReady] = useState(false);
+  const ticketsRef = useRef<("MERCHANT" | "KITCHEN")[]>(["MERCHANT", "KITCHEN"]);
 
   useEffect(() => {
     seenRef.current = new Set();
@@ -52,6 +54,10 @@ export function KotAutoPrintSync() {
       void getStoreSettings(selectedStore.id, token)
         .then((settings) => {
           if (cancelled) return;
+          ticketsRef.current = [
+            ...(settings.kot_merchant_ticket ? (["MERCHANT"] as const) : []),
+            ...(settings.kot_kitchen_ticket ? (["KITCHEN"] as const) : []),
+          ];
           setEnabled(settings.kot_auto_print === true);
           setSettingsReady(true);
         })
@@ -104,7 +110,9 @@ export function KotAutoPrintSync() {
           }
           seenRef.current.add(order.id);
           triesRef.current.delete(order.id);
-          if (claim.claimed) await printOrderKot(order, printContext, { alreadyRecorded: true });
+          if (claim.claimed) {
+            await printOrderKot(order, printContext, { alreadyRecorded: true, tickets: ticketsRef.current });
+          }
         }
       } finally {
         busyRef.current = false;

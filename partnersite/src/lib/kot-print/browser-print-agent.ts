@@ -12,6 +12,7 @@
  */
 import {
   KotJobRunner,
+  effectivePrinterProfile,
   profileToEscPosCaps,
   pruneLedger,
   recoverInterruptedDispatches,
@@ -25,9 +26,9 @@ import {
   type ReportAck,
   type RunResult,
 } from '@gatimitra/kot-print'
-import { WebUsbPrinter, canvasTextRasterizer, findGrantedDevice, webUsbPrinters, webUsbProfile } from './webusb-printer'
+import { WebUsbPrinter, canvasTextRasterizer, findGrantedDevice, webUsbPrinters } from './webusb-printer'
 
-export type HostedBrowserPrinter = { id: number; paperWidthMm: 58 | 80; connectionType: string }
+export type HostedBrowserPrinter = { id: number; paperWidthMm: 58 | 80; connectionType: string; capabilities?: unknown }
 
 const DEVICE_KEY = 'gm_kot_browser_device_id'
 const LEDGER_KEY = 'gm_kot_browser_ledger_v1'
@@ -173,7 +174,8 @@ export function startBrowserAgent(
   const runUsb = async (printer: HostedBrowserPrinter, jobId: string): Promise<RunResult | null> => {
     const rec = webUsbPrinters.byServer(storeId, printer.id)
     if (!rec || !(await findGrantedDevice(rec))) return null // never claim a job this browser cannot print
-    const profile = webUsbProfile(printer.paperWidthMm, rec.profile)
+    // Settings saved on the server (from any device) win over this browser's copy.
+    const profile = effectivePrinterProfile(printer.capabilities, rec.profile, printer.paperWidthMm)
     const adapter = new WebUsbPrinter()
     try {
       return await new KotJobRunner({ api, printer: adapter, ledger, caps: profileToEscPosCaps(profile), rasterizer: canvasTextRasterizer(profile) }).run(jobId)

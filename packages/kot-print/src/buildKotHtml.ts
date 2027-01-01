@@ -159,10 +159,54 @@ function buildKotItemBlock(item: KotLineItem, index: number, total: number): str
   </div>${separator}`;
 }
 
+export type KotHtmlTicket = "MERCHANT" | "KITCHEN";
+
+/**
+ * What the kitchen copy may show: an explicit allow-list (never a spread of the payload), so a field
+ * added later cannot reach it by accident. No customer details, payment, pickup codes or address.
+ */
+export function toKitchenKotPayload(p: KotPrintPayload): KotPrintPayload {
+  return {
+    kotNumber: p.kotNumber,
+    orderId: p.orderId,
+    crn: p.crn,
+    internalReferenceId: p.internalReferenceId,
+    restaurantName: p.restaurantName,
+    orderCreatedAt: p.orderCreatedAt,
+    printTimestamp: p.printTimestamp,
+    orderType: p.orderType,
+    pickupToken: null,
+    pickupOtp: null,
+    items: p.items,
+    specialInstructions: p.specialInstructions,
+    packagingInstructions: p.packagingInstructions,
+    printerWidthMm: p.printerWidthMm,
+  };
+}
+
+/**
+ * Merchant and kitchen copies as one print document: the merchant copy is the existing KOT, the
+ * kitchen copy the same layout without customer, payment and pickup details, on its own page (the
+ * printer cuts between them). One print dialog prints both.
+ */
+export function buildKotTicketsHtml(payload: KotPrintPayload, tickets: readonly KotHtmlTicket[]): string {
+  const merchant = tickets.includes("MERCHANT") || !tickets.includes("KITCHEN");
+  const first = merchant ? buildKotHtml(payload) : renderKotHtml(toKitchenKotPayload(payload), true);
+  if (!merchant || !tickets.includes("KITCHEN")) return first;
+  const kitchen = renderKotHtml(toKitchenKotPayload(payload), true);
+  const body = kitchen.slice(kitchen.indexOf("<body>") + "<body>".length, kitchen.lastIndexOf("</body>"));
+  const at = first.lastIndexOf("</body>");
+  return `${first.slice(0, at)}<div data-ticket="KITCHEN" style="break-before:page;page-break-before:always;padding-top:2mm">${body}</div>\n${first.slice(at)}`;
+}
+
 /**
  * Production KOT HTML — reference layout, GatiMitra branding, 58mm/80mm responsive.
  */
 export function buildKotHtml(payload: KotPrintPayload): string {
+  return renderKotHtml(payload, false);
+}
+
+function renderKotHtml(payload: KotPrintPayload, kitchenCopy: boolean): string {
   const spec = resolveKotPrintSpec(payload.printerWidthMm);
   const items = payload.items ?? [];
   const itemBlocks =
@@ -210,7 +254,7 @@ export function buildKotHtml(payload: KotPrintPayload): string {
   const metaBlock = [
     metaRow("Order ID", payload.orderId || "—"),
     metaRow("CRN", payload.crn || "—"),
-    metaRow("Internal Ref", String(payload.internalReferenceId ?? "—")),
+    kitchenCopy ? "" : metaRow("Internal Ref", String(payload.internalReferenceId ?? "—")),
     orderAt ? metaRow("Order Time", orderAt) : "",
     metaRow("Printed", printAt),
     metaRow("Order Type", orderType),
@@ -451,7 +495,8 @@ export function buildKotHtml(payload: KotPrintPayload): string {
 </head>
 <body>
   <div class="brand">GatiMitra</div>
-  <div class="brand-sub">KITCHEN ORDER TICKET</div>
+  <div class="brand-sub">KITCHEN ORDER TICKET</div>${kitchenCopy ? `
+  <div class="brand-sub">KITCHEN COPY</div>` : ""}
   ${payload.restaurantName?.trim() ? `<div class="store-name">${escapeHtml(payload.restaurantName.trim())}</div>` : ""}
   ${address ? `<div class="store-address">📍 ${escapeHtml(address)}</div>` : ""}
   <hr class="rule" />
@@ -471,7 +516,7 @@ export function buildKotHtml(payload: KotPrintPayload): string {
   ${packaging || noteBlock ? `<hr class="rule" />` : ""}
   <div class="total-line">Items Ordered: ${lineCount} | Total Units: ${totalQty}</div>
   ${
-    selfPickup
+    selfPickup || kitchenCopy
       ? ""
       : `<hr class="rule-double" />
   <div class="verify-block">

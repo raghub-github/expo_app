@@ -8,6 +8,9 @@ export type StoreOperationsPanelCache = {
   thermalPrinterWidthMm: 58 | 80;
   /** Store setting merchant_store_settings.kot_auto_print ("Auto Print KOT"). */
   kotAutoPrint: boolean;
+  /** Tickets each order prints (store_print_settings). */
+  kotMerchantTicket: boolean;
+  kotKitchenTicket: boolean;
   fetchedAt: number;
 };
 
@@ -20,6 +23,8 @@ export const DEFAULT_STORE_OPERATIONS_PANEL: Omit<StoreOperationsPanelCache, 'fe
   licenseBlockedForOps: false,
   thermalPrinterWidthMm: 80,
   kotAutoPrint: false,
+  kotMerchantTicket: true,
+  kotKitchenTicket: true,
 };
 
 const CACHE_KEY = (storeId: string) => `mx_store_ops_panel_v1_${storeId.trim()}`;
@@ -77,6 +82,12 @@ export function panelFieldsFromStoreSettings(
   }
   if (typeof data.kot_auto_print === 'boolean') {
     out.kotAutoPrint = data.kot_auto_print;
+  }
+  if (typeof data.kot_merchant_ticket === 'boolean') {
+    out.kotMerchantTicket = data.kot_merchant_ticket;
+  }
+  if (typeof data.kot_kitchen_ticket === 'boolean') {
+    out.kotKitchenTicket = data.kot_kitchen_ticket;
   }
   return out;
 }

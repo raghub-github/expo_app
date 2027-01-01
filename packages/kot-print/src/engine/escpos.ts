@@ -11,6 +11,7 @@
  *   GS V m [n]     cut                           (capability `cut`: none / partial / full)
  *   GS ( k         native QR                     (capability `qr: "native"`; many cheap printers lack it)
  *   GS v 0         raster bit image              (capability `qr: "raster"` / raster text)
+ *   GS ( K 49 / ESC 7  print darkness            (only when the merchant changed `density`)
  *
  * Text: ESC/POS text mode prints single-byte code pages. This encoder sends printable ASCII only
  * (identical in every code page), maps common punctuation to ASCII, and reports anything else
@@ -31,6 +32,12 @@ export type EscPosCapabilities = {
   cut: "full" | "partial" | "none";
   /** GS ! double width/height. */
   bigText: boolean;
+  /** Print darkness, -2 (lightest) … 3 (darkest). 0 or missing = the printer's own setting, no command sent. */
+  density?: number;
+  /** Command the printer understands for darkness: Epson-style GS ( K, or the ESC 7 heating command. */
+  densityCommand?: "GS_K" | "ESC_7";
+  /** Blank lines after the last ticket, before the cut; null or missing = the default for the cutter. */
+  feedLines?: number | null;
 };
 
 export function defaultEscPosCapabilities(paperWidthMm: 58 | 80): EscPosCapabilities {
@@ -173,7 +180,10 @@ export function encodeTicketEscPos(doc: KotTicketDocument, opts: EscPosEncodeOpt
   const sink = new ByteSink();
   const unencodable = new Set<string>();
   const warnings: string[] = [];
-  if (opts.initialize) sink.push(ESC, 0x40);
+  if (opts.initialize) {
+    sink.push(ESC, 0x40);
+    sink.pushArray(encodeDensity(caps));
+  }
 
   const items: KotLayoutItem[] = layoutTicket(doc, caps.columns);
   let bold = false;
@@ -246,11 +256,22 @@ export function encodeTicketEscPos(doc: KotTicketDocument, opts: EscPosEncodeOpt
   return { bytes: sink.bytes(), unencodable: [...unencodable], warnings };
 }
 
+/** Darkness command, or nothing when the printer's own setting is kept. */
+export function encodeDensity(caps: Pick<EscPosCapabilities, "density" | "densityCommand">): Uint8Array {
+  const d = Math.max(-2, Math.min(3, Math.trunc(caps.density ?? 0)));
+  if (!d) return new Uint8Array(0);
+  // ESC 7 n1 n2 n3: heating dots (×8), heating time (×10 µs), heating interval (×10 µs).
+  if (caps.densityCommand === "ESC_7") return Uint8Array.from([ESC, 0x37, 7, 80 + d * 25, 2]);
+  // GS ( K, function 49: n = 1…6 darker, 250…255 = -6…-1 lighter.
+  return Uint8Array.from([GS, 0x28, 0x4b, 0x02, 0x00, 0x31, (d * 2) & 0xff]);
+}
+
 /** Feed and cut according to capability. */
 export function encodeCut(caps: EscPosCapabilities): Uint8Array {
-  if (caps.cut === "partial") return Uint8Array.from([ESC, 0x64, 3, GS, 0x56, 0x42, 0x00]);
-  if (caps.cut === "full") return Uint8Array.from([ESC, 0x64, 3, GS, 0x56, 0x41, 0x00]);
-  return Uint8Array.from([ESC, 0x64, 5]);
+  const feed = Math.max(0, Math.min(12, caps.feedLines ?? (caps.cut === "none" ? 5 : 3)));
+  if (caps.cut === "partial") return Uint8Array.from([ESC, 0x64, feed, GS, 0x56, 0x42, 0x00]);
+  if (caps.cut === "full") return Uint8Array.from([ESC, 0x64, feed, GS, 0x56, 0x41, 0x00]);
+  return Uint8Array.from([ESC, 0x64, feed]);
 }
 
 /** Feed and a tear line between the manager and kitchen tickets. */

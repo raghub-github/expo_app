@@ -10,7 +10,7 @@ DISPATCHING, routing details). Every change is written to the append-only `kot_p
 | Status | Meaning | Paper? |
 | --- | --- | --- |
 | CREATED | Routed to a printer whose device is online; waiting to be claimed | no |
-| WAITING_FOR_PRINTER | No default printer, or it was removed / its device revoked / it reported a problem | no |
+| WAITING_FOR_PRINTER | No printer chosen and none connected, or the printer was removed / its device revoked / it reported a problem | no |
 | WAITING_FOR_DEVICE | The printer's device is offline (no heartbeat for 90 s) | no |
 | WAITING_FOR_APPROVAL | Automatic job for a printer on another device without permission (REMOTE_PRINT_NOT_ALLOWED), or an automatic job past its 30-minute print window (AUTO_PRINT_WINDOW_PASSED, shown as "Not printed automatically") | no |
 | CLAIMED | One device holds a 30 s claim; it is rendering and connecting. Nothing sent | no |
@@ -109,7 +109,7 @@ Other rules enforced in the database:
 
 | Action | Allowed from | Effect |
 | --- | --- | --- |
-| Retry ("Print again") | FAILED, PARTIALLY_PRINTED, OUTCOME_UNKNOWN, WAITING_FOR_PRINTER, WAITING_FOR_DEVICE | Same job, same snapshot, back to routing, optionally to another printer of the store. Only the tickets not in `tickets_done` print. From PARTIALLY_PRINTED / OUTCOME_UNKNOWN the request must carry `acknowledgeDuplicateRisk: true` (the UI shows a duplicate warning first). A retry counts as approval for the printer it targets and restarts the 30-minute print window. In the apps, "Print on default printer" is a retry to the current default printer (manual failover) |
+| Retry ("Print again") | FAILED, PARTIALLY_PRINTED, OUTCOME_UNKNOWN, WAITING_FOR_PRINTER, WAITING_FOR_DEVICE | Same job, same snapshot, back to routing, optionally to another printer of the store. Only the tickets not in `tickets_done` print. From PARTIALLY_PRINTED / OUTCOME_UNKNOWN the request must carry `acknowledgeDuplicateRisk: true` (the UI shows a duplicate warning first). A retry counts as approval for the printer it targets and restarts the 30-minute print window. In the apps, "Print now" is a retry on the printer the store uses now (manual failover) |
 | Approve ("Print once" / "Print now"; "Always allow") | WAITING_FOR_APPROVAL | Owner / manager. Releases the job to its printer and restarts its print window. "Always allow" also lets that printer's device print future automatic jobs; it is not offered for a job past its window |
 | Confirm ("Paper is fine") | TRANSPORT_WRITE_COMPLETED, PARTIALLY_PRINTED, FAILED, OUTCOME_UNKNOWN | COMPLETED; every ticket recorded; reason CONFIRMED_PRINTED_BY_STAFF |
 | Cancel ("Don't print") | Before dispatch only | CANCELLED_BEFORE_DISPATCH. After dispatch: 409 `job_already_sent_to_printer` |
