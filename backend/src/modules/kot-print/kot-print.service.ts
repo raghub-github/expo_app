@@ -3,7 +3,8 @@
  *
  * The database creates one AUTO_ACCEPT job per accepted order (trigger) and enforces the job state
  * machine, the immutable snapshot and claim fencing (guard trigger). This service:
- *   - routes jobs to the store's default printer and its host device (remote-print approval),
+ *   - routes jobs to the chosen printer — the ticket's own or the store's default, else the most
+ *     recently connected one — and its host device (remote-print approval),
  *   - builds each job's ticket snapshot once,
  *   - lets the host device claim a job (atomic, lease, claim generation = fencing token) and report
  *     progress; every report is fenced on (device, claim generation),
@@ -90,40 +91,75 @@ export type PrintSettings = {
   defaultPrinterId: number | null;
   failoverPolicy: "MANUAL";
   staffCanReprint: boolean;
+  /** Printer for one ticket only; null = the default printer. */
+  managerPrinterId: number | null;
+  kitchenPrinterId: number | null;
+  managerCopies: number;
+  kitchenCopies: number;
+  /** False until migration 0683 is applied: the four settings above cannot be changed yet. */
+  ticketPrintersSupported: boolean;
   updatedAt: string | null;
 };
 
+const TICKET_PRINTER_KEYS = ["managerPrinterId", "kitchenPrinterId", "managerCopies", "kitchenCopies"] as const;
+
 export async function getSettings(sql: Tx, storeId: number): Promise<PrintSettings> {
-  const [r] = await sql`SELECT auto_print_enabled, manager_ticket_enabled, kitchen_ticket_enabled, default_printer_id,
-                               failover_policy, staff_can_reprint, updated_at
-                        FROM store_print_settings WHERE store_id = ${storeId}`;
-  if (!r) {
-    return { autoPrintEnabled: true, managerTicketEnabled: true, kitchenTicketEnabled: true, defaultPrinterId: null, failoverPolicy: "MANUAL", staffCanReprint: false, updatedAt: null };
-  }
+  // The row is read as JSON so the 0683 columns are simply absent before that migration.
+  const [r] = await sql`
+    SELECT to_jsonb(s) AS settings,
+           EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = 'store_print_settings'::regclass
+                     AND a.attname = 'kitchen_printer_id' AND NOT a.attisdropped) AS ticket_printers
+    FROM (SELECT 1) one LEFT JOIN store_print_settings s ON s.store_id = ${storeId}`;
+  const row = capabilityObject(r?.settings);
+  const pk = (v: unknown) => (v != null ? Number(v) : null);
+  const flag = (v: unknown, missing: boolean) => (v == null ? missing : v === true);
   return {
-    autoPrintEnabled: !!r.auto_print_enabled,
-    managerTicketEnabled: !!r.manager_ticket_enabled,
-    kitchenTicketEnabled: !!r.kitchen_ticket_enabled,
-    defaultPrinterId: r.default_printer_id != null ? Number(r.default_printer_id) : null,
+    autoPrintEnabled: flag(row.auto_print_enabled, true),
+    managerTicketEnabled: flag(row.manager_ticket_enabled, true),
+    kitchenTicketEnabled: flag(row.kitchen_ticket_enabled, true),
+    defaultPrinterId: pk(row.default_printer_id),
     failoverPolicy: "MANUAL",
-    staffCanReprint: !!r.staff_can_reprint,
-    updatedAt: r.updated_at ? new Date(r.updated_at as string).toISOString() : null,
+    staffCanReprint: flag(row.staff_can_reprint, false),
+    managerPrinterId: pk(row.manager_printer_id),
+    kitchenPrinterId: pk(row.kitchen_printer_id),
+    managerCopies: Number(row.manager_copies ?? 1),
+    kitchenCopies: Number(row.kitchen_copies ?? 1),
+    ticketPrintersSupported: !!r?.ticket_printers,
+    updatedAt: row.updated_at ? new Date(row.updated_at as string).toISOString() : null,
   };
+}
+
+/** The printer the store chose for a job's tickets (null = none chosen). */
+export function configuredPrinterFor(
+  tickets: readonly string[],
+  s: Pick<PrintSettings, "defaultPrinterId" | "managerPrinterId" | "kitchenPrinterId">,
+): number | null {
+  if (tickets.length === 1) return (tickets[0] === "MANAGER" ? s.managerPrinterId : s.kitchenPrinterId) ?? s.defaultPrinterId;
+  return s.defaultPrinterId ?? s.managerPrinterId ?? s.kitchenPrinterId;
 }
 
 export async function updateSettings(
   sql: Sql,
   actor: KotActor,
-  patch: Partial<Pick<PrintSettings, "autoPrintEnabled" | "managerTicketEnabled" | "kitchenTicketEnabled" | "defaultPrinterId" | "staffCanReprint">>,
+  patch: Partial<
+    Pick<
+      PrintSettings,
+      "autoPrintEnabled" | "managerTicketEnabled" | "kitchenTicketEnabled" | "defaultPrinterId" | "staffCanReprint" | (typeof TICKET_PRINTER_KEYS)[number]
+    >
+  >,
 ): Promise<PrintSettings> {
   requireManager(actor);
   return sql.begin(async (tx) => {
     const cur = await getSettings(tx, actor.storeId);
     const next = { ...cur, ...patch };
     if (!next.managerTicketEnabled && !next.kitchenTicketEnabled) throw new KotError(400, "at_least_one_ticket_required");
-    if (next.defaultPrinterId != null) {
+    const changesTicketPrinters = TICKET_PRINTER_KEYS.some((k) => patch[k] !== undefined);
+    if (changesTicketPrinters && !cur.ticketPrintersSupported) throw new KotError(409, "ticket_printers_not_available");
+    // The default is always checked; a ticket printer only when it is being changed.
+    const check = new Set([next.defaultPrinterId, patch.managerPrinterId, patch.kitchenPrinterId].filter((v): v is number => v != null));
+    for (const printerId of check) {
       const [p] = await tx`SELECT p.id FROM store_printers p JOIN store_print_devices d ON d.id = p.host_device_pk
-                           WHERE p.id = ${next.defaultPrinterId} AND p.store_id = ${actor.storeId}
+                           WHERE p.id = ${printerId} AND p.store_id = ${actor.storeId}
                              AND p.removed_at IS NULL AND d.revoked_at IS NULL`;
       if (!p) throw new KotError(400, "printer_not_available");
     }
@@ -139,6 +175,11 @@ export async function updateSettings(
                staff_can_reprint = EXCLUDED.staff_can_reprint,
                updated_by = EXCLUDED.updated_by,
                updated_at = now()`;
+    if (changesTicketPrinters) {
+      await tx`UPDATE store_print_settings SET manager_printer_id = ${next.managerPrinterId}, kitchen_printer_id = ${next.kitchenPrinterId},
+                      manager_copies = ${next.managerCopies}, kitchen_copies = ${next.kitchenCopies}
+               WHERE store_id = ${actor.storeId}`;
+    }
     return getSettings(tx, actor.storeId);
   });
 }
@@ -197,7 +238,8 @@ export async function heartbeat(sql: Sql, actor: KotActor, printers: PrinterStat
   await sql`UPDATE store_print_devices SET last_heartbeat_at = now(), updated_at = now() WHERE id = ${devicePk}`;
   for (const p of printers.slice(0, 20)) {
     await sql`UPDATE store_printers SET status = ${p.status}, status_detail = ${(p.detail ?? "").slice(0, 200) || null},
-                     last_connected_at = CASE WHEN ${p.status} = 'CONNECTED' THEN now() ELSE last_connected_at END,
+                     last_connected_at = CASE WHEN ${p.status} = 'CONNECTED' AND (status <> 'CONNECTED' OR last_connected_at IS NULL)
+                                              THEN now() ELSE last_connected_at END,
                      updated_at = now()
               WHERE id = ${p.printerId} AND host_device_pk = ${devicePk} AND removed_at IS NULL`;
   }
@@ -275,27 +317,39 @@ export async function upsertPrinter(sql: Sql, actor: KotActor, input: PrinterInp
     ON CONFLICT (host_device_pk, local_key) WHERE removed_at IS NULL DO UPDATE SET
       display_name = EXCLUDED.display_name, manufacturer = EXCLUDED.manufacturer, model = EXCLUDED.model,
       connection_type = EXCLUDED.connection_type, protocol = EXCLUDED.protocol, paper_width_mm = EXCLUDED.paper_width_mm,
-      capabilities = EXCLUDED.capabilities, status = EXCLUDED.status, updated_at = now()
+      capabilities = EXCLUDED.capabilities, status = EXCLUDED.status, updated_at = now(),
+      last_connected_at = CASE WHEN EXCLUDED.status = 'CONNECTED' AND (store_printers.status <> 'CONNECTED' OR store_printers.last_connected_at IS NULL)
+                               THEN now() ELSE store_printers.last_connected_at END
     RETURNING id`;
   return { printerId: Number(row!.id) };
 }
 
+/** How a printer's tickets are laid out and sent (validated by the route; the device normalises it again). */
+export type PrinterProfileInput = { paperWidthMm: 58 | 80 } & Record<string, unknown>;
+
 /**
- * Rename a printer or change its paper width from any of the store's devices (owner/manager).
- * Connection details and capabilities stay with the host device (it re-registers them).
+ * Rename a printer, change its paper width or its print profile (columns, cutter, feed, darkness,
+ * text encoding) from any of the store's devices (owner/manager). The host device reads the profile
+ * from here on its next job. Connection details stay on the host device.
  */
-export async function updatePrinter(sql: Sql, actor: KotActor, printerId: number, input: { displayName?: string; paperWidthMm?: 58 | 80 }) {
+export async function updatePrinter(sql: Sql, actor: KotActor, printerId: number, input: { displayName?: string; paperWidthMm?: 58 | 80; profile?: PrinterProfileInput }) {
   requireManager(actor);
   const displayName = input.displayName === undefined ? null : input.displayName.trim().slice(0, 80);
   if (displayName === "") throw new KotError(400, "invalid_request");
   const width = input.paperWidthMm ?? null;
-  if (displayName === null && width === null) throw new KotError(400, "invalid_request");
+  const profile = input.profile ?? null;
+  if (displayName === null && width === null && profile === null) throw new KotError(400, "invalid_request");
+  if (profile && width !== null && profile.paperWidthMm !== width) throw new KotError(400, "invalid_request");
   return sql.begin(async (tx) => {
     await setActor(tx, { type: "USER", id: userActorId(actor), reason: "PRINTER_UPDATED" });
     const [p] = await tx`
       UPDATE store_printers
          SET display_name = COALESCE(${displayName}::text, display_name),
-             paper_width_mm = COALESCE(${width}::int, paper_width_mm),
+             paper_width_mm = COALESCE(${width ?? profile?.paperWidthMm ?? null}::int, paper_width_mm),
+             capabilities = CASE WHEN ${profile !== null}::boolean
+                                 THEN (CASE WHEN jsonb_typeof(capabilities) = 'object' THEN capabilities ELSE '{}'::jsonb END)
+                                      || jsonb_build_object('profile', ${JSON.stringify(profile)}::text::jsonb)
+                                 ELSE capabilities END,
              updated_at = now()
        WHERE id = ${printerId} AND store_id = ${actor.storeId} AND removed_at IS NULL
        RETURNING id`;
@@ -313,6 +367,11 @@ export async function removePrinter(sql: Sql, actor: KotActor, printerId: number
     if (!p) throw new KotError(404, "printer_not_found");
     await tx`UPDATE store_print_settings SET default_printer_id = NULL, updated_at = now(), updated_by = ${userActorId(actor)}
              WHERE store_id = ${actor.storeId} AND default_printer_id = ${printerId}`;
+    if ((await getSettings(tx, actor.storeId)).ticketPrintersSupported) {
+      await tx`UPDATE store_print_settings SET manager_printer_id = NULLIF(manager_printer_id, ${printerId}::bigint),
+                      kitchen_printer_id = NULLIF(kitchen_printer_id, ${printerId}::bigint), updated_at = now(), updated_by = ${userActorId(actor)}
+               WHERE store_id = ${actor.storeId} AND ${printerId}::bigint IN (manager_printer_id, kitchen_printer_id)`;
+    }
     await tx`UPDATE kot_print_jobs SET status = 'WAITING_FOR_PRINTER', status_reason = 'PRINTER_REMOVED', target_printer_id = NULL, target_device_pk = NULL
              WHERE store_id = ${actor.storeId} AND target_printer_id = ${printerId}
                AND status IN ('CREATED', 'WAITING_FOR_DEVICE', 'WAITING_FOR_APPROVAL', 'WAITING_FOR_PRINTER')`;
@@ -352,8 +411,10 @@ export async function listPrinters(sql: Sql, storeId: number) {
     connectionType: r.connection_type as string,
     protocol: r.protocol as string,
     paperWidthMm: Number(r.paper_width_mm),
-    status: r.status as string,
-    statusDetail: (r.status_detail as string | null) ?? null,
+    // "Connected" is only as fresh as the device that says so: with its phone or computer away the
+    // state is not known.
+    status: !r.host_online && r.status === "CONNECTED" ? "UNKNOWN" : (r.status as string),
+    statusDetail: !r.host_online && r.status === "CONNECTED" ? "The phone or computer of this printer is offline" : ((r.status_detail as string | null) ?? null),
     hostDeviceId: Number(r.host_device_pk),
     hostDeviceName: (r.device_name as string | null) ?? null,
     hostPlatform: r.platform as string,
@@ -409,6 +470,7 @@ type JobRow = {
   job_kind: string;
   status: string;
   snapshot: unknown;
+  tickets: string[];
   target_printer_id: string | null;
   target_device_pk: string | null;
   accepted_on_device_id: string | null;
@@ -420,7 +482,7 @@ export type RouteDecision =
   | { status: "CREATED"; printerId: number; devicePk: number; reason: null }
   | { status: "WAITING_FOR_DEVICE"; printerId: number; devicePk: number; reason: "PRINTER_DEVICE_OFFLINE" }
   | { status: "WAITING_FOR_APPROVAL"; printerId: number; devicePk: number; reason: "REMOTE_PRINT_NOT_ALLOWED" | "AUTO_PRINT_WINDOW_PASSED" }
-  | { status: "WAITING_FOR_PRINTER"; printerId: null; devicePk: null; reason: "NO_DEFAULT_PRINTER" | "PRINTER_UNAVAILABLE" };
+  | { status: "WAITING_FOR_PRINTER"; printerId: null; devicePk: null; reason: "NO_DEFAULT_PRINTER" | "NO_PRINTER_CONNECTED" | "PRINTER_UNAVAILABLE" };
 
 /**
  * Pure routing rule. An automatic job prints without asking only on a device that accepted the
@@ -465,6 +527,32 @@ async function loadPrinterForRoute(tx: Tx, storeId: number, printerId: number | 
 }
 
 /**
+ * SQL: printer `p` on device `d` is connected right now (its device said so within DEVICE_FRESH_SECONDS).
+ * Simulated printers are never chosen by themselves: they print nothing. Constants only, no input.
+ */
+const CONNECTED_PRINTER_SQL = `(p.removed_at IS NULL AND d.revoked_at IS NULL AND p.status = 'CONNECTED' AND p.connection_type <> 'SIMULATED'
+     AND d.last_heartbeat_at > now() - make_interval(secs => ${DEVICE_FRESH_SECONDS}))`;
+
+/**
+ * With no printer chosen in the settings: the most recently connected printer that is connected now.
+ * A printer that was working before and has come back counts, because coming back is a new connection.
+ * Order: the job's current printer if still connected (never switch for no reason), printers allowed to
+ * print this order without asking, direct printers before print dialogs, then the latest connection.
+ */
+async function pickConnectedPrinter(tx: Tx, storeId: number, opts: { currentPrinterId?: number | null; acceptedOnDeviceId?: string | null } = {}) {
+  const [p] = await tx`
+    SELECT p.id FROM store_printers p JOIN store_print_devices d ON d.id = p.host_device_pk
+    WHERE p.store_id = ${storeId} AND ${tx.unsafe(CONNECTED_PRINTER_SQL)}
+    ORDER BY (p.id = ${opts.currentPrinterId ?? null}::bigint) DESC NULLS LAST,
+             (d.device_id = ${opts.acceptedOnDeviceId ?? null}::text
+              OR EXISTS (SELECT 1 FROM store_print_remote_grants g WHERE g.device_pk = d.id AND g.store_id = p.store_id AND g.revoked_at IS NULL)) DESC NULLS LAST,
+             (p.connection_type IN ('SYSTEM_DIALOG', 'BROWSER')),
+             p.last_connected_at DESC NULLS LAST, p.last_success_at DESC NULLS LAST, p.id
+    LIMIT 1`;
+  return p ? Number(p.id) : null;
+}
+
+/**
  * Routes one job that is not yet claimable: ensures its snapshot exists, then picks printer and
  * device. Returns the new status (or null when the job moved on meanwhile).
  */
@@ -486,7 +574,7 @@ export async function routeJob(sql: Sql, jobId: number, now = new Date()): Promi
 
   return sql.begin(async (tx) => {
     await setActor(tx, { type: "SYSTEM", reason: "ROUTED" });
-    const [j] = (await tx`SELECT id, store_id, orders_core_id, orders_food_id, job_kind, status, snapshot, target_printer_id,
+    const [j] = (await tx`SELECT id, store_id, orders_core_id, orders_food_id, job_kind, status, snapshot, tickets, target_printer_id,
                                  target_device_pk, accepted_on_device_id, remote_approved_at,
                                  ${tx.unsafe(AUTO_WINDOW_PASSED_SQL(""))} AS auto_window_passed
                           FROM kot_print_jobs WHERE id = ${jobId} FOR UPDATE`) as unknown as JobRow[];
@@ -503,7 +591,24 @@ export async function routeJob(sql: Sql, jobId: number, now = new Date()): Promi
       if (acceptedOn) await tx`UPDATE kot_print_jobs SET accepted_on_device_id = ${acceptedOn} WHERE id = ${jobId}`;
     }
     const settings = await getSettings(tx, storeId);
-    const printerId = j.target_printer_id != null ? Number(j.target_printer_id) : settings.defaultPrinterId;
+    // Printer: the one a person or an earlier routing gave this job → the one chosen in the settings →
+    // the most recently connected one. A printer that was only picked for being connected is picked
+    // again if it has gone away; this runs before a claim, so never while the job is printing.
+    const configured = configuredPrinterFor(j.tickets, settings);
+    const current = j.target_printer_id != null ? Number(j.target_printer_id) : null;
+    const fixed = current != null && (j.job_kind !== "AUTO_ACCEPT" || j.remote_approved_at != null || configured != null);
+    let printerId = fixed ? current : configured;
+    let noPrinterReason: "NO_PRINTER_CONNECTED" | null = null;
+    if (printerId == null) {
+      const picked = await pickConnectedPrinter(tx, storeId, { currentPrinterId: current, acceptedOnDeviceId: acceptedOn });
+      printerId = picked ?? current;
+      if (picked != null) await setActor(tx, { type: "SYSTEM", reason: "ROUTED_TO_LAST_CONNECTED_PRINTER" });
+      if (printerId == null) {
+        const [any] = await tx`SELECT 1 FROM store_printers p JOIN store_print_devices d ON d.id = p.host_device_pk
+                               WHERE p.store_id = ${storeId} AND p.removed_at IS NULL AND d.revoked_at IS NULL LIMIT 1`;
+        if (any) noPrinterReason = "NO_PRINTER_CONNECTED";
+      }
+    }
     const loaded = await loadPrinterForRoute(tx, storeId, printerId);
     const d = decideRoute({
       jobKind: j.job_kind,
@@ -513,7 +618,7 @@ export async function routeJob(sql: Sql, jobId: number, now = new Date()): Promi
       approvedOnce: j.remote_approved_at != null,
       autoWindowPassed: !!j.auto_window_passed,
     });
-    await tx`UPDATE kot_print_jobs SET status = ${d.status}, status_reason = ${d.reason},
+    await tx`UPDATE kot_print_jobs SET status = ${d.status}, status_reason = ${noPrinterReason ?? d.reason},
                     target_printer_id = ${d.printerId}, target_device_pk = ${d.devicePk},
                     routed_at = COALESCE(routed_at, now())
              WHERE id = ${jobId}`;
@@ -551,6 +656,8 @@ export type ClaimedJobDto = {
   printerId: number;
   paperWidthMm: number;
   capabilities: unknown;
+  /** Copies per ticket (automatic jobs only; a reprint or test prints one). */
+  copies: Record<TicketKind, number>;
   leaseExpiresAt: string;
 };
 
@@ -572,6 +679,7 @@ export async function claimJob(sql: Sql, actor: KotActor, jobId: number): Promis
     await tx`INSERT INTO kot_print_job_attempts (job_id, attempt_no, claim_generation, device_pk, printer_id, initiated_by, tickets_requested)
              VALUES (${jobId}, (SELECT COALESCE(MAX(attempt_no), 0) + 1 FROM kot_print_job_attempts WHERE job_id = ${jobId}),
                      ${j.claim_generation}, ${devicePk}, ${j.target_printer_id}, ${`device:${actor.deviceId}`}, ${j.pending_tickets as string[]}::text[])`;
+    const settings = j.job_kind === "AUTO_ACCEPT" ? await getSettings(tx, actor.storeId) : null;
     return {
       jobId: String(j.id),
       claimGeneration: Number(j.claim_generation),
@@ -582,7 +690,8 @@ export async function claimJob(sql: Sql, actor: KotActor, jobId: number): Promis
       printerLocalKey: String(p.local_key),
       printerId: Number(j.target_printer_id),
       paperWidthMm: Number(p.paper_width_mm),
-      capabilities: p.capabilities,
+      capabilities: capabilityObject(p.capabilities),
+      copies: { MANAGER: settings?.managerCopies ?? 1, KITCHEN: settings?.kitchenCopies ?? 1 },
       leaseExpiresAt: new Date(j.lease_expires_at as string).toISOString(),
     };
   });
@@ -733,7 +842,9 @@ export async function reportJob(sql: Sql, actor: KotActor, jobId: number, claimG
 async function markPrinted(tx: TransactionSql, j: Record<string, unknown>, devicePk: number) {
   await tx`UPDATE store_print_devices SET last_print_at = now() WHERE id = ${devicePk}`;
   if (j.target_printer_id != null) {
-    await tx`UPDATE store_printers SET last_success_at = now(), status = 'CONNECTED' WHERE id = ${j.target_printer_id as string}`;
+    await tx`UPDATE store_printers SET last_success_at = now(), status = 'CONNECTED',
+                    last_connected_at = CASE WHEN status <> 'CONNECTED' OR last_connected_at IS NULL THEN now() ELSE last_connected_at END
+             WHERE id = ${j.target_printer_id as string}`;
   }
   if (j.orders_core_id == null) return;
   // order_pickup_tokens / order_kot_print_events predate this engine; keep their counters in step.
@@ -807,7 +918,7 @@ function canReprint(actor: KotActor, settings: PrintSettings) {
  * recorded as printed are sent again. When paper may already have come out (partial / unknown),
  * the caller must acknowledge the duplicate risk.
  */
-export async function retryJob(sql: Sql, actor: KotActor, jobId: number, opts: { acknowledgeDuplicateRisk?: boolean; printerId?: number | null }) {
+export async function retryJob(sql: Sql, actor: KotActor, jobId: number, opts: { acknowledgeDuplicateRisk?: boolean; printerId?: number | null; useConfiguredPrinter?: boolean }) {
   const settings = await getSettings(sql, actor.storeId);
   if (!canReprint(actor, settings)) throw new KotError(403, "reprint_not_allowed");
   await sql.begin(async (tx) => {
@@ -828,6 +939,11 @@ export async function retryJob(sql: Sql, actor: KotActor, jobId: number, opts: {
       const [p] = await tx`SELECT id FROM store_printers WHERE id = ${opts.printerId} AND store_id = ${actor.storeId} AND removed_at IS NULL`;
       if (!p) throw new KotError(400, "printer_not_available");
       target = p.id;
+    } else if (opts.useConfiguredPrinter) {
+      // The printer the settings give this ticket now (the manual way off a printer that is away).
+      const chosen = configuredPrinterFor(tickets, settings) ?? (await pickConnectedPrinter(tx, actor.storeId));
+      if (chosen == null && target == null) throw new KotError(409, "no_printer");
+      target = chosen ?? target;
     }
     // A person chose to print again: a retry is approved for the printer it targets.
     await tx`UPDATE kot_print_jobs SET status = 'CREATED', status_reason = ${mayDuplicate ? "RETRY_DUPLICATE_RISK_ACKNOWLEDGED" : "RETRY"},
@@ -860,30 +976,45 @@ export async function reprintOrder(
     ? Number(food.order_id)
     : Number((await sql`SELECT id FROM orders_core WHERE order_id = ${food.core_order_id} LIMIT 1`)[0]?.id ?? 0) || null;
   if (!coreId) throw new KotError(404, "order_not_found");
-  const printerId = input.printerId ?? settings.defaultPrinterId;
-  if (printerId == null) throw new KotError(409, "no_printer");
+  // One job per printer: with separate ticket printers a full reprint goes to both of them.
+  const printerFor = async (t: readonly TicketKind[]) =>
+    input.printerId ?? configuredPrinterFor(t, settings) ?? (await pickConnectedPrinter(sql, actor.storeId));
+  const perTicket = await Promise.all(tickets.map((t) => printerFor([t])));
+  const separate = tickets.length === 2 && perTicket[0] !== perTicket[1];
+  const parts = separate
+    ? tickets.map((t, i) => ({ tickets: [t], printerId: perTicket[i]!, suffix: i === 0 ? "" : `:${t.toLowerCase()}` }))
+    : [{ tickets, printerId: perTicket[0]!, suffix: "" }];
+  if (parts.some((p) => p.printerId == null)) throw new KotError(409, "no_printer");
 
-  const [orig] = await sql`SELECT id, snapshot FROM kot_print_jobs WHERE orders_core_id = ${coreId} AND job_kind = 'AUTO_ACCEPT'`;
-  const idem = `manual:${actor.storeId}:${input.requestId}`;
-  const jobId = await sql.begin(async (tx) => {
+  const [orig] = await sql`SELECT id, snapshot FROM kot_print_jobs WHERE orders_core_id = ${coreId} AND job_kind = 'AUTO_ACCEPT'
+                           ORDER BY (snapshot IS NULL), id LIMIT 1`;
+  const jobIds = await sql.begin(async (tx) => {
     await setActor(tx, { type: "USER", id: userActorId(actor), reason: "MANUAL_REPRINT" });
-    const [row] = await tx`
-      INSERT INTO kot_print_jobs (store_id, orders_core_id, orders_food_id, job_kind, trigger_source, idempotency_key, reprint_of_job_id,
-                                  tickets, pending_tickets, snapshot, snapshot_version, snapshot_at, target_printer_id,
-                                  requested_by_user, requested_by_role, requested_by_staff)
-      VALUES (${actor.storeId}, ${coreId}, ${input.ordersFoodId}, 'MANUAL_REPRINT', 'manual', ${idem}, ${orig?.id ?? null},
-              ${tickets}::text[], ${tickets}::text[], ${orig?.snapshot ? JSON.stringify(orig.snapshot) : null}::text::jsonb,
-              ${orig?.snapshot ? 1 : null}::int, CASE WHEN ${!!orig?.snapshot}::boolean THEN now() END, ${printerId},
-              ${actor.userSub}, ${actor.role}, ${actor.staffId})
-      ON CONFLICT (idempotency_key) DO NOTHING
-      RETURNING id`;
-    if (row) return Number(row.id);
-    const [existing] = await tx`SELECT id FROM kot_print_jobs WHERE idempotency_key = ${idem} AND store_id = ${actor.storeId}`;
-    if (!existing) throw new KotError(409, "request_id_conflict");
-    return Number(existing.id);
+    const ids: number[] = [];
+    for (const part of parts) {
+      const idem = `manual:${actor.storeId}:${input.requestId}${part.suffix}`;
+      const [row] = await tx`
+        INSERT INTO kot_print_jobs (store_id, orders_core_id, orders_food_id, job_kind, trigger_source, idempotency_key, reprint_of_job_id,
+                                    tickets, pending_tickets, snapshot, snapshot_version, snapshot_at, target_printer_id,
+                                    requested_by_user, requested_by_role, requested_by_staff)
+        VALUES (${actor.storeId}, ${coreId}, ${input.ordersFoodId}, 'MANUAL_REPRINT', 'manual', ${idem}, ${orig?.id ?? null},
+                ${part.tickets}::text[], ${part.tickets}::text[], ${orig?.snapshot ? JSON.stringify(orig.snapshot) : null}::text::jsonb,
+                ${orig?.snapshot ? 1 : null}::int, CASE WHEN ${!!orig?.snapshot}::boolean THEN now() END, ${part.printerId},
+                ${actor.userSub}, ${actor.role}, ${actor.staffId})
+        ON CONFLICT (idempotency_key) DO NOTHING
+        RETURNING id`;
+      if (row) {
+        ids.push(Number(row.id));
+        continue;
+      }
+      const [existing] = await tx`SELECT id FROM kot_print_jobs WHERE idempotency_key = ${idem} AND store_id = ${actor.storeId}`;
+      if (!existing) throw new KotError(409, "request_id_conflict");
+      ids.push(Number(existing.id));
+    }
+    return ids;
   });
-  await routeJob(sql, jobId);
-  return { jobId: String(jobId) };
+  for (const id of jobIds) await routeJob(sql, id);
+  return { jobId: String(jobIds[0]), jobIds: jobIds.map(String) };
 }
 
 /** A person confirms the paper is fine (after an unconfirmed or failed outcome). */
@@ -910,7 +1041,7 @@ export async function listJobs(sql: Sql, storeId: number, opts: { limit?: number
   const rows = await sql`
     SELECT j.id, j.job_kind, j.status, j.status_reason, j.tickets, j.tickets_done, j.pending_tickets, j.orders_core_id, j.orders_food_id,
            j.reprint_of_job_id, j.created_at, j.finished_at, j.claim_generation, j.target_printer_id,
-           p.display_name AS printer_name, d.device_name AS device_name,
+           p.display_name AS printer_name, p.connection_type AS transport, d.device_name AS device_name,
            j.snapshot->'order'->>'publicOrderId' AS public_order_id, j.snapshot->'order'->>'kotNumber' AS kot_number,
            (SELECT count(*)::int FROM kot_print_job_attempts a WHERE a.job_id = j.id) AS attempts
     FROM kot_print_jobs j
@@ -936,7 +1067,9 @@ export async function listJobs(sql: Sql, storeId: number, opts: { limit?: number
     publicOrderId: (r.public_order_id as string | null) ?? null,
     kotNumber: (r.kot_number as string | null) ?? null,
     reprintOfJobId: r.reprint_of_job_id != null ? String(r.reprint_of_job_id) : null,
+    printerId: r.target_printer_id != null ? Number(r.target_printer_id) : null,
     printerName: (r.printer_name as string | null) ?? null,
+    transport: (r.transport as string | null) ?? null,
     deviceName: (r.device_name as string | null) ?? null,
     attempts: Number(r.attempts),
     createdAt: new Date(r.created_at as string).toISOString(),
@@ -955,6 +1088,36 @@ export async function jobEvents(sql: Sql, storeId: number, jobId: number) {
     deviceId: r.device_pk != null ? Number(r.device_pk) : null,
     reason: (r.reason as string | null) ?? null,
     at: new Date(r.at as string).toISOString(),
+  }));
+}
+
+/** Every time a device took the job: when, on which device and printer, what printed, why it stopped. No order content. */
+export async function jobAttempts(sql: Sql, storeId: number, jobId: number) {
+  const rows = await sql`
+    SELECT a.attempt_no, a.device_pk, d.device_name, a.printer_id, p.display_name AS printer_name, p.connection_type AS transport,
+           a.tickets_requested, a.tickets_done, a.transport_state, a.error_code, a.error_message,
+           a.started_at, a.dispatch_started_at, a.finished_at
+    FROM kot_print_job_attempts a
+    JOIN kot_print_jobs j ON j.id = a.job_id AND j.store_id = ${storeId}
+    LEFT JOIN store_print_devices d ON d.id = a.device_pk
+    LEFT JOIN store_printers p ON p.id = a.printer_id
+    WHERE a.job_id = ${jobId} ORDER BY a.attempt_no LIMIT 50`;
+  const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
+  return rows.map((r) => ({
+    attemptNo: Number(r.attempt_no),
+    deviceId: r.device_pk != null ? Number(r.device_pk) : null,
+    deviceName: (r.device_name as string | null) ?? null,
+    printerId: r.printer_id != null ? Number(r.printer_id) : null,
+    printerName: (r.printer_name as string | null) ?? null,
+    transport: (r.transport as string | null) ?? null,
+    ticketsRequested: r.tickets_requested as string[],
+    ticketsDone: r.tickets_done as string[],
+    state: r.transport_state as string,
+    errorCode: (r.error_code as string | null) ?? null,
+    errorMessage: (r.error_message as string | null) ?? null,
+    claimedAt: iso(r.started_at),
+    sendStartedAt: iso(r.dispatch_started_at),
+    finishedAt: iso(r.finished_at),
   }));
 }
 
@@ -1004,15 +1167,22 @@ export async function runKotSweep(
   //    in step 2 anyway).
   const rec = await sql`
     INSERT INTO kot_print_jobs (store_id, orders_core_id, orders_food_id, job_kind, trigger_source, idempotency_key, tickets, pending_tickets)
-    SELECT f.merchant_store_id, oc.id, f.id, 'AUTO_ACCEPT', 'reconciler', 'auto:' || oc.id,
-           t.tickets, t.tickets
+    SELECT f.merchant_store_id, oc.id, f.id, 'AUTO_ACCEPT', 'reconciler', t.idem, t.tickets, t.tickets
     FROM orders_food f
     JOIN orders_core oc ON oc.id = COALESCE(f.order_id, (SELECT c.id FROM orders_core c WHERE c.order_id = f.core_order_id LIMIT 1))
     JOIN merchant_stores ms ON ms.id = f.merchant_store_id
     LEFT JOIN store_print_settings s ON s.store_id = f.merchant_store_id
-    CROSS JOIN LATERAL (SELECT ARRAY_REMOVE(ARRAY[
-        CASE WHEN COALESCE(s.manager_ticket_enabled, true) THEN 'MANAGER' END,
-        CASE WHEN COALESCE(s.kitchen_ticket_enabled, true) THEN 'KITCHEN' END]::text[], NULL) AS tickets) t
+    -- Two printers → one job per ticket (0683; before it the JSON keys are absent and this is false).
+    CROSS JOIN LATERAL (SELECT COALESCE(s.manager_ticket_enabled AND s.kitchen_ticket_enabled, true)
+        AND COALESCE(to_jsonb(s)->>'manager_printer_id', s.default_printer_id::text)
+            IS DISTINCT FROM COALESCE(to_jsonb(s)->>'kitchen_printer_id', s.default_printer_id::text) AS split) x
+    CROSS JOIN LATERAL (
+        SELECT 'auto:' || oc.id AS idem,
+               CASE WHEN x.split THEN ARRAY['MANAGER']::text[] ELSE ARRAY_REMOVE(ARRAY[
+                 CASE WHEN COALESCE(s.manager_ticket_enabled, true) THEN 'MANAGER' END,
+                 CASE WHEN COALESCE(s.kitchen_ticket_enabled, true) THEN 'KITCHEN' END]::text[], NULL) END AS tickets
+        UNION ALL
+        SELECT 'auto:' || oc.id || ':kitchen', ARRAY['KITCHEN']::text[] WHERE x.split) t
     WHERE f.accepted_at > now() - make_interval(mins => ${RECONCILE_WINDOW_MINUTES})
       AND upper(btrim(f.order_status)) IN ('ACCEPTED', 'PREPARING')
       AND f.accepted_at >= (SELECT e.alive_since FROM kot_print_engine_state e WHERE e.id)
@@ -1069,11 +1239,19 @@ export async function runKotSweep(
   const toRoute = await sql`
     SELECT j.id FROM kot_print_jobs j
     LEFT JOIN store_print_devices d ON d.id = j.target_device_pk
+    CROSS JOIN LATERAL (SELECT
+        EXISTS (SELECT 1 FROM store_print_settings s WHERE s.store_id = j.store_id
+                  AND COALESCE(s.default_printer_id::text, to_jsonb(s)->>'manager_printer_id', to_jsonb(s)->>'kitchen_printer_id') IS NOT NULL) AS chosen,
+        EXISTS (SELECT 1 FROM store_printers p JOIN store_print_devices d ON d.id = p.host_device_pk
+                WHERE p.store_id = j.store_id AND ${sql.unsafe(CONNECTED_PRINTER_SQL)}) AS connected) c
     WHERE (j.status = 'CREATED' AND (j.snapshot IS NULL OR j.target_device_pk IS NULL))
        OR (j.status = 'CREATED' AND d.last_heartbeat_at < now() - make_interval(secs => ${DEVICE_FRESH_SECONDS}))
        OR (j.status = 'WAITING_FOR_DEVICE' AND d.last_heartbeat_at > now() - make_interval(secs => ${DEVICE_FRESH_SECONDS}))
-       OR (j.status = 'WAITING_FOR_PRINTER' AND j.status_reason IN ('NO_DEFAULT_PRINTER', 'PRINTER_UNAVAILABLE', 'PRINTER_REMOVED', 'DEVICE_REVOKED')
-           AND EXISTS (SELECT 1 FROM store_print_settings s WHERE s.store_id = j.store_id AND s.default_printer_id IS NOT NULL))
+       -- No printer yet: one has been chosen since, or one is connected now.
+       OR (j.status = 'WAITING_FOR_PRINTER' AND j.target_printer_id IS NULL AND (c.chosen OR c.connected))
+       -- Picked only for being connected, and gone again before anything was sent: pick another one.
+       OR (j.status IN ('WAITING_FOR_PRINTER', 'WAITING_FOR_DEVICE') AND j.target_printer_id IS NOT NULL AND j.job_kind = 'AUTO_ACCEPT'
+           AND j.remote_approved_at IS NULL AND NOT c.chosen AND c.connected)
        OR (j.status = 'WAITING_FOR_APPROVAL' AND j.status_reason IS DISTINCT FROM 'AUTO_PRINT_WINDOW_PASSED' AND EXISTS (
              SELECT 1 FROM store_print_remote_grants g WHERE g.store_id = j.store_id AND g.device_pk = j.target_device_pk AND g.revoked_at IS NULL))
        OR (j.status IN ('CREATED', 'WAITING_FOR_DEVICE') AND ${sql.unsafe(AUTO_WINDOW_PASSED_SQL("j."))})

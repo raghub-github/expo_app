@@ -13,14 +13,15 @@ export { buildManagerTicket } from "./managerTicket";
 export {
   defaultEscPosCapabilities,
   encodeCut,
+  encodeDensity,
   encodeSeparator,
   encodeTicketEscPos,
   qrBitmap,
   toPrinterAscii,
 } from "./escpos";
 export type { EscPosCapabilities, EscPosResult, MonoBitmap, TextRasterizer } from "./escpos";
-export { buildTicketDocuments, renderEscPosBundle, renderTextBundle } from "./bundle";
-export type { BundleOptions, TicketPayload } from "./bundle";
+export { buildTicketDocuments, copiesOf, renderEscPosBundle, renderTextBundle } from "./bundle";
+export type { BundleOptions, TicketCopies, TicketPayload } from "./bundle";
 export { renderTicketsHtml } from "./html";
 export { PrinterError } from "./adapter";
 export type {
@@ -50,6 +51,7 @@ export {
   cellDots,
   confirmFromStatus,
   defaultPrinterProfile,
+  effectivePrinterProfile,
   escPosStatusToPrinterStatus,
   isAllowedPrinterHost,
   isAllowedPrinterPort,

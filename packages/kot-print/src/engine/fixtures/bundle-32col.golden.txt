@@ -80,9 +80,6 @@ Printed     : 29-Dec-26 07:35 PM
 Order Type  : Delivery
 Food        : VEG + NON-VEG
 --------------------------------
-CUSTOMER
-Test Customer
---------------------------------
 ITEMS (4)
 2 x PANEER TIKKA
    Cooking : - Less spicy

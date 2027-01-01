@@ -36,10 +36,13 @@ import {
   claimJob,
   confirmPrinted,
   grantRemotePrint,
+  getSettings,
   heartbeat,
+  jobAttempts,
   jobEvents,
   KotError,
   listJobs,
+  listPrinters,
   pendingJobsForDevice,
   queueSummary,
   registerDevice,
@@ -52,6 +55,7 @@ import {
   routeJob,
   runKotSweep,
   testPrint,
+  updatePrinter,
   updateSettings,
   upsertPrinter,
   type KotActor,
@@ -977,5 +981,237 @@ describe("KOT print engine service on real PostgreSQL", { skip }, () => {
     }
     const [st] = await sql`SELECT store_ids FROM kot_print_engine_state`;
     assert.equal(st!.store_ids, null, "all stores again");
+  });
+
+  // ─── Printer choice, separate ticket printers, copies, audit (0683) ───
+  /** A fresh store with two phones, each hosting one direct (non-simulated) printer. */
+  const twoPrinterStore = async (suffix: string) => {
+    const [st] = await sql`
+      INSERT INTO merchant_stores (store_id, parent_id, store_name, full_address, city, state, postal_code, store_type, latitude, longitude)
+      VALUES (${`${RUN}-${suffix}`}, ${parentPk}, ${`Synthetic Kitchen ${suffix}`}, '12 Synthetic Lane', 'Kolkata', 'West Bengal', '700001', 'RESTAURANT', 22.5726, 88.3639)
+      RETURNING id`;
+    const store = Number(st!.id);
+    storePks.push(store);
+    const mk = async (n: number, connectionType: "NETWORK" | "BLUETOOTH_CLASSIC" | "SIMULATED") => {
+      const a = actor("OWNER", `${RUN}-${suffix}-phone${n}`, store);
+      const { devicePk } = await registerDevice(sql, a, { platform: "android", deviceName: `Phone ${n}` });
+      await grantRemotePrint(sql, a, devicePk);
+      const { printerId } = await upsertPrinter(sql, a, { localKey: `${RUN}-${suffix}-p${n}`, displayName: `Printer ${n}`, connectionType, paperWidthMm: 80 });
+      return { a, devicePk, printerId };
+    };
+    return { store, one: await mk(1, "BLUETOOTH_CLASSIC"), two: await mk(2, "NETWORK"), mk };
+  };
+  const beat = (d: { a: KotActor; printerId: number }, status: "CONNECTED" | "DISCONNECTED") => heartbeat(sql, d.a, [{ printerId: d.printerId, status }]);
+  const autoJobs = (core: number) => sql<JobRow[]>`
+    SELECT id, job_kind, status, status_reason, tickets, pending_tickets, tickets_done, claim_generation, target_printer_id, target_device_pk,
+           reprint_of_job_id, snapshot FROM kot_print_jobs WHERE orders_core_id = ${core} AND job_kind = 'AUTO_ACCEPT' ORDER BY id`;
+
+  test("no default printer: registered is not connected; the most recently connected printer is used; none → clear reason, job kept", async () => {
+    const { store, one, two } = await twoPrinterStore("PICK");
+    const o = await acceptAndRoute(null, store);
+    let j = await job(o.jobId);
+    assert.equal(j.status, "WAITING_FOR_PRINTER");
+    assert.equal(j.status_reason, "NO_PRINTER_CONNECTED", "paired or registered printers are not connected printers");
+
+    await beat(one, "CONNECTED");
+    await sql`UPDATE store_printers SET last_connected_at = now() - interval '5 minutes' WHERE id = ${one.printerId}`;
+    await beat(two, "CONNECTED");
+    await runKotSweep(sql);
+    j = await job(o.jobId);
+    assert.equal(j.status, "CREATED", "the kept job prints once a printer is connected");
+    assert.equal(Number(j.target_printer_id), two.printerId, "the most recently connected one");
+    assert.ok((await jobEvents(sql, store, o.jobId)).some((e) => e.reason === "ROUTED_TO_LAST_CONNECTED_PRINTER"), "the choice is in the audit trail");
+    await beat(one, "CONNECTED");
+    assert.equal(Number((await job((await acceptAndRoute(null, store)).jobId)).target_printer_id), two.printerId, "another heartbeat is not a new connection");
+
+    // The chosen printer goes away before anything was sent: the waiting job moves to the connected one.
+    const c = await claimJob(sql, two.a, o.jobId);
+    assert.equal((await reportJob(sql, two.a, o.jobId, c!.claimGeneration, { type: "RELEASE", reason: "PRINTER_UNAVAILABLE", errorCode: "OUT_OF_RANGE" })).ok, true);
+    await runKotSweep(sql);
+    assert.equal(Number((await job(o.jobId)).target_printer_id), one.printerId);
+    await printAll(one.a, o.jobId);
+
+    // Both away, then the one that printed last comes back first.
+    await beat(one, "DISCONNECTED");
+    await beat(two, "DISCONNECTED");
+    const o2 = await acceptAndRoute(null, store);
+    assert.equal((await job(o2.jobId)).status, "WAITING_FOR_PRINTER");
+    await beat(one, "CONNECTED");
+    await runKotSweep(sql);
+    assert.equal(Number((await job(o2.jobId)).target_printer_id), one.printerId);
+  });
+
+  test("no silent switch while printing: a job being sent, or of unknown outcome, never moves to another printer", async () => {
+    const { store, one, two } = await twoPrinterStore("MID");
+    await beat(one, "CONNECTED");
+    const o = await acceptAndRoute(null, store);
+    const c = await claimJob(sql, one.a, o.jobId);
+    await reportJob(sql, one.a, o.jobId, c!.claimGeneration, { type: "DISPATCHING" });
+    await beat(one, "DISCONNECTED");
+    await beat(two, "CONNECTED");
+    await runKotSweep(sql);
+    let j = await job(o.jobId);
+    assert.equal(j.status, "DISPATCHING");
+    assert.equal(Number(j.target_printer_id), one.printerId);
+    await sql`UPDATE kot_print_jobs SET lease_expires_at = now() - interval '1 second' WHERE id = ${o.jobId}`;
+    await runKotSweep(sql);
+    await runKotSweep(sql);
+    j = await job(o.jobId);
+    assert.equal(j.status, "OUTCOME_UNKNOWN", "recorded as uncertain, not printed again");
+    assert.equal(await claimJob(sql, two.a, o.jobId), null);
+  });
+
+  test("explicit default: used even when another printer connected later, and waited for when it is away", async () => {
+    const { store, one, two } = await twoPrinterStore("DEF");
+    await beat(one, "CONNECTED");
+    await beat(two, "CONNECTED");
+    await updateSettings(sql, one.a, { defaultPrinterId: one.printerId });
+    assert.equal(Number((await job((await acceptAndRoute(null, store)).jobId)).target_printer_id), one.printerId);
+    const o = await acceptAndRoute(null, store);
+    const c = await claimJob(sql, one.a, o.jobId);
+    await reportJob(sql, one.a, o.jobId, c!.claimGeneration, { type: "RELEASE", reason: "PRINTER_UNAVAILABLE", errorCode: "PAPER_OUT" });
+    await runKotSweep(sql);
+    const j = await job(o.jobId);
+    assert.equal(j.status, "WAITING_FOR_PRINTER");
+    assert.equal(j.status_reason, "PAPER_OUT", "the reason is shown");
+    assert.equal(Number(j.target_printer_id), one.printerId);
+    assert.equal((await getSettings(sql, store)).defaultPrinterId, one.printerId, "the choice is kept on the server");
+  });
+
+  test("a simulated printer is never chosen by itself", async () => {
+    const { store, mk } = await twoPrinterStore("SIM");
+    await beat(await mk(3, "SIMULATED"), "CONNECTED");
+    assert.equal((await job((await acceptAndRoute(null, store)).jobId)).status, "WAITING_FOR_PRINTER");
+  });
+
+  test("separate printers: one automatic job per ticket, independent of each other, never doubled", async () => {
+    const { store, one, two } = await twoPrinterStore("SPLIT");
+    await beat(one, "CONNECTED");
+    await beat(two, "CONNECTED");
+    await updateSettings(sql, one.a, { defaultPrinterId: one.printerId, kitchenPrinterId: two.printerId, kitchenCopies: 2 });
+    const o = await newOrder(store);
+    await accept(o.food, null, "partner_website");
+    // Repeated acceptance events.
+    await sql`UPDATE orders_food SET order_status = 'PREPARING' WHERE id = ${o.food}`;
+    await sql`UPDATE orders_food SET order_status = 'ACCEPTED' WHERE id = ${o.food}`;
+    await runKotSweep(sql);
+    let jobs = await autoJobs(o.core);
+    assert.deepEqual(jobs.map((x) => [x.tickets, Number(x.target_printer_id)]), [[["MANAGER"], one.printerId], [["KITCHEN"], two.printerId]]);
+
+    // The counter printer is out of paper: the kitchen ticket still prints.
+    const m = await claimJob(sql, one.a, Number(jobs[0]!.id));
+    await reportJob(sql, one.a, Number(jobs[0]!.id), m!.claimGeneration, { type: "RELEASE", reason: "PRINTER_UNAVAILABLE", errorCode: "PAPER_OUT" });
+    const { claim } = await printAll(two.a, Number(jobs[1]!.id));
+    assert.deepEqual(claim.tickets, ["KITCHEN"]);
+    assert.deepEqual(claim.copies, { MANAGER: 1, KITCHEN: 2 });
+    jobs = await autoJobs(o.core);
+    assert.deepEqual(jobs.map((x) => x.status), ["WAITING_FOR_PRINTER", "COMPLETED"]);
+
+    // The database itself refuses a second automatic job holding either ticket.
+    for (const t of [["MANAGER"], ["KITCHEN"], ["MANAGER", "KITCHEN"]]) {
+      await assert.rejects(
+        sql`INSERT INTO kot_print_jobs (store_id, orders_core_id, orders_food_id, job_kind, trigger_source, idempotency_key, tickets, pending_tickets)
+            VALUES (${store}, ${o.core}, ${o.food}, 'AUTO_ACCEPT', 'test', ${`dup:${o.core}:${t.join("-")}`}, ${t}::text[], ${t}::text[])`,
+        /duplicate key/,
+      );
+    }
+
+    // A full reprint goes to both printers, one copy each; a double tap adds nothing.
+    const r1 = await reprintOrder(sql, one.a, { ordersFoodId: o.food, requestId: "split-reprint-1" });
+    const r2 = await reprintOrder(sql, one.a, { ordersFoodId: o.food, requestId: "split-reprint-1" });
+    assert.equal(r1.jobIds.length, 2);
+    assert.deepEqual(r2.jobIds, r1.jobIds);
+    const k = await claimJob(sql, two.a, Number(r1.jobIds[1]));
+    assert.equal(k!.reprint, true);
+    assert.deepEqual(k!.copies, { MANAGER: 1, KITCHEN: 1 });
+
+    // Removing a printer clears it from the settings; the other choice stays.
+    await removePrinter(sql, one.a, two.printerId);
+    const s = await getSettings(sql, store);
+    assert.equal(s.kitchenPrinterId, null);
+    assert.equal(s.defaultPrinterId, one.printerId);
+  });
+
+  test("separate printers: an acceptance the trigger missed is repaired as two jobs; one ticket off means one job on its own printer", async () => {
+    const { store, one, two } = await twoPrinterStore("RECON");
+    await beat(one, "CONNECTED");
+    await beat(two, "CONNECTED");
+    await updateSettings(sql, one.a, { managerPrinterId: one.printerId, kitchenPrinterId: two.printerId });
+    await sql`UPDATE store_print_settings SET updated_at = now() - interval '1 hour' WHERE store_id = ${store}`;
+    const o = await newOrder(store);
+    await sql`ALTER TABLE orders_food DISABLE TRIGGER gm_kot_enqueue_on_accept_upd`;
+    try {
+      await accept(o.food, null);
+    } finally {
+      await sql`ALTER TABLE orders_food ENABLE TRIGGER gm_kot_enqueue_on_accept_upd`;
+    }
+    assert.equal((await autoJobs(o.core)).length, 0);
+    await sql`UPDATE kot_print_engine_state SET alive_since = now() - interval '5 minutes'`;
+    await runKotSweep(sql);
+    await runKotSweep(sql);
+    assert.deepEqual((await autoJobs(o.core)).map((x) => [x.tickets[0], Number(x.target_printer_id)]), [["MANAGER", one.printerId], ["KITCHEN", two.printerId]]);
+
+    await updateSettings(sql, one.a, { managerTicketEnabled: false });
+    const k = await newOrder(store);
+    await accept(k.food, null);
+    await runKotSweep(sql);
+    assert.deepEqual((await autoJobs(k.core)).map((x) => [x.tickets, Number(x.target_printer_id)]), [[["KITCHEN"], two.printerId]]);
+  });
+
+  test("two orders accepted at the same moment: each prints both tickets once, and two phones cannot both take one", async () => {
+    const { store, one } = await twoPrinterStore("RAPID");
+    await beat(one, "CONNECTED");
+    const secondLogin = actor("OWNER", `${RUN}-RAPID-phone2`, store); // another phone signed in to the same account
+    const [x, y] = [await newOrder(store), await newOrder(store)];
+    await Promise.all([accept(x.food, null), accept(y.food, null)]);
+    await runKotSweep(sql);
+    for (const o of [x, y]) {
+      const jobs = await autoJobs(o.core);
+      assert.equal(jobs.length, 1);
+      const claims = await Promise.all([claimJob(sql, one.a, Number(jobs[0]!.id)), claimJob(sql, secondLogin, Number(jobs[0]!.id))]);
+      assert.equal(claims.filter(Boolean).length, 1);
+      const c = claims.find(Boolean)!;
+      await reportJob(sql, one.a, Number(jobs[0]!.id), c.claimGeneration, { type: "DISPATCHING" });
+      await reportJob(sql, one.a, Number(jobs[0]!.id), c.claimGeneration, { type: "FINISHED", outcome: "TRANSPORT_WRITE_COMPLETED", ticketsDone: ["MANAGER", "KITCHEN"] });
+      assert.deepEqual((await job(jobs[0]!.id)).tickets_done, ["MANAGER", "KITCHEN"]);
+    }
+  });
+
+  test("audit: each attempt keeps device, printer, transport, times, tickets and the failure; no order content; store-scoped", async () => {
+    const { store, one } = await twoPrinterStore("AUDIT");
+    await beat(one, "CONNECTED");
+    const o = await acceptAndRoute(null, store);
+    const c1 = await claimJob(sql, one.a, o.jobId);
+    await reportJob(sql, one.a, o.jobId, c1!.claimGeneration, { type: "DISPATCHING" });
+    await reportJob(sql, one.a, o.jobId, c1!.claimGeneration, { type: "FINISHED", outcome: "PARTIALLY_PRINTED", ticketsDone: ["MANAGER"], errorCode: "WRITE_FAILED" });
+    await retryJob(sql, one.a, o.jobId, { acknowledgeDuplicateRisk: true, useConfiguredPrinter: true });
+    await printAll(one.a, o.jobId);
+    const at = await jobAttempts(sql, store, o.jobId);
+    assert.deepEqual(at.map((a) => [a.attemptNo, a.deviceId, a.printerId, a.transport, a.ticketsRequested, a.errorCode]), [
+      [1, one.devicePk, one.printerId, "BLUETOOTH_CLASSIC", ["MANAGER", "KITCHEN"], "WRITE_FAILED"],
+      [2, one.devicePk, one.printerId, "BLUETOOTH_CLASSIC", ["KITCHEN"], null],
+    ]);
+    for (const a of at) assert.ok(a.claimedAt && a.sendStartedAt && a.finishedAt);
+    assert.ok(!JSON.stringify(at).includes(CUSTOMER_PHONE));
+    assert.deepEqual(await jobAttempts(sql, storePk, o.jobId), [], "another store sees nothing");
+    const [row] = await listJobs(sql, store, { limit: 1 });
+    assert.equal(row!.transport, "BLUETOOTH_CLASSIC");
+    assert.equal(row!.printerId, one.printerId);
+  });
+
+  test("printer profile saved on the server reaches the claiming device; an offline phone's printer is not shown as connected", async () => {
+    const { store, one } = await twoPrinterStore("PROF");
+    await beat(one, "CONNECTED");
+    const profile = { paperWidthMm: 80 as const, columns: 42, density: 2, feedLines: 6 };
+    await updatePrinter(sql, actor("OWNER", `${RUN}-website`, store), one.printerId, { profile });
+    assert.equal(await kotErr(updatePrinter(sql, one.a, one.printerId, { paperWidthMm: 58, profile })), "400:invalid_request");
+    const o = await acceptAndRoute(null, store);
+    const c = await claimJob(sql, one.a, o.jobId);
+    assert.deepEqual((c!.capabilities as { profile: unknown }).profile, profile);
+    assert.equal((await listPrinters(sql, store)).find((p) => p.id === one.printerId)!.status, "CONNECTED");
+    await sql`UPDATE store_print_devices SET last_heartbeat_at = now() - interval '10 minutes' WHERE id = ${one.devicePk}`;
+    const away = (await listPrinters(sql, store)).find((p) => p.id === one.printerId)!;
+    assert.equal(away.status, "UNKNOWN");
+    assert.match(away.statusDetail!, /offline/);
   });
 });

@@ -1,5 +1,5 @@
 /**
- * KITCHEN KOT. Built from KitchenTicketInput only — the type has no money, no customer phone and
+ * KITCHEN KOT. Built from KitchenTicketInput only — the type has no money, no customer details and
  * no handover codes, and this module does not import money.ts. Independent tests render it and
  * assert that no amount, currency or payment wording appears.
  */
@@ -37,13 +37,6 @@ export function buildKitchenTicket(input: KitchenTicketInput, opts: TicketRender
   const veg = vegLabel(o.vegNonVeg);
   if (veg) blocks.push({ t: "kv", label: "Food", value: veg, bold: true });
   blocks.push({ t: "rule" });
-
-  const customer = (o.customerName ?? "").trim();
-  if (customer) {
-    blocks.push({ t: "text", text: "CUSTOMER", bold: true });
-    blocks.push({ t: "text", text: customer, bold: true });
-    blocks.push({ t: "rule" });
-  }
 
   blocks.push({ t: "text", text: `ITEMS (${input.items.length})`, bold: true });
   if (input.items.length === 0) blocks.push({ t: "text", text: "NO ITEMS", bold: true });
