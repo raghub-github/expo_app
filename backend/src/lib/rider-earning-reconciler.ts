@@ -74,6 +74,9 @@ export async function findUncreditedDeliveredFoodOrders(
         SELECT 1 FROM wallet_ledger l
         WHERE l.rider_id = c.rider_id
           AND l.ref IN ('rider_earn:delivery:' || c.id, 'rider_earn:tip:' || c.id, 'rider_earn:dyn:' || c.id)
+          -- A row of an older order that used the same internal number is not this order's.
+          AND (l.metadata->>'orderIdText' IS NULL
+               OR l.metadata->>'orderIdText' = COALESCE(NULLIF(btrim(c.order_id), ''), l.metadata->>'orderIdText'))
       )
       AND NOT EXISTS (
         SELECT 1 FROM payment_events e

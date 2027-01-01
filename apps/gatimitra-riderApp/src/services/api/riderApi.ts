@@ -43,6 +43,19 @@ const OrderSummarySchema = z.object({
     .array(z.object({ name: z.string(), amount: z.number() }))
     .optional(),
   totalEarning: z.number().optional(),
+  /** The order was paid by an admin's wallet credit instead of the automatic earning. */
+  manualSettlement: z
+    .object({
+      status: z.enum(["manual_settled", "partially_credited", "manual_credit"]),
+      expectedAmount: z.number().nullable(),
+      manualAmount: z.number(),
+      remainingAmount: z.number().nullable(),
+      excessAmount: z.number(),
+      manualCredits: z.array(
+        z.object({ ref: z.string(), amount: z.number(), creditedAt: z.string().nullable() })
+      ),
+    })
+    .optional(),
   settlementBreakdown: z
     .object({
       dispatchOfferAmount: z.number(),

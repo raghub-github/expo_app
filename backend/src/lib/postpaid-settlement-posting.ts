@@ -1,5 +1,6 @@
 import type { TransactionSql } from "postgres";
 import type { PostpaidService, PostpaidSettlementResult } from "./postpaid-settlement.js";
+import { ledgerRefConflictMessage, ledgerRowBelongsToOrder } from "./rider-ledger-order-match.js";
 
 /**
  * DB side of the post-paid settlement engine: moves the rider wallet by the
@@ -33,6 +34,11 @@ export type SettlementWalletMovement = {
   posted: "credit" | "debit" | "none";
   /** The ref was already in the ledger: nothing was posted this time. */
   duplicate: boolean;
+  /**
+   * Set when the ref in the ledger belongs to ANOTHER order (reused internal number): the
+   * rider was not paid for this one. Callers store it as the settlement's review reason.
+   */
+  conflict: string | null;
 };
 
 function round2(n: number): number {
@@ -80,18 +86,22 @@ export async function applySettlementWalletMovement(
   const balanceBefore = round2(Number(locked[0]?.total_balance ?? 0));
 
   if (!(creditPaise > 0) && !(debitPaise > 0)) {
-    return { balanceBefore, balanceAfter: balanceBefore, posted: "none", duplicate: false };
+    return { balanceBefore, balanceAfter: balanceBefore, posted: "none", duplicate: false, conflict: null };
   }
 
   const isCredit = creditPaise > 0;
   const ref = isCredit ? args.creditRef : args.debitRef;
-  const dup = await tx<Array<{ ok: number }>>`
-    SELECT 1 AS ok FROM wallet_ledger
+  const dup = await tx<Array<{ ok: number; order_id_text: string | null }>>`
+    SELECT 1 AS ok, metadata->>'orderIdText' AS order_id_text FROM wallet_ledger
     WHERE rider_id = ${args.riderId} AND ref = ${ref}
     LIMIT 1
   `;
   if (dup.length > 0) {
-    return { balanceBefore, balanceAfter: balanceBefore, posted: "none", duplicate: true };
+    const rowText = dup[0]!.order_id_text ?? null;
+    const thisText = typeof args.metadata.orderIdText === "string" ? args.metadata.orderIdText : null;
+    const conflict = ledgerRowBelongsToOrder(rowText, thisText) ? null : ledgerRefConflictMessage(ref, rowText);
+    if (conflict) console.warn("[settlement] ledger ref conflict", { ref, orderIdText: thisText });
+    return { balanceBefore, balanceAfter: balanceBefore, posted: "none", duplicate: true, conflict };
   }
 
   const amount = round2((isCredit ? creditPaise : debitPaise) / 100);
@@ -139,7 +149,7 @@ export async function applySettlementWalletMovement(
     );
   }
 
-  return { balanceBefore, balanceAfter, posted: isCredit ? "credit" : "debit", duplicate: false };
+  return { balanceBefore, balanceAfter, posted: isCredit ? "credit" : "debit", duplicate: false, conflict: null };
 }
 
 export type SettlementExtensionFields = {

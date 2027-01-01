@@ -11,6 +11,7 @@
  * backend/src/lib/credit-rider-order-on-delivered.ts.
  */
 import { sql as dsql } from "drizzle-orm";
+import { ledgerRowBelongsToOrderSql } from "./ledger-order-match";
 
 export function automaticEarningRefsForOrder(orderCoreId: number): string[] {
   return [
@@ -46,6 +47,7 @@ export async function findAutomaticEarningForOrder(
     FROM wallet_ledger
     WHERE rider_id = ${riderId}
       AND ref IN (${dsql.join(refs.map((r) => dsql`${r}`), dsql`, `)})
+      AND ${ledgerRowBelongsToOrderSql(orderCoreId)}
   `);
   const rows = rowsOf(result);
   if (rows.length === 0) return null;

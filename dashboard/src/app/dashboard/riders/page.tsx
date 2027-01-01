@@ -21,10 +21,13 @@ import { formatRiderOrderDisplayId } from '@/lib/riders/format-rider-order-displ
 import { resolveRiderOrderWalletEntryType } from '@/lib/riders/rider-wallet-credit-display';
 import type { RiderOrderSettlement } from '@/lib/riders/rider-order-settlement-status';
 import {
+  RIDER_ORDER_MONEY_CSV_HEADER,
+  describeRiderOrderAmount,
   describeRiderOrderCreditColumn,
   riderOrderCreditColumnText,
-  type RiderOrderCreditColumn,
+  riderOrderMoneyCsvCells,
 } from '@/lib/riders/rider-order-credit-column';
+import { RiderOrderAmountCell, RiderOrderCreditCell } from '@/components/riders/RiderOrderEarningCells';
 import { buildTicketDetailHref } from '@/lib/tickets/ticket-path-utils';
 import { formatRiderOrderStatusDisplayLabel, resolveRiderDashboardOrderStatusKey, resolveRiderDashboardOrderStatusLabel, type RiderDashboardOrderStatusInput } from '@/lib/riders/rider-order-status-display';
 import {
@@ -1587,37 +1590,14 @@ export default function RidersPage() {
                           {displayedOrders.map((order: { id: number; orderType: string; status: string; fareAmount?: number | string | null; riderEarning?: number; walletCredited?: boolean; walletDebited?: boolean; hasLedgerEntry?: boolean; earningCreditPending?: boolean; walletLedgerTitle?: string | null; walletLedgerReason?: string | null; createdAt: string; formattedOrderId?: string | null; orderId?: string | null; externalRef?: string | null; displayOrderId?: string | null; earningSettlement?: RiderOrderSettlement | null }) => {
                             const extra = approvedExtraByOrderId.get(order.id) ?? 0;
                             const settlement = order.earningSettlement ?? null;
-                            const paidManually = settlement?.status === "manual_adjustment";
-                            const settlementTitle = settlement
-                              ? [
-                                  settlement.label,
-                                  settlement.expectedAmount != null ? `Expected ₹${settlement.expectedAmount.toFixed(2)}` : null,
-                                  settlement.ruleAmount != null ? `Pay rule ₹${settlement.ruleAmount.toFixed(2)}` : null,
-                                  settlement.manualAmount > 0 ? `Manual credit ₹${settlement.manualAmount.toFixed(2)}` : null,
-                                  settlement.remainingAmount != null && settlement.remainingAmount > 0
-                                    ? `Remaining ₹${settlement.remainingAmount.toFixed(2)}`
-                                    : null,
-                                  settlement.ledgerRefs.length > 0 ? `Ref ${settlement.ledgerRefs.join(", ")}` : null,
-                                  settlement.failureReason,
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · ")
-                              : undefined;
                             const earning = Number(order.riderEarning || 0);
                             const totalAmount = earning + extra;
                             const walletEntry = orderWalletEntryType(order, extra);
                             const creditColumn = describeRiderOrderCreditColumn(settlement, walletEntry);
-                            const isPendingCredit = walletEntry === "Pending";
+                            const amountView = settlement ? describeRiderOrderAmount(settlement) : null;
                             const isDebit = walletEntry === "Debit";
-                            const noLedger = !order.walletCredited && !order.walletDebited && !order.hasLedgerEntry;
                             const ledgerTitle = order.walletLedgerTitle?.trim() || null;
                             const ledgerReason = order.walletLedgerReason?.trim() || null;
-                            // Paid by hand: show the order's own earning (recorded, else the pay-rule
-                            // amount) as the amount, with the manual credit under it.
-                            const manualOrderEarning =
-                              paidManually || settlement?.status === "partially_credited"
-                                ? settlement?.expectedAmount ?? settlement?.ruleAmount ?? null
-                                : null;
                             return (
                               <tr key={order.id} className="hover:bg-gray-50/60 transition-colors">
                                 <td className="px-3 py-1.5">
@@ -1651,88 +1631,26 @@ export default function RidersPage() {
                                   />
                                 </td>
                                 <td className="px-3 py-1.5 whitespace-nowrap leading-tight">
-                                  {manualOrderEarning != null ? (
-                                    <>
-                                      <span className="text-xs font-bold tabular-nums text-slate-800" title={settlementTitle}>
-                                        ₹{manualOrderEarning.toFixed(2)}
-                                      </span>
-                                      <p className="text-[9px] font-medium text-slate-500">
-                                        {settlement?.expectedAmount != null ? "order earning" : "order earning (pay rule)"}
-                                      </p>
-                                      {(settlement?.manualAmount ?? 0) > 0 ? (
-                                        <p className="text-[9px] font-medium text-sky-700">
-                                          manual +₹{(settlement?.manualAmount ?? 0).toFixed(2)}
-                                        </p>
-                                      ) : null}
-                                    </>
+                                  {amountView ? (
+                                    <RiderOrderAmountCell
+                                      view={amountView}
+                                      title={riderOrderCreditColumnText(creditColumn)}
+                                    />
                                   ) : totalAmount > 0 ? (
-                                    <>
-                                      <span
-                                        className={`text-xs font-bold tabular-nums ${
-                                          isDebit
-                                            ? "text-red-700"
-                                            : paidManually
-                                              ? "text-sky-700"
-                                              : isPendingCredit || noLedger
-                                                ? "text-amber-700 line-through decoration-amber-600/70"
-                                                : "text-emerald-700"
-                                        }`}
-                                      >
-                                        {isDebit ? `−₹${totalAmount.toFixed(2)}` : `₹${totalAmount.toFixed(2)}`}
-                                      </span>
-                                      {isPendingCredit ? (
-                                        <p
-                                          className={`text-[9px] font-medium ${
-                                            settlement?.status === "failed" || settlement?.status === "needs_review"
-                                              ? "text-red-700"
-                                              : paidManually || settlement?.status === "partially_credited"
-                                                ? "text-sky-700"
-                                                : "text-amber-600"
-                                          }`}
-                                          title={settlementTitle}
-                                        >
-                                          {settlement?.label ?? "pending"}
-                                        </p>
-                                      ) : null}
-                                      {extra > 0 && (
-                                        <p className="text-[9px] text-emerald-600 font-medium">
-                                          {settlement?.manual ? "manual " : ""}+₹{extra.toFixed(2)}
-                                        </p>
-                                      )}
-                                    </>
+                                    <span
+                                      className={`text-xs font-bold tabular-nums ${
+                                        isDebit ? "text-red-700" : walletEntry === "Credit" ? "text-emerald-700" : "text-amber-700"
+                                      }`}
+                                    >
+                                      {isDebit ? `−₹${totalAmount.toFixed(2)}` : `₹${totalAmount.toFixed(2)}`}
+                                    </span>
                                   ) : (
-                                    <>
-                                      <span className="text-xs text-gray-400">—</span>
-                                      {settlement && isPendingCredit && settlement.status !== "not_applicable" ? (
-                                        <p
-                                          className={`text-[9px] font-medium ${
-                                            settlement.status === "failed" || settlement.status === "needs_review"
-                                              ? "text-red-700"
-                                              : "text-amber-600"
-                                          }`}
-                                          title={settlementTitle}
-                                        >
-                                          {settlement.label}
-                                        </p>
-                                      ) : null}
-                                    </>
+                                    <span className="text-xs text-gray-400">—</span>
                                   )}
                                 </td>
                                 <td className="px-3 py-2 align-top min-w-[200px] max-w-[260px]">
                                   <div className="flex flex-col gap-1.5">
-                                    <CreditColumnBadge column={creditColumn} />
-                                    {creditColumn.lines.length > 0 ? (
-                                      <ul
-                                        className="space-y-0.5"
-                                        title={riderOrderCreditColumnText(creditColumn)}
-                                      >
-                                        {creditColumn.lines.map((line, i) => (
-                                          <li key={i} className="truncate text-[10px] leading-snug text-slate-600">
-                                            {line}
-                                          </li>
-                                        ))}
-                                      </ul>
-                                    ) : null}
+                                    <RiderOrderCreditCell column={creditColumn} />
                                     {ledgerTitle ? (
                                       <p
                                         className="truncate text-[11px] leading-snug text-slate-800 font-semibold"
@@ -3590,7 +3508,7 @@ function exportOrdersCsv(
   }>,
   extraByOrderId: Map<number, number>
 ) {
-  const header = ["Order ID", "Type", "Status", "Amount", "Credit/Debit", "Time"];
+  const header = ["Order ID", "Type", "Status", ...RIDER_ORDER_MONEY_CSV_HEADER, "Time"];
   const rows = orders.map((o) => {
     const extra = extraByOrderId.get(o.id) ?? 0;
     const amount = Number(o.riderEarning || 0) + extra;
@@ -3603,10 +3521,7 @@ function exportOrdersCsv(
         riderAssignmentStatus: o.riderAssignmentStatus,
         riderRideUnassigned: o.riderRideUnassigned,
       }),
-      amount.toFixed(2),
-      riderOrderCreditColumnText(
-        describeRiderOrderCreditColumn(o.earningSettlement ?? null, orderWalletEntryType(o, extra))
-      ),
+      ...riderOrderMoneyCsvCells(o.earningSettlement ?? null, orderWalletEntryType(o, extra), amount),
       new Date(o.createdAt).toLocaleString(),
     ];
   });
@@ -3633,28 +3548,6 @@ function orderWalletEntryType(
   _extra = 0
 ): "Credit" | "Debit" | "Pending" | "—" {
   return resolveRiderOrderWalletEntryType(order);
-}
-
-const CREDIT_BADGE_CLASS: Record<RiderOrderCreditColumn["tone"], string> = {
-  emerald: "bg-emerald-50 text-emerald-700 ring-emerald-600/15",
-  red: "bg-red-50 text-red-700 ring-red-600/15",
-  sky: "bg-sky-50 text-sky-700 ring-sky-600/15",
-  amber: "bg-amber-50 text-amber-700 ring-amber-600/15",
-  gray: "bg-gray-50 text-gray-500 ring-gray-400/15",
-};
-
-/** Credit / Debit / Manual credit / Partially credited / Pending / Credit failed / Needs review. */
-function CreditColumnBadge({ column }: { column: RiderOrderCreditColumn }) {
-  if (column.badge === "—") {
-    return <span className="text-xs text-gray-400">—</span>;
-  }
-  return (
-    <span
-      className={`inline-flex w-fit items-center rounded-md px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${CREDIT_BADGE_CLASS[column.tone]}`}
-    >
-      {column.badge}
-    </span>
-  );
 }
 
 function riderWithdrawalUiStatus(status: unknown): string {

@@ -4,7 +4,7 @@
 
 import { orders, ordersCore, ordersFood, ordersRide } from "@/lib/db/schema";
 import type { getDb } from "@/lib/db/client";
-import { eq, and, desc, gte, lte, sql, or, ilike } from "drizzle-orm";
+import { eq, and, desc, gte, inArray, lte, sql, or, ilike } from "drizzle-orm";
 import type { InferSelectModel } from "drizzle-orm";
 import { formatRiderOrderDisplayId } from "@/lib/riders/format-rider-order-display-id";
 import { enrichRiderOrdersWithEarnings } from "@/lib/riders/rider-order-earnings";
@@ -14,6 +14,39 @@ import { enrichRiderOrdersWithAssignmentStatus } from "@/lib/riders/rider-order-
 export { formatRiderOrderDisplayId };
 
 type Db = ReturnType<typeof getDb>;
+
+/** What every rider order list reads from orders_core (+ orders_ride / orders_food). */
+const CORE_ORDER_COLUMNS = {
+  id: ordersCore.id,
+  orderType: ordersCore.orderType,
+  status: ordersCore.status,
+  riderId: ordersCore.riderId,
+  customerId: ordersCore.customerId,
+  pickupAddressRaw: ordersCore.pickupAddressRaw,
+  dropAddressRaw: ordersCore.dropAddressRaw,
+  pickupLat: ordersCore.pickupLat,
+  pickupLon: ordersCore.pickupLon,
+  dropLat: ordersCore.dropLat,
+  dropLon: ordersCore.dropLon,
+  distanceKm: ordersCore.distanceKm,
+  fareAmount: ordersCore.fareAmount,
+  riderEarning: ordersCore.riderEarning,
+  grandTotal: ordersCore.grandTotal,
+  itemTotal: ordersCore.itemTotal,
+  foodItemsTotalValue: ordersFood.foodItemsTotalValue,
+  tipAmount: ordersCore.tipAmount,
+  billingSnapshot: ordersCore.billingSnapshot,
+  checkoutMetadata: ordersCore.checkoutMetadata,
+  paymentStatus: ordersCore.paymentStatus,
+  adminRiderPaymentClearedAt: ordersRide.adminRiderPaymentClearedAt,
+  createdAt: ordersCore.createdAt,
+  updatedAt: ordersCore.updatedAt,
+  actualDeliveryTime: ordersCore.actualDeliveryTime,
+  formattedOrderId: ordersCore.formattedOrderId,
+  orderId: ordersCore.orderId,
+  externalRef: ordersCore.externalRef,
+};
+
 type OrdersCoreRow = InferSelectModel<typeof ordersCore>;
 type OrdersLegacyRow = InferSelectModel<typeof orders>;
 
@@ -231,36 +264,7 @@ async function listFromOrdersCore(
   }
 
   const rows = await db
-    .select({
-      id: ordersCore.id,
-      orderType: ordersCore.orderType,
-      status: ordersCore.status,
-      riderId: ordersCore.riderId,
-      customerId: ordersCore.customerId,
-      pickupAddressRaw: ordersCore.pickupAddressRaw,
-      dropAddressRaw: ordersCore.dropAddressRaw,
-      pickupLat: ordersCore.pickupLat,
-      pickupLon: ordersCore.pickupLon,
-      dropLat: ordersCore.dropLat,
-      dropLon: ordersCore.dropLon,
-      distanceKm: ordersCore.distanceKm,
-      fareAmount: ordersCore.fareAmount,
-      riderEarning: ordersCore.riderEarning,
-      grandTotal: ordersCore.grandTotal,
-      itemTotal: ordersCore.itemTotal,
-      foodItemsTotalValue: ordersFood.foodItemsTotalValue,
-      tipAmount: ordersCore.tipAmount,
-      billingSnapshot: ordersCore.billingSnapshot,
-      checkoutMetadata: ordersCore.checkoutMetadata,
-      paymentStatus: ordersCore.paymentStatus,
-      adminRiderPaymentClearedAt: ordersRide.adminRiderPaymentClearedAt,
-      createdAt: ordersCore.createdAt,
-      updatedAt: ordersCore.updatedAt,
-      actualDeliveryTime: ordersCore.actualDeliveryTime,
-      formattedOrderId: ordersCore.formattedOrderId,
-      orderId: ordersCore.orderId,
-      externalRef: ordersCore.externalRef,
-    })
+    .select(CORE_ORDER_COLUMNS)
     .from(ordersCore)
     .leftJoin(ordersRide, eq(ordersRide.orderId, ordersCore.id))
     .leftJoin(ordersFood, eq(ordersFood.orderId, ordersCore.id))
@@ -364,36 +368,7 @@ export async function listRiderOrdersPaginated(
       .where(whereClause);
 
     const rows = await db
-      .select({
-        id: ordersCore.id,
-        orderType: ordersCore.orderType,
-        status: ordersCore.status,
-        riderId: ordersCore.riderId,
-        customerId: ordersCore.customerId,
-        pickupAddressRaw: ordersCore.pickupAddressRaw,
-        dropAddressRaw: ordersCore.dropAddressRaw,
-        pickupLat: ordersCore.pickupLat,
-        pickupLon: ordersCore.pickupLon,
-        dropLat: ordersCore.dropLat,
-        dropLon: ordersCore.dropLon,
-        distanceKm: ordersCore.distanceKm,
-        fareAmount: ordersCore.fareAmount,
-        riderEarning: ordersCore.riderEarning,
-        grandTotal: ordersCore.grandTotal,
-        itemTotal: ordersCore.itemTotal,
-        foodItemsTotalValue: ordersFood.foodItemsTotalValue,
-        tipAmount: ordersCore.tipAmount,
-        billingSnapshot: ordersCore.billingSnapshot,
-        checkoutMetadata: ordersCore.checkoutMetadata,
-        paymentStatus: ordersCore.paymentStatus,
-        adminRiderPaymentClearedAt: ordersRide.adminRiderPaymentClearedAt,
-        createdAt: ordersCore.createdAt,
-        updatedAt: ordersCore.updatedAt,
-        actualDeliveryTime: ordersCore.actualDeliveryTime,
-        formattedOrderId: ordersCore.formattedOrderId,
-        orderId: ordersCore.orderId,
-        externalRef: ordersCore.externalRef,
-      })
+      .select(CORE_ORDER_COLUMNS)
       .from(ordersCore)
       .leftJoin(ordersRide, eq(ordersRide.orderId, ordersCore.id))
       .leftJoin(ordersFood, eq(ordersFood.orderId, ordersCore.id))
@@ -476,4 +451,39 @@ export async function fetchRiderRecentOrders(
     console.warn("[fetchRiderRecentOrders] legacy orders query failed:", err);
     return [];
   }
+}
+
+/**
+ * These orders' earnings for the riders who carried them, with the same settlement answer
+ * as the rider pages. Orders without a rider are left out.
+ */
+export async function loadRiderOrdersByCoreIds(db: Db, coreIds: number[]): Promise<RiderRecentOrderRow[]> {
+  const ids = [...new Set(coreIds.filter((id) => Number.isInteger(id) && id > 0))];
+  if (ids.length === 0) return [];
+  const rows = await db
+    .select(CORE_ORDER_COLUMNS)
+    .from(ordersCore)
+    .leftJoin(ordersRide, eq(ordersRide.orderId, ordersCore.id))
+    .leftJoin(ordersFood, eq(ordersFood.orderId, ordersCore.id))
+    .where(inArray(ordersCore.id, ids))
+    .orderBy(desc(ordersCore.createdAt));
+
+  const byRider = new Map<number, RiderRecentOrderRow[]>();
+  for (const row of rows.map(mapCoreRow)) {
+    if (row.riderId == null) continue;
+    const list = byRider.get(row.riderId) ?? [];
+    list.push(row);
+    byRider.set(row.riderId, list);
+  }
+  const out: RiderRecentOrderRow[] = [];
+  for (const [riderId, list] of byRider) {
+    out.push(
+      ...(await enrichRiderOrdersWithEarnings(
+        db,
+        riderId,
+        await enrichRiderOrdersWithAssignmentStatus(riderId, list)
+      ))
+    );
+  }
+  return out.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }

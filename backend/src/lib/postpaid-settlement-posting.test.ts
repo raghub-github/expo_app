@@ -28,7 +28,14 @@ function triggerDelta(entryType: string, amount: number): number {
   if (entryType === "adjustment") return amount;
   return 0; // penalty / penalty_reversal are skipped by the trigger
 }
-function fakeWallet(opts: { balance: number; negativeUsed?: number; existingRefs?: string[]; trigger?: boolean }) {
+function fakeWallet(opts: {
+  balance: number;
+  negativeUsed?: number;
+  existingRefs?: string[];
+  /** metadata.orderIdText of the existing rows (the order they belong to). */
+  existingOrderIdText?: string;
+  trigger?: boolean;
+}) {
   const state = {
     balance: opts.balance,
     negativeUsed: opts.negativeUsed ?? 0,
@@ -47,9 +54,11 @@ function fakeWallet(opts: { balance: number; negativeUsed?: number; existingRefs
       state.lockedBeforeWrite = state.ledger.length === 0;
       return Promise.resolve([{ total_balance: String(state.balance), negative_used: String(state.negativeUsed) }]);
     }
-    if (text.startsWith("SELECT 1 AS ok FROM wallet_ledger")) {
+    if (text.startsWith("SELECT 1 AS ok, metadata->>'orderIdText' AS order_id_text FROM wallet_ledger")) {
       const ref = String(values[1]);
-      return Promise.resolve(state.refs.has(ref) ? [{ ok: 1 }] : []);
+      return Promise.resolve(
+        state.refs.has(ref) ? [{ ok: 1, order_id_text: opts.existingOrderIdText ?? null }] : []
+      );
     }
     if (text.startsWith("INSERT INTO wallet_ledger")) {
       const [, entryType, amount, balance, , ref] = values as [number, string, string, string, string, string];
@@ -98,7 +107,7 @@ test("cash debit (C ₹70 > R ₹50) posts one positive cod_order row that the t
   });
   const { tx, state } = fakeWallet({ balance: 500 });
   const moved = await applySettlementWalletMovement(tx, { ...base, service: "parcel", settlement });
-  assert.deepEqual(moved, { balanceBefore: 500, balanceAfter: 480, posted: "debit", duplicate: false });
+  assert.deepEqual(moved, { balanceBefore: 500, balanceAfter: 480, posted: "debit", duplicate: false, conflict: null });
   assert.equal(state.balance, 480);
   assert.equal(state.ledger.length, 1);
   assert.equal(state.ledger[0]!.entryType, "cod_order", "the entry type carries the debit direction");
@@ -147,7 +156,7 @@ test("equal amounts move nothing but still report the balance", async () => {
   });
   const { tx, state } = fakeWallet({ balance: 260 });
   const moved = await applySettlementWalletMovement(tx, { ...base, service: "parcel", settlement });
-  assert.deepEqual(moved, { balanceBefore: 260, balanceAfter: 260, posted: "none", duplicate: false });
+  assert.deepEqual(moved, { balanceBefore: 260, balanceAfter: 260, posted: "none", duplicate: false, conflict: null });
   assert.equal(state.ledger.length, 0);
 });
 
@@ -165,6 +174,36 @@ test("a replayed settlement (ref already in the ledger) posts nothing", async ()
   assert.equal(moved.posted, "none");
   assert.equal(state.ledger.length, 0);
   assert.equal(state.balance, 50);
+});
+
+test("a ref that belongs to an older order with the same internal number is reported, not taken as paid", async () => {
+  const settlement = computePostpaidSettlement({
+    service: "person_ride",
+    method: "online",
+    customerPayablePaise: 7000,
+    riderEntitlementPaise: 5000,
+    collectedPaise: 7000,
+  });
+  const other = fakeWallet({ balance: 50, existingRefs: [refs.creditRef], existingOrderIdText: "GM90000001" });
+  const conflicted = await applySettlementWalletMovement(other.tx, {
+    ...base,
+    service: "person_ride",
+    settlement,
+    metadata: { orderIdText: "GM90000002" },
+  });
+  assert.equal(conflicted.posted, "none");
+  assert.match(String(conflicted.conflict), /belongs to another order \(GM90000001\)/);
+  assert.equal(other.state.ledger.length, 0);
+
+  const same = fakeWallet({ balance: 50, existingRefs: [refs.creditRef], existingOrderIdText: "GM90000002" });
+  const repeat = await applySettlementWalletMovement(same.tx, {
+    ...base,
+    service: "person_ride",
+    settlement,
+    metadata: { orderIdText: "GM90000002" },
+  });
+  assert.equal(repeat.duplicate, true);
+  assert.equal(repeat.conflict, null);
 });
 
 test("three identical completion events settle exactly once", async () => {

@@ -40,6 +40,7 @@ import {
   Smartphone,
   ListChecks,
   Radar,
+  SearchCheck,
 } from "lucide-react";
 
 /** For Area Manager sidebar: show only routes allowed for this manager type. */
@@ -96,6 +97,12 @@ export const riderDashboardRoutes: DashboardSubRoute[] = [
     href: "/dashboard/riders/pending-actions",
     icon: CheckCircle,
     description: "Wallet credit requests to approve or reject",
+  },
+  {
+    name: "Earning Review",
+    href: "/dashboard/riders/earning-review",
+    icon: SearchCheck,
+    description: "Delivered orders whose rider was not paid automatically, and why",
   },
   {
     name: "Pending Onboarding",

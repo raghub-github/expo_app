@@ -1,4 +1,5 @@
 import { getSql } from "../db/client.js";
+import { ledgerRowBelongsToOrder } from "./rider-ledger-order-match.js";
 import { readRideRiderPayoutSnapshot } from "./ride-rider-payout-snapshot.js";
 import {
   getRiderSettlementSummary,
@@ -607,11 +608,31 @@ function extractOrderCoreIdFromRow(row: LedgerRow): number | null {
   return null;
 }
 
+export type LedgerOrderDetails = {
+  publicId: string;
+  /** orders_core.order_id ("GM…"), never reused. */
+  orderIdText: string | null;
+  orderType: string | null;
+};
+
+/**
+ * The order found by the row's internal id, unless the row names another order: internal
+ * ids were reused once, and an old credit must not show a later order's number or details.
+ */
+export function orderDetailsForLedgerRow(
+  metadata: Record<string, unknown> | null,
+  details: LedgerOrderDetails | undefined,
+): LedgerOrderDetails | undefined {
+  if (!details || metadata?.syntheticSettlementActivity === true) return details;
+  const rowText = typeof metadata?.orderIdText === "string" ? metadata.orderIdText : null;
+  return ledgerRowBelongsToOrder(rowText, details.orderIdText) ? details : undefined;
+}
+
 async function resolveOrderCoreDetails(
   coreIds: number[],
-): Promise<Map<number, { publicId: string; orderType: string | null }>> {
+): Promise<Map<number, LedgerOrderDetails>> {
   const unique = [...new Set(coreIds.filter((id) => Number.isFinite(id) && id > 0))];
-  const out = new Map<number, { publicId: string; orderType: string | null }>();
+  const out = new Map<number, LedgerOrderDetails>();
   if (unique.length === 0) return out;
 
   const sql = getSql();
@@ -634,6 +655,7 @@ async function resolveOrderCoreDetails(
       (business && isDisplayableOrderPublicId(business) ? business : null);
     out.set(Number(row.id), {
       publicId: publicId ?? "",
+      orderIdText: business,
       orderType: row.order_type?.trim() || null,
     });
   }
@@ -642,14 +664,16 @@ async function resolveOrderCoreDetails(
 
 function mapRow(
   row: LedgerRow,
-  orderDetails: Map<number, { publicId: string; orderType: string | null }>,
+  orderDetails: Map<number, LedgerOrderDetails>,
   jobs?: Map<number, RiderLedgerJobDto>
 ): RiderLedgerEntryDto {
   const entryType = row.entry_type.toLowerCase();
   const amount = Math.abs(Number(row.amount ?? 0));
   const meta = row.metadata ?? {};
   const coreId = extractOrderCoreIdFromRow(row);
-  const coreDetails = coreId != null ? orderDetails.get(coreId) : undefined;
+  const found = coreId != null ? orderDetails.get(coreId) : undefined;
+  const coreDetails = orderDetailsForLedgerRow(row.metadata ?? null, found);
+  const rowOfAnotherOrder = found != null && coreDetails == null;
   const orderTypeByCoreId = new Map<number, string | null>();
   if (coreId != null && coreDetails?.orderType) {
     orderTypeByCoreId.set(coreId, coreDetails.orderType);
@@ -666,7 +690,7 @@ function mapRow(
     synthetic ||
     /^rider_earn:delivery:\d+$/.test(ref) ||
     /^(ride|parcel)_cash_settle:\d+$/.test(ref);
-  const job = coreId != null && isJobWalletRow ? jobs?.get(coreId) ?? null : null;
+  const job = coreId != null && isJobWalletRow && !rowOfAnotherOrder ? jobs?.get(coreId) ?? null : null;
   return {
     id: Number(row.id),
     entryType,

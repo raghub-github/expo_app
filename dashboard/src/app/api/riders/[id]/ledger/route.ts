@@ -10,6 +10,7 @@ import { eq, and, or, desc, gte, lte, inArray, ilike, sql } from "drizzle-orm";
 import { hasDashboardAccessByAuth, isSuperAdmin } from "@/lib/permissions/engine";
 import { ordersCore } from "@/lib/db/schema";
 import {
+  coreRowForLedger,
   extractOrderCoreIdFromLedger,
   resolveOrderPublicIdFromLedger,
   resolveServiceTypeFromLedger,
@@ -155,7 +156,7 @@ export async function GET(
     const ledger = rows.map((r) => {
       const meta = (r.metadata as Record<string, unknown> | null | undefined) ?? null;
       const coreId = extractOrderCoreIdFromLedger(r.ref, meta);
-      const coreRow = coreId != null ? coreRowById.get(coreId) ?? null : null;
+      const coreRow = coreRowForLedger(meta, coreId != null ? coreRowById.get(coreId) : null);
       const orderId = resolveOrderPublicIdFromLedger({
         ref: r.ref,
         refType: r.refType,

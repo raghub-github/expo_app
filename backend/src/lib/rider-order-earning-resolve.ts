@@ -1,9 +1,10 @@
 /**
  * Resolve rider order earnings for API responses.
- * Source of truth after delivery: wallet_ledger (rider_earn:delivery:* + rider_earn:tip:*).
+ * Source of truth after delivery: wallet_ledger (rider_earn:delivery|tip|dyn:<orders_core.id>).
  * orders_core.rider_earning stores delivery+tip total — never add tip twice.
  */
 
+import type { Sql } from "postgres";
 import { getSql } from "../db/client.js";
 
 export type RiderEarningBreakdown = {
@@ -15,6 +16,10 @@ export type RiderEarningBreakdown = {
 
 function round0(n: number): number {
   return Math.round(n);
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
 }
 
 function parseBillingAmount(snapshot: unknown, keys: string[]): number {
@@ -94,8 +99,9 @@ export function resolveRiderOrderEarnings(
   const tip = parseTip(row.tipAmount);
 
   if (ledgerTotal != null && ledgerTotal > 0) {
-    const total = round0(ledgerTotal);
-    const base = tip > 0 && total >= tip ? total - tip : total;
+    // What the wallet received, to the paisa, so the order and the wallet agree.
+    const total = round2(ledgerTotal);
+    const base = tip > 0 && total >= tip ? round2(total - tip) : total;
     return {
       baseEarning: base,
       customerTipAmount: tip > 0 ? tip : undefined,
@@ -129,28 +135,33 @@ export function resolveRiderOrderEarnings(
 /** Batch ledger totals keyed by orders_core.id */
 export async function fetchLedgerEarningsByCoreIds(
   riderId: number,
-  coreIds: number[]
+  coreIds: number[],
+  db?: Sql
 ): Promise<Map<number, number>> {
   const map = new Map<number, number>();
   if (coreIds.length === 0) return map;
 
-  const sql = getSql();
+  const sql = db ?? getSql();
   const rows = await sql`
     SELECT
-      split_part(ref, ':', 3)::int AS core_id,
-      ROUND(SUM(amount::numeric), 2) AS total
-    FROM wallet_ledger
-    WHERE rider_id = ${riderId}
-      AND ref ~ '^rider_earn:(delivery|tip):[0-9]+$'
-      AND split_part(ref, ':', 3)::int = ANY(${coreIds}::int[])
-    GROUP BY split_part(ref, ':', 3)
+      c.id AS core_id,
+      ROUND(SUM(l.amount::numeric), 2) AS total
+    FROM orders_core c
+    JOIN wallet_ledger l
+      ON l.rider_id = ${riderId}
+     AND l.ref IN ('rider_earn:delivery:' || c.id, 'rider_earn:tip:' || c.id, 'rider_earn:dyn:' || c.id)
+     -- A row of an older order that used the same internal number is not this order's.
+     AND (l.metadata->>'orderIdText' IS NULL
+          OR l.metadata->>'orderIdText' = COALESCE(NULLIF(btrim(c.order_id), ''), l.metadata->>'orderIdText'))
+    WHERE c.id = ANY(${coreIds}::bigint[])
+    GROUP BY c.id
   `;
 
   for (const row of rows as { core_id?: number; total?: unknown }[]) {
     const id = Number(row.core_id);
     const total = Number(row.total);
     if (Number.isFinite(id) && id > 0 && Number.isFinite(total) && total > 0) {
-      map.set(id, round0(total));
+      map.set(id, round2(total));
     }
   }
   return map;

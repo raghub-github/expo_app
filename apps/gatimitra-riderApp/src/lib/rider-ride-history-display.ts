@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import type { RiderOrderSummary } from "@/src/services/api/riderApi";
+import { formatRupeesExact } from "@/src/lib/rider-manual-settlement";
 import { formatOrderTypeLabel } from "@/src/lib/incoming-order-display";
 import { isRideFarePaymentPending } from "@/src/lib/ride-payment-wait";
 
@@ -174,7 +175,7 @@ export function rideHistoryEarningLabel(
   }
   const amount = order.totalEarning ?? order.estimatedEarning ?? 0;
   if (!amount) return "—";
-  return `₹${Math.round(amount).toLocaleString("en-IN")}`;
+  return formatRupeesExact(amount);
 }
 
 export function rideHistoryEarningPlusLabel(
@@ -186,7 +187,7 @@ export function rideHistoryEarningPlusLabel(
   }
   const amount = order.totalEarning ?? order.estimatedEarning ?? 0;
   if (!amount) return "—";
-  return `+₹${Math.round(amount).toLocaleString("en-IN")}`;
+  return `+${formatRupeesExact(amount)}`;
 }
 
 export function rideHistoryOrderId(order: RiderOrderSummary): string {

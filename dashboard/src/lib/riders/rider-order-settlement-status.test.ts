@@ -42,7 +42,7 @@ describe("resolveRiderOrderSettlement", () => {
       })
     );
     assert.equal(s.status, "credited");
-    assert.equal(s.label, "Credited");
+    assert.equal(s.label, "Credited automatically");
     assert.equal(s.creditedAmount, 30);
     assert.equal(s.automaticAmount, 30);
     assert.equal(s.remainingAmount, 0);
@@ -56,7 +56,7 @@ describe("resolveRiderOrderSettlement", () => {
       input({ automaticNet: 22, manualApproved: 5, manualRefs: ["credit_req_3"] })
     );
     assert.equal(s.status, "credited");
-    assert.equal(s.label, "Credited + manual extra");
+    assert.equal(s.label, "Credited automatically + manual extra");
     assert.equal(s.automaticAmount, 22);
     assert.equal(s.manualAmount, 5);
     assert.equal(s.creditedAmount, 27);
@@ -69,30 +69,113 @@ describe("resolveRiderOrderSettlement", () => {
     assert.equal(s.creditedAmount, 0);
   });
 
-  it("delivered, no automatic credit, manual credit at least the expected amount → Manual credit", () => {
+  it("delivered, no automatic credit, manual credit at least the expected amount → Fully settled manually", () => {
     const s = resolveRiderOrderSettlement(
       input({ manualApproved: 24.72, manualRefs: ["credit_req_7"], expectedAmount: 22 })
     );
-    assert.equal(s.status, "manual_adjustment");
-    assert.equal(s.label, "Manual credit");
+    assert.equal(s.status, "manual_settled");
+    assert.equal(s.label, "Fully settled manually");
     assert.equal(s.manual, true);
     assert.equal(s.creditedAmount, 24.72);
     assert.equal(s.remainingAmount, 0);
+    assert.equal(s.excessAmount, 2.72);
     assert.deepEqual(s.ledgerRefs, ["credit_req_7"]);
   });
 
   it("manual credit with unknown expected amount is Manual credit with unknown remaining", () => {
     const s = resolveRiderOrderSettlement(input({ manualApproved: 20 }));
     assert.equal(s.status, "manual_adjustment");
+    assert.equal(s.label, "Manual credit");
+    assert.equal(s.expectedSource, null);
     assert.equal(s.remainingAmount, null);
+    assert.equal(s.excessAmount, 0);
   });
 
   it("manual credit below the recorded expected amount → Partially credited with the remainder", () => {
     const s = resolveRiderOrderSettlement(input({ manualApproved: 5, expectedAmount: 22 }));
     assert.equal(s.status, "partially_credited");
-    assert.equal(s.label, "Partially credited (manual)");
+    assert.equal(s.label, "Partially credited");
     assert.equal(s.remainingAmount, 17);
     assert.equal(s.manual, true);
+  });
+
+  it("several manual credits add up: exactly the expected earning leaves ₹0 due and nothing in excess", () => {
+    const s = resolveRiderOrderSettlement(
+      input({ manualApproved: 22, manualRefs: ["credit_req_1", "credit_req_2"], expectedAmount: 22 })
+    );
+    assert.equal(s.status, "manual_settled");
+    assert.equal(s.remainingAmount, 0);
+    assert.equal(s.excessAmount, 0);
+  });
+
+  it("paise rounding never leaves a fully paid order 'partially credited'", () => {
+    const s = resolveRiderOrderSettlement(input({ manualApproved: 0.1 + 0.2, expectedAmount: 0.3 }));
+    assert.equal(s.status, "manual_settled");
+    assert.equal(s.remainingAmount, 0);
+  });
+
+  it("the pay-rule amount is the expected earning when the engine recorded none", () => {
+    const failureEvent = {
+      eventType: "RIDER_EARNING_MANUAL_CREDIT_EXISTS",
+      message: null,
+      at: LONG_AGO,
+      computedEarning: 22,
+    };
+    const short = resolveRiderOrderSettlement(input({ manualApproved: 20, failureEvent }));
+    assert.equal(short.status, "partially_credited");
+    assert.equal(short.expectedAmount, 22);
+    assert.equal(short.expectedSource, "pay_rule");
+    assert.equal(short.remainingAmount, 2);
+
+    const over = resolveRiderOrderSettlement(input({ manualApproved: 29.72, failureEvent }));
+    assert.equal(over.status, "manual_settled");
+    assert.equal(over.excessAmount, 7.72);
+
+    // A recorded payout always wins over the rule amount.
+    const recorded = resolveRiderOrderSettlement(input({ manualApproved: 20, expectedAmount: 20, failureEvent }));
+    assert.equal(recorded.expectedSource, "recorded");
+    assert.equal(recorded.status, "manual_settled");
+  });
+
+  it("an automatic earning posted and taken back in full is Reversed, not Credited and not Pending", () => {
+    const s = resolveRiderOrderSettlement(
+      input({ automaticNet: 0, automaticRefs: ["rider_earn:delivery:9"], expectedAmount: 22 })
+    );
+    assert.equal(s.status, "reversed");
+    assert.equal(s.label, "Reversed");
+    assert.equal(s.creditedAmount, 0);
+  });
+
+  it("a manual credit that was fully reversed settles nothing", () => {
+    // The loader nets reversals out of manualApproved; the item keeps its own history.
+    const s = resolveRiderOrderSettlement(
+      input({
+        manualApproved: 0,
+        expectedAmount: 22,
+        manualItems: [
+          { ref: "credit_req_5", amount: 22, status: "approved", reason: null, at: LONG_AGO, reversedAmount: 22 },
+        ],
+      })
+    );
+    assert.equal(s.status, "needs_review");
+    assert.equal(s.creditedAmount, 0);
+    assert.equal(s.remainingAmount, 22);
+  });
+
+  it("a credit held because an older order used the same number says why", () => {
+    const s = resolveRiderOrderSettlement(
+      input({
+        failureEvent: {
+          eventType: "RIDER_EARNING_LEDGER_REF_CONFLICT",
+          message: null,
+          at: LONG_AGO,
+          computedEarning: 19,
+        },
+      })
+    );
+    assert.equal(s.status, "needs_review");
+    assert.equal(s.remainingAmount, 19);
+    assert.match(s.failureReason ?? "", /older order used the same internal number/i);
   });
 
   it("a pending (unapproved) manual request does not count as credited", () => {

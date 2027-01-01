@@ -41,6 +41,7 @@ import {
   isOrderEarningCreditPending,
 } from "@/src/lib/rider-ride-history-display";
 import { formatOrderHistoryPaymentLabel } from "@/src/lib/rider-payment-display";
+import { formatRupeesExact } from "@/src/lib/rider-manual-settlement";
 
 const GREEN = colors.success[600];
 const GREEN_LIGHT = "#ECFDF5";
@@ -203,6 +204,11 @@ function OrderCard({
             >
               {rideHistoryEarningLabel(order, t)}
             </Text>
+            {order.manualSettlement?.expectedAmount != null ? (
+              <Text style={styles.orderPriceExpected} numberOfLines={1}>
+                {formatRupeesExact(order.manualSettlement.expectedAmount)}
+              </Text>
+            ) : null}
             {subtitle ? (
               <Text style={styles.orderItems} numberOfLines={1} ellipsizeMode="tail">
                 {subtitle}
@@ -590,6 +596,13 @@ const styles = StyleSheet.create({
   orderPriceCancelled: {
     color: MUTED,
     textDecorationLine: "line-through",
+  },
+  orderPriceExpected: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: MUTED,
+    textDecorationLine: "line-through",
+    marginTop: 1,
   },
   orderItems: { fontSize: 12, fontWeight: "500", color: MUTED, marginTop: 2 },
   orderTitle: {
