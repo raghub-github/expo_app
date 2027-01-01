@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "start": "expo start --dev-client --clear",
-    "test": "node --import tsx --experimental-test-module-mocks --test \"lib/**/*.test.ts\"",
+    "test": "node --import tsx --experimental-test-module-mocks --test \"lib/**/*.test.ts\" \"components/**/*.test.ts\"",
     "start:go": "expo start --go --clear",
     "start:offline": "expo start --offline --dev-client",
     "start:dev-client": "expo start --dev-client",
